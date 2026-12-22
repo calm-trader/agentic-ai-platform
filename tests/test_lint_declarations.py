@@ -1,0 +1,118 @@
+"""The declaration rules over real ``Capability`` objects."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from tests.lint_cases.declared import CLEAN, FAULTS, PAY, READ, TODAY, App, pay_and_tell
+
+from causeway.contracts.risk import RiskTier
+from causeway.lint import RULES, LintReport, Severity, lint_app
+from causeway.lint.declarations import accepts_prose
+
+HERE = Path(__file__).parent / "lint_cases" / "declared.py"
+EVERY_FAULT = [
+    pytest.param(rule, build, id=f"{rule}: {name}")
+    for rule, cases in FAULTS.items()
+    for name, build in cases.items()
+]
+
+
+def test_every_declaration_rule_has_a_planted_fault() -> None:
+    assert set(FAULTS) == {r for r in RULES if r.startswith("CWL2")}
+
+
+def test_the_clean_app_is_silent() -> None:
+    report = lint_app(CLEAN(), today=TODAY)
+    assert report.findings == ()
+    assert report.ok
+
+
+@pytest.mark.parametrize(("rule", "build"), EVERY_FAULT)
+def test_each_fault_is_found_and_nothing_else(rule: str, build: Callable[[], App]) -> None:
+    report = lint_app(build().spec(), today=TODAY)
+    assert {f.rule for f in report.findings} == {rule}
+    serious = RULES[rule].severity is Severity.ERROR
+    masked = all("masked" in f.message for f in report.findings)
+    assert report.ok is (not serious or masked)
+
+
+@pytest.mark.parametrize(
+    "owner", ["Registrar", "Head of Group Risk", "Privacy Analyst", "payments-team-lead"]
+)
+def test_a_role_is_not_mistaken_for_an_alias(owner: str) -> None:
+    assert lint_app(App(owner=owner).spec(), today=TODAY).ok
+
+
+@pytest.mark.parametrize(
+    "name", ["execute_trade", "message_patient", "release_wire", "evidence.request"]
+)
+def test_a_business_verb_is_not_generic(name: str) -> None:
+    assert lint_app(App([READ, replace(PAY, id=name)]).spec(), today=TODAY).ok
+
+
+@pytest.mark.parametrize("pattern", [r"CL-\d{6}", r"[A-Z0-9_-]{1,64}", r"[a-z]+( [a-z]+)?"])
+def test_a_tight_pattern_passes(pattern: str) -> None:
+    assert accepts_prose(pattern) is None
+
+
+def test_a_pattern_that_backtracks_cannot_hang_the_linter() -> None:
+    started = time.perf_counter()
+    assert "backtracks" in str(accepts_prose(r"([a-z ]+)+X"))
+    assert time.perf_counter() - started < 5
+
+
+def test_a_prohibited_capability_is_not_nagged_about() -> None:
+    banned = replace(
+        PAY, id="end_benefits", risk_tier=RiskTier.R5_PROHIBITED, reconciler=None, limits=()
+    )
+    app = App([READ, banned], allowed=frozenset({"summarise_claim"}))
+    assert lint_app(app.spec(), today=TODAY).findings == ()
+
+
+def test_declaring_the_fact_settles_cwl206() -> None:
+    honest = replace(
+        PAY,
+        summary="Record consent to release a claim file",
+        writes_facts=frozenset({"release_consent_on_file"}),
+    )
+    assert lint_app(App([READ, honest]).spec(), today=TODAY).ok
+
+
+def _only(report: LintReport) -> tuple[str, int]:
+    (one,) = report.findings
+    return one.path, one.line
+
+
+def test_a_source_path_gives_the_line_of_the_declaration() -> None:
+    lines = HERE.read_text().splitlines()
+    expected = lines.index("PAY = Capability(") + 1
+    fault = App([READ, replace(PAY, reconciler=None)]).spec()
+    found = _only(lint_app(fault, source_paths=[HERE], today=TODAY))
+    assert found == (HERE.as_posix(), expected)
+    assert _only(lint_app(fault, today=TODAY)) == ("app:claims-desk/pay_claim", 0)
+
+
+def test_cwl205_points_into_the_handler() -> None:
+    line = pay_and_tell.__code__.co_firstlineno + 2
+    report = lint_app(App([READ, replace(PAY, handler=pay_and_tell)]).spec(), today=TODAY)
+    assert _only(report) == (str(HERE), line)
+
+
+def test_a_waiver_at_the_declaration_applies(tmp_path: Path) -> None:
+    source = tmp_path / "claims_tools.py"
+    source.write_text(
+        "from causeway.registry.capability import Capability\n\n"
+        "# causeway: allow CWL207 -- the bank settles unknown payments by phone\n"
+        "PAY = Capability(id='pay_claim')\n"
+    )
+    fault = App([READ, replace(PAY, reconciler=None)]).spec()
+    report = lint_app(fault, source_paths=[source], today=TODAY)
+    assert report.ok and report.findings == ()
+    assert [(w.rule, w.used) for w in report.waivers] == [("CWL207", True)]
+    fixed = lint_app(CLEAN(), source_paths=[source], today=TODAY)
+    assert [f.rule for f in fixed.findings] == ["CWL003"]
