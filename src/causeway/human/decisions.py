@@ -91,6 +91,7 @@ class HumanDecisionService:
         quorum: int,
         agent_note: str,
         now: datetime,
+        excluded: frozenset[str] = frozenset(),
         after_the_fact: bool = False,
         expires_at: datetime | None = None,
     ) -> ApprovalItem:
@@ -127,6 +128,7 @@ class HumanDecisionService:
             requested_at=now,
             expires_at=expires_at or now + self._window,
             packet=packet,
+            excluded=excluded,
             after_the_fact=after_the_fact,
         )
         self._store.save_approval(item)
@@ -158,6 +160,8 @@ class HumanDecisionService:
             raise ContractViolation("only a person in the same tenant can decide this")
         if approver.id == item.requester_id:
             raise ContractViolation("the requester cannot decide their own action")
+        if approver.id in item.excluded:
+            raise ContractViolation("whoever did a conflicting step cannot decide this one")
         if approver.auth_strength < AuthStrength.MULTI_FACTOR:
             raise ContractViolation("approving needs multi-factor authentication")
         held = approver.roles & item.requirement.authority

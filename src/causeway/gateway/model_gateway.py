@@ -195,9 +195,7 @@ class ModelGateway:
             # Renaming a key would break the match between question and answer.
             raise self._refuse(run, outbound.card, "protected_value_in_question_key")
         outbound.facts["question_count"] = len(safe)
-        self._record_call(
-            run, outbound, {"state": outbound.data, "questions": outbound.unlabelled}
-        )
+        self._record_call(run, outbound, {"state": outbound.data, "questions": outbound.unlabelled})
         try:
             result = self._judge.ask(outbound.data, safe)
             validate_answers(safe, result)
@@ -243,12 +241,8 @@ class ModelGateway:
         # match the criteria of a question.
         rest: View = vault.view(unlabelled, {}, clear=clear)
         shown = view.clear | rest.clear
-        data_class = max(
-            self._labels.data_class(shown), _BASELINE, key=lambda item: item.rank
-        )
-        if not card.permits(
-            data_class=data_class, risk_tier=run.risk_tier, labels=shown
-        ):
+        data_class = max(self._labels.data_class(shown), _BASELINE, key=lambda item: item.rank)
+        if not card.permits(data_class=data_class, risk_tier=run.risk_tier, labels=shown):
             raise self._refuse(run, card, "data_class_not_allowed", data_class.value)
         if shown:
             self._store.add_run_labels(run.run_id, shown)
@@ -313,9 +307,7 @@ class ModelGateway:
             {"reason_code": "no_usable_answer", "detail": fault},
         )
 
-    def _record_call(
-        self, run: RunContext, outbound: _Outbound, sent: Mapping[str, Any]
-    ) -> None:
+    def _record_call(self, run: RunContext, outbound: _Outbound, sent: Mapping[str, Any]) -> None:
         card = outbound.card
         self._append(
             run,
@@ -390,9 +382,7 @@ class GatewayJudge:
     def ask(self, state: State, questions: dict[str, Question]) -> JudgmentResult:
         """Check, mask, record, ask, and check the answer."""
         self.calls += 1
-        return self._gateway._ask_judge(
-            self._run, self._vault, self._data_labels, state, questions
-        )
+        return self._gateway._ask_judge(self._run, self._vault, self._data_labels, state, questions)
 
 
 def _same_run(run: RunContext, vault: TokenVault) -> None:

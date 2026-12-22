@@ -104,9 +104,7 @@ class ArgumentSpec:
                 return value
             case ArgumentType.ENUM:
                 if value not in self.choices:
-                    raise ValidationFailed(
-                        f"{self.name!r} must be one of {list(self.choices)}, got {value!r}"
-                    )
+                    raise ValidationFailed(f"{self.name!r} must be one of {list(self.choices)}")
                 return value
             case ArgumentType.STRING_LIST:
                 if not isinstance(value, (list, tuple)) or not all(
@@ -304,12 +302,14 @@ class Capability:
 
         Unknown arguments are rejected rather than dropped: silently ignoring a
         field a caller thought was meaningful is how an approver ends up
-        reviewing a different action than the one that executes.
+        reviewing a different action than the one that executes. Errors never repeat what
+        was sent: they are kept as evidence, and a refused value may be one, such as a
+        card code, that must not be kept at all.
         """
         specs = {spec.name: spec for spec in self.arguments}
-        unknown = sorted(set(arguments) - set(specs))
+        unknown = set(arguments) - set(specs)
         if unknown:
-            raise ValidationFailed(f"{self.id}: unknown arguments {unknown}")
+            raise ValidationFailed(f"{self.id}: {len(unknown)} unknown argument(s)")
 
         normalised: dict[str, Any] = {}
         for name, spec in specs.items():

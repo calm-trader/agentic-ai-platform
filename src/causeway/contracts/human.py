@@ -94,6 +94,9 @@ class ApprovalItem:
     requested_at: datetime
     expires_at: datetime
     packet: EvidencePacket
+    excluded: frozenset[str] = frozenset()
+    """People who did a conflicting step, such as setting up the payee. They may not
+    decide this one, or two people could each do both halves."""
     after_the_fact: bool = False
     """True for a break-glass review: the action already ran and must be examined."""
 

@@ -411,7 +411,10 @@ class TransactionGuard:
                 raise self._stop(attempt, exc) from exc
             except Exception as exc:
                 # A bug in a rule, a provider or a handler's output. Never a way through.
-                raise self._stop(attempt, CausewayError(f"{type(exc).__name__}: {exc}")) from exc
+                # Only the type is kept, because the message may quote the data.
+                raise self._stop(
+                    attempt, CausewayError(f"unexpected {type(exc).__name__}")
+                ) from exc
             if attempt.receipt is not None and name in ("answer_repeat", "record_outcome"):
                 return attempt.receipt
         raise ContractViolation("the guard's steps ended without a receipt")
@@ -565,8 +568,15 @@ class TransactionGuard:
             )
 
     def _check_labels(self, attempt: Attempt) -> None:
-        """Protected data may only travel where the capability says it may."""
+        """Protected data may only travel where the capability says it may.
+
+        The agent's note goes to a reviewer's screen, so what is protected in it is
+        masked. The reviewer sees the real values in the packet the guard writes.
+        """
         intent = attempt.act
+        attempt.agent_note = (
+            self.vault(intent.run_id).view({"note": attempt.agent_note}, {}).data["note"]
+        )
         check_arguments(attempt.cap, intent.arguments, attempt.argument_labels, self._labels)
         if intent.destination is not None:
             seen = self._store.add_run_labels(intent.run_id, frozenset())
@@ -732,6 +742,7 @@ class TransactionGuard:
             or Obligation.REQUIRE_HUMAN_APPROVAL in ruling.obligations
         ):
             return
+        self._check_headroom(attempt)
         item = self._approvals.open(
             intent=attempt.act,
             capability=attempt.cap,
@@ -739,6 +750,7 @@ class TransactionGuard:
             quorum=2 if dual else 1,
             agent_note=attempt.agent_note,
             now=attempt.now,
+            excluded=self._conflicted(attempt),
         )
         self._store.move_action(
             attempt.action_id,
@@ -801,7 +813,12 @@ class TransactionGuard:
             raise PolicyDenied(
                 f"approval {tally.standing.value}", reason_code=f"approval_{tally.standing.value}"
             )
-        attempt.approvers = tuple(sorted({vote.approver_id for vote in tally.votes}))
+        approvers = {vote.approver_id for vote in tally.votes}
+        if approvers & self._conflicted(attempt):
+            raise PolicyDenied(
+                "an approver has since done a conflicting step", reason_code="separation_of_duties"
+            )
+        attempt.approvers = tuple(sorted(approvers))
 
     def _recheck_world(self, attempt: Attempt) -> None:
         """Read the facts again and decide again, on today's rules.
@@ -1038,18 +1055,30 @@ class TransactionGuard:
 
     def _need_separation(self, attempt: Attempt) -> None:
         """Whoever set up the payee may not also release the payment."""
-        intent = attempt.act
-        if intent.resource is None or not attempt.cap.conflicts_with:
+        if attempt.act.resource is None or not attempt.cap.conflicts_with:
             raise PolicyDenied("nothing to separate on", reason_code="separation_of_duties")
+        if attempt.act.principal_id in self._conflicted(attempt):
+            raise PolicyDenied(
+                "the same person did a conflicting step", reason_code="separation_of_duties"
+            )
+
+    def _conflicted(self, attempt: Attempt) -> frozenset[str]:
+        """Everyone who asked for, or approved, a conflicting step on this resource."""
+        intent, people = attempt.act, set()
+        if intent.resource is None or not attempt.cap.conflicts_with:
+            return frozenset()
         for record in self._store.actions(tenant=intent.tenant, resource=intent.resource):
-            if (
-                record.intent.capability in attempt.cap.conflicts_with
-                and record.intent.principal_id == intent.principal_id
-                and record.status not in (ActionStatus.DENIED, ActionStatus.NOT_EXECUTED)
+            if record.intent.capability not in attempt.cap.conflicts_with or record.status in (
+                ActionStatus.DENIED,
+                ActionStatus.NOT_EXECUTED,
+                ActionStatus.STALE,
             ):
-                raise PolicyDenied(
-                    "the same person did a conflicting step", reason_code="separation_of_duties"
-                )
+                continue
+            people.add(record.intent.principal_id)
+            if record.approval_id is not None:
+                _, votes, _ = self._store.approval(record.approval_id)
+                people.update(vote.approver_id for vote in votes)
+        return frozenset(people)
 
     # -- helpers --------------------------------------------------------------
 
@@ -1109,6 +1138,20 @@ class TransactionGuard:
                 )
             )
         return checks
+
+    def _check_headroom(self, attempt: Attempt) -> None:
+        """Do not ask people to approve what a limit will refuse.
+
+        Advice only. The check that counts happens inside ``begin_action``, because
+        another action can take the headroom while this one waits.
+        """
+        for check in self._limit_checks(attempt.cap, attempt.act):
+            amount, count = self._store.spend([check], now=attempt.now)[check.key]
+            limit = check.limit
+            if (limit.max_count is not None and count + 1 > limit.max_count) or (
+                limit.max_amount is not None and amount + (check.amount or 0) > limit.max_amount
+            ):
+                raise LimitReached("no headroom left under a cumulative limit")
 
     def _open_emergency_review(self, attempt: Attempt) -> None:
         """Every declared emergency is looked at afterwards, by someone else."""

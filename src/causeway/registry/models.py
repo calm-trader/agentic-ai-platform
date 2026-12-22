@@ -84,9 +84,7 @@ class ModelCard:
         """
         if self.status is ModelStatus.RETIRED or risk_tier > self.max_risk_tier:
             return False
-        return (
-            not risk_tier.has_side_effect or self.status is ModelStatus.VALIDATED
-        )
+        return not risk_tier.has_side_effect or self.status is ModelStatus.VALIDATED
 
     def allows_class(self, data_class: DataClass, labels: frozenset[str]) -> bool:
         """Whether ``data_class`` is within the card, given the labels that caused it."""
@@ -120,10 +118,7 @@ class ModelCard:
             and self.max_risk_tier >= other.max_risk_tier
             and (not self.retains_data or other.retains_data)
             and (not self.trains_on_data or other.trains_on_data)
-            and (
-                self.status is ModelStatus.VALIDATED
-                or other.status is not ModelStatus.VALIDATED
-            )
+            and (self.status is ModelStatus.VALIDATED or other.status is not ModelStatus.VALIDATED)
         )
 
 
