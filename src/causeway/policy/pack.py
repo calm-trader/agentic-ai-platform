@@ -18,14 +18,14 @@ A pack built in Python passes the same checks as one loaded from JSON.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from datetime import timedelta
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any
 
 from ..canonical import digest
 from ..contracts.facts import FactCondition
@@ -37,8 +37,6 @@ from . import strict
 
 if TYPE_CHECKING:
     from ..registry.capability import CapabilityRegistry
-
-B = TypeVar("B")
 
 
 class RuleEffect(StrEnum):
@@ -553,14 +551,7 @@ def read_pack(raw: Any, path: str) -> PolicyPack:
             "tier_posture": obj.get("tier_posture", _read_postures, {}),
             "thresholds": obj.get("thresholds", _read_thresholds, None),
         }
-    return _build(path, lambda: PolicyPack(**values))
-
-
-def _build(path: str, make: Callable[[], B]) -> B:
-    try:
-        return make()
-    except ConfigurationError as exc:
-        raise ConfigurationError(f"{path}: {exc}") from exc
+    return strict.build(path, lambda: PolicyPack(**values))
 
 
 def _read_rule(raw: Any, path: str) -> Rule:
@@ -592,7 +583,7 @@ def _read_rule(raw: Any, path: str) -> Rule:
             "description": obj.get("description", strict.optional_text, ""),
             "source": obj.get("source", strict.optional_text, ""),
         }
-    return _build(path, lambda: Rule(**values))
+    return strict.build(path, lambda: Rule(**values))
 
 
 def _read_fact(raw: Any, path: str) -> FactCondition:
@@ -639,7 +630,7 @@ def _read_posture(raw: Any, path: str) -> TierPosture | None:
         strength = obj.get("min_auth_strength", _read_auth, AuthStrength.SINGLE_FACTOR)
         attested = obj.get("requires_attested_workload", strict.boolean, False)
         queue = obj.get("review_queue", strict.name, None)
-    return _build(path, lambda: TierPosture(obligations, strength, attested, queue))
+    return strict.build(path, lambda: TierPosture(obligations, strength, attested, queue))
 
 
 def _read_thresholds(raw: Any, path: str) -> Thresholds | None:

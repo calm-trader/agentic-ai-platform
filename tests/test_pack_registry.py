@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import pytest
 
+from causeway.contracts.policy import Effect
 from causeway.contracts.risk import RiskTier
 from causeway.errors import ConfigurationError
 from causeway.policy.pack import Rule, RuleEffect, compose
 from causeway.registry.capability import CapabilityRegistry
-from policy_kit import allow, capability, domain, guardrail
+from policy_kit import Case, allow, capability, domain, engine, guardrail
 
 REGISTRY = CapabilityRegistry(
     [
@@ -29,6 +30,15 @@ def test_a_pack_cannot_allow_another_domains_capability() -> None:
     for pack in (greedy, compose(guardrail(), greedy, BANK)):
         with pytest.raises(ConfigurationError, match="allows pay, which belongs to domain bank"):
             pack.validate_against(REGISTRY)
+
+
+def test_even_unchecked_an_allow_rule_stops_at_its_own_domains() -> None:
+    """Ownership is written into the rule, so it holds without ``validate_against``."""
+    greedy = domain(allow(capabilities=frozenset({"act", "pay"})))
+    built = engine(guardrail(), greedy, BANK)
+    assert Case().decide(built).effect is Effect.ALLOW
+    foreign = Case(capability=REGISTRY.get("pay"))
+    assert foreign.decide(built).reason_code == "no_matching_rule"
 
 
 def test_a_misspelt_name_in_a_deny_rule_is_refused() -> None:
