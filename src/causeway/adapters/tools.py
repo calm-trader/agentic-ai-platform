@@ -269,6 +269,14 @@ def resume(run: AgentRun, action_id: str) -> ToolResult:
 
     Call it from your own code when the approval arrives. Do not offer it to the model.
     """
+    try:
+        ours = run.platform.store.action(action_id).intent.run_id == run.run_id
+    except ContractViolation:
+        ours = False
+    except CausewayError:
+        return _refused(PublicCode.UNAVAILABLE)
+    if not ours:
+        return _refused(PublicCode.NOT_PERMITTED)
     return _safely(
         lambda: run.platform.guard.resume(action_id, run_id=run.run_id),
         effect=True,
@@ -321,12 +329,12 @@ def _safely(
         return {**_refused(PublicCode.UNAVAILABLE, action_id), "next": _DID_NOT_RUN}
     except BudgetExhausted:
         return _refused(PublicCode.LIMIT_REACHED, action_id)
-    except (AuthorityError, ContractViolation):
+    except AuthorityError:
         # Raised before the guard took the action on. The guard turns its own into a refusal.
         return _refused(PublicCode.NOT_PERMITTED, action_id)
     except Exception:
-        # Most likely the store. If it failed after the effect, "nothing happened" would
-        # be a lie that leads to a second payment.
+        # The store failed, or another process is finishing the same action. The effect may
+        # be there, and "nothing happened" would be a lie that leads to a second payment.
         code = PublicCode.OUTCOME_UNKNOWN if effect else PublicCode.UNAVAILABLE
         return _refused(code, action_id)
     result: ToolResult = {

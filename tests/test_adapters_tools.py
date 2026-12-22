@@ -208,6 +208,41 @@ def test_a_denied_action_is_refused() -> None:
     assert not shop.refunds
 
 
+def test_resume_is_only_for_this_run_s_own_actions() -> None:
+    shop = Shop()
+    run = start(build(shop))
+    waiting = dispatch(run, "refund_issue", REFUND, "c1")
+    approve(run)
+    other = run.platform.begin(
+        principal=staff("agent-2", "care_agent"),
+        workload=WorkloadIdentity("test", "1", "test"),
+        purpose="customer_service",
+    )
+    assert resume(other, waiting["action_id"]) == resume(other, "act_invented")
+    assert resume(other, waiting["action_id"])["status"] == "refused" and not shop.refunds
+
+
+def test_losing_a_race_to_another_process_is_not_reported_as_nothing_happened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shop = Shop()
+    run = start(build(shop))
+    waiting = dispatch(run, "refund_issue", REFUND, "c1")
+    approve(run)
+    store = run.platform.store
+    begin = store.begin_action
+
+    def after_the_other(action_id: str, **rest: Any) -> Any:
+        monkeypatch.setattr(store, "begin_action", begin)
+        assert resume(run, action_id)["status"] == "done"
+        return begin(action_id, **rest)
+
+    monkeypatch.setattr(store, "begin_action", after_the_other)
+    result = resume(run, waiting["action_id"])
+    assert len(shop.refunds) == 1
+    assert result["code"] in ("outcome_unknown", "duplicate"), result
+
+
 def test_a_side_effect_without_a_call_id_is_refused() -> None:
     run = start(build())
     assert dispatch(run, "refund_issue", REFUND, "")["code"] == "invalid_request"
