@@ -1,0 +1,345 @@
+"""Decide whether this release may go live, from evidence about this release only.
+
+    python check_release.py --app my_team.app:build --results release/results \\
+        --signoffs release/signoffs.json --production my_team.app:production
+
+``--results`` holds the ``--json`` output of the other Causeway skills.
+``--framework-tests`` is a checkout of Causeway, for controls whose proof is one of its tests.
+``--print-release`` prints the release id and stops. Sign-offs must carry it.
+
+Exit codes: 0 go, 1 no-go, 2 not checked, 3 go once the named conditions are signed.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ElementTree
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+from _support import (
+    BLOCKED,
+    PASSED,
+    CannotCheck,
+    Finding,
+    Refused,
+    conformance,
+    finish,
+    load,
+    load_app,
+    parser,
+    release_id,
+    run,
+    sources_of,
+)
+
+from causeway.contracts.risk import RiskTier
+from causeway.errors import CausewayError
+from causeway.lint import Severity, lint_app, lint_paths
+from causeway.profiles import Control, ControlStatus, Coverage
+from causeway.sdk.app import AppSpec
+from causeway.sdk.platform import PRODUCTION, Platform
+
+CONDITIONS = 3
+PASS, FAIL, NONE, NA = "passed", "FAILED", "NOT EVIDENCED", "does not apply"
+YOURS, UNTESTED = "yours to do", "no check exists"
+NOT_YET = (ControlStatus.PROPOSED, ControlStatus.FINAL_NOT_IN_EFFECT)
+HOLLOW = re.compile(r"\b(tbd|todo|tbc|pending|later|soon|n/?a|will (be|do)|planned)\b", re.I)
+
+
+@dataclass(frozen=True)
+class Condition:
+    """Something only a person can settle, and which person."""
+
+    item: str
+    what: str
+    signs: str
+    signed_by: str = ""
+    needs_run: bool = False
+    """A check has to run. A signature does not replace it."""
+
+
+@dataclass(frozen=True)
+class Row:
+    """One line of the control table."""
+
+    control: str
+    title: str
+    coverage: str
+    result: str
+    you_must: str
+
+
+def main() -> int:
+    """Collect the evidence, then decide."""
+    options = parser("Decide on a release.")
+    options.add_argument("--app", required=True, help="module:function returning the AppSpec")
+    options.add_argument("--results", type=Path, help="folder with the other skills' JSON results")
+    options.add_argument("--signoffs", type=Path, help="what people signed for this release")
+    options.add_argument("--production", help="module:function returning the production Platform")
+    options.add_argument("--framework-tests", type=Path, help="a checkout of Causeway")
+    options.add_argument("--print-release", action="store_true")
+    args = options.parse_args()
+
+    try:
+        spec = load_app(args.app)
+        Platform.build(spec)
+    except (Refused, CausewayError) as exc:
+        broken = Finding("CANNOT-START", args.app, str(exc), "Repair the app first.")
+        return finish("Release gate: NO-GO", [broken], as_json=args.json)
+    release = release_id(spec)
+    if args.print_release:
+        print(release)
+        return PASSED
+
+    stops: list[Finding] = []
+    asked: list[Condition] = []
+    for part in (
+        linted(spec), stages(spec, release, args.results), wired(spec, args.production, release)
+    ):
+        for item in part:
+            (stops if isinstance(item, Finding) else asked).append(item)  # type: ignore[arg-type]
+
+    outcomes: dict[str, str] = {}
+    try:
+        outcomes = by_check(conformance(spec))
+        if PASS not in outcomes.values():
+            stops.append(Finding("CONFORMANCE", spec.name, "no check passed", "Find out why."))
+    except CannotCheck as exc:
+        stops.append(Finding("CONFORMANCE", spec.name, str(exc), "Not evidenced is not a pass."))
+    for name, state in sorted(outcomes.items()):
+        if state == FAIL:
+            stops.append(Finding("CONFORMANCE", name, "the check fails", "Repair the control."))
+    if args.framework_tests:
+        outcomes |= framework(spec.profile.controls, args.framework_tests)
+
+    table = []
+    for control in spec.profile.controls:
+        state = judged(control, outcomes)
+        row = Row(control.id, control.title, control.coverage.value, state, control.you_must)
+        table.append(row)
+        for found in settle(control, state, spec.use_case.owner):
+            (stops if isinstance(found, Finding) else asked).append(found)  # type: ignore[arg-type]
+
+    conditions, refused = signed(asked, args.signoffs, release)
+    stops += refused
+    return report(release, stops, conditions, table, as_json=args.json)
+
+
+# -- the parts of the evidence -------------------------------------------------
+
+
+def linted(spec: AppSpec) -> Iterator[Finding | Condition]:
+    """The linter. Errors stop the release. Someone answers for each waiver."""
+    sources = sources_of(spec, ())
+    result = lint_paths(sources).merge(lint_app(spec, source_paths=sources))
+    for item in result.findings:
+        if item.severity is Severity.ERROR:
+            yield Finding(item.rule, f"{item.path}:{item.line}", item.message, item.fix)
+    for waiver in result.waivers:
+        place = f"{Path(waiver.path).name}:{waiver.line}"
+        yield Condition(f"waiver:{waiver.rule}:{place}", waiver.reason, spec.use_case.owner)
+
+
+def stages(spec: AppSpec, release: str, folder: Path | None) -> Iterator[Finding | Condition]:
+    """The earlier stages, each with a result for exactly this release."""
+    wanted = ["Design intake", "Policy review", "Falsify"]
+    wanted += [
+        f"Capability review: {c.id}" for c in spec.capabilities
+        if c.risk_tier is not RiskTier.R5_PROHIBITED
+    ]
+    found: dict[str, Any] = {}
+    for file in sorted(folder.glob("*.json")) if folder else ():
+        try:
+            result = json.loads(file.read_text(encoding="utf-8"))
+            found.setdefault(result["check"], []).append(result)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise CannotCheck(f"{file} is not a result of a Causeway skill") from exc
+    for name in wanted:
+        current = [r for r in found.get(name, []) if r.get("release") == release]
+        if any(result["verdict"] != "passed" for result in current):
+            yield Finding("STAGE", name, "its check is blocked", "Settle its findings first.")
+        elif not current:
+            why = "is for other code" if name in found else "has not run"
+            yield Finding("STAGE", name, f"its check {why}", "Run that skill on this release.")
+
+
+def wired(spec: AppSpec, reference: str | None, release: str) -> Iterator[Finding | Condition]:
+    """The production wiring: durable store, real keys, a validated judge."""
+    if reference is None:
+        yield Condition(
+            "deployment", "Nobody showed the production wiring to this gate: store, keys, "
+            "judge model, model agreements.", "whoever runs the platform",
+        )
+        return
+    try:
+        platform = load(reference)
+    except CannotCheck as exc:
+        yield Finding("DEPLOYMENT", reference, str(exc), "It has to start before it goes live.")
+        return
+    if not isinstance(platform, Platform) or platform.environment != PRODUCTION:
+        yield Finding("DEPLOYMENT", reference, "it is not a production Platform",
+                      "Build it with environment='production', which is what checks the profile.")
+    elif release_id(platform.spec) != release:
+        yield Finding("DEPLOYMENT", reference, "it runs another app or version", "Release one app.")
+
+
+def by_check(results: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """One outcome per check id over all capabilities. One failure is a failure."""
+    states: dict[str, set[str]] = {}
+    for result in results:
+        states.setdefault(result["check"], set()).add(result["status"])
+    return {
+        name: FAIL if "fail" in seen else PASS if "pass" in seen else NA
+        for name, seen in states.items()
+    }
+
+
+def framework(controls: Iterable[Control], root: Path) -> dict[str, str]:
+    """Run the framework tests that controls name as their proof."""
+    nodes = {check for control in controls for check in control.checks if "::" in check}
+    files = sorted({n.split("::")[0] for n in nodes if (root / n.split("::")[0]).is_file()})
+    if not files:
+        return {}
+    with tempfile.TemporaryDirectory() as scratch:
+        report_file = Path(scratch) / "framework.xml"
+        subprocess.run(
+            [sys.executable, "-m", "pytest", *files, "-q", "-p", "no:cacheprovider",
+             f"--junitxml={report_file}"],
+            cwd=root, capture_output=True, check=False,
+        )
+        if not report_file.exists():
+            return {}
+        cases = list(ElementTree.parse(report_file).getroot().iter("testcase"))
+    states: dict[str, str] = {}
+    for case in cases:
+        file = str(case.get("classname")).replace(".", "/") + ".py"
+        node = f"{file}::{str(case.get('name')).split('[')[0]}"
+        tags = {child.tag for child in case}
+        state = FAIL if tags & {"failure", "error"} else NONE if "skipped" in tags else PASS
+        if node in nodes:
+            states[node] = min(state, states.get(node, PASS), key=(FAIL, NONE, PASS).index)
+    return states
+
+
+# -- from evidence to a verdict --------------------------------------------------
+
+
+def judged(control: Control, outcomes: Mapping[str, str]) -> str:
+    """The weakest of a control's checks. A check nobody ran is not evidenced."""
+    if control.coverage is Coverage.ORGANISATION:
+        return YOURS
+    if not control.checks:
+        return UNTESTED
+    states = {outcomes.get(check, NONE) for check in control.checks}
+    for state in (FAIL, NONE, PASS):
+        if state in states:
+            return state
+    return NA
+
+
+def settle(control: Control, state: str, owner: str) -> Iterator[Finding | Condition]:
+    """What one control means for the verdict."""
+    enforced = control.coverage is Coverage.ENFORCED
+    if state == FAIL or (enforced and state == NONE):
+        yield Finding(
+            "CONTROL", control.id, f"{control.title}: {state}", "Run or repair the named checks."
+        )
+        return
+    if control.status in NOT_YET:
+        return
+    if state == NONE:
+        yield Condition(
+            f"evidence:{control.id}", f"No result for {', '.join(control.checks)}.", owner,
+            needs_run=True,
+        )
+    if state == NA:
+        yield Condition(f"applies:{control.id}", "Confirm that this does not apply here.", owner)
+    if not enforced:
+        alone = " No check exists for this, so the signature is all there is."
+        text = control.you_must + (alone if state == UNTESTED else "")
+        yield Condition(f"control:{control.id}", text, owner)
+
+
+def signed(
+    asked: list[Condition], path: Path | None, release: str
+) -> tuple[list[Condition], list[Finding]]:
+    """Match conditions with signatures. A signature counts for one release only."""
+    if path is None:
+        return asked, []
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        entries = {str(entry["item"]): entry for entry in record["signoffs"]}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise CannotCheck(f"{path} cannot be read as sign-offs") from exc
+    if record.get("release") != release:
+        return asked, [Finding(
+            "SIGNOFF", str(path), "these signatures are for another release",
+            f"People sign again, for {release}.",
+        )]
+    problems, result = [], []
+    for condition in asked:
+        entry = entries.get(condition.item)
+        if entry is None or condition.needs_run:
+            result.append(condition)
+            continue
+        wrong = faulty(entry)
+        if wrong:
+            problems.append(Finding("SIGNOFF", condition.item, wrong, "Have it signed properly."))
+        name = "" if wrong else f"{entry['by']}, {entry['role']}, {entry['on']}"
+        result.append(replace(condition, signed_by=name))
+    return result, problems
+
+
+def faulty(entry: Mapping[str, Any]) -> str:
+    """Why a sign-off is no sign-off, or an empty string."""
+    for name in ("by", "role", "on", "evidence"):
+        if not str(entry.get(name, "")).strip():
+            return f"it has no {name!r}"
+    try:
+        if date.fromisoformat(str(entry["on"])) > datetime.now(UTC).date():
+            return "it is dated in the future"
+    except ValueError:
+        return "its date is not a date"
+    if HOLLOW.search(str(entry["evidence"])):
+        return f"its evidence is a promise: {entry['evidence']!r}"
+    return ""
+
+
+def report(
+    release: str, stops: list[Finding], conditions: list[Condition], table: list[Row],
+    *, as_json: bool,
+) -> int:
+    """Print the verdict, its reasons, and the control table."""
+    open_items = [condition for condition in conditions if not condition.signed_by]
+    verdict = "NO-GO" if stops else "GO WITH CONDITIONS" if open_items else "GO"
+    if as_json:
+        print(json.dumps({
+            "check": "Release gate", "release": release, "verdict": verdict.lower(),
+            "findings": [asdict(item) for item in stops],
+            "conditions": [asdict(item) for item in conditions],
+            "controls": [asdict(row) for row in table],
+        }, indent=2))
+    else:
+        print(f"Release gate: {verdict}\n  release {release}")
+        for stop in stops:
+            print(f"STOPS {stop.code} {stop.where}: {stop.problem}\n    fix: {stop.fix}")
+        for item in conditions:
+            open_ = f"OPEN, signs: {item.signs}"
+            state = f"signed by {item.signed_by}" if item.signed_by else open_
+            print(f"CONDITION {item.item} ({state})\n    {item.what}")
+        print("\nControls")
+        for row in table:
+            print(f"  {row.control:14} {row.coverage:13} {row.result:14} {row.title}")
+    return BLOCKED if stops else CONDITIONS if open_items else PASSED
+
+
+if __name__ == "__main__":
+    run(main)

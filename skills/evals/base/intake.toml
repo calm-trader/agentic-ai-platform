@@ -22,7 +22,7 @@ undo = "changes nothing"
 
 [[capabilities]]
 id = "claim.pay"
-does = "Pay money on an approved claim"
+does = "Pay money on a claim"
 tier = 3
 why_this_tier = "Moves money to a customer, up to 500 dollars."
 subject = "claimant_id"
@@ -33,7 +33,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "claim.share"
-does = "Send one claim summary to an approved repairer"
+does = "Send one claim summary to a listed repairer"
 tier = 3
 why_this_tier = "Personal data leaves the company."
 subject = "claimant_id"

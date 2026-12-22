@@ -98,7 +98,7 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
             version="1",
             owner=OWNER,
             domain="claims",
-            summary="Pay money on an approved claim",
+            summary="Pay money on a claim",
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 claim_id,
@@ -125,7 +125,7 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
             version="1",
             owner=OWNER,
             domain="claims",
-            summary="Send one claim summary to an approved repairer",
+            summary="Send one claim summary to a listed repairer",
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 claim_id,

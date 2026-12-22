@@ -78,11 +78,10 @@ def build(office: Office | None = None) -> AppSpec:
     )
 
 
-def desk_platform() -> Platform:
+def desk_platform(office: Office | None = None) -> Platform:
     """The desk as it runs on this machine, with its evidence beside the code."""
-    office = Office.load(ROOT / "office.json")
     return Platform.build(
-        build(office),
+        build(office or Office.load(ROOT / "office.json")),
         store=SqliteStore(ROOT / "evidence.db"),
         signer=HmacSigner({"desk-1": SANDBOX_KEY}, "desk-1"),
     )

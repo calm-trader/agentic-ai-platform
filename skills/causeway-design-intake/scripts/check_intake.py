@@ -25,6 +25,7 @@ from _support import (
     parser,
     possible_labels,
     reaches,
+    release_id,
     run,
 )
 
@@ -36,11 +37,11 @@ from causeway.sdk.app import AppSpec
 USE_CASE = {
     "id": str, "title": str, "owner": str, "impact": str, "review_by": date,
     "profile": str, "purposes": list, "people_affected": str,
-}  # fmt: skip
+}
 CAPABILITY = {
     "id": str, "does": str, "tier": int, "why_this_tier": str, "subject": str,
     "labels": list, "facts": list, "approved_by": list, "undo": str,
-}  # fmt: skip
+}
 NEVER = {"outcome": str, "stopped_by": str}
 
 UNFINISHED = re.compile(r"\b(tbd|todo|tbc|to be (decided|confirmed)|fixme|xxx)\b|^[\s?.-]*$", re.I)
@@ -57,16 +58,19 @@ def main() -> int:
     args = options.parse_args()
 
     intake = read(args.intake)
+    release = None
     findings = list(shape(intake))
     if not findings:  # the rest reads these fields, so they have to be there first
         profile = profile_of(intake["use_case"]["profile"], args.profile)
         findings += meaning(intake, profile)
         if args.app:
-            findings += against(intake, load_app(args.app))
+            spec = load_app(args.app)
+            release = release_id(spec)
+            findings += against(intake, spec)
     notes = [f"intake: {args.intake}"]
     if not args.app:
         notes.append("compared with code: no. Run again with --app once there is an AppSpec.")
-    return finish("Design intake", findings, as_json=args.json, notes=notes)
+    return finish("Design intake", findings, as_json=args.json, notes=notes, release=release)
 
 
 def read(path: Path) -> dict[str, Any]:
@@ -100,10 +104,11 @@ def shape(intake: dict[str, Any]) -> Iterator[Finding]:
             yield gap("use_case.purposes", "is empty", "Name why the data is used.")
     else:
         yield gap("use_case", "is missing")
-    for name, wanted, why in (
+    tables: tuple[tuple[str, dict[str, type], str], ...] = (
         ("capabilities", CAPABILITY, "List what the agent may do."),
         ("must_never", NEVER, "Ask the owner what would be in the newspaper."),
-    ):
+    )
+    for name, wanted, why in tables:
         entries = intake.get(name)
         if not isinstance(entries, list) or not entries:
             yield gap(name, "has no entry", why)
@@ -147,7 +152,8 @@ def meaning(intake: dict[str, Any], profile: Profile) -> Iterator[Finding]:
     use_case = intake["use_case"]
     if use_case["impact"] not in profile.impact_classes:
         yield Finding(
-            "INTAKE-IMPACT", "use_case.impact", f"{use_case['impact']!r} is no class of this profile",
+            "INTAKE-IMPACT", "use_case.impact",
+            f"{use_case['impact']!r} is no class of this profile",
             f"Choose one of {', '.join(profile.impact_classes)}.",
         )
     # The linter already knows what a role looks like. An app without parts asks only that.
@@ -155,7 +161,7 @@ def meaning(intake: dict[str, Any], profile: Profile) -> Iterator[Finding]:
         name="intake",
         use_case=SimpleNamespace(owner=use_case["owner"], review_by=use_case["review_by"]),
         capabilities=(), domain_packs=(), fact_providers=(),
-    )  # fmt: skip
+    )
     for item in lint_app(owner_only).findings:  # type: ignore[arg-type]
         yield Finding(item.rule, "use_case", item.message, item.fix)
     known = profile.labels.ids()
@@ -263,7 +269,7 @@ def compare(entry: dict[str, Any], capability: Capability, spec: AppSpec) -> Ite
         NEVER_RUNS if prohibited
         else CHANGES_NOTHING if not capability.risk_tier.has_side_effect
         else capability.compensation_capability or NO_UNDO
-    )  # fmt: skip
+    )
     facts = {
         condition.name
         for pack in (spec.profile.guardrails, *spec.domain_packs)

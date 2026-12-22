@@ -8,6 +8,7 @@ differently in another Causeway version is reached through this file only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
 import json
 import sys
@@ -16,6 +17,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from causeway.canonical import digest
 from causeway.contracts.risk import RiskTier
 from causeway.errors import CausewayError
 from causeway.registry.capability import Capability
@@ -27,6 +29,10 @@ PASSED, BLOCKED, NOT_CHECKED = 0, 1, 2
 
 class CannotCheck(Exception):
     """The check has no answer: a file is missing, or the app does not load."""
+
+
+class Refused(CannotCheck):
+    """Causeway itself refused the app. That is an answer, and it is no."""
 
 
 @dataclass(frozen=True)
@@ -60,7 +66,7 @@ def load(reference: str) -> Any:
     try:
         return getattr(importlib.import_module(module_name), name)()
     except CausewayError as exc:
-        raise CannotCheck(f"Causeway refuses to load {reference}: {exc}") from exc
+        raise Refused(f"Causeway refuses to load {reference}: {exc}") from exc
     except Exception as exc:
         raise CannotCheck(f"{reference} does not load: {type(exc).__name__}: {exc}") from exc
 
@@ -83,6 +89,24 @@ def sources_of(spec: AppSpec, given: Sequence[str]) -> list[str]:
         if file:
             found.add(str(Path(file).parent))
     return sorted(found)
+
+
+def release_id(spec: AppSpec) -> str:
+    """Identifies this exact code and policy, so an old result cannot vouch for new code.
+
+    Covers the Python files beside the handlers, every pack and the profile. It does not
+    cover what lives elsewhere, such as the systems the handlers call.
+    """
+    files = sorted(
+        file for folder in sources_of(spec, ()) for file in Path(folder).rglob("*.py")
+        if not any(part.startswith(".") for part in file.relative_to(folder).parts)
+    )
+    return digest({
+        "app": spec.name,
+        "code": [hashlib.sha256(file.read_bytes()).hexdigest() for file in files],
+        "packs": [pack.artifact_digest for pack in (spec.profile.guardrails, *spec.domain_packs)],
+        "profile": f"{spec.profile.id}@{spec.profile.version}",
+    })
 
 
 def asks_a_person(spec: AppSpec, capability: Capability) -> bool:
@@ -168,6 +192,7 @@ def finish(
     as_json: bool,
     notes: Sequence[str] = (),
     data: Any = None,
+    release: str | None = None,
 ) -> int:
     """Print the result and return the exit code."""
     blocked = any(item.blocks for item in findings)
@@ -175,6 +200,7 @@ def finish(
     if as_json:
         body = {
             "check": title,
+            "release": release,
             "verdict": verdict.lower(),
             "findings": [asdict(item) for item in findings],
             "notes": list(notes),
