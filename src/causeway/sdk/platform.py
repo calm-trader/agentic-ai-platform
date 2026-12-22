@@ -115,7 +115,13 @@ class Platform:
                 f"{spec.name} cannot start under {profile.id}:\n- " + "\n- ".join(problems)
             )
 
-        policy = PolicyEngine(pack, labels=profile.labels, purposes=profile.purposes)
+        policy = PolicyEngine(
+            pack,
+            labels=profile.labels,
+            purposes=profile.purposes,
+            retention_days=profile.retention_days,
+        )
+        active_store.use_default_retention(profile.default_retention)
         verifier = DelegationVerifier(active_signer)
         gateway = ModelGateway(
             models,
@@ -337,6 +343,8 @@ def _production_problems(
         card = models.get(model_id)
         if needs.validated_models and card.status is not ModelStatus.VALIDATED:
             problems.append(f"model {model_id} is not validated")
+        if needs.model_residency and card.residency not in needs.model_residency:
+            problems.append(f"model {model_id} runs in {card.residency!r}, which is not allowed")
         if model_id != OFFLINE_JUDGE_ID and needs.model_agreements - card.agreements:
             missing = sorted(needs.model_agreements - card.agreements)
             problems.append(f"model {model_id} has no {missing} agreement on file")

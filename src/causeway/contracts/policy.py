@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import IntEnum, StrEnum
 
-from ..errors import PublicCode
+from ..errors import PublicCode as PublicCode
 from .delegation import Constraints
 from .facts import Fact
 from .risk import RiskTier
