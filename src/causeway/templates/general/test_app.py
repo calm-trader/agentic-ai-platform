@@ -1,0 +1,70 @@
+"""The promises this app makes, each one tried. Run with ``pytest starter_app``."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from causeway.adapters.tools import dispatch, resume
+from causeway.contracts.human import DecisionOutcome
+from causeway.contracts.identity import WorkloadIdentity
+from causeway.sdk.platform import Platform
+from causeway.sdk.run import AgentRun
+
+from .app import build, staff
+from .facts import Shop
+
+ORDER = {"order_id": "ORD-1001", "customer_id": "CUS-1001"}
+
+
+def start(shop: Shop, customer: str = "CUS-1001") -> AgentRun:
+    """A run for one care agent, about one customer."""
+    return Platform.build(build(shop)).begin(
+        principal=staff("agent-1", "care_agent"),
+        workload=WorkloadIdentity("starter-app", "1", "test"),
+        purpose="customer_service",
+        subject=customer,
+    )
+
+
+def approve(run: AgentRun) -> None:
+    """A second person looks at the waiting refund and agrees."""
+    approvals = run.platform.approvals
+    (item,) = approvals.pending()
+    approvals.vote(
+        approval_id=item.approval_id,
+        approver=staff("approver-1", "refund_approver"),
+        outcome=DecisionOutcome.APPROVED,
+        packet_digest=item.packet_digest,
+        now=datetime.now(UTC),
+    )
+
+
+def test_the_agent_sees_tokens_and_not_the_customer() -> None:
+    result = dispatch(start(Shop()), "order_read", ORDER, "call-1")
+    assert result["status"] == "done"
+    assert "Robin" not in str(result) and result["output"]["name"].startswith("[PERSONAL:")
+
+
+def test_a_refund_waits_for_a_person_and_happens_once() -> None:
+    shop = Shop()
+    run = start(shop)
+    asked = ORDER | {"amount": "25"}
+    waiting = dispatch(run, "refund_issue", asked, "call-1")
+    assert waiting["status"] == "needs_approval" and not shop.refunds
+    approve(run)
+    assert resume(run, waiting["action_id"])["status"] == "done"
+    assert dispatch(run, "refund_issue", asked, "call-1")["code"] == "duplicate"
+    assert list(shop.refunds.values()) == [Decimal("25")]
+
+
+def test_an_order_past_its_return_window_is_refused() -> None:
+    shop = Shop()
+    asked = {"order_id": "ORD-1002", "customer_id": "CUS-1002", "amount": "25"}
+    result = dispatch(start(shop, "CUS-1002"), "refund_issue", asked, "call-1")
+    assert result["status"] == "refused" and not shop.refunds
+
+
+def test_a_run_about_one_customer_cannot_reach_another() -> None:
+    other = {"order_id": "ORD-1002", "customer_id": "CUS-1002"}
+    assert dispatch(start(Shop()), "order_read", other, "call-1")["status"] == "refused"

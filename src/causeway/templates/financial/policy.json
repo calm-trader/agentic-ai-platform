@@ -1,0 +1,27 @@
+{
+  "name": "starter-app",
+  "version": "1",
+  "kind": "domain",
+  "description": "What the client service agent may do. Anything not allowed here is refused.",
+  "owns_domains": ["fee_service"],
+  "rules": [
+    {
+      "id": "service-reads-fees",
+      "effect": "allow",
+      "capabilities": ["fee.read"],
+      "principal_roles": ["service_agent"],
+      "purposes": ["customer_servicing"],
+      "description": "Client service looks at the fee a customer asks about."
+    },
+    {
+      "id": "service-refunds-fees",
+      "effect": "allow",
+      "capabilities": ["fee.refund"],
+      "principal_roles": ["service_agent"],
+      "purposes": ["customer_servicing"],
+      "facts": [{"name": "fee.within_refund_policy", "max_age_seconds": 300}],
+      "obligations": ["require_human_approval"],
+      "description": "A refund needs a fee that the refund policy covers, and a person who agrees."
+    }
+  ]
+}

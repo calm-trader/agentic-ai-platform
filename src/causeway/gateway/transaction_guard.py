@@ -138,6 +138,8 @@ class Attempt:
     verified: bool | None = None
     output: dict[str, Any] = field(default_factory=dict)
     receipt: ExecutionReceipt | None = None
+    overtaken: bool = False
+    """Another process moved this action first."""
 
     @property
     def cap(self) -> Capability:
@@ -276,7 +278,13 @@ class TransactionGuard:
             first_obligations=record.obligations,
             approval_id=record.approval_id,
         )
-        return self._run(attempt, ("find_capability", "check_switches", *self.commit_steps))
+        try:
+            return self._run(attempt, ("find_capability", "check_switches", *self.commit_steps))
+        except PolicyDenied:
+            if not attempt.overtaken:
+                raise
+        # Another process got there first. Say what became of the action, not "refused".
+        return self._settled(self._store.action(action_id), run_id=run_id)
 
     def simulate(
         self,
@@ -481,17 +489,25 @@ class TransactionGuard:
             # The approval is still good. Only the world was unavailable.
             self._store.append(event)
         elif attempt.status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
-            self._store.move_action(
-                attempt.action_id,
-                expected=attempt.status,
-                to=(
-                    ActionStatus.STALE
-                    if waiting and exc.reason_code != "approval_denied"
-                    else ActionStatus.DENIED
-                ),
-                events=[event],
-                reason_code=exc.reason_code,
-            )
+            try:
+                self._store.move_action(
+                    attempt.action_id,
+                    expected=attempt.status,
+                    to=(
+                        ActionStatus.STALE
+                        if waiting and exc.reason_code != "approval_denied"
+                        else ActionStatus.DENIED
+                    ),
+                    events=[event],
+                    reason_code=exc.reason_code,
+                )
+            except ContractViolation:
+                if self._store.action(attempt.action_id).status is attempt.status:
+                    raise
+                # Another process moved this action while we were checking it. It is no
+                # longer ours to close. Our own failure still goes on the record.
+                attempt.overtaken = True
+                self._store.append(event)
         else:
             self._store.append(event)
         refusal = PolicyDenied(
@@ -1355,4 +1371,3 @@ def _public_code(exc: CausewayError) -> PublicCode:
             return PublicCode.NOT_PERMITTED
         case _:
             return PublicCode.UNAVAILABLE
-

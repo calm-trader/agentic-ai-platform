@@ -1,0 +1,396 @@
+"""Commands that look for problems, and the gate that runs all of them."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from collections.abc import Callable, Collection, Iterable
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+
+from ..authority.ecdsa import EcdsaSigner
+from ..authority.signer import Signer
+from ..errors import CausewayError, EvidenceChainBroken, SignatureInvalid
+from ..evidence import Anchor, verify_anchor, verify_jsonl
+from ..lint import LintReport, lint_app, lint_paths
+from ..policy import strict
+from ..policy.diff import ChangeKind
+from ..profiles import Coverage
+from ..sdk.app import AppSpec
+from ..stores import SqliteStore
+from .loading import CannotRun, Outcome, Target, load_app, table
+from .packs import compare_files, compare_with
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ..conformance import ConformanceReport
+    from ..policy.diff import PolicyChange
+
+_TEST: Final = re.compile(r"tests/[A-Za-z0-9_/]+\.py(::[A-Za-z0-9_]+)+")
+"""A test named by a control. Strict, because it becomes an argument to pytest."""
+
+
+# -- lint -----------------------------------------------------------------------
+
+
+def lint(args: argparse.Namespace) -> Outcome:
+    """Routes around the guard, and weak declarations."""
+    if not args.app and not args.paths:
+        raise CannotRun("give --app, a path to read, or both")
+    target = load_app(args.app) if args.app else None
+    report = _lint(target, args.paths)
+    return Outcome(0 if report.ok else 1, report.to_text(), strict.parse_json(report.to_json(), ""))
+
+
+def _lint(target: Target | None, paths: Iterable[str]) -> LintReport:
+    read = [Path(path) for path in paths] or ([target.folder] if target else [])
+    report = lint_paths(read)
+    return report.merge(lint_app(target.spec, source_paths=read)) if target else report
+
+
+# -- conformance ----------------------------------------------------------------
+
+
+def conformance(args: argparse.Namespace) -> Outcome:
+    """Attack the app's own capabilities, one control at a time."""
+    report = _conform(load_app(args.app).spec, args.only or None)
+    return Outcome(0 if report.ok else 1, report.as_text(), _results(report))
+
+
+def _conform(spec: AppSpec, only: Collection[str] | None) -> ConformanceReport:
+    try:
+        from ..conformance import run_conformance
+    except ImportError as exc:
+        raise CannotRun("this installation has no conformance suite") from exc
+    report = run_conformance(spec, only=only)
+    if not report.results:
+        raise CannotRun("no conformance check ran, which proves nothing")
+    return report
+
+
+def _results(report: ConformanceReport) -> dict[str, Any]:
+    return {
+        "ok": report.ok,
+        "results": [
+            {
+                "check": r.check_id,
+                "title": r.title,
+                "capability": r.capability,
+                "status": str(r.status),
+                "detail": r.detail,
+            }
+            for r in report.results
+        ],
+    }
+
+
+# -- controls -------------------------------------------------------------------
+
+
+def controls(args: argparse.Namespace) -> Outcome:
+    """The profile's control table, and with ``--run`` whether its claims hold here."""
+    spec = load_app(args.app).spec
+    proof = _prove(spec) if args.run else {}
+    rows = [("control", "coverage", "status", "result" if args.run else "checks", "title")]
+    data = []
+    for item in spec.profile.controls:
+        shown = proof.get(item.id, "-") if args.run else ", ".join(item.checks) or "-"
+        rows.append((item.id, item.coverage.value, item.status.value, shown, item.title))
+        data.append(
+            {
+                "id": item.id,
+                "title": item.title,
+                "source": item.source,
+                "url": item.url,
+                "coverage": item.coverage.value,
+                "status": item.status.value,
+                "status_date": item.status_date.isoformat(),
+                "mechanism": item.mechanism,
+                "checks": list(item.checks),
+                "you_must": item.you_must,
+                "result": proof.get(item.id),
+            }
+        )
+    lines = [f"{spec.profile.title}, version {spec.profile.version}", "", table(rows), ""]
+    lines += ["What your organisation still has to do:"]
+    lines += [f"  {item.id}: {item.you_must}" for item in spec.profile.controls]
+    lines += ["", "enforced: the code refuses otherwise."]
+    lines += ["supported: the code helps, and people do the rest."]
+    lines += ["organisation: software cannot do this. None of this is legal advice."]
+    failed = _failed(proof)
+    return Outcome(1 if failed else 0, "\n".join(lines), {"controls": data, "ok": not failed})
+
+
+def _failed(proof: dict[str, str]) -> list[str]:
+    return [f"{name}: {said}" for name, said in proof.items() if said not in ("pass", "not used")]
+
+
+def _prove(spec: AppSpec, report: ConformanceReport | None = None) -> dict[str, str]:
+    """Run what every enforced control names. ``control id`` to ``pass`` or what is wrong.
+
+    A check that cannot be found or run counts against the claim. "Enforced" with no
+    proof is the kind of table an auditor stops reading.
+    """
+    claims = {c.id: c.checks for c in spec.profile.controls if c.coverage is Coverage.ENFORCED}
+    named = {check for checks in claims.values() for check in checks}
+    ours = {check for check in named if check.startswith("CW-")}
+    found: dict[str, str] = {}
+    if ours:
+        report = report or _conform(spec, ours)
+        for check in ours:
+            states = {str(r.status) for r in report.results if r.check_id == check}
+            if not states:
+                found[check] = "no such check"
+            elif "fail" in states:
+                found[check] = "fail"
+            else:
+                found[check] = "pass" if "pass" in states else "not used"
+    found |= _run_tests(named - ours)
+    return {name: _combine(checks, found) for name, checks in claims.items()}
+
+
+def _combine(checks: Iterable[str], found: dict[str, str]) -> str:
+    states = {check: found[check] for check in checks}
+    bad = [f"{check} {said}" for check, said in states.items() if said not in ("pass", "not used")]
+    if bad:
+        return "FAIL: " + ", ".join(bad)
+    return "pass" if "pass" in states.values() else "not used"
+
+
+def _run_tests(tests: Collection[str]) -> dict[str, str]:
+    """Run tests named by controls, in the current folder, with pytest."""
+    found = {test: "is not a check this can run" for test in tests}
+    runnable = [test for test in sorted(tests) if _TEST.fullmatch(test)]
+    present = [test for test in runnable if Path(test.partition("::")[0]).is_file()]
+    found |= dict.fromkeys(runnable, "test file is not here")
+    if not present:
+        return found
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-rA", "--color=no", *present],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    lines = re.findall(r"^(PASSED|FAILED|ERROR) (\S+?)(?:\[.*)?(?: - .*)?$", done.stdout, re.M)
+    for test in present:
+        states = {state for state, name in lines if name == test or name.startswith(test + "::")}
+        found[test] = "pass" if states == {"PASSED"} else "fail" if states else "did not run"
+    return found
+
+
+# -- policy diff ----------------------------------------------------------------
+
+
+def policy_diff(args: argparse.Namespace) -> Outcome:
+    """What a policy change lets through that was stopped before."""
+    changes = compare_files(args.old, args.new)
+    widened = [c for c in changes if c.kind is ChangeKind.WIDENING]
+    text = "\n".join(_change(c) for c in changes) or "no difference"
+    if widened:
+        text += f"\n{len(widened)} widening: a person must agree to each"
+    return Outcome(1 if widened else 0, text, {"ok": not widened, "changes": _plain(changes)})
+
+
+def _change(change: PolicyChange) -> str:
+    return (
+        f"{change.kind.value.upper():10} {change.path}: {change.why}\n"
+        f"           {_short(change.before)} -> {_short(change.after)}"
+    )
+
+
+def _short(value: Any) -> str:
+    text = str(sorted(value, key=str) if isinstance(value, frozenset) else value)
+    return text if len(text) <= 160 else text[:157] + "..."
+
+
+def _plain(changes: Iterable[PolicyChange]) -> list[dict[str, str]]:
+    return [
+        {
+            "kind": c.kind.value,
+            "path": c.path,
+            "why": c.why,
+            "before": _short(c.before),
+            "after": _short(c.after),
+        }
+        for c in changes
+    ]
+
+
+# -- evidence -------------------------------------------------------------------
+
+
+def evidence_verify(args: argparse.Namespace) -> Outcome:
+    """Recompute an evidence chain, and hold it to an anchor if there is one."""
+    target = load_app(args.app) if args.app else None
+    return _verify(args, target)
+
+
+def _verify(args: argparse.Namespace, target: Target | None) -> Outcome:
+    if bool(args.file) == bool(args.store):
+        raise CannotRun("give an exported file or --store, one of the two")
+    path = Path(args.file or args.store)
+    if not path.is_file():
+        raise CannotRun(f"there is no file {path}")
+    held = _read_anchor(Path(args.anchor)) if args.anchor else None
+    signer = _anchor_signer(args, target, held) if held else None
+    try:
+        if args.file:
+            head = verify_jsonl(path, held=held, signer=signer)
+        else:
+            with closing(SqliteStore(path)) as store:
+                store.verify()
+                if held is not None and signer is not None:
+                    verify_anchor(store, held, signer)
+                head = store.head()
+    except (EvidenceChainBroken, SignatureInvalid) as exc:
+        return Outcome(1, f"BROKEN {path}: {exc}", {"ok": False, "problem": str(exc)})
+    text = f"intact: {head.sequence} events, ending in {head.event_hash}"
+    text += (
+        f"\nit contains the history anchored at event {held.sequence}"
+        if held
+        else "\nNo anchor was given. This shows the events agree with each other, "
+        "not that none were cut off or that the whole chain was not rebuilt."
+    )
+    data = {
+        "ok": True,
+        "events": head.sequence,
+        "head": head.event_hash,
+        "anchored_at": held.sequence if held else None,
+    }
+    return Outcome(0, text, data)
+
+
+def _read_anchor(path: Path) -> Anchor:
+    try:
+        with strict.StrictObject(strict.read_json(path), path.name) as obj:
+            return Anchor(
+                sequence=obj.need("sequence", strict.integer(0)),
+                event_hash=obj.need("event_hash", strict.optional(strict.text)),
+                taken_at=datetime.fromisoformat(obj.need("taken_at", strict.text)),
+                signature=obj.need("signature", strict.text),
+                key_id=obj.need("key_id", strict.text),
+                algorithm=obj.need("algorithm", strict.text),
+            )
+    except (OSError, ValueError) as exc:
+        raise CannotRun(f"{path} is not a readable anchor: {exc}") from exc
+
+
+def _anchor_signer(args: argparse.Namespace, target: Target | None, held: Anchor) -> Signer:
+    if args.public_key:
+        try:
+            pem = Path(args.public_key).read_bytes()
+        except OSError as exc:
+            raise CannotRun(f"{args.public_key} cannot be read: {exc.strerror}") from exc
+        return EcdsaSigner(active_key_id=held.key_id, public_keys={held.key_id: pem})
+    if target is not None and target.built is not None:
+        return target.built.signer
+    raise CannotRun(
+        "checking an anchor needs a key: give --public-key, or an --app that returns the "
+        "Platform it was signed with"
+    )
+
+
+# -- the gate -------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Part:
+    """One part of the gate and what it said."""
+
+    name: str
+    state: str
+    """``pass``, ``fail``, ``skipped`` or ``could not run``."""
+    reasons: tuple[str, ...] = ()
+
+
+def gate(args: argparse.Namespace) -> Outcome:
+    """Everything a release should pass, as one verdict.
+
+    A part you leave out has to be named with ``--skip``, and the verdict repeats it. A
+    gate that quietly checks less than it seems to is worse than none.
+    """
+    skip = set(args.skip)
+    if "policy" not in skip and not args.against:
+        raise CannotRun("say what to compare policy with: --against REF, or --skip policy")
+    if "evidence" not in skip and not (args.file or args.store):
+        raise CannotRun("give --evidence FILE or --store FILE to verify, or --skip evidence")
+    target = load_app(args.app)
+    reports: list[ConformanceReport] = []
+
+    def run_lint() -> list[str]:
+        report = _lint(target, args.source)
+        return [
+            f"{f.rule} {f.path}:{f.line}: {f.message}"
+            for f in report.findings
+            if f.severity.value == "error"
+        ]
+
+    def run_conform() -> list[str]:
+        reports.append(_conform(target.spec, None))
+        return [
+            f"{r.check_id} {r.capability or 'app'}: {r.detail or r.title}"
+            for r in reports[0].results
+            if str(r.status) == "fail"
+        ]
+
+    def run_controls() -> list[str]:
+        return _failed(_prove(target.spec, reports[0] if reports else None))
+
+    def run_policy() -> list[str]:
+        folders = [Path(place) for place in args.source] or [target.folder]
+        found = compare_with(args.against, folders, target.spec)
+        if args.accept_widening:
+            accepted.extend(found.widening)
+            return found.problems
+        return found.problems + found.widening
+
+    def run_evidence() -> list[str]:
+        outcome = _verify(args, target)
+        return [] if outcome.code == 0 else [outcome.text]
+
+    accepted: list[str] = []
+    work: dict[str, Callable[[], list[str]]] = {
+        "lint": run_lint,
+        "conformance": run_conform,
+        "controls": run_controls,
+        "policy": run_policy,
+        "evidence": run_evidence,
+    }
+    parts = [
+        Part(name, "skipped", ("left out with --skip",)) if name in skip else _part(name, check)
+        for name, check in work.items()
+    ]
+    states = {part.state for part in parts}
+    code = 2 if "could not run" in states else 1 if "fail" in states else 0
+    verdict = "PASS" if code == 0 else "FAIL"
+    lines = [f"{verdict} {target.spec.name}, profile {target.spec.profile.id}"]
+    for part in parts:
+        lines.append(f"  {part.state:14}{part.name}")
+        lines += [f"      {reason}" for reason in part.reasons[:20]]
+        if len(part.reasons) > 20:
+            lines.append(f"      and {len(part.reasons) - 20} more")
+    if accepted:
+        lines.append(f"  policy widening accepted, because: {args.accept_widening}")
+        lines += [f"      {item}" for item in accepted]
+    data = {
+        "ok": code == 0,
+        "app": target.spec.name,
+        "profile": f"{target.spec.profile.id}@{target.spec.profile.version}",
+        "parts": [{"name": p.name, "state": p.state, "reasons": list(p.reasons)} for p in parts],
+        "accepted_widening": {"because": args.accept_widening, "changes": accepted},
+    }
+    return Outcome(code, "\n".join(lines), data)
+
+
+def _part(name: str, check: Callable[[], list[str]]) -> Part:
+    try:
+        reasons = check()
+    except (CannotRun, CausewayError) as exc:
+        return Part(name, "could not run", (str(exc),))
+    except Exception as exc:  # one broken part must not hide what the others found
+        return Part(name, "could not run", (f"{type(exc).__name__}: {exc}",))
+    return Part(name, "fail" if reasons else "pass", tuple(reasons))
