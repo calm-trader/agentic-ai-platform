@@ -1,16 +1,9 @@
 """Minting delegation envelopes.
 
-Envelopes are minted here and nowhere else. Two properties follow from that:
-
-* the agent process never holds a signing key, so a compromised agent cannot
-  forge authority even if it can call every function in this package; and
-* every child envelope goes through ``Delegation.attenuate``, which refuses to
-  widen, so the attenuation invariant is enforced by construction rather than
-  by a reviewer noticing.
-
-``root()`` is the only way to create authority from nothing, and it takes an
-already-authenticated ``Principal``. It never takes a claim, a role name or a
-user identifier out of model output.
+Envelopes are minted here and nowhere else. ``root()`` is the only way to create
+authority from nothing, and it takes an already authenticated ``Principal``, never a
+name or role from model output. Every other envelope comes from ``attenuate()``,
+which cannot widen.
 """
 
 from __future__ import annotations
@@ -18,21 +11,29 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from ..canonical import digest
-from ..contracts.delegation import Constraints, Delegation, SignedDelegation
-from ..contracts.identity import Principal, WorkloadIdentity
+from ..contracts.delegation import BreakGlass, Constraints, Delegation, SignedDelegation
+from ..contracts.identity import Principal, PrincipalKind, WorkloadIdentity
+from ..contracts.purpose import PurposeRegistry
+from ..errors import AuthorityError, ContractViolation, SignatureInvalid
 from ..ids import new_delegation_id, new_nonce
 from .signer import Signer
 
 DEFAULT_LIFETIME = timedelta(minutes=10)
-"""Envelopes are short-lived by default: authority should expire in the order
-of the task, not the session."""
+"""Short by default: authority should last as long as the task, not the session."""
 
 
 class DelegationIssuer:
-    """Mints root and attenuated delegation envelopes."""
+    """Mints root and narrowed delegation envelopes."""
 
-    def __init__(self, signer: Signer, *, default_lifetime: timedelta = DEFAULT_LIFETIME) -> None:
+    def __init__(
+        self,
+        signer: Signer,
+        *,
+        purposes: PurposeRegistry,
+        default_lifetime: timedelta = DEFAULT_LIFETIME,
+    ) -> None:
         self._signer = signer
+        self._purposes = purposes
         self._default_lifetime = default_lifetime
 
     def root(
@@ -47,36 +48,49 @@ class DelegationIssuer:
         audience: str,
         policy_version: str,
         constraints: Constraints | None = None,
+        subject: str | None = None,
+        break_glass: BreakGlass | None = None,
         lifetime: timedelta | None = None,
         agent_version: str = "unknown",
         workflow_id: str | None = None,
         workflow_version: str | None = None,
         now: datetime | None = None,
     ) -> SignedDelegation:
-        """Mint the root envelope for a run, from an authenticated principal."""
+        """Mint the root envelope for a run, from an authenticated principal.
+
+        ``purpose`` must be registered. ``break_glass`` needs a human principal and a
+        review date in the future: a service cannot declare an emergency.
+        """
         moment = now or datetime.now(UTC)
-        body = Delegation(
-            delegation_id=new_delegation_id(),
-            principal=principal,
-            workload=workload,
-            tenant=principal.tenant,
-            domain=domain,
-            run_id=run_id,
-            capabilities=capabilities,
-            purpose=purpose,
-            constraints=constraints or Constraints(),
-            audience=audience,
-            nonce=new_nonce(),
-            issued_at=moment,
-            expires_at=moment + (lifetime or self._default_lifetime),
-            policy_context_hash=digest({"policy_version": policy_version}),
-            agent_version=agent_version,
-            workflow_id=workflow_id,
-            workflow_version=workflow_version,
-            parent_hash=None,
-            depth=0,
+        self._purposes.require(purpose)
+        if break_glass is not None:
+            if principal.kind is not PrincipalKind.HUMAN:
+                raise AuthorityError("only a person can declare an emergency")
+            if break_glass.review_by <= moment:
+                raise ContractViolation("an emergency needs a review date in the future")
+        return self._sign(
+            Delegation(
+                delegation_id=new_delegation_id(),
+                principal=principal,
+                workload=workload,
+                tenant=principal.tenant,
+                domain=domain,
+                run_id=run_id,
+                capabilities=capabilities,
+                purpose=purpose,
+                constraints=constraints or Constraints(),
+                audience=audience,
+                nonce=new_nonce(),
+                issued_at=moment,
+                expires_at=moment + (lifetime or self._default_lifetime),
+                policy_context_hash=digest({"policy_version": policy_version}),
+                agent_version=agent_version,
+                workflow_id=workflow_id,
+                workflow_version=workflow_version,
+                subject=subject,
+                break_glass=break_glass,
+            )
         )
-        return self._sign(body)
 
     def attenuate(
         self,
@@ -85,38 +99,42 @@ class DelegationIssuer:
         capabilities: frozenset[str] | None = None,
         constraints: Constraints | None = None,
         purpose: str | None = None,
-        audience: str | None = None,
+        subject: str | None = None,
         lifetime: timedelta | None = None,
-        workload: WorkloadIdentity | None = None,
         idempotency_key: str | None = None,
         now: datetime | None = None,
     ) -> SignedDelegation:
-        """Derive and sign a strictly narrower child envelope.
+        """Derive and sign a narrower child envelope.
 
-        Used both for spawning a subagent and for narrowing authority down to a
-        single action before it reaches the transaction guard. Raises
-        ``AttenuationViolation`` on any attempt to widen.
+        The parent's signature is checked first. In 0.1 it was not, so a hand-made
+        parent with any rights came back as a properly signed child. ``lifetime`` is
+        cut to the parent's expiry.
         """
         moment = now or datetime.now(UTC)
+        if parent.algorithm != self._signer.algorithm or not self._signer.verify(
+            "delegation", parent.body, parent.signature, parent.key_id
+        ):
+            raise SignatureInvalid("the parent delegation is not authentic")
         expires_at = None
         if lifetime is not None:
             expires_at = min(moment + lifetime, parent.body.expires_at)
-        child = parent.body.attenuate(
-            capabilities=capabilities,
-            constraints=constraints,
-            purpose=purpose,
-            audience=audience,
-            expires_at=expires_at,
-            delegation_id=new_delegation_id(),
-            nonce=new_nonce(),
-            now=moment,
-            workload=workload,
-            idempotency_key=idempotency_key,
+        return self._sign(
+            parent.body.attenuate(
+                capabilities=capabilities,
+                constraints=constraints,
+                purpose=purpose,
+                purposes=self._purposes,
+                subject=subject,
+                expires_at=expires_at,
+                delegation_id=new_delegation_id(),
+                nonce=new_nonce(),
+                now=moment,
+                idempotency_key=idempotency_key,
+            )
         )
-        return self._sign(child)
 
     def _sign(self, body: Delegation) -> SignedDelegation:
-        signature, key_id = self._signer.sign(body)
+        signature, key_id = self._signer.sign("delegation", body)
         return SignedDelegation(
             body=body,
             signature=signature,

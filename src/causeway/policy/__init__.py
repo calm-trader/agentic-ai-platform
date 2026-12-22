@@ -1,16 +1,33 @@
-"""Deterministic policy: rules as artifacts, decisions as data."""
+"""Deterministic policy: rules as data, decisions as data."""
 
-from .engine import ALLOWED_SIGNALS, PolicyEngine, VelocityCounter
-from .pack import PolicyPack, Rule, Thresholds, TierPosture, compose, load_pack
+from .diff import ChangeKind, PolicyChange, diff, widens
+from .engine import SIGNAL_RANGES, PolicyEngine, Reason, fact_request
+from .pack import (
+    PackKind,
+    PolicyPack,
+    Rule,
+    RuleEffect,
+    Thresholds,
+    TierPosture,
+    compose,
+    load_pack,
+)
 
 __all__ = [
-    "ALLOWED_SIGNALS",
+    "SIGNAL_RANGES",
+    "ChangeKind",
+    "PackKind",
+    "PolicyChange",
     "PolicyEngine",
     "PolicyPack",
+    "Reason",
     "Rule",
+    "RuleEffect",
     "Thresholds",
     "TierPosture",
-    "VelocityCounter",
     "compose",
+    "diff",
+    "fact_request",
     "load_pack",
+    "widens",
 ]

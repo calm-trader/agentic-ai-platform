@@ -127,6 +127,8 @@ class CredentialGrant:
     fields: frozenset[str] | None = None
     """Output fields the handler may fetch. Minimum necessary starts at the source
     system, not by trimming a full record afterwards."""
+    approvers: tuple[str, ...] = ()
+    """Who approved, for a document that must name its deciding official."""
     idempotency_key: str | None = None
     """To be passed to the downstream system, so its own duplicate check helps too."""
     # The secret material itself is never stored on the grant. Reference

@@ -1,0 +1,121 @@
+{
+  "id": "general",
+  "title": "General enterprise use",
+  "version": "2026.12.22",
+  "effective_from": "2026-12-22",
+  "labels": [
+    {
+      "id": "personal",
+      "title": "Data about an identifiable person",
+      "min_class": "restricted",
+      "fallback": "token",
+      "obligations": [
+        "redact_protected_fields"
+      ]
+    },
+    {
+      "id": "payment_card",
+      "title": "Payment card number",
+      "min_class": "regulated",
+      "fallback": "token",
+      "obligations": [
+        "redact_protected_fields",
+        "emit_enhanced_evidence"
+      ]
+    },
+    {
+      "id": "bank_account",
+      "title": "Bank account or routing number",
+      "min_class": "regulated",
+      "fallback": "token",
+      "obligations": [
+        "redact_protected_fields",
+        "emit_enhanced_evidence"
+      ]
+    },
+    {
+      "id": "credential",
+      "title": "Password, key, session token or card security code",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "storable": false
+    },
+    {
+      "id": "secret",
+      "title": "Business secret, such as an unannounced deal or a formula",
+      "min_class": "restricted",
+      "fallback": "withhold",
+      "obligations": [
+        "redact_protected_fields",
+        "emit_enhanced_evidence"
+      ]
+    }
+  ],
+  "detectors": {
+    "ssn": "personal",
+    "email": "personal",
+    "us_phone": "personal",
+    "pan": "payment_card",
+    "aba_routing": "bank_account"
+  },
+  "purposes": [
+    {
+      "id": "customer_service",
+      "title": "Help a customer who asked"
+    },
+    {
+      "id": "internal_operations",
+      "title": "Run the organisation's own processes"
+    },
+    {
+      "id": "research",
+      "title": "Find and summarise information"
+    },
+    {
+      "id": "software_delivery",
+      "title": "Build and run software"
+    },
+    {
+      "id": "model_governance",
+      "title": "Oversee machine learning models"
+    },
+    {
+      "id": "model_review",
+      "title": "Review a proposed model change",
+      "parent": "model_governance"
+    },
+    {
+      "id": "model_promotion",
+      "title": "Put a validated model into production",
+      "parent": "model_governance"
+    }
+  ],
+  "retention": [
+    {
+      "id": "unscheduled",
+      "title": "Evidence with no period set yet",
+      "days": null,
+      "minimum": "Not set",
+      "source": "No outside source. Your organisation sets the period.",
+      "note": "Nothing in this class is disposed of until you set a period."
+    }
+  ],
+  "default_retention": "unscheduled",
+  "requirements": {
+    "durable_store": true,
+    "asymmetric_signer": false,
+    "validated_models": true,
+    "model_agreements": [],
+    "model_residency": [],
+    "forbid_offline_judge": true
+  },
+  "impact_classes": [
+    "standard",
+    "high-impact"
+  ],
+  "notes": [
+    "A starting point for an organisation without a specific regulator. If a sector rule applies to you, start from that profile instead.",
+    "The control list maps to two voluntary frameworks. It is not a certification and no law requires it.",
+    "NIST AI RMF 1.0 is the current final text. NIST published a draft of version 2.0, called SI RMF, on 2026-12-09, with comments due 2027-02-08. Identifiers here refer to version 1.0."
+  ]
+}

@@ -1,4 +1,8 @@
-"""The supervisors the platform seats by default.
+"""The model supervisors the platform seats by default.
+
+Each is a set of questions for a judgment model with a threshold on the answers.
+None is a person or a licensed supervisor of any kind, and none can stand in for one
+where a rule asks for human supervisory review.
 
 Each of these has one charter and looks at one thing. Domain teams add their
 own -- a payments supervisor, a privacy supervisor, a model-risk supervisor --

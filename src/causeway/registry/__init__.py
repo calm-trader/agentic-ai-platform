@@ -7,7 +7,7 @@ from .capability import (
     CapabilityRegistry,
     CapabilityResult,
 )
-from .models import ModelCard, ModelCatalog, ModelKind, ValidationState
+from .models import ModelCard, ModelCatalog, ModelKind, ModelRefused, ModelStatus
 
 __all__ = [
     "ArgumentSpec",
@@ -18,5 +18,6 @@ __all__ = [
     "ModelCard",
     "ModelCatalog",
     "ModelKind",
-    "ValidationState",
+    "ModelRefused",
+    "ModelStatus",
 ]
