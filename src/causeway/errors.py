@@ -103,9 +103,9 @@ class DigestMismatch(AuthorityError):
 class PolicyDenied(CausewayError):
     """The action was refused.
 
-    The message is the public code and nothing more. ``reason_code`` is the exact
-    reason for operators and tests. An adapter must never pass it to a model or a
-    customer: the reason for a refusal can itself be protected information.
+    What a caller of the guard gets says only the public code, unless the rule chose to
+    disclose its reason. The exact reason can itself be protected information, so it
+    is in restricted evidence: see ``Platform.why``.
     """
 
     reason_code = "policy_denied"
@@ -117,6 +117,8 @@ class PolicyDenied(CausewayError):
         self.public_code: PublicCode = PublicCode.NOT_PERMITTED
         self.action_id: str | None = None
         self.retryable = False
+        self.disclosed = False
+        """Set when the rule that refused allows its reason to be told."""
 
 
 class ApprovalRequired(CausewayError):
@@ -161,6 +163,12 @@ class FactUnavailable(CausewayError):
     reason_code = "fact_unavailable"
 
 
+class CredentialUnavailable(CausewayError):
+    """No credential could be minted. Nothing ran, and trying later may help."""
+
+    reason_code = "credential_unavailable"
+
+
 class LimitReached(CausewayError):
     """A cumulative limit has no headroom left for this action."""
 
@@ -195,16 +203,6 @@ class ValidationFailed(CausewayError):
     """Typed intent failed the capability's schema or semantic validators."""
 
     reason_code = "validation_failed"
-
-
-class VerificationFailed(CausewayError):
-    """A side effect could not be verified after execution.
-
-    The action may or may not have happened; the run is marked for
-    reconciliation rather than retried blindly.
-    """
-
-    reason_code = "verification_failed"
 
 
 class JudgmentUnavailable(CausewayError):

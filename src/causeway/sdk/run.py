@@ -106,7 +106,9 @@ class AgentRun:
         if self.pending is not None:
             if self.pending["asked"] != asked:
                 raise ContractViolation("the step now asks for something else than it waited for")
-            return self._attempt(asked, lambda: self.platform.guard.resume(self._pending_id()))
+            return self._attempt(
+                asked, lambda: self.platform.guard.resume(self._pending_id(), run_id=self.run_id)
+            )
         scoped = self.platform.issuer.attenuate(
             self.delegation,
             capabilities=frozenset({capability_id}),
@@ -176,7 +178,7 @@ class AgentRun:
                 tenant=body.tenant,
                 actor=body.workload.service,
                 purpose=body.purpose,
-                risk_tier=RiskTier.R1,
+                risk_tier=RiskTier.R1_INTERNAL_READ,
             ),
             self.platform.guard.vault(body.run_id),
             labels or {},
@@ -191,7 +193,7 @@ class AgentRun:
     ) -> JudgmentResult:
         """Ask a batch of typed questions."""
         self.budget.charge_judgment(cost=JUDGMENT_COST)
-        return self.judge(labels).ask(state, questions)
+        return self.judge(labels).ask(state, dict(questions))
 
     def falsify(
         self,

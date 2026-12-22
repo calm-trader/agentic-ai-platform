@@ -250,15 +250,15 @@ class Capability:
             spec = specs.get(name)
             if spec is None:
                 problems.append(f"{role} is bound to unknown argument {name!r}")
+            elif role != "fields" and not spec.required:
+                problems.append(f"{name!r} carries the {role}, so it must be required")
             elif role in ("resource", "subject", "destination") and not (
                 spec.pattern or spec.type is ArgumentType.ENUM
             ):
                 problems.append(f"{name!r} carries the {role}, so it needs a pattern or choices")
             elif role == "amount" and spec.type is not ArgumentType.DECIMAL:
                 problems.append(f"{name!r} carries the amount, so it must be a decimal")
-            elif role == "fields" and not (
-                spec.type is ArgumentType.STRING_LIST and spec.choices
-            ):
+            elif role == "fields" and not (spec.type is ArgumentType.STRING_LIST and spec.choices):
                 problems.append(f"{name!r} carries the fields, so it must be a list with choices")
         bounds_amount = self.max_amount is not None or any(
             limit.max_amount is not None for limit in self.limits

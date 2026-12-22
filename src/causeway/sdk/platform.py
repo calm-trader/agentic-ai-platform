@@ -255,6 +255,22 @@ class Platform:
             run_id=run_id,
         )
 
+    def why(self, action_id: str, *, reader: str, reason: str) -> str:
+        """The exact reason an action was refused, for an operator who may know it.
+
+        The read is recorded. Do not show the answer to the agent or the customer.
+        """
+        found = [
+            event
+            for event in self.store.events()
+            if event.action_id == action_id and event.protected_ref is not None
+        ]
+        for event in reversed(found):
+            detail = self.store.protected(str(event.protected_ref), reader=reader, reason=reason)
+            if "reason_code" in detail:
+                return str(detail["reason_code"])
+        raise ContractViolation(f"no recorded reason for {action_id}")
+
 
 def offline_catalog(spec: AppSpec) -> ModelCatalog:
     """A catalog holding only the offline judge, cleared for the profile's labels."""
