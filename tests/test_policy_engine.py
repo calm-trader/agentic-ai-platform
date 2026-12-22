@@ -175,6 +175,9 @@ def test_a_run_about_one_subject_reaches_nobody_else() -> None:
     assert case.but(intent={"subject": "pt-1"}).decide(engine()).effect is Effect.ALLOW
     refused(case.but(intent={"subject": "pt-2"}), "subject_out_of_scope")
     refused(case, "subject_missing")
+    form = case.but(capability=capability(R1))
+    refused(form.but(intent={"labels": frozenset({"health"})}), "subject_missing")
+    assert form.decide(engine()).effect is Effect.ALLOW, "reading a public form names nobody"
 
 
 def test_resource_and_data_class_scope() -> None:

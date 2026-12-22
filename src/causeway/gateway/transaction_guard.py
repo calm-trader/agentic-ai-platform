@@ -815,6 +815,7 @@ class TransactionGuard:
         )
         raise ApprovalRequired(
             PublicCode.NEEDS_APPROVAL.value,
+            run_id=attempt.act.run_id,
             action_id=attempt.action_id,
             approval_id=item.approval_id,
         )
@@ -848,6 +849,7 @@ class TransactionGuard:
         if tally.standing is Standing.PENDING:
             raise ApprovalRequired(
                 PublicCode.NEEDS_APPROVAL.value,
+                run_id=attempt.act.run_id,
                 action_id=attempt.action_id,
                 approval_id=attempt.approval_id,
             )
