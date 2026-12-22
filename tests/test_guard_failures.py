@@ -18,6 +18,7 @@ from causeway.errors import (
     NotExecuted,
     OutcomeUnknown,
     PolicyDenied,
+    StoreUnavailable,
 )
 from guard_kit import (
     LEND,
@@ -285,12 +286,26 @@ def test_a_loser_that_was_already_past_its_checks(desk: Desk) -> None:
         desk.resume(pause)
 
     desk.broker.when_asked = other_wins
-    with pytest.raises(OutcomeUnknown) as caught:
-        desk.resume(pause)
-    assert_says_little(caught.value)
-    assert caught.value.action_id == pause.action_id
-    assert desk.library.did("refund_deposit") == 1
+    # By the time this one loses, the other has finished, so the answer is known.
     assert desk.resume(pause).result_class is ResultClass.DUPLICATE
+    assert desk.library.did("refund_deposit") == 1
+    assert desk.status(pause.action_id) is S.SUCCEEDED
+
+
+def test_a_store_that_cannot_be_read_is_unavailable(desk: Desk) -> None:
+    run, _ = desk.approved()
+    read = type(desk.store).action
+
+    def down(action_id: str) -> Any:
+        raise StoreUnavailable("volume /srv/ledger is gone")
+
+    desk.store.action = down
+    with pytest.raises(PolicyDenied) as caught:
+        run.act("refund_deposit", REFUND, key="k-1")
+    assert_says_little(caught.value)
+    assert caught.value.retryable and run.pending is not None
+    desk.store.action = lambda action_id: read(desk.store, action_id)
+    assert run.act("refund_deposit", REFUND, key="k-1").verified is True
 
 
 def test_a_loser_against_a_refusal_hears_a_refusal(desk: Desk) -> None:

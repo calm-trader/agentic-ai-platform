@@ -18,6 +18,7 @@ own operating-system identity, when the agent's code is not trusted.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -151,6 +152,8 @@ class Attempt:
     verified: bool | None = None
     output: dict[str, Any] = field(default_factory=dict)
     receipt: ExecutionReceipt | None = None
+    overtaken: bool = False
+    """Another process moved this action first."""
 
     @property
     def cap(self) -> Capability:
@@ -267,7 +270,10 @@ class TransactionGuard:
         Takes no arguments for the action. The stored action is what was approved, so
         it is what runs. Only the run that proposed it may continue it.
         """
-        record = self._store.action(action_id)
+        try:
+            record = self._store.action(action_id)
+        except StoreUnavailable:
+            raise self._unavailable(action_id) from None
         if record.intent.run_id != run_id:
             raise ContractViolation("this action belongs to another run")
         if record.status is not ActionStatus.WAITING:
@@ -289,7 +295,19 @@ class TransactionGuard:
             first_obligations=record.obligations,
             approval_id=record.approval_id,
         )
-        return self._run(attempt, ("find_capability", "check_switches", *self.commit_steps))
+        try:
+            return self._run(attempt, ("find_capability", "check_switches", *self.commit_steps))
+        except (PolicyDenied, OutcomeUnknown):
+            if not attempt.overtaken:
+                raise
+        # Another process got there first. Say what became of the action, not "refused".
+        try:
+            record = self._store.action(action_id)
+        except StoreUnavailable:
+            raise OutcomeUnknown(
+                PublicCode.OUTCOME_UNKNOWN.value, action_id=action_id
+            ) from None
+        return self._settled(record, run_id=run_id)
 
     def simulate(
         self,
@@ -524,8 +542,12 @@ class TransactionGuard:
         try:
             self._close(attempt, exc, event, keep=waiting and retryable)
         except ContractViolation:
-            # Another attempt at the same action moved it first. If that one got as far
-            # as starting, "refused" would be a lie about it.
+            # Another attempt at the same action moved it first, so it is no longer ours to
+            # close. Our own failure still goes on the record, if the store lets us.
+            attempt.overtaken = True
+            with suppress(Exception):
+                self._store.append(event)
+            # If the other one got as far as starting, "refused" would be a lie about it.
             if self._was_taken(attempt.action_id):
                 return OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id)
         except Exception:
@@ -556,6 +578,15 @@ class TransactionGuard:
             events=[event],
             reason_code=exc.reason_code,
         )
+
+    def _unavailable(self, action_id: str) -> PolicyDenied:
+        """The answer when the store cannot even be read. Nothing ran, and later may work."""
+        refusal = PolicyDenied(
+            PublicCode.UNAVAILABLE.value, reason_code=PublicCode.UNAVAILABLE.value
+        )
+        refusal.action_id, refusal.public_code = action_id, PublicCode.UNAVAILABLE
+        refusal.retryable = True
+        return refusal
 
     def _was_taken(self, action_id: str) -> bool:
         """Whether an action got past the point of no return, as far as anyone can tell."""

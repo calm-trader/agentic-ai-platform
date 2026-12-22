@@ -51,8 +51,7 @@ class EcdsaSigner:
         self._active_key_id = active_key_id
         self._private: Any = None
         self._public: dict[str, Any] = {
-            key_id: self._load(pem, private=False)
-            for key_id, pem in (public_keys or {}).items()
+            key_id: self._load(pem, private=False) for key_id, pem in (public_keys or {}).items()
         }
         if private_key is not None:
             if active_key_id in self._public:
@@ -93,6 +92,15 @@ class EcdsaSigner:
     def shared_secret(self) -> bool:
         """Always ``False``: the public key cannot sign."""
         return False
+
+    def public_key(self, key_id: str | None = None) -> bytes:
+        """The public half as PEM: what an auditor needs, and all they need."""
+        key = self._public.get(key_id or self._active_key_id)
+        if key is None:
+            raise ConfigurationError(f"there is no key {key_id!r}")
+        serial = self._lib.serialization
+        pem: bytes = key.public_bytes(serial.Encoding.PEM, serial.PublicFormat.SubjectPublicKeyInfo)
+        return pem
 
     def sign(self, context: str, body: Any) -> tuple[str, str]:
         """Return ``(signature, key_id)`` for ``body`` in ``context``."""

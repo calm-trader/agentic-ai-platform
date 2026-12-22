@@ -51,9 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     new.add_argument("--profile", choices=profiles, default="general")
     new.set_defaults(func=act.init)
 
-    show = commands.add_parser(
-        "capabilities", parents=[needs_app], help="list what the app can do"
-    )
+    show = commands.add_parser("capabilities", parents=[needs_app], help="list what the app can do")
     show.set_defaults(func=look.capabilities)
 
     draw = commands.add_parser("graph", parents=[needs_app], help="print workflows as Mermaid")
@@ -128,8 +126,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gate.set_defaults(func=check.gate)
 
-    evidence = commands.add_parser("evidence", help="check an evidence chain")
+    evidence = commands.add_parser("evidence", help="take an evidence chain away, or check one")
     chain = evidence.add_subparsers(dest="question", required=True, metavar="QUESTION")
+    export = chain.add_parser(
+        "export", parents=[may_app], help="write the chain to a file an auditor can check"
+    )
+    export.add_argument("out", help="the file to write; it must not exist yet")
+    export.add_argument("--store", metavar="FILE", help="the SQLite store to read")
+    export.add_argument("--by", required=True, metavar="WHO", help="who takes the copy")
+    export.add_argument("--reason", required=True, metavar="WHY", help="why; both are recorded")
+    export.set_defaults(func=check.evidence_export)
+    note = chain.add_parser(
+        "anchor", parents=[needs_app], help="sign where the chain ends now, to keep elsewhere"
+    )
+    note.add_argument("out", help="the file to write; it must not exist yet")
+    note.add_argument("--public-key", metavar="PEM", help="also write the key to check it with")
+    note.set_defaults(func=check.evidence_anchor)
     verify = chain.add_parser("verify", parents=[may_app], help="recompute a chain")
     verify.add_argument("file", nargs="?", help="an exported JSONL file")
     verify.add_argument("--store", metavar="FILE", help="a SQLite store instead")
