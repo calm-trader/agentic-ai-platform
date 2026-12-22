@@ -24,6 +24,11 @@ adds `3`, go with conditions. In a pipeline, treat everything but `0` as a stop.
 
 The scripts import the team's app, so they run the team's code. Run them where that is safe.
 
+`causeway gate` on the command line is the machine half of a release: lint, conformance, controls,
+policy and evidence, on every commit. The release gate skill comes once per release. It adds the
+results of the earlier stages, the signatures, and what is still open. One does not replace the
+other.
+
 ## Install
 
 Causeway must be importable by the Python that runs the scripts. Then copy the skills into the

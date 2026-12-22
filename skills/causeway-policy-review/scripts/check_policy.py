@@ -49,8 +49,18 @@ CLEAR = {"injection_probability": 0.0, "egress_probability": 0.0}
 """What a judge says about harmless text. A case may state worse."""
 
 CASE_FIELDS = {
-    "name", "capability", "arguments", "purpose", "subject", "roles", "auth", "attested",
-    "facts", "signals", "expect", "reason",
+    "name",
+    "capability",
+    "arguments",
+    "purpose",
+    "subject",
+    "roles",
+    "auth",
+    "attested",
+    "facts",
+    "signals",
+    "expect",
+    "reason",
 }
 
 
@@ -82,13 +92,22 @@ def main() -> int:
         )
     data = {
         "changes": [
-            {"kind": c.kind.value, "path": c.path, "before": show(c.before), "after": show(c.after),
-             "why": c.why}
+            {
+                "kind": c.kind.value,
+                "path": c.path,
+                "before": show(c.before),
+                "after": show(c.after),
+                "why": c.why,
+            }
             for c in changes
         ]
     }
     return finish(
-        "Policy review", findings, as_json=args.json, notes=notes, data=data,
+        "Policy review",
+        findings,
+        as_json=args.json,
+        notes=notes,
+        data=data,
         release=release_id(spec),
     )
 
@@ -164,7 +183,8 @@ def widenings(
             continue
         reason = taken.get(change.path)
         yield Finding(
-            "ACCEPTED-WIDENING" if reason else "WIDENING", change.path,
+            "ACCEPTED-WIDENING" if reason else "WIDENING",
+            change.path,
             f"{change.why}: {show(change.before)} -> {show(change.after)}"
             + (f" (accepted: {reason})" if reason else ""),
             "The policy owner accepts it in writing, or it goes back.",
@@ -192,7 +212,8 @@ def unreachable(spec: AppSpec) -> Iterator[Finding]:
             met = [c for c in spec.capabilities if reaches(rule, c)]
             if not met:
                 yield Finding(
-                    "NEVER-MATCHES", where,
+                    "NEVER-MATCHES",
+                    where,
                     "no action of any registered capability can meet its conditions",
                     "Compare its amount, labels and tier with what the capabilities declare.",
                 )
@@ -214,13 +235,18 @@ def facts(spec: AppSpec) -> Iterator[Finding]:
     wanted = {name for pack in packs for name in pack.fact_names()}
     for name in sorted(wanted - supplied):
         yield Finding(
-            "NO-SUPPLIER", name, "a rule needs this fact and no provider answers it",
+            "NO-SUPPLIER",
+            name,
+            "a rule needs this fact and no provider answers it",
             "Connect the system that knows, or the platform will not start.",
         )
     for name in sorted(supplied - wanted):
         yield Finding(
-            "UNUSED-FACT", name, "a provider answers it and no rule asks",
-            "If something depends on it, the check is missing. Else remove it.", blocks=False,
+            "UNUSED-FACT",
+            name,
+            "a provider answers it and no rule asks",
+            "If something depends on it, the check is missing. Else remove it.",
+            blocks=False,
         )
 
 
@@ -236,8 +262,11 @@ def breadth(spec: AppSpec) -> Iterator[Finding]:
             for name in ("purposes", "principal_roles"):
                 if not getattr(rule, name):
                     yield Finding(
-                        "TOO-BROAD", f"rules[{rule.id}].{name}", "left out, so it means any",
-                        f"Name the {name.replace('_', ' ')} that need this.", blocks=serious,
+                        "TOO-BROAD",
+                        f"rules[{rule.id}].{name}",
+                        "left out, so it means any",
+                        f"Name the {name.replace('_', ' ')} that need this.",
+                        blocks=serious,
                     )
 
 
@@ -260,20 +289,27 @@ def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding
         outcomes.setdefault(case["capability"], set()).add(effect)
         if effect != case["expect"]:
             yield Finding(
-                "CASE-FAILED", where, f"expected {case['expect']}, got {effect} ({reason})",
+                "CASE-FAILED",
+                where,
+                f"expected {case['expect']}, got {effect} ({reason})",
                 "Decide which is right: the rule or the expectation. Never edit both at once.",
             )
         elif case.get("reason") not in (None, reason):
             yield Finding(
-                "CASE-FAILED", where, f"refused for {reason}, not for {case['reason']}",
+                "CASE-FAILED",
+                where,
+                f"refused for {reason}, not for {case['reason']}",
                 "The case passes for another reason, so it does not test what it says.",
             )
         if earlier is not None:
             was, _ = ask(earlier, case)
             if was != effect:
                 yield Finding(
-                    "CASE-MOVED", where, f"it was {was} under the live pack and is {effect} now",
-                    "Say this change out loud to the policy owner.", blocks=False,
+                    "CASE-MOVED",
+                    where,
+                    f"it was {was} under the live pack and is {effect} now",
+                    "Say this change out loud to the policy owner.",
+                    blocks=False,
                 )
     for capability in spec.capabilities:
         seen = outcomes.get(capability.id, set())
@@ -281,7 +317,9 @@ def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding
         if "deny" not in seen or not (prohibited or seen & {"allow", "review"}):
             missing = "a refusal" if "deny" not in seen else "a permitted use"
             yield Finding(
-                "CASE-MISSING", capability.id, f"the table has no case that ends in {missing}",
+                "CASE-MISSING",
+                capability.id,
+                f"the table has no case that ends in {missing}",
                 "Each capability needs one case on each side of the line.",
             )
 
@@ -290,15 +328,21 @@ def ask(platform: Platform, case: Mapping[str, Any]) -> tuple[str, str]:
     """One case: the effect, and the exact reason."""
     now = datetime.now(UTC)
     person = Principal(
-        id="case.person", kind=PrincipalKind.HUMAN, tenant="cases",
+        id="case.person",
+        kind=PrincipalKind.HUMAN,
+        tenant="cases",
         roles=frozenset(case.get("roles", ())),
-        auth_strength=AuthStrength[case.get("auth", "multi_factor").upper()], authenticated_at=now,
+        auth_strength=AuthStrength[case.get("auth", "multi_factor").upper()],
+        authenticated_at=now,
     )
     workload = WorkloadIdentity("policy-cases", "1", "review", attested=case.get("attested", True))
     try:
         run_ = platform.begin(
-            principal=person, workload=workload, purpose=case["purpose"],
-            capabilities=frozenset({case["capability"]}), subject=case.get("subject"),
+            principal=person,
+            workload=workload,
+            purpose=case["purpose"],
+            capabilities=frozenset({case["capability"]}),
+            subject=case.get("subject"),
         )
         decision = platform.guard.simulate(
             capability_id=case["capability"],

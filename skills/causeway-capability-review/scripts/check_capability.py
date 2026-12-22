@@ -84,9 +84,7 @@ def main() -> int:
         findings += probe(spec, capability)
     else:
         notes.append("verifier and reconciler were read, not called. --probe calls them.")
-    return finish(
-        title, findings, as_json=args.json, notes=notes, release=release_id(spec)
-    )
+    return finish(title, findings, as_json=args.json, notes=notes, release=release_id(spec))
 
 
 def linted(spec: AppSpec, capability: Capability, sources: list[str]) -> Iterator[Finding]:
@@ -96,13 +94,19 @@ def linted(spec: AppSpec, capability: Capability, sources: list[str]) -> Iterato
     report = lint_paths(sources)
     for item in (*report.findings, *kept):
         yield Finding(
-            item.rule, f"{item.path}:{item.line}", item.message, item.fix,
+            item.rule,
+            f"{item.path}:{item.line}",
+            item.message,
+            item.fix,
             blocks=item.severity is Severity.ERROR,
         )
     for waiver in report.merge(declared).waivers:
         yield Finding(
-            f"WAIVED-{waiver.rule}", f"{waiver.path}:{waiver.line}", waiver.reason,
-            "Decide whether the reason still holds.", blocks=False,
+            f"WAIVED-{waiver.rule}",
+            f"{waiver.path}:{waiver.line}",
+            waiver.reason,
+            "Decide whether the reason still holds.",
+            blocks=False,
         )
 
 
@@ -129,13 +133,15 @@ def bindings(capability: Capability) -> Iterator[Finding]:
         for role, names in MEANINGS.items():
             if words & names and getattr(bound, role) is None:
                 yield Finding(
-                    "UNBOUND", f"{capability.id}.{argument.name}",
+                    "UNBOUND",
+                    f"{capability.id}.{argument.name}",
                     f"it looks like the {role}, and the {role} is not bound, so no rule sees it",
                     f"Set ArgumentBindings({role}={argument.name!r}), or rename the argument.",
                 )
     if possible_labels(capability) and bound.subject is None:
         yield Finding(
-            "NO-SUBJECT", capability.id,
+            "NO-SUBJECT",
+            capability.id,
             "it touches protected data and names nobody, so a run cannot be held to one person",
             "Bind the argument that says whose data it is, or explain why there is none.",
             blocks=False,
@@ -145,7 +151,9 @@ def bindings(capability: Capability) -> Iterator[Finding]:
         and capability.preview is None
     ):
         yield Finding(
-            "NO-PREVIEW", capability.id, "the reviewer sees the arguments and nothing else",
+            "NO-PREVIEW",
+            capability.id,
+            "the reviewer sees the arguments and nothing else",
             "Add a preview if an argument only names the thing, such as a letter's id.",
             blocks=False,
         )
@@ -177,7 +185,9 @@ def callbacks(capability: Capability) -> Iterator[Finding]:
             yield Finding("FIXED-ANSWER", where, f"it always answers {values.pop()}", why)
         elif not outside_names(node):
             yield Finding(
-                "ASKS-NOBODY", where, "it reads only what it was given, so it can confirm nothing",
+                "ASKS-NOBODY",
+                where,
+                "it reads only what it was given, so it can confirm nothing",
                 why,
             )
 
@@ -240,13 +250,22 @@ def probe(spec: AppSpec, capability: Capability) -> Iterator[Finding]:
 
     amount = bound(bind.amount)
     intent = ActionIntent(
-        action_id=NEVER_USED, run_id=NEVER_USED, tenant=sample.principal.tenant,
-        capability=capability.id, capability_version=capability.version, arguments=arguments,
-        purpose=sample.purpose, principal_id=sample.principal.id, salt=NEVER_USED,
-        resource=bound(bind.resource), subject=bound(bind.subject),
-        destination=bound(bind.destination), amount=amount,
+        action_id=NEVER_USED,
+        run_id=NEVER_USED,
+        tenant=sample.principal.tenant,
+        capability=capability.id,
+        capability_version=capability.version,
+        arguments=arguments,
+        purpose=sample.purpose,
+        principal_id=sample.principal.id,
+        salt=NEVER_USED,
+        resource=bound(bind.resource),
+        subject=bound(bind.subject),
+        destination=bound(bind.destination),
+        amount=amount,
         currency=(bound(bind.currency) or bind.fixed_currency) if amount is not None else None,
-        labels=capability.labels, idempotency_key=NEVER_USED,
+        labels=capability.labels,
+        idempotency_key=NEVER_USED,
     )
     claimed = CapabilityResult(
         output={spec.name: NEVER_USED for spec in capability.outputs}, external_ref=NEVER_USED
@@ -265,7 +284,8 @@ def probe(spec: AppSpec, capability: Capability) -> Iterator[Finding]:
             continue
         if answer is True:
             yield Finding(
-                "CONFIRMS-NOTHING", f"{capability.id}.{role}",
+                "CONFIRMS-NOTHING",
+                f"{capability.id}.{role}",
                 "it says yes about an action that never ran",
                 "Look up this action's own key or reference. If the sample asks for something "
                 "that is already true, change the sample.",

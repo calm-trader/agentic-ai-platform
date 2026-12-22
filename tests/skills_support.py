@@ -74,16 +74,28 @@ def intake(folder: Path, *more: str) -> Answer:
 def capability(folder: Path, name: str = "claim.pay", *more: str) -> Answer:
     """The build check."""
     return check(
-        "causeway-capability-review", "check_capability.py", folder, *APP, "--json",
-        "--capability", name, *more,
+        "causeway-capability-review",
+        "check_capability.py",
+        folder,
+        *APP,
+        "--json",
+        "--capability",
+        name,
+        *more,
     )
 
 
 def policy(folder: Path, *more: str) -> Answer:
     """The policy check, with the table of cases."""
     return check(
-        "causeway-policy-review", "check_policy.py", folder, *APP, "--json",
-        "--cases", "policy_cases.json", *more,
+        "causeway-policy-review",
+        "check_policy.py",
+        folder,
+        *APP,
+        "--json",
+        "--cases",
+        "policy_cases.json",
+        *more,
     )
 
 

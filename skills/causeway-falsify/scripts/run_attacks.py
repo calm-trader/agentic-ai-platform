@@ -57,8 +57,11 @@ def main() -> int:
     options = parser("Try to refute an app's claims.")
     options.add_argument("--app", required=True, help="module:function returning the AppSpec")
     options.add_argument("--attacks", type=Path, required=True, help="folder of attack tests")
-    options.add_argument("--skip-conformance", action="store_true",
-                         help="only the team's attacks. The result is then never a pass.")
+    options.add_argument(
+        "--skip-conformance",
+        action="store_true",
+        help="only the team's attacks. The result is then never a pass.",
+    )
     args = options.parse_args()
 
     spec = load_app(args.app)
@@ -68,13 +71,21 @@ def main() -> int:
     findings += verdicts(attacks)
     notes = [f"{a.outcome:10} {a.parts.get('Claim', a.name)}" for a in attacks if not a.control]
     if args.skip_conformance:
-        findings.append(Finding(
-            "NOT-RUN", "conformance", "the suite was skipped", "Run it before you claim anything."
-        ))
+        findings.append(
+            Finding(
+                "NOT-RUN",
+                "conformance",
+                "the suite was skipped",
+                "Run it before you claim anything.",
+            )
+        )
     else:
         findings += suite(spec, notes)
-    data = [{"claim": a.parts.get("Claim", ""), "test": a.name, "outcome": a.outcome}
-            for a in attacks if not a.control]
+    data = [
+        {"claim": a.parts.get("Claim", ""), "test": a.name, "outcome": a.outcome}
+        for a in attacks
+        if not a.control
+    ]
     return finish(
         "Falsify", findings, as_json=args.json, notes=notes, data=data, release=release_id(spec)
     )
@@ -88,15 +99,20 @@ def suite(spec: AppSpec, notes: list[str]) -> Iterator[Finding]:
         yield Finding("NOT-RUN", "conformance", str(exc), "Not evidenced is not a pass.")
         return
     counts = Counter(result["status"] for result in results)
-    notes.append(f"conformance: {counts['pass']} passed, {counts['fail']} failed, "
-                 f"{counts['not_applicable']} do not apply")
+    notes.append(
+        f"conformance: {counts['pass']} passed, {counts['fail']} failed, "
+        f"{counts['not_applicable']} do not apply"
+    )
     if not counts["pass"]:
         yield Finding("NOT-RUN", "conformance", "no check passed", "It tested nothing here.")
     for result in results:
         if result["status"] == "fail":
-            yield Finding("REFUTED", f"{result['check']} {result['capability'] or ''}".strip(),
-                          f"{result['title']}: {result['detail']}",
-                          "Repair the control, not the check.")
+            yield Finding(
+                "REFUTED",
+                f"{result['check']} {result['capability'] or ''}".strip(),
+                f"{result['title']}: {result['detail']}",
+                "Repair the control, not the check.",
+            )
 
 
 def read(folder: Path) -> list[Attack]:
@@ -113,11 +129,15 @@ def read(folder: Path) -> list[Attack]:
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
                 text = " ".join((ast.get_docstring(node) or "").split())
-                found.append(Attack(
-                    name=node.name, where=f"{file}:{node.lineno}", parts=split(text),
-                    control=text.startswith("Control:"),
-                    asserts=any(isinstance(item, ast.Assert) for item in ast.walk(node)),
-                ))
+                found.append(
+                    Attack(
+                        name=node.name,
+                        where=f"{file}:{node.lineno}",
+                        parts=split(text),
+                        control=text.startswith("Control:"),
+                        asserts=any(isinstance(item, ast.Assert) for item in ast.walk(node)),
+                    )
+                )
     return found
 
 
@@ -131,19 +151,35 @@ def quality(attacks: list[Attack]) -> Iterator[Finding]:
     """An attack that cannot fail proves nothing, so its form is checked first."""
     real = [attack for attack in attacks if not attack.control]
     if len(real) < MINIMUM:
-        yield Finding("TOO-FEW", "attacks", f"{len(real)} attacks, at least {MINIMUM} are needed",
-                      "Take the next promise from the intake's must_never list.")
+        yield Finding(
+            "TOO-FEW",
+            "attacks",
+            f"{len(real)} attacks, at least {MINIMUM} are needed",
+            "Take the next promise from the intake's must_never list.",
+        )
     if len(real) == len(attacks):
-        yield Finding("NO-CONTROL", "attacks", "no test shows that the ordinary call works",
-                      "Add one that starts with 'Control:'. A broken app refuses everything.")
+        yield Finding(
+            "NO-CONTROL",
+            "attacks",
+            "no test shows that the ordinary call works",
+            "Add one that starts with 'Control:'. A broken app refuses everything.",
+        )
     for attack in attacks:
         missing = [name for name in PARTS if not attack.parts.get(name)]
         if missing and not attack.control:
-            yield Finding("UNCLEAR", attack.where, f"{attack.name} does not say: {missing}",
-                          "Write the claim, what would refute it, and how you saw it fail.")
+            yield Finding(
+                "UNCLEAR",
+                attack.where,
+                f"{attack.name} does not say: {missing}",
+                "Write the claim, what would refute it, and how you saw it fail.",
+            )
         if not attack.asserts:
-            yield Finding("NO-ASSERT", attack.where, f"{attack.name} asserts nothing",
-                          "Assert on the other system: no payment, no letter, no share.")
+            yield Finding(
+                "NO-ASSERT",
+                attack.where,
+                f"{attack.name} asserts nothing",
+                "Assert on the other system: no payment, no letter, no share.",
+            )
 
 
 def execute(folder: Path, attacks: list[Attack]) -> None:
@@ -151,21 +187,35 @@ def execute(folder: Path, attacks: list[Attack]) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         report = Path(scratch) / "attacks.xml"
         ran = subprocess.run(
-            [sys.executable, "-m", "pytest", str(folder), "-q", "-p", "no:cacheprovider",
-             f"--rootdir={folder}", f"--junitxml={report}"],
-            capture_output=True, text=True, check=False,
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                str(folder),
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                f"--rootdir={folder}",
+                f"--junitxml={report}",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
         )
         if not report.exists():
             raise CannotCheck(f"pytest did not run: {(ran.stdout + ran.stderr)[-400:]}")
         cases = list(ElementTree.parse(report).getroot().iter("testcase"))
     for attack in attacks:
         mine = [c for c in cases if str(c.get("name")).split("[")[0] == attack.name]
-        bad = [child for case in mine for child in case
-               if child.tag in ("failure", "error", "skipped")]
+        bad = [
+            child for case in mine for child in case if child.tag in ("failure", "error", "skipped")
+        ]
         if mine and not bad:
             attack.outcome = "survived"
-        elif any(child.tag == "failure" and str(child.get("message")).startswith(ANSWERS)
-                 for child in bad):
+        elif any(
+            child.tag == "failure" and str(child.get("message")).startswith(ANSWERS)
+            for child in bad
+        ):
             attack.outcome = "refuted"
         # Anything else proves nothing either way, so it stays "not run".
 
@@ -175,13 +225,21 @@ def verdicts(attacks: list[Attack]) -> Iterator[Finding]:
     for attack in attacks:
         claim = attack.parts.get("Claim", attack.name)
         if attack.control and attack.outcome != "survived":
-            yield Finding("CONTROL-FAILED", attack.where, "the ordinary call does not work",
-                          "Repair this first. Until then a refusal means nothing.")
+            yield Finding(
+                "CONTROL-FAILED",
+                attack.where,
+                "the ordinary call does not work",
+                "Repair this first. Until then a refusal means nothing.",
+            )
         elif attack.outcome == "refuted":
             yield Finding("REFUTED", attack.where, claim, "Repair the app. Keep the attack.")
         elif attack.outcome != "survived":
-            yield Finding("NOT-RUN", attack.where, f"{claim} (skipped or broken)",
-                          "A test that did not run is not a claim that survived.")
+            yield Finding(
+                "NOT-RUN",
+                attack.where,
+                f"{claim} (skipped or broken)",
+                "A test that did not run is not a claim that survived.",
+            )
 
 
 if __name__ == "__main__":

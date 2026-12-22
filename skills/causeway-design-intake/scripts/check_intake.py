@@ -35,14 +35,27 @@ from causeway.registry.capability import Capability
 from causeway.sdk.app import AppSpec
 
 USE_CASE = {
-    "id": str, "title": str, "owner": str, "impact": str, "review_by": date,
-    "profile": str, "purposes": list, "people_affected": str,
+    "id": str,
+    "title": str,
+    "owner": str,
+    "impact": str,
+    "review_by": date,
+    "profile": str,
+    "purposes": list,
+    "people_affected": str,
 }
 CAPABILITY = {
-    "id": str, "does": str, "tier": int, "why_this_tier": str, "subject": str,
-    "labels": list, "facts": list, "approved_by": list, "undo": str,
+    "id": str,
+    "does": str,
+    "tier": int,
+    "why_this_tier": str,
+    "subject": str,
+    "labels": list,
+    "facts": list,
+    "approved_by": list,
+    "undo": str,
 }
-NEVER = {"outcome": str, "stopped_by": str}
+NEVER: dict[str, type] = {"outcome": str, "stopped_by": str}
 
 UNFINISHED = re.compile(r"\b(tbd|todo|tbc|to be (decided|confirmed)|fixme|xxx)\b|^[\s?.-]*$", re.I)
 CHANGES_NOTHING, NO_UNDO, NEVER_RUNS = "changes nothing", "cannot be undone", "never runs"
@@ -104,10 +117,10 @@ def shape(intake: dict[str, Any]) -> Iterator[Finding]:
             yield gap("use_case.purposes", "is empty", "Name why the data is used.")
     else:
         yield gap("use_case", "is missing")
-    tables: tuple[tuple[str, dict[str, type], str], ...] = (
+    tables: list[tuple[str, dict[str, type], str]] = [
         ("capabilities", CAPABILITY, "List what the agent may do."),
         ("must_never", NEVER, "Ask the owner what would be in the newspaper."),
-    )
+    ]
     for name, wanted, why in tables:
         entries = intake.get(name)
         if not isinstance(entries, list) or not entries:
@@ -152,7 +165,8 @@ def meaning(intake: dict[str, Any], profile: Profile) -> Iterator[Finding]:
     use_case = intake["use_case"]
     if use_case["impact"] not in profile.impact_classes:
         yield Finding(
-            "INTAKE-IMPACT", "use_case.impact",
+            "INTAKE-IMPACT",
+            "use_case.impact",
             f"{use_case['impact']!r} is no class of this profile",
             f"Choose one of {', '.join(profile.impact_classes)}.",
         )
@@ -160,7 +174,9 @@ def meaning(intake: dict[str, Any], profile: Profile) -> Iterator[Finding]:
     owner_only = SimpleNamespace(
         name="intake",
         use_case=SimpleNamespace(owner=use_case["owner"], review_by=use_case["review_by"]),
-        capabilities=(), domain_packs=(), fact_providers=(),
+        capabilities=(),
+        domain_packs=(),
+        fact_providers=(),
     )
     for item in lint_app(owner_only).findings:  # type: ignore[arg-type]
         yield Finding(item.rule, "use_case", item.message, item.fix)
@@ -183,7 +199,9 @@ def one_capability(
     allowed = {NEVER_RUNS} if tier == 5 else {CHANGES_NOTHING} if tier < 2 else {NO_UNDO} | ids
     if undo not in allowed - {name}:
         yield Finding(
-            "INTAKE-UNDO", where, f"undo {undo!r} does not fit tier {tier}",
+            "INTAKE-UNDO",
+            where,
+            f"undo {undo!r} does not fit tier {tier}",
             f"Below 2: {CHANGES_NOTHING!r}. From 2: the capability that reverses it, or "
             f"{NO_UNDO!r}. At 5: {NEVER_RUNS!r}.",
         )
@@ -195,7 +213,9 @@ def one_capability(
         )
     for label in sorted(set(entry["labels"]) - known):
         yield Finding(
-            "INTAKE-LABEL", where, f"the profile has no label {label!r}",
+            "INTAKE-LABEL",
+            where,
+            f"the profile has no label {label!r}",
             f"Use one of {', '.join(sorted(known))}.",
         )
 
@@ -206,12 +226,17 @@ def one_never(entry: dict[str, Any], capabilities: dict[str, Any]) -> Iterator[F
     where = f"must_never[{entry['outcome']}]"
     if kind not in STOPS or not name.strip():
         yield Finding(
-            "INTAKE-NEVER", where, f"{entry['stopped_by']!r} does not say what stops it",
+            "INTAKE-NEVER",
+            where,
+            f"{entry['stopped_by']!r} does not say what stops it",
             f"Write kind:name, with a kind from {', '.join(STOPS)}.",
         )
     elif kind == "people":
         yield Finding(
-            "INTAKE-PEOPLE", where, "only people stop this", "The owner must accept that in words.",
+            "INTAKE-PEOPLE",
+            where,
+            "only people stop this",
+            "The owner must accept that in words.",
             blocks=False,
         )
     elif kind in ("prohibited", "limit", "approval") and name not in capabilities:
@@ -247,12 +272,16 @@ def against(intake: dict[str, Any], spec: AppSpec) -> Iterator[Finding]:
     built = {capability.id: capability for capability in spec.capabilities}
     for name in sorted(set(built) - set(planned)):
         yield Finding(
-            "INTAKE-NEW", f"capabilities[{name}]", "it is in the code and nobody agreed to it here",
+            "INTAKE-NEW",
+            f"capabilities[{name}]",
+            "it is in the code and nobody agreed to it here",
             "Have the owner agree and add it, or remove it from the code.",
         )
     for name in sorted(set(planned) - set(built)):
         yield Finding(
-            "INTAKE-NOT-BUILT", f"capabilities[{name}]", "it is agreed and not in the code",
+            "INTAKE-NOT-BUILT",
+            f"capabilities[{name}]",
+            "it is agreed and not in the code",
             "Build it, or take it out of the intake.",
         )
     for name in sorted(set(planned) & set(built)):
@@ -266,8 +295,10 @@ def compare(entry: dict[str, Any], capability: Capability, spec: AppSpec) -> Ite
     where = f"capabilities[{capability.id}]"
     prohibited = capability.risk_tier == 5
     undo = (
-        NEVER_RUNS if prohibited
-        else CHANGES_NOTHING if not capability.risk_tier.has_side_effect
+        NEVER_RUNS
+        if prohibited
+        else CHANGES_NOTHING
+        if not capability.risk_tier.has_side_effect
         else capability.compensation_capability or NO_UNDO
     )
     facts = {
@@ -291,7 +322,9 @@ def compare(entry: dict[str, Any], capability: Capability, spec: AppSpec) -> Ite
             yield drift(f"{where}.{name}", said, found)
     if entry["approved_by"] and not prohibited and not asks_a_person(spec, capability):
         yield Finding(
-            "INTAKE-NOT-ASKED", where, "an approver is named, but no control always asks one",
+            "INTAKE-NOT-ASKED",
+            where,
+            "an approver is named, but no control always asks one",
             "Add a require rule with require_human_approval, or correct the intake.",
         )
 
@@ -314,7 +347,8 @@ def still_stopped(
     }
     if not there[kind]:
         yield Finding(
-            "INTAKE-NOT-STOPPED", f"must_never[{entry['outcome']}]",
+            "INTAKE-NOT-STOPPED",
+            f"must_never[{entry['outcome']}]",
             f"nothing in the code is {entry['stopped_by']}",
             "Build the control. This is the outcome the owner said must never happen.",
         )
@@ -323,7 +357,9 @@ def still_stopped(
 def drift(where: str, said: Any, found: Any) -> Finding:
     """The page and the code disagree."""
     return Finding(
-        "INTAKE-DRIFT", where, f"the intake says {said!r}, the code says {found!r}",
+        "INTAKE-DRIFT",
+        where,
+        f"the intake says {said!r}, the code says {found!r}",
         "Find out which one is right. If the code is, the owner agrees to the new page first.",
     )
 

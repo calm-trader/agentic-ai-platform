@@ -68,7 +68,9 @@ def inside(folder: Path, *arguments: str) -> None:
     """Run this file again inside the case, so that its copy of the desk is the one imported."""
     subprocess.run(
         [sys.executable, __file__, "--inside", *arguments],
-        cwd=folder, env=environment(), check=True,
+        cwd=folder,
+        env=environment(),
+        check=True,
     )
 
 
@@ -102,8 +104,11 @@ def record_day(*, slow: bool, note: str, about: str, tamper: bool) -> None:
         except ApprovalRequired as wait:
             item, _, _ = platform.store.approval(str(wait.approval_id))
             platform.approvals.vote(
-                approval_id=item.approval_id, approver=supervisor(), now=platform.clock(),
-                outcome=DecisionOutcome.APPROVED, packet_digest=item.packet_digest,
+                approval_id=item.approval_id,
+                approver=supervisor(),
+                now=platform.clock(),
+                outcome=DecisionOutcome.APPROVED,
+                packet_digest=item.packet_digest,
             )
             with suppress(OutcomeUnknown):
                 agent.act(capability, arguments, key=f"{capability}-1", note=note)
@@ -144,8 +149,13 @@ APP = ("--app", "claims_desk.app:build")
 STAGES = {
     "intake": check("causeway-design-intake", "check_intake.py", "intake.toml", *APP),
     "policy": check(
-        "causeway-policy-review", "check_policy.py", *APP, "--cases", "policy_cases.json",
-        "--old", "policy.previous.json",
+        "causeway-policy-review",
+        "check_policy.py",
+        *APP,
+        "--cases",
+        "policy_cases.json",
+        "--old",
+        "policy.previous.json",
     ),
     "falsify": check("causeway-falsify", "run_attacks.py", *APP, "--attacks", "attacks"),
     **{

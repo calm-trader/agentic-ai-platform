@@ -102,7 +102,9 @@ def main() -> int:
     stops: list[Finding] = []
     asked: list[Condition] = []
     for part in (
-        linted(spec), stages(spec, release, args.results), wired(spec, args.production, release)
+        linted(spec),
+        stages(spec, release, args.results),
+        wired(spec, args.production, release),
     ):
         for item in part:
             (stops if isinstance(item, Finding) else asked).append(item)  # type: ignore[arg-type]
@@ -152,7 +154,8 @@ def stages(spec: AppSpec, release: str, folder: Path | None) -> Iterator[Finding
     """The earlier stages, each with a result for exactly this release."""
     wanted = ["Design intake", "Policy review", "Falsify"]
     wanted += [
-        f"Capability review: {c.id}" for c in spec.capabilities
+        f"Capability review: {c.id}"
+        for c in spec.capabilities
         if c.risk_tier is not RiskTier.R5_PROHIBITED
     ]
     found: dict[str, Any] = {}
@@ -175,8 +178,10 @@ def wired(spec: AppSpec, reference: str | None, release: str) -> Iterator[Findin
     """The production wiring: durable store, real keys, a validated judge."""
     if reference is None:
         yield Condition(
-            "deployment", "Nobody showed the production wiring to this gate: store, keys, "
-            "judge model, model agreements.", "whoever runs the platform",
+            "deployment",
+            "Nobody showed the production wiring to this gate: store, keys, "
+            "judge model, model agreements.",
+            "whoever runs the platform",
         )
         return
     try:
@@ -185,8 +190,12 @@ def wired(spec: AppSpec, reference: str | None, release: str) -> Iterator[Findin
         yield Finding("DEPLOYMENT", reference, str(exc), "It has to start before it goes live.")
         return
     if not isinstance(platform, Platform) or platform.environment != PRODUCTION:
-        yield Finding("DEPLOYMENT", reference, "it is not a production Platform",
-                      "Build it with environment='production', which is what checks the profile.")
+        yield Finding(
+            "DEPLOYMENT",
+            reference,
+            "it is not a production Platform",
+            "Build it with environment='production', which is what checks the profile.",
+        )
     elif release_id(platform.spec) != release:
         yield Finding("DEPLOYMENT", reference, "it runs another app or version", "Release one app.")
 
@@ -211,9 +220,19 @@ def framework(controls: Iterable[Control], root: Path) -> dict[str, str]:
     with tempfile.TemporaryDirectory() as scratch:
         report_file = Path(scratch) / "framework.xml"
         subprocess.run(
-            [sys.executable, "-m", "pytest", *files, "-q", "-p", "no:cacheprovider",
-             f"--junitxml={report_file}"],
-            cwd=root, capture_output=True, check=False,
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                *files,
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                f"--junitxml={report_file}",
+            ],
+            cwd=root,
+            capture_output=True,
+            check=False,
         )
         if not report_file.exists():
             return {}
@@ -257,7 +276,9 @@ def settle(control: Control, state: str, owner: str) -> Iterator[Finding | Condi
         return
     if state == NONE:
         yield Condition(
-            f"evidence:{control.id}", f"No result for {', '.join(control.checks)}.", owner,
+            f"evidence:{control.id}",
+            f"No result for {', '.join(control.checks)}.",
+            owner,
             needs_run=True,
         )
     if state == NA:
@@ -280,10 +301,14 @@ def signed(
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise CannotCheck(f"{path} cannot be read as sign-offs") from exc
     if record.get("release") != release:
-        return asked, [Finding(
-            "SIGNOFF", str(path), "these signatures are for another release",
-            f"People sign again, for {release}.",
-        )]
+        return asked, [
+            Finding(
+                "SIGNOFF",
+                str(path),
+                "these signatures are for another release",
+                f"People sign again, for {release}.",
+            )
+        ]
     problems, result = [], []
     for condition in asked:
         entry = entries.get(condition.item)
@@ -314,19 +339,30 @@ def faulty(entry: Mapping[str, Any]) -> str:
 
 
 def report(
-    release: str, stops: list[Finding], conditions: list[Condition], table: list[Row],
-    *, as_json: bool,
+    release: str,
+    stops: list[Finding],
+    conditions: list[Condition],
+    table: list[Row],
+    *,
+    as_json: bool,
 ) -> int:
     """Print the verdict, its reasons, and the control table."""
     open_items = [condition for condition in conditions if not condition.signed_by]
     verdict = "NO-GO" if stops else "GO WITH CONDITIONS" if open_items else "GO"
     if as_json:
-        print(json.dumps({
-            "check": "Release gate", "release": release, "verdict": verdict.lower(),
-            "findings": [asdict(item) for item in stops],
-            "conditions": [asdict(item) for item in conditions],
-            "controls": [asdict(row) for row in table],
-        }, indent=2))
+        print(
+            json.dumps(
+                {
+                    "check": "Release gate",
+                    "release": release,
+                    "verdict": verdict.lower(),
+                    "findings": [asdict(item) for item in stops],
+                    "conditions": [asdict(item) for item in conditions],
+                    "controls": [asdict(row) for row in table],
+                },
+                indent=2,
+            )
+        )
     else:
         print(f"Release gate: {verdict}\n  release {release}")
         for stop in stops:

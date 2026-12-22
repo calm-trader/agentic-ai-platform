@@ -114,9 +114,7 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
             preview=payment_preview,
             irreversible=True,
             max_amount=Decimal(500),
-            limits=(
-                Limit(LimitScope.SUBJECT, timedelta(days=30), max_amount=Decimal(1000)),
-            ),
+            limits=(Limit(LimitScope.SUBJECT, timedelta(days=30), max_amount=Decimal(1000)),),
             approval=supervisor,
             outputs=(OutputSpec("payment_ref"),),
         ),

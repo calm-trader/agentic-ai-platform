@@ -98,15 +98,21 @@ def release_id(spec: AppSpec) -> str:
     cover what lives elsewhere, such as the systems the handlers call.
     """
     files = sorted(
-        file for folder in sources_of(spec, ()) for file in Path(folder).rglob("*.py")
+        file
+        for folder in sources_of(spec, ())
+        for file in Path(folder).rglob("*.py")
         if not any(part.startswith(".") for part in file.relative_to(folder).parts)
     )
-    return digest({
-        "app": spec.name,
-        "code": [hashlib.sha256(file.read_bytes()).hexdigest() for file in files],
-        "packs": [pack.artifact_digest for pack in (spec.profile.guardrails, *spec.domain_packs)],
-        "profile": f"{spec.profile.id}@{spec.profile.version}",
-    })
+    return digest(
+        {
+            "app": spec.name,
+            "code": [hashlib.sha256(file.read_bytes()).hexdigest() for file in files],
+            "packs": [
+                pack.artifact_digest for pack in (spec.profile.guardrails, *spec.domain_packs)
+            ],
+            "profile": f"{spec.profile.id}@{spec.profile.version}",
+        }
+    )
 
 
 def asks_a_person(spec: AppSpec, capability: Capability) -> bool:
@@ -214,8 +220,10 @@ def finish(
     for item in sorted(findings, key=lambda found: not found.blocks):
         print(f"{'BLOCKS' if item.blocks else 'LOOK AT'} {item.code} {item.where}: {item.problem}")
         print(f"    fix: {item.fix}")
-    print(f"{verdict}: {sum(item.blocks for item in findings)} blocking, "
-          f"{sum(not item.blocks for item in findings)} to look at")
+    print(
+        f"{verdict}: {sum(item.blocks for item in findings)} blocking, "
+        f"{sum(not item.blocks for item in findings)} to look at"
+    )
     return BLOCKED if blocked else PASSED
 
 

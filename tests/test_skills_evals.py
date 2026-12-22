@@ -38,8 +38,13 @@ RUN: dict[str, Callable[[Path], Answer]] = {
     "causeway-policy-review": lambda f: policy(f, "--old", "policy.previous.json"),
     "causeway-falsify": falsify,
     "causeway-release-gate": lambda f: gate(
-        f, "--results", "release/results", "--signoffs", "release/signoffs.json",
-        "--framework-tests", str(ROOT),
+        f,
+        "--results",
+        "release/results",
+        "--signoffs",
+        "release/signoffs.json",
+        "--framework-tests",
+        str(ROOT),
     ),
     "causeway-incident-replay": _incident,
 }

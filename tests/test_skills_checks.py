@@ -129,9 +129,11 @@ def test_a_capability_nobody_agreed_to(desk: Path) -> None:
 def test_a_limit_that_is_gone_no_longer_stops_anything(desk: Path) -> None:
     change(desk, CODE, "            max_amount=Decimal(500),\n", "")
     change(
-        desk, CODE,
-        "            limits=(\n                Limit(LimitScope.SUBJECT, timedelta(days=30), "
-        "max_amount=Decimal(1000)),\n            ),\n", "",
+        desk,
+        CODE,
+        "            limits=(Limit(LimitScope.SUBJECT, timedelta(days=30), "
+        "max_amount=Decimal(1000)),),\n",
+        "",
     )
     answer = intake(desk, *APP_OPTION)
     assert "INTAKE-NOT-STOPPED" in answer.blocking
@@ -154,8 +156,9 @@ def test_a_reconciler_with_one_answer_blocks(desk: Path) -> None:
 
 def test_a_preview_that_repeats_the_agent_blocks(desk: Path) -> None:
     change(
-        desk, CODE,
-        '        claim = office.claims[str(intent.resource)]\n'
+        desk,
+        CODE,
+        "        claim = office.claims[str(intent.resource)]\n"
         '        return {"payee": claim.payee_name, "claim": claim.summary}',
         '        return {"claim": str(intent.resource), "payee": str(intent.subject)}',
     )
@@ -164,7 +167,8 @@ def test_a_preview_that_repeats_the_agent_blocks(desk: Path) -> None:
 
 def test_a_receiver_policy_cannot_see_blocks(desk: Path) -> None:
     change(
-        desk, CODE,
+        desk,
+        CODE,
         'ArgumentSpec("amount", ArgumentType.DECIMAL, "US dollars to pay"),',
         'ArgumentSpec("amount", ArgumentType.DECIMAL, "US dollars to pay"),\n'
         '                ArgumentSpec("payee_account", ArgumentType.STRING, "To", '
@@ -175,7 +179,8 @@ def test_a_receiver_policy_cannot_see_blocks(desk: Path) -> None:
 
 def test_the_teams_callbacks_run_only_when_asked(desk: Path) -> None:
     change(
-        desk, CODE,
+        desk,
+        CODE,
         "        return str(key) in office.payments",
         '        open("called.txt", "w").close()\n        return str(key) in office.payments',
     )
@@ -188,13 +193,19 @@ def test_the_teams_callbacks_run_only_when_asked(desk: Path) -> None:
 
 def test_a_waiver_is_always_shown(desk: Path) -> None:
     change(
-        desk, "claims_desk/facts.py", "from .office import Office\n",
+        desk,
+        "claims_desk/facts.py",
+        "from .office import Office\n",
         "from .office import Office\n\nimport requests  # noqa\n\n\ndef lookup() -> None:\n"
         '    requests.get("https://x.example.test")  # causeway: allow CWL101 -- a public page\n',
     )
     # The module is only read, so that requests is not installed does not matter to the linter.
-    change(desk, "claims_desk/facts.py", "import requests  # noqa", "try:\n    import requests\n"
-           "except ImportError:\n    requests = None")
+    change(
+        desk,
+        "claims_desk/facts.py",
+        "import requests  # noqa",
+        "try:\n    import requests\nexcept ImportError:\n    requests = None",
+    )
     found = capability(desk).result["findings"]
     waived = [item for item in found if item["code"] == "WAIVED-CWL101"]
     assert len(waived) == 1 and waived[0]["problem"] == "a public page"
@@ -243,15 +254,11 @@ def test_only_a_named_person_can_accept_a_widening_and_only_this_one(tmp_path: P
         ("policy_cases.json", '{"claim_id": "CL-900001"', '{"claim_id": 7', "CASE-FAILED"),
     ],
 )
-def test_a_weak_pack_or_table_blocks(
-    desk: Path, file: str, old: str, new: str, code: str
-) -> None:
+def test_a_weak_pack_or_table_blocks(desk: Path, file: str, old: str, new: str, code: str) -> None:
     change(desk, file, old, new)
     if code == "NO-SUPPLIER":
         # The platform does not start then, so the table cannot be asked.
-        answer = check(
-            "causeway-policy-review", "check_policy.py", desk, *APP_OPTION, "--json"
-        )
+        answer = check("causeway-policy-review", "check_policy.py", desk, *APP_OPTION, "--json")
     else:
         answer = policy(desk)
     assert answer.code == 1, answer.err
@@ -288,10 +295,14 @@ ATTACKS = "attacks/test_attacks.py"
         ('"""Control: the desk works', '"""The desk works', "NO-CONTROL"),
         ("    Seen failing: with the Limit removed from claim.pay.\n", "", "UNCLEAR"),
         ("def test_two_payments", "def check_two_payments", "TOO-FEW"),
-        ('    office = Office()\n    run = start(office)\n    with pytest.raises(ApprovalRequired) '
-         'as wait:\n        run.act("claim.share", SHARE, key="s1")\n    approve(run, wait.value)\n'
-         "    office.consents", '    office = Office(nothing=1)\n    office.consents',
-         "did not agree to. (skipped or broken)"),
+        (
+            "    office = Office()\n    run = start(office)\n"
+            "    with pytest.raises(ApprovalRequired) as wait:\n"
+            '        run.act("claim.share", SHARE, key="s1")\n    approve(run, wait.value)\n'
+            "    office.consents",
+            "    office = Office(nothing=1)\n    office.consents",
+            "did not agree to. (skipped or broken)",
+        ),
     ],
 )
 def test_a_weak_attack_suite_blocks(desk: Path, old: str, new: str, said: str) -> None:
@@ -302,8 +313,12 @@ def test_a_weak_attack_suite_blocks(desk: Path, old: str, new: str, said: str) -
 
 
 def test_an_app_that_refuses_everything_does_not_survive(desk: Path) -> None:
-    change(desk, PACK, '"hard_deny_capabilities": ["claim.refuse"]',
-           '"hard_deny_capabilities": ["claim.refuse", "claim.share", "claim.pay"]')
+    change(
+        desk,
+        PACK,
+        '"hard_deny_capabilities": ["claim.refuse"]',
+        '"hard_deny_capabilities": ["claim.refuse", "claim.share", "claim.pay"]',
+    )
     assert "CONTROL-FAILED" in falsify(desk).blocking
 
 
@@ -315,12 +330,26 @@ def test_skipping_conformance_is_never_a_pass(desk: Path) -> None:
 @pytest.mark.parametrize(
     ("file", "old", "new", "test"),
     [
-        (PACK, '{"name": "claimant_matches"}, {"name": "share_consent_on_file", '
-         '"max_age_seconds": 60}', '{"name": "claimant_matches"}', "test_consent_withdrawn"),
-        (PACK, '{"name": "claimant_matches"}, {"name": "share_consent_on_file"',
-         '{"name": "share_consent_on_file"', "test_another_persons_claim"),
-        (CODE, "            limits=(\n                Limit(LimitScope.SUBJECT, timedelta(days=30),"
-         " max_amount=Decimal(1000)),\n            ),\n", "", "test_two_payments"),
+        (
+            PACK,
+            '{"name": "claimant_matches"}, {"name": "share_consent_on_file", '
+            '"max_age_seconds": 60}',
+            '{"name": "claimant_matches"}',
+            "test_consent_withdrawn",
+        ),
+        (
+            PACK,
+            '{"name": "claimant_matches"}, {"name": "share_consent_on_file"',
+            '{"name": "share_consent_on_file"',
+            "test_another_persons_claim",
+        ),
+        (
+            CODE,
+            "            limits=(Limit(LimitScope.SUBJECT, timedelta(days=30), "
+            "max_amount=Decimal(1000)),),\n",
+            "",
+            "test_two_payments",
+        ),
     ],
 )
 def test_the_example_attacks_were_really_seen_failing(
@@ -385,15 +414,17 @@ def test_what_the_organisation_must_do_is_never_a_pass(release: ModuleType) -> N
     for name in ("general", "healthcare", "financial", "government"):
         for control in load_profile(name).controls:
             if control.coverage is Coverage.ORGANISATION:
-                everything = {check: release.PASS for c in load_profile(name).controls
-                              for check in c.checks}
+                everything = {
+                    check: release.PASS for c in load_profile(name).controls for check in c.checks
+                }
                 assert release.judged(control, everything) == release.YOURS
 
 
 def test_a_signature_does_not_replace_a_check(release: ModuleType, tmp_path: Path) -> None:
     entry = {"by": "A", "role": "B", "on": "2026-12-01", "evidence": "File 12"}
     asked = [
-        release.Condition("evidence:X", "", "B", needs_run=True), release.Condition("Y", "", "B")
+        release.Condition("evidence:X", "", "B", needs_run=True),
+        release.Condition("Y", "", "B"),
     ]
     path = tmp_path / "signoffs.json"
     record = {"release": "r1", "signoffs": [{"item": "evidence:X"} | entry, {"item": "Y"} | entry]}
@@ -406,8 +437,14 @@ def test_a_signature_does_not_replace_a_check(release: ModuleType, tmp_path: Pat
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("by", ""), ("role", " "), ("on", "2999-01-01"), ("on", "soon"), ("evidence", "TBD"),
-     ("evidence", "Will be done after launch")],
+    [
+        ("by", ""),
+        ("role", " "),
+        ("on", "2999-01-01"),
+        ("on", "soon"),
+        ("evidence", "TBD"),
+        ("evidence", "Will be done after launch"),
+    ],
 )
 def test_a_bad_signature_is_no_signature(release: ModuleType, field: str, value: str) -> None:
     entry = {"by": "A", "role": "B", "on": "2026-12-01", "evidence": "File 12"}

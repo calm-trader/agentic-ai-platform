@@ -55,8 +55,9 @@ def test_the_agent_never_sees_the_key(skill: str, tmp_path: Path) -> None:
     case = next(name for name, spec in KEY[skill].items() if not spec.get("clean"))
     folder = build(skill, case, tmp_path)
     text = "\n".join(
-        file.read_text(errors="replace") for file in folder.rglob("*") if file.suffix != ".db"
-        and file.is_file()
+        file.read_text(errors="replace")
+        for file in folder.rglob("*")
+        if file.suffix != ".db" and file.is_file()
     )
     spec = KEY[skill][case]
     assert spec["fault"] not in text

@@ -61,10 +61,14 @@ def main() -> int:
 
     findings: list[Finding] = []
     if broken:
-        findings.append(Finding(
-            "CHAIN-BROKEN", "evidence", broken,
-            "Stop. Copy the file for forensics. Compare with the last anchor kept elsewhere.",
-        ))
+        findings.append(
+            Finding(
+                "CHAIN-BROKEN",
+                "evidence",
+                broken,
+                "Stop. Copy the file for forensics. Compare with the last anchor kept elsewhere.",
+            )
+        )
     if args.reconcile and platform is not None and not broken:
         findings += settled(platform, reconstruct(store, run_id), args.action)
         mine = [event for event in store.events() if event.run_id == run_id]
@@ -123,7 +127,9 @@ def unknowns(
     for action_id in run_.to_reconcile:
         if action in (None, action_id):
             yield Finding(
-                "OUTCOME-UNKNOWN", action_id, "it started, and nobody confirmed whether it landed",
+                "OUTCOME-UNKNOWN",
+                action_id,
+                "it started, and nobody confirmed whether it landed",
                 "Do not retry it. Ask the downstream system, then run --reconcile.",
             )
     voted = {e.payload.get("approval_id") for e in chosen if e.event_type == names.VOTE_CAST}
@@ -132,7 +138,9 @@ def unknowns(
             event.payload.get("approval_id") not in voted
         ):
             yield Finding(
-                "REVIEW-OPEN", str(event.action_id), "an emergency was used and nobody reviewed it",
+                "REVIEW-OPEN",
+                str(event.action_id),
+                "an emergency was used and nobody reviewed it",
                 "Someone other than the requester reviews it now.",
             )
 
@@ -173,9 +181,7 @@ def protected(store: Store, chosen: list[EvidenceEvent], args: Any) -> list[str]
     return lines
 
 
-def settled(
-    platform: Platform, run_: RunReconstruction, action: str | None
-) -> Iterator[Finding]:
+def settled(platform: Platform, run_: RunReconstruction, action: str | None) -> Iterator[Finding]:
     """Ask the downstream system about each unknown action, once."""
     for action_id in run_.to_reconcile:
         if action not in (None, action_id):
