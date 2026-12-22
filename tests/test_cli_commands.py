@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
@@ -295,6 +296,66 @@ def test_evidence_verify(run: Run, tmp_path: Path) -> None:
     assert run("evidence", "verify", str(shorter), *anchored, *key)[0] == 1
 
 
+def test_an_auditor_checks_an_export_without_the_platform(run: Run, tmp_path: Path) -> None:
+    private, public = EcdsaSigner.generate()
+    signer = EcdsaSigner(active_key_id="k", private_key=private, tag_key=b"t" * 32)
+    path = tmp_path / "store.db"
+    store = SqliteStore(path)
+    acted(store, signer)
+    held = anchor(store, signer)
+    store.close()
+    away = tmp_path / "auditor"
+    away.mkdir()
+    (away / "anchor.json").write_text(canonical_json(asdict(held)))
+    (away / "key.pem").write_bytes(public)
+    code, document = run("evidence", "export", "--store", str(path), str(away / "chain.jsonl"))
+    assert code == 0 and document["events"] == held.sequence
+    assert "Robin" not in (away / "chain.jsonl").read_text()
+    path.unlink()
+
+    def audit() -> int:
+        """Another process, in a folder that holds the three files and nothing else."""
+        command = [sys.executable, "-m", "causeway.cli", "evidence", "verify", "chain.jsonl"]
+        return subprocess.run(
+            [*command, "--anchor", "anchor.json", "--public-key", "key.pem"],
+            cwd=away,
+            capture_output=True,
+            env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[1] / "src")},
+            check=False,
+        ).returncode
+
+    assert audit() == 0
+    (away / "key.pem").write_bytes(EcdsaSigner.generate()[1])
+    assert audit() == 1  # not the key that signed the anchor
+    (away / "key.pem").write_bytes(public)
+    lines = (away / "chain.jsonl").read_text().splitlines(keepends=True)
+    (away / "chain.jsonl").write_text("".join(lines[:-1]))
+    assert audit() == 1
+
+
+def test_export_writes_over_nothing_and_exports_nothing_broken(run: Run, tmp_path: Path) -> None:
+    path, out = tmp_path / "store.db", tmp_path / "chain.jsonl"
+    export = ("evidence", "export", str(out))
+    assert run(*export, "--store", str(path))[0] == 2 and not path.exists()
+    assert run(*export)[0] == 2
+    assert run(*export, "--app", APP)[0] == 2  # a fresh sandbox has no evidence to give
+    store = SqliteStore(path)
+    acted(store, HmacSigner())
+    store.close()
+    out.write_text("earlier evidence")
+    assert run(*export, "--store", str(path))[0] == 2
+    assert out.read_text() == "earlier evidence"
+    out.unlink()
+    with sqlite3.connect(path) as db:
+        triggers = db.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall()
+        for (name,) in triggers:  # whoever holds the file can take the guard off it
+            db.execute(f"DROP TRIGGER {name}")
+        assert db.execute("DELETE FROM events WHERE sequence = 2").rowcount == 1
+    db.close()
+    assert run(*export, "--store", str(path))[0] == 1
+    assert not out.exists()
+
+
 def test_evidence_verify_does_not_create_what_it_should_check(run: Run, tmp_path: Path) -> None:
     missing = tmp_path / "typo.db"
     assert run("evidence", "verify", "--store", str(missing))[0] == 2
@@ -401,4 +462,3 @@ def test_serve_mcp_without_a_session_does_not_start(tmp_path: Path) -> None:
         check=False,
     )
     assert done.returncode == 2 and done.stdout == b"" and b"gone.json" in done.stderr
-
