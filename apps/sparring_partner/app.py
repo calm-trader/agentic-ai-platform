@@ -47,7 +47,10 @@ def person(
 ENGINEER: Final = person("eng-rivera", "ml-engineer")
 """Has no ``model-risk-read`` entitlement, so one standard is withheld."""
 RISK_LEAD: Final = person("risk-okonkwo", "model-risk-approver")
-RISK_SECOND: Final = person("risk-lindqvist", "model-risk-approver")
+COMMITTEE: Final = (
+    person("cmt-lindqvist", "model-risk-committee"),
+    person("cmt-haddad", "model-risk-committee"),
+)
 
 
 def release_manager() -> Principal:

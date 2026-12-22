@@ -42,6 +42,8 @@ _CASE = ArgumentSpec("case_id", ArgumentType.STRING, "Review case", pattern=r"MR
 
 _CASE_REVIEW = ApprovalRequirement("ml-platform-reviews", frozenset({"model-risk-approver"}))
 _MODEL_RISK = ApprovalRequirement("model-risk-queue", frozenset({"model-risk-approver"}))
+_COMMITTEE = ApprovalRequirement("model-risk-queue", frozenset({"model-risk-committee"}))
+"""Promotion is approved by people whose role cannot ask for one."""
 
 
 def _say_what_blocks(arguments: Mapping[str, Any]) -> None:
@@ -248,7 +250,7 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             reconciler=landed,
             required_auth_strength=AuthStrength.STEP_UP,
             requires_attested_workload=True,
-            approval=_MODEL_RISK,
+            approval=_COMMITTEE,
         ),
         Capability(
             id=DELETE_LINEAGE,
