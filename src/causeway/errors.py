@@ -125,14 +125,15 @@ class ApprovalRequired(CausewayError):
     """The action needs a human decision that has not been made yet.
 
     Not a failure: it is the workflow's cue to checkpoint and pause. Resume with
-    the ``action_id`` alone. The guard stored the action, so there is nothing for
+    the ``action_id`` and ``run_id``. The guard stored the action, so there is nothing for
     the caller to restate, or to change.
     """
 
     reason_code = "approval_required"
 
-    def __init__(self, message: str, *, action_id: str, approval_id: str) -> None:
+    def __init__(self, message: str, *, action_id: str, approval_id: str, run_id: str) -> None:
         super().__init__(message)
+        self.run_id = run_id
         self.action_id = action_id
         self.approval_id = approval_id
 
