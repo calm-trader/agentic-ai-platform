@@ -6,49 +6,56 @@
   "labels": [
     {
       "id": "cui_basic",
-      "title": "Controlled unclassified information, basic (banner CUI)",
+      "title": "Controlled unclassified information, basic",
       "min_class": "restricted",
-      "source": "GOV-CUI-01"
+      "source": "GOV-CUI-01",
+      "marking": "CUI"
     },
     {
       "id": "privacy_act_record",
-      "title": "Record retrieved by a person's name or number, 5 USC 552a (banner CUI)",
+      "title": "Record retrieved by a person's name or number, 5 USC 552a",
       "min_class": "restricted",
-      "source": "GOV-PA-01"
+      "source": "GOV-PA-01",
+      "marking": "CUI"
     },
     {
       "id": "ssn",
-      "title": "Social security number (banner CUI)",
+      "title": "Social security number",
       "min_class": "regulated",
-      "source": "GOV-CUI-01"
+      "source": "GOV-CUI-01",
+      "marking": "CUI"
     },
     {
       "id": "federal_tax_information",
-      "title": "Tax returns and return information, 26 USC 6103 (banner CUI//SP-TAX)",
+      "title": "Tax returns and return information, 26 USC 6103",
       "min_class": "regulated",
       "obligations": [
         "emit_enhanced_evidence"
       ],
-      "source": "GOV-CUI-01"
+      "source": "GOV-CUI-01",
+      "marking": "CUI//SP-TAX"
     },
     {
       "id": "health_information",
-      "title": "Health information held by the agency (banner depends on the authority)",
+      "title": "Health information held by the agency. Some authorities need a specified banner",
       "min_class": "regulated",
-      "source": "GOV-CUI-01"
+      "source": "GOV-CUI-01",
+      "marking": "CUI"
     },
     {
       "id": "law_enforcement",
       "title": "Law enforcement or investigation detail. The model is not told what it is",
       "min_class": "regulated",
       "fallback": "withhold",
-      "source": "GOV-CUI-01"
+      "source": "GOV-CUI-01",
+      "marking": "CUI"
     },
     {
       "id": "unverified_match",
       "title": "Computer matching result that nobody has checked independently yet",
       "min_class": "restricted",
-      "source": "GOV-PA-04"
+      "source": "GOV-PA-04",
+      "marking": "CUI"
     },
     {
       "id": "prohibited_factor",
@@ -66,6 +73,11 @@
       "source": "GOV-CUI-02"
     }
   ],
+  "detectors": {
+    "ssn": "ssn",
+    "email": "privacy_act_record",
+    "us_phone": "privacy_act_record"
+  },
   "purposes": [
     {
       "id": "benefits_administration",
@@ -159,7 +171,7 @@
   ],
   "retention": [
     {
-      "class_id": "adjudication_record",
+      "id": "adjudication_record",
       "title": "Case file, decision, approval, notice and any AI output that was relied on",
       "minimum": "Set by the agency's own schedule",
       "days": null,
@@ -167,7 +179,7 @@
       "note": "No default. Nothing is disposed of until the agency sets a period."
     },
     {
-      "class_id": "disclosure_accounting",
+      "id": "disclosure_accounting",
       "title": "Accounting of disclosures to outside parties",
       "minimum": "5 years or the life of the record, whichever is longer",
       "days": null,
@@ -175,7 +187,7 @@
       "note": "Depends on the life of the record, so no fixed number of days is safe."
     },
     {
-      "class_id": "security_event_log",
+      "id": "security_event_log",
       "title": "Security event logs",
       "minimum": "30 months",
       "days": 913,
@@ -183,7 +195,7 @@
       "note": "M-26-14 asks for at least 12 months. The schedule still names the rescinded M-21-31."
     },
     {
-      "class_id": "access_record_special",
+      "id": "access_record_special",
       "title": "Access records of systems with special accountability",
       "minimum": "6 years after the account ends",
       "days": null,
@@ -191,7 +203,7 @@
       "note": "The clock starts when the account closes, not at the event."
     },
     {
-      "class_id": "transitory",
+      "id": "transitory",
       "title": "Drafts and scratch prompts nobody relied on",
       "minimum": "When no longer needed, under 180 days",
       "days": 180,
@@ -199,6 +211,7 @@
       "note": "Not for anything that shows how a decision was made."
     }
   ],
+  "default_retention": "adjudication_record",
   "requirements": {
     "durable_store": true,
     "asymmetric_signer": true,

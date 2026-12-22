@@ -85,6 +85,12 @@ def test_hidden_and_forbidden_labels_are_not_shown_even_as_tokens() -> None:
     assert not labels.get("classified").storable
 
 
+def test_labels_carry_the_banner_from_the_registry() -> None:
+    labels = load_profile("government").labels
+    assert labels.get("privacy_act_record").marking == "CUI"
+    assert labels.get("federal_tax_information").marking == "CUI//SP-TAX"
+
+
 def test_rescinded_memos_are_named_only_as_rescinded() -> None:
     for control in controls().values():
         for old in ("M-21-31", "M-22-18", "M-23-16"):
@@ -99,7 +105,7 @@ def test_what_a_library_cannot_give_is_the_agencys_job() -> None:
         assert known[name]["coverage"] == "organisation"
         assert not known[name].get("checks")
     assert "does not provide one" in known["GOV-CRY-01"]["you_must"]
-    assert known["GOV-FED-01"]["status"] == "not_yet_effective"
+    assert known["GOV-FED-01"]["status"] == "final_not_in_effect"
 
 
 def test_an_enforced_control_names_a_check_and_every_control_names_your_part() -> None:
@@ -122,7 +128,7 @@ def test_no_claim_the_library_cannot_make() -> None:
 
 def test_case_records_have_no_invented_period() -> None:
     raw = json.loads((FILES / "profile.json").read_text(encoding="utf-8"))
-    periods = {item["class_id"]: item["days"] for item in raw["retention"]}
+    periods = {item["id"]: item["days"] for item in raw["retention"]}
     assert periods["adjudication_record"] is None
     assert periods["disclosure_accounting"] is None
     assert periods["security_event_log"] >= 30 * 30
@@ -190,7 +196,7 @@ def note_taker(label: str, ran: list[str]) -> Platform:
     )
 
 
-def file_note(label: str, purpose: str, ran: list[str]) -> None:
+def file_note(platform: Platform, purpose: str) -> None:
     person = Principal(
         id="caseworker-1",
         kind=PrincipalKind.HUMAN,
@@ -199,7 +205,7 @@ def file_note(label: str, purpose: str, ran: list[str]) -> None:
         authenticated_at=datetime.now(UTC),
     )
     workload = WorkloadIdentity("notes", "1", "sandbox", attested=True)
-    run = note_taker(label, ran).begin(principal=person, workload=workload, purpose=purpose)
+    run = platform.begin(principal=person, workload=workload, purpose=purpose)
     run.act("note.file", {}, key="note")
 
 
@@ -215,9 +221,11 @@ def file_note(label: str, purpose: str, ran: list[str]) -> None:
 )
 def test_a_label_stops_the_action(label: str, purpose: str, reason: str) -> None:
     ran: list[str] = []
+    platform = note_taker(label, ran)
     with pytest.raises(PolicyDenied) as refusal:
-        file_note(label, purpose, ran)
-    assert refusal.value.reason_code == reason
+        file_note(platform, purpose)
+    assert refusal.value.action_id is not None
+    assert platform.why(refusal.value.action_id, reader="operator", reason="test") == reason
     assert not ran
 
 
@@ -230,5 +238,5 @@ def test_a_label_stops_the_action(label: str, purpose: str, reason: str) -> None
 )
 def test_the_same_note_is_filed_when_the_label_allows_it(label: str, purpose: str) -> None:
     ran: list[str] = []
-    file_note(label, purpose, ran)
+    file_note(note_taker(label, ran), purpose)
     assert len(ran) == 1

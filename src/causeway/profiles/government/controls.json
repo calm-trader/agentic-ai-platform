@@ -216,7 +216,7 @@
       "status_date": "2026-12-22",
       "url": "https://www.govinfo.gov/content/pkg/USREPORTS-397/pdf/USREPORTS-397-254.pdf",
       "coverage": "supported",
-      "mechanism": "An adverse determination needs facts about the exact notice version: it states reasons and appeal rights. Then a named official approves that version. The agent has no way to end a benefit by itself.",
+      "mechanism": "An adverse determination needs facts about the exact notice version: it states reasons and appeal rights. Then a named official is shown the text of that version and approves it. If the text changes, the approval no longer counts. The agent has no way to end a benefit by itself.",
       "checks": [
         "CW-FACT-01",
         "CW-FACT-04",
@@ -429,7 +429,7 @@
       "source": "FedRAMP Consolidated Rules for 2026",
       "title": "FedRAMP Certification of cloud services",
       "requirement": "FedRAMP now speaks of Certification, not authorization, with classes A to D in place of Low, Moderate and High. The classes do not map one for one. The rules bind all stakeholders from 1 January 2027. New Rev. 5 applications end on 11 June 2027. Existing Rev. 5 certifications stay active until at least 31 December 2028.",
-      "status": "not_yet_effective",
+      "status": "final_not_in_effect",
       "status_date": "2026-12-22",
       "url": "https://www.fedramp.gov/2026/timeline/",
       "coverage": "organisation",
