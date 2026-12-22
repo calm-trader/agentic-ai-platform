@@ -1,0 +1,558 @@
+"""The token vault: what a model sees instead of a protected value.
+
+A model that is not cleared for a label gets ``[SSN:kfbdpalmcg]`` where the number
+was. It can still say "send [SSN:kfbdpalmcg] to the agency", and the guard puts the
+real value back after it has accepted the action. The model never held the number,
+so it cannot leak, paraphrase or be tricked into repeating it.
+
+Tokens belong to one run. They are derived with the platform's key, so nobody can
+work a value out from a token without that key, and a token from another run, or one
+a model made up, does not resolve.
+
+The vault lives in the memory of the process that runs the guard. After a restart
+its tokens no longer resolve and an action that uses one is refused; the action
+record already holds resolved values, so an action that is waiting for approval is
+not affected. Anyone who can call ``resolve_tree`` can read the values, so an agent
+in its own process must be given tokens and never the vault.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Iterable, Mapping, Sequence, Set
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from typing import Any, Final, Protocol
+
+from ..canonical import CanonicalEncodingError, canonical_json
+from ..contracts.labels import DataLabel, Fallback, LabelScheme
+from ..errors import ContractViolation, ValidationFailed
+from .detect import detect, detector_labels, fold
+
+MIN_KNOWN_LENGTH: Final = 4
+"""Copies of a protected value shorter than this are not searched for in other text.
+Replacing every "42" in a document would destroy it and protect nobody."""
+
+_TAG_LENGTH: Final = 10
+_TAG_LETTERS = str.maketrans("0123456789abcdef", "abcdefghijklmnop")
+"""Tags use letters only, so a token can never look like an account number."""
+
+_TOKEN = re.compile(r"\[([A-Za-z0-9_.\-]+):([a-p]{10,64})\]")
+_WITHHELD = re.compile(r"\[\s*([A-Za-z0-9_.\-]+)\s+withheld\s*\]", re.IGNORECASE)
+_TOKEN_LIKE = re.compile(r"\[\s*([A-Za-z0-9_.\-]+)\s*:[^\]\n]{0,80}\]?")
+
+
+FieldLabels = Mapping[str, str] | Mapping[str, frozenset[str]]
+"""Field name or dotted path, to the label or labels its value carries."""
+
+
+class Tagger(Protocol):
+    """The one thing the vault needs from the platform signer."""
+
+    def tag(self, context: str, value: str) -> str:
+        """A keyed, deterministic tag for ``value`` within ``context``."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class View:
+    """Data as one model may see it."""
+
+    data: Any
+    clear: frozenset[str] = frozenset()
+    """Labels of values left readable. These raise the run's high-water mark."""
+    tokenised: int = 0
+    withheld: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    value: Any = field(repr=False)
+    label: str
+    labels: frozenset[str]
+    """The label it was protected under, plus labels of anything nested inside it."""
+
+
+@dataclass(slots=True)
+class _Tally:
+    clear: set[str] = field(default_factory=set)
+    tokenised: int = 0
+    withheld: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _Span:
+    start: int
+    end: int
+    labels: frozenset[str]
+    marker: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Known:
+    """How to find one protected value again, however it is spaced."""
+
+    pattern: re.Pattern[str]
+    needle: str = field(repr=False)
+    numeric: bool
+    labels: set[str] = field(default_factory=set)
+
+
+class TokenVault:
+    """Holds one run's protected values and hands out placeholders for them."""
+
+    def __init__(
+        self,
+        signer: Tagger,
+        run_id: str,
+        labels: LabelScheme,
+        *,
+        detectors: Mapping[str, str] | None = None,
+    ) -> None:
+        """``detectors`` maps a detector name to a label id; see ``detector_labels``."""
+        self._signer = signer
+        self._run_id = run_id
+        self._labels = labels
+        self._label_for = detector_labels(labels, detectors)
+        self._entries: dict[str, _Entry] = {}
+        self._known: dict[str, _Known] = {}
+        self._composed: dict[str, str] = {}
+        """Sentences ``resolve_tree`` completed, to the same sentence with its tokens."""
+        self._names: dict[str, str] = {}
+        for label in labels.all():
+            name = _display(label.id)
+            if name in self._names:
+                raise ContractViolation(
+                    f"labels {self._names[name]!r} and {label.id!r} would share a token name"
+                )
+            self._names[name] = label.id
+
+    def __repr__(self) -> str:
+        return f"TokenVault(run_id={self._run_id!r}, entries={len(self._entries)})"
+
+    @property
+    def run_id(self) -> str:
+        """The run whose tokens these are."""
+        return self._run_id
+
+    # -- protecting -----------------------------------------------------------
+
+    def protect(self, value: Any, label: str) -> str:
+        """Swap ``value`` for its token, or for a marker if the label is withheld.
+
+        The same value and label always give the same token within a run, so a model
+        can tell that two fields hold the same thing.
+        """
+        declared = self._labels.get(label)
+        held = self._entries.get(value) if isinstance(value, str) else None
+        if held is not None and held.label == label:
+            return str(value)
+        value, inner = self._expand(value)
+        try:
+            body = canonical_json(value)
+        except CanonicalEncodingError as exc:
+            raise ContractViolation("a protected value must be plain data") from exc
+        if declared.storable:
+            self._remember(value, label)
+        if declared.fallback is Fallback.WITHHOLD or not declared.storable:
+            return f"[{_display(label)} withheld]"
+        return self._issue(value, body, declared, inner | {label})
+
+    def protect_all(self, value: Any, labels: Iterable[str]) -> str:
+        """Protect one value that carries several labels, under the strictest of them."""
+        every = frozenset(labels)
+        if not every:
+            raise ContractViolation("protect_all needs at least one label")
+        placeholder = self.protect(value, self._strictest(every))
+        entry = self._entries.get(placeholder)
+        if entry is not None:
+            self._entries[placeholder] = _Entry(entry.value, entry.label, entry.labels | every)
+            for label in every:
+                self._remember(entry.value, label)
+        return placeholder
+
+    def protect_tree(
+        self, data: Mapping[str, Any], field_labels: FieldLabels
+    ) -> dict[str, Any]:
+        """Protect every labelled field, for a reader cleared for nothing.
+
+        A key of ``field_labels`` is a field name, matched at any depth, or a dotted
+        path. A labelled field is replaced as a whole. The exception is a sentence this
+        vault itself completed in ``resolve_tree``: that goes back to the form it had
+        with its tokens, so a judge can still read the rest.
+
+        Unlabelled text is searched for values this run has protected and for the
+        shapes in ``detect``, because a name in the ``patient`` field usually turns up
+        again in ``notes``.
+        """
+        result: dict[str, Any] = self.view(dict(data), field_labels).data
+        return result
+
+    def view(
+        self,
+        data: Any,
+        field_labels: FieldLabels,
+        *,
+        clear: frozenset[str] = frozenset(),
+    ) -> View:
+        """``protect_tree`` for a reader who may see the labels in ``clear``."""
+        for declared in field_labels.values():
+            for label in _as_set(declared):
+                self._labels.get(label)
+        clear = frozenset(label for label in clear if self._labels.get(label).storable)
+        # Learn every labelled value first, so a copy is caught wherever it sits.
+        self._learn(data, field_labels, ())
+        tally = _Tally()
+        rendered = self._render(data, field_labels, (), clear, tally)
+        return View(rendered, frozenset(tally.clear), tally.tokenised, tally.withheld)
+
+    # -- resolving ------------------------------------------------------------
+
+    def resolve_tree(
+        self, arguments: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, frozenset[str]]]:
+        """Put real values back, and say which labels each argument now carries.
+
+        A whole-argument token keeps the value's type; one inside a sentence becomes
+        text. A known value written out in clear is found too, so a model that read a
+        number in one place cannot launder it by typing it instead of its token.
+
+        Raises ``ValidationFailed`` for a token this run did not issue and for a
+        withheld marker. A guess is never passed through as text, because a system
+        downstream would file the literal token as somebody's record.
+        """
+        resolved: dict[str, Any] = {}
+        labels: dict[str, frozenset[str]] = {}
+        for name, value in arguments.items():
+            found: set[str] = set()
+            resolved[name] = self._resolve(name, value, found)
+            if found:
+                labels[name] = frozenset(found)
+                self._note_composed(value, resolved[name])
+        return resolved, labels
+
+    # -- internals ------------------------------------------------------------
+
+    def _issue(self, value: Any, body: str, label: DataLabel, labels: frozenset[str]) -> str:
+        keyed = self._signer.tag("token", canonical_json([self._run_id, label.id, body]))
+        # Hash the keyed tag so the token does not depend on how a signer formats it:
+        # a constant prefix such as "v1:" would otherwise make tokens collide.
+        letters = hashlib.sha256(keyed.encode()).hexdigest().translate(_TAG_LETTERS)
+        for length in range(_TAG_LENGTH, len(letters) + 1):
+            token = f"[{_display(label.id)}:{letters[:length]}]"
+            held = self._entries.get(token)
+            if held is None:
+                self._entries[token] = _Entry(value, label.id, labels)
+                return token
+            if canonical_json(held.value) == body:
+                self._entries[token] = _Entry(held.value, label.id, held.labels | labels)
+                return token
+        raise ContractViolation("could not issue a unique token")  # pragma: no cover
+
+    def _expand(self, value: Any) -> tuple[Any, frozenset[str]]:
+        """Resolve tokens inside a value about to be protected.
+
+        A drafted letter may already contain tokens. Its own token must stand for the
+        real letter, or resolving it would send placeholders to the recipient.
+        """
+        found: set[str] = set()
+
+        def swap(match: re.Match[str]) -> str:
+            entry = self._entries.get(match.group())
+            if entry is None:
+                return match.group()
+            found.update(entry.labels)
+            return _text(entry.value)
+
+        def walk(item: Any) -> Any:
+            if isinstance(item, str):
+                return _TOKEN.sub(swap, item)
+            if isinstance(item, Mapping):
+                return {walk(key): walk(child) for key, child in item.items()}
+            if isinstance(item, (list, tuple)):
+                return [walk(child) for child in item]
+            return item
+
+        return walk(value), frozenset(found)
+
+    def _remember(self, value: Any, label: str) -> None:
+        """Note every scalar in ``value`` so a copy elsewhere is recognised."""
+        if isinstance(value, Mapping):
+            for child in value.values():
+                self._remember(child, label)
+            return
+        if isinstance(value, (list, tuple, Set)):
+            for child in value:
+                self._remember(child, label)
+            return
+        if value is None or isinstance(value, bool):
+            return
+        key = " ".join(fold(_text(value))[0].split())
+        if len(key) < MIN_KNOWN_LENGTH:
+            return
+        if key not in self._known:
+            self._known[key] = _recognise(key)
+        self._known[key].labels.add(label)
+
+    def _note_composed(self, original: Any, resolved: Any) -> None:
+        if (
+            isinstance(original, str)
+            and isinstance(resolved, str)
+            and original.strip() not in self._entries
+        ):
+            self._composed.setdefault(resolved.strip(), original)
+
+    def _strictest(self, labels: Iterable[str]) -> str:
+        def strictness(label_id: str) -> tuple[bool, bool, int, str]:
+            label = self._labels.get(label_id)
+            return (
+                not label.storable,
+                label.fallback is Fallback.WITHHOLD,
+                label.min_class.rank,
+                label.id,
+            )
+
+        return max(labels, key=strictness)
+
+    def _labels_at(
+        self, field_labels: FieldLabels, path: tuple[str | int, ...]
+    ) -> frozenset[str]:
+        """The labels for a field, by name and by dotted path together."""
+        names = [str(part) for part in path if isinstance(part, str)]
+        if not path or not isinstance(path[-1], str):
+            candidates = {".".join(str(part) for part in path)}
+        else:
+            candidates = {names[-1], ".".join(names), ".".join(str(part) for part in path)}
+        return frozenset().union(
+            *(_as_set(field_labels[name]) for name in candidates if name in field_labels)
+        )
+
+    def _learn(
+        self, data: Any, field_labels: FieldLabels, path: tuple[str | int, ...]
+    ) -> None:
+        labels = self._labels_at(field_labels, path)
+        if labels and not self._is_composed(data):
+            for label in labels:
+                if self._labels.get(label).storable:
+                    self._remember(self._expand(data)[0], label)
+        for key, child in _children(data):
+            self._learn(child, field_labels, (*path, key))
+
+    def _render(
+        self,
+        data: Any,
+        field_labels: FieldLabels,
+        path: tuple[str | int, ...],
+        clear: frozenset[str],
+        tally: _Tally,
+    ) -> Any:
+        labels = self._labels_at(field_labels, path)
+        if labels:
+            if labels - clear:
+                if self._is_composed(data):
+                    return self._scrub(self._composed[data.strip()], "", clear, tally)
+                return self._counted(self.protect_all(data, labels), tally)
+            tally.clear.update(labels)
+        if isinstance(data, Mapping):
+            rendered: dict[Any, Any] = {}
+            for key, child in data.items():
+                shown = self._scrub(str(key), "", clear, tally)
+                rendered[shown] = self._render(child, field_labels, (*path, str(key)), clear, tally)
+            return rendered
+        if isinstance(data, (list, tuple, Set)):
+            items = sorted(data, key=canonical_json) if isinstance(data, Set) else data
+            return [
+                self._render(child, field_labels, (*path, index), clear, tally)
+                for index, child in enumerate(items)
+            ]
+        if data is None or isinstance(data, bool):
+            return data
+        context = next((part for part in reversed(path) if isinstance(part, str)), "")
+        text = _text(data)
+        shown = self._scrub(text, context, clear, tally)
+        if isinstance(data, str):
+            return shown
+        # A number stays a number unless it turned out to be a protected value.
+        return data if shown == text else shown
+
+    def _counted(self, placeholder: str, tally: _Tally) -> str:
+        if placeholder in self._entries:
+            tally.tokenised += 1
+        else:
+            tally.withheld += 1
+        return placeholder
+
+    def _is_composed(self, value: Any) -> bool:
+        """Whether this is a sentence around protected values, not one such value."""
+        if not isinstance(value, str) or value.strip() not in self._composed:
+            return False
+        key = " ".join(fold(value)[0].split())
+        return key not in self._known
+
+    def _scrub(self, text: str, context: str, clear: frozenset[str], tally: _Tally) -> str:
+        """Replace protected values found inside free text."""
+        out: list[str] = []
+        for piece, is_token in self._pieces(text):
+            if is_token:
+                out.append(piece)
+                continue
+            cursor = 0
+            hidden: list[_Span] = []
+            for span in self._find(piece, context):
+                if span.marker is None and span.labels <= clear:
+                    # Dropped before merging, or a readable chart that mentions one
+                    # hidden number would be hidden with it.
+                    tally.clear.update(span.labels)
+                else:
+                    hidden.append(span)
+            for span in _merge(hidden):
+                out.append(piece[cursor : span.start])
+                if span.labels - clear:
+                    found = piece[span.start : span.end]
+                    out.append(self._counted(self.protect_all(found, span.labels), tally))
+                else:
+                    tally.withheld += 1
+                    out.append(span.marker or "")
+                cursor = span.end
+            out.append(piece[cursor:])
+        return "".join(out)
+
+    def _pieces(self, text: str) -> list[tuple[str, bool]]:
+        """Split ``text`` around tokens this run issued, which are already safe."""
+        pieces: list[tuple[str, bool]] = []
+        cursor = 0
+        for match in _TOKEN.finditer(text):
+            if match.group() in self._entries:
+                pieces.append((text[cursor : match.start()], False))
+                pieces.append((match.group(), True))
+                cursor = match.end()
+        pieces.append((text[cursor:], False))
+        return pieces
+
+    def _find(self, text: str, context: str) -> list[_Span]:
+        spans = self._find_known(text)
+        for hit in detect(text, context=context):
+            label = self._label_for(hit.detector)
+            if label is None:
+                marker = f"[{hit.detector.value.upper()} withheld]"
+                spans.append(_Span(hit.start, hit.end, frozenset(), marker))
+            else:
+                spans.append(_Span(hit.start, hit.end, frozenset({label})))
+        return spans
+
+    def _find_known(self, text: str) -> list[_Span]:
+        folded, origin = fold(text)
+        digits = "".join(char for char in folded if char.isdigit())
+        return [
+            _Span(origin[match.start()], origin[match.end() - 1] + 1, frozenset(known.labels))
+            for known in self._known.values()
+            # A plain substring test first: a run can hold thousands of values.
+            if known.needle in (digits if known.numeric else folded)
+            for match in known.pattern.finditer(folded)
+        ]
+
+    def _resolve(self, name: str, value: Any, found: set[str]) -> Any:
+        if isinstance(value, str):
+            entry = self._entries.get(value.strip())
+            if entry is not None:
+                found.update(entry.labels)
+                return entry.value
+            return self._resolve_text(name, value, found)
+        if isinstance(value, Mapping):
+            resolved: dict[Any, Any] = {}
+            for key, child in value.items():
+                resolved[self._resolve_text(name, str(key), found)] = self._resolve(
+                    name, child, found
+                )
+            return resolved
+        if isinstance(value, (list, tuple)):
+            return [self._resolve(name, child, found) for child in value]
+        if value is not None and not isinstance(value, bool):
+            for span in self._find_known(str(value)):
+                found.update(span.labels)
+        return value
+
+    def _resolve_text(self, name: str, text: str, found: set[str]) -> str:
+        out: list[str] = []
+        for piece, is_token in self._pieces(text):
+            if is_token:
+                entry = self._entries[piece]
+                found.update(entry.labels)
+                out.append(_text(entry.value))
+                continue
+            self._refuse_impostors(name, piece)
+            for span in self._find_known(piece):
+                found.update(span.labels)
+            out.append(piece)
+        return "".join(out)
+
+    def _refuse_impostors(self, name: str, text: str) -> None:
+        folded, _ = fold(text)
+        if _TOKEN.search(folded) or _WITHHELD.search(folded):
+            raise ValidationFailed(f"{name!r} holds a token that does not belong to this run")
+        for match in _TOKEN_LIKE.finditer(folded):
+            # "[SSN: kfb...]" with a letter dropped is a damaged token, not prose.
+            if _display(match.group(1)) in self._names:
+                raise ValidationFailed(f"{name!r} holds a damaged token")
+
+
+def _as_set(labels: str | frozenset[str]) -> frozenset[str]:
+    return frozenset({labels}) if isinstance(labels, str) else labels
+
+
+def _display(label_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.\-]", "_", label_id).upper()
+
+
+def _text(value: Any) -> str:
+    """How a value reads inside a sentence."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, date):
+        return value.isoformat()
+    if value is None or isinstance(value, (bool, int, float, Decimal)):
+        return str(value)
+    if isinstance(value, (Mapping, list, tuple, Set)):
+        return canonical_json(value)
+    raise ContractViolation(f"cannot show a {type(value).__name__}; use plain data")
+
+
+def _recognise(key: str) -> _Known:
+    """Match a folded value as a whole word, whatever separates its parts."""
+    digits = re.sub(r"[ .\-/()]", "", key)
+    if digits.isdigit() and len(digits) >= 6:
+        body = r"[\s./_()\-]{0,3}".join(digits)
+        return _Known(re.compile(rf"(?<!\d)\(?{body}(?!\d)"), digits, numeric=True)
+    words = [word for word in re.split(r"[\s_.\-]+", key) if word]
+    if not words:
+        return _Known(re.compile(re.escape(key)), key, numeric=False)
+    body = r"[\s_.\-]+".join(re.escape(word) for word in words)
+    # An underscore joins words in file names, so it does not count as part of one.
+    pattern = re.compile(rf"(?<![^\W_]){body}(?![^\W_])")
+    return _Known(pattern, words[0], numeric=False)
+
+
+def _children(data: Any) -> Sequence[tuple[str | int, Any]]:
+    if isinstance(data, Mapping):
+        return [(str(key), child) for key, child in data.items()]
+    if isinstance(data, (list, tuple)):
+        return list(enumerate(data))
+    return []
+
+
+def _merge(spans: list[_Span]) -> list[_Span]:
+    """Join overlapping finds, so half of a value is never left behind."""
+    merged: list[_Span] = []
+    for span in sorted(spans, key=lambda item: (item.start, item.end)):
+        if merged and span.start < merged[-1].end:
+            last = merged.pop()
+            span = _Span(
+                last.start,
+                max(last.end, span.end),
+                last.labels | span.labels,
+                last.marker or span.marker,
+            )
+        merged.append(span)
+    return merged
