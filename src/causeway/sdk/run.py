@@ -11,6 +11,7 @@ while the handler used the arguments.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -18,7 +19,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from ..canonical import digest
+from ..canonical import canonical_json, digest
 from ..contracts.action import ExecutionReceipt
 from ..contracts.delegation import Constraints, SignedDelegation
 from ..contracts.evidence import EventDomain
@@ -26,7 +27,13 @@ from ..contracts.identity import Principal
 from ..contracts.judgment import JudgmentResult, Question, State, SystemOne
 from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft
-from ..errors import ApprovalRequired, ContractViolation, OutcomeUnknown, PolicyDenied
+from ..errors import (
+    ApprovalRequired,
+    ContractViolation,
+    NotExecuted,
+    OutcomeUnknown,
+    PolicyDenied,
+)
 from ..evidence import events
 from ..gateway.model_gateway import RunContext
 from ..knowledge.memory import MemoryEntry, MemoryScope
@@ -52,6 +59,9 @@ class AgentRun:
     parent_run_id: str | None = None
     pending: dict[str, Any] | None = None
     """The action this run waits for. Set by ``act`` and stored by the workflow."""
+    _done: list[str] = field(default_factory=list, repr=False)
+    """What the current step already asked for and got. A step that continues starts from
+    the top, and may ask for these again."""
     _step_capabilities: frozenset[str] | None = field(default=None, repr=False)
 
     @property
@@ -78,6 +88,7 @@ class AgentRun:
             "purpose": body.purpose,
             "subject": body.subject,
             "capabilities": sorted(body.capabilities),
+            "constraints": json.loads(canonical_json(body.constraints)),
         }
 
     # -- acting ---------------------------------------------------------------
@@ -103,29 +114,32 @@ class AgentRun:
             )
         self.budget.charge_tool_call()
         asked = digest({"capability": capability_id, "arguments": dict(arguments), "key": key})
-        if self.pending is not None:
-            if self.pending["asked"] != asked:
-                raise ContractViolation("the step now asks for something else than it waited for")
+        if self.pending is not None and self.pending["asked"] == asked:
             return self._attempt(
                 asked, lambda: self.platform.guard.resume(self._pending_id(), run_id=self.run_id)
             )
+        if self.pending is not None and asked not in self._done:
+            raise ContractViolation("the step now asks for something else than it waited for")
         scoped = self.platform.issuer.attenuate(
             self.delegation,
             capabilities=frozenset({capability_id}),
             idempotency_key=key,
             now=self.platform.clock(),
         )
-        return self._attempt(
-            asked,
-            lambda: self.platform.guard.submit(
+
+        def submit() -> ExecutionReceipt:
+            return self.platform.guard.submit(
                 capability_id=capability_id,
                 arguments=arguments,
                 delegation=scoped,
                 idempotency_key=key,
                 agent_note=note,
                 advice=board.signals() if board else None,
-            ),
-        )
+            )
+
+        # Something this step already did, asked again on the way to what it waits for.
+        # The guard answers a repeat from the store, and the wait is not over.
+        return submit() if self.pending is not None else self._attempt(asked, submit)
 
     def _pending_id(self) -> str:
         if self.pending is None:
@@ -141,16 +155,26 @@ class AgentRun:
                 "action_id": pause.action_id,
                 "approval_id": pause.approval_id,
                 "asked": asked,
+                "done": list(self._done),
             }
             raise
         except OutcomeUnknown as unknown:
-            self.pending = {"action_id": unknown.action_id, "asked": asked}
+            self.pending = {
+                "action_id": unknown.action_id,
+                "asked": asked,
+                "done": list(self._done),
+            }
             raise
         except PolicyDenied as refusal:
             if not (refusal.retryable and self.pending):
                 self.pending = None
             raise
+        except NotExecuted:
+            # Certain, so there is nothing left to wait for and the key is free again.
+            self.pending = None
+            raise
         self.pending = None
+        self._done.append(asked)
         return receipt
 
     @contextmanager
@@ -158,6 +182,7 @@ class AgentRun:
         """Hold this run to what the current workflow step declared."""
         before = self._step_capabilities
         self._step_capabilities = capabilities
+        self._done = list(self.pending["done"]) if self.pending else []
         try:
             yield
         finally:

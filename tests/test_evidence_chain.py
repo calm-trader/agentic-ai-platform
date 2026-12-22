@@ -323,6 +323,9 @@ def test_who_saw_this_persons_data(store: MemoryStore, lived: Any) -> None:
     assert ("accessed", "p.moreau", paid.intent.action_id) in told
     assert ("disclosed", "p.moreau", paid.intent.action_id) in told
     assert ("may_have_accessed", "p.moreau", broken.intent.action_id) in told
+    # Whoever works the queue could open the item. The person who asked is not the reader.
+    assert ("may_have_accessed", "queue:payments", paid.intent.action_id) in told
+    assert ("may_have_accessed", "p.moreau", paid.intent.action_id) not in told
     # The vote event has no subject reference, but its action is about this person.
     assert ("reviewed", "s.okafor", paid.intent.action_id) in told
     assert not any(e.action_id == "act-denied" for e in history)
