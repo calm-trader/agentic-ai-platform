@@ -32,9 +32,6 @@ MATCH_RESPONSE_DAYS: Final = 30
 """How long a person has to contest a match. The Privacy Act's figure for a program
 that has no period of its own."""
 
-BANNER: Final = "CUI"
-"""The banner for a Privacy Act record. Other authorities need other banners."""
-
 
 @dataclass(frozen=True, slots=True)
 class Match:
@@ -88,6 +85,29 @@ class Notice:
     effective_on: date
     appeal: AppealRights | None = STANDARD_APPEAL
     sent_at: datetime | None = None
+    decided_by: tuple[str, ...] = ()
+    """Who decided. Written by the act of sending, from the approval itself."""
+    withdrawn: bool = False
+
+    def text(self) -> str:
+        """The letter as the person will read it, except for the deciding official."""
+        lines = [
+            f"Decision: {self.outcome}. It takes effect on {self.effective_on.isoformat()}.",
+            f"Reasons: {self.reasons}",
+            *(PROGRAM_CRITERIA.get(code, f"UNKNOWN GROUND {code}") for code in self.reason_codes),
+            f"Evidence we used: {', '.join(self.evidence_ids) or 'NONE'}",
+        ]
+        if self.appeal is None:
+            lines.append("THIS NOTICE SAYS NOTHING ABOUT APPEALS")
+        else:
+            lines += [
+                f"You have {self.appeal.days_to_appeal} days to appeal. {self.appeal.how}",
+                self.appeal.hearing,
+                self.appeal.representative,
+                f"Appeal within {self.appeal.keep_benefit_days} days to keep your benefit "
+                "unchanged until the appeal is decided.",
+            ]
+        return "\n".join(lines)
 
 
 @dataclass(slots=True)
@@ -193,20 +213,35 @@ class CaseSystem:
         self._did(key, notice.id)
         return notice
 
-    def send_notice(self, notice_id: str, key: str) -> str:
-        """Mail a notice and record the decision it states."""
-        notice = self.notice(notice_id)
-        if notice is None or notice.sent_at is not None:
-            raise ValueError("no unsent notice with that id")
+    def send_notice(self, notice_id: str, *, decided_by: tuple[str, ...], key: str) -> str:
+        """Mail a notice over the deciding official's name and record the decision."""
+        if not decided_by:
+            raise ValueError("a decision needs a named official")
+        notice = self._unsent(notice_id)
         case = self.cases[notice.case_id]
-        sent = replace(notice, sent_at=self.clock())
+        sent = replace(notice, sent_at=self.clock(), decided_by=decided_by)
         case.notices[case.notices.index(notice)] = sent
         case.status = f"{notice.outcome} decided, effective {notice.effective_on.isoformat()}"
         return self._did(key, f"MAIL-{notice.id}")
 
-    def release(self, case_id: str, recipient: str, fields: tuple[str, ...], key: str) -> str:
+    def withdraw_notice(self, notice_id: str, key: str) -> str:
+        """Take a draft back. It stays in the file, marked as withdrawn."""
+        notice = self._unsent(notice_id)
+        notices = self.cases[notice.case_id].notices
+        notices[notices.index(notice)] = replace(notice, withdrawn=True)
+        return self._did(key, f"WD-{notice.id}")
+
+    def _unsent(self, notice_id: str) -> Notice:
+        notice = self.notice(notice_id)
+        if notice is None or notice.sent_at is not None or notice.withdrawn:
+            raise ValueError("no open draft with that id")
+        return notice
+
+    def release(
+        self, case_id: str, recipient: str, fields: tuple[str, ...], *, banner: str, key: str
+    ) -> str:
         """Send part of a record out, with its banner."""
-        self.releases.append(Release(case_id, recipient, BANNER, fields))
+        self.releases.append(Release(case_id, recipient, banner, fields))
         return self._did(key, f"REL-{len(self.releases):05d}")
 
     def _did(self, key: str, reference: str) -> str:

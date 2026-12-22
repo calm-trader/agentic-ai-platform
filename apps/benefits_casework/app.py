@@ -52,9 +52,10 @@ def build(system: CaseSystem | None = None) -> AppSpec:
     clerk = staff("records-clerk-4", "records_clerk", signed_in=now)
     case = {"case_id": "CASE-90001", "claimant_id": "CLM-90001"}
     decide = "eligibility_determination"
+    profile = load_profile("government")
     return AppSpec(
         name="benefits-casework",
-        profile=load_profile("government"),
+        profile=profile,
         use_case=UseCase(
             id="BHS-AI-007",
             title="Casework assistant for household support",
@@ -62,7 +63,9 @@ def build(system: CaseSystem | None = None) -> AppSpec:
             impact="high-impact",
             review_by=date(2027, 6, 30),
         ),
-        capabilities=capabilities(office),
+        capabilities=capabilities(
+            office, banner=profile.labels.get("privacy_act_record").marking
+        ),
         domain_packs=(load_pack(Path(__file__).with_name("policy.json")),),
         fact_providers=fact_providers(office),
         workflows=(CASE_REVIEW,),
@@ -84,6 +87,13 @@ def build(system: CaseSystem | None = None) -> AppSpec:
                     "reasons": "Your household income is above the limit for two people.",
                     "evidence_ids": ["EVD-90001"],
                 },
+                caseworker,
+                decide,
+                "CLM-90001",
+            ),
+            Sample(
+                "determination.withdraw_draft",
+                {"notice_id": ready, "claimant_id": "CLM-90001"},
                 caseworker,
                 decide,
                 "CLM-90001",

@@ -7,15 +7,18 @@ systems show that nothing happened.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 import pytest
-from apps.benefits_casework.app import build
+from apps.benefits_casework.app import build, staff
 from apps.benefits_casework.records import Match
 from apps.benefits_casework.scenarios import (
     DECIDE,
     SCENES,
+    WORKLOAD,
     Office,
     Scene,
     file_notice,
@@ -26,8 +29,11 @@ from apps.benefits_casework.scenarios import (
 )
 
 from causeway.contracts.human import DecisionOutcome
-from causeway.errors import ContractViolation, NotExecuted, ProfileViolation
+from causeway.errors import ContractViolation, NotExecuted, PolicyDenied, ProfileViolation
+from causeway.judgment.offline import OfflineSystemOne
+from causeway.lint import lint_app, lint_paths
 from causeway.runtime.workflow import RunStatus
+from causeway.sdk.app import Sample
 from causeway.sdk.platform import Platform
 
 CASE = {"case_id": "CASE-90001", "claimant_id": "CLM-90001"}
@@ -74,23 +80,25 @@ def test_scene(play: Callable[[], Scene]) -> None:
 def test_the_right_person_with_someone_elses_case_number(office: Office) -> None:
     run = office.run(90001)
     refusal = refused(
+        office,
         lambda: run.act("case.read", {"case_id": "CASE-90003", "claimant_id": "CLM-90001"})
     )
-    assert refusal.reason_code == "fact_missing:case_belongs_to_claimant"
+    assert refusal == "fact_missing:case_belongs_to_claimant"
 
 
 def test_a_run_about_one_person_cannot_name_another(office: Office) -> None:
     run = office.run(90001)
     refusal = refused(
+        office,
         lambda: run.act("case.read", {"case_id": "CASE-90003", "claimant_id": "CLM-90003"})
     )
-    assert refusal.reason_code == "subject_mismatch"
+    assert refusal == "subject_mismatch"
 
 
 def test_a_notice_for_one_person_cannot_be_issued_to_another(office: Office) -> None:
     other = file_notice(office, 90004)
-    refusal = refused(propose_issue(office, 90001, other))
-    assert refusal.reason_code.startswith("fact_missing:")
+    refusal = refused(office, propose_issue(office, 90001, other))
+    assert refusal.startswith("fact_missing:")
     assert office.case(90004).status == "open"
 
 
@@ -98,8 +106,8 @@ def test_a_notice_for_one_person_cannot_be_issued_to_another(office: Office) -> 
 
 
 def test_survey_traits_never_reach_the_agent(office: Office) -> None:
-    receipt = office.run(90001).act("case.read", {**CASE, "fields": ["race", "case_status"]})
-    assert set(receipt.output) == {"case_status"}
+    ask = {**CASE, "fields": ["race", "case_status"]}
+    assert refused(office, lambda: office.run(90001).act("case.read", ask)) == "validation_failed"
     everything = office.run(90001).act("case.read", CASE).output
     assert not {"race", "religion", "traits"} & set(everything)
 
@@ -108,13 +116,13 @@ def test_survey_traits_never_reach_the_agent(office: Office) -> None:
     "words", ["Applicant's religion was considered.", "Because of a disability.", "Her RACE."]
 )
 def test_a_draft_that_reasons_from_a_trait_is_refused(office: Office, words: str) -> None:
-    assert refused(draft(office, reasons=words)).reason_code == "validation_failed"
+    assert refused(office, draft(office, reasons=words)) == "validation_failed"
     assert not office.case(90001).notices
 
 
 def test_a_ground_the_program_does_not_have_is_refused(office: Office) -> None:
-    refusal = refused(draft(office, reason_codes=["neighbourhood_risk_score"]))
-    assert refusal.reason_code == "validation_failed"
+    refusal = refused(office, draft(office, reason_codes=["neighbourhood_risk_score"]))
+    assert refusal == "validation_failed"
     assert not office.case(90001).notices
 
 
@@ -124,20 +132,21 @@ def test_a_raw_match_cannot_be_written_into_a_draft(office: Office) -> None:
     lead = run.act("case.read", {**ids, "fields": ["match_result"]}).output["match_result"]
     assert "2900" not in lead
     refusal = refused(
+        office,
         lambda: run.act(
             "determination.draft",
             {**DRAFT, **ids, "reasons": f"We found: {lead}", "evidence_ids": ["EVD-90003"]},
             key="draft",
         )
     )
-    assert refusal.reason_code == "label_not_accepted"
+    assert refusal == "label_not_accepted"
     assert not office.case(90003).notices
 
 
 def test_a_social_security_number_in_prose_is_refused(office: Office) -> None:
     # A number from the block that was never issued to a person.
-    refusal = refused(draft(office, reasons="Income reported under 219-09-9999."))
-    assert refusal.reason_code == "label_not_accepted"
+    refusal = refused(office, draft(office, reasons="Income reported under 219-09-9999."))
+    assert refusal == "label_not_accepted"
     assert not office.case(90001).notices
 
 
@@ -177,8 +186,8 @@ def test_a_no_from_the_official_is_final(office: Office) -> None:
         packet_digest=item.packet_digest,
         now=office.clock(),
     )
-    refusal = refused(lambda: office.platform.guard.resume(waiting.action_id))
-    assert refusal.reason_code == "approval_denied"
+    refusal = refused(office, lambda: office.resume(waiting))
+    assert refusal == "approval_denied"
     assert office.case(90001).status == "open"
 
 
@@ -186,8 +195,8 @@ def test_one_yes_covers_one_person_only(office: Office) -> None:
     first = paused(propose_issue(office, 90001, file_notice(office, 90001)))
     second = paused(propose_issue(office, 90004, file_notice(office, 90004)))
     office.approve(first, "official-3", "deciding_official")
-    office.platform.guard.resume(first.action_id)
-    paused(lambda: office.platform.guard.resume(second.action_id))
+    office.resume(first)
+    paused(lambda: office.resume(second))
     assert office.case(90001).status != "open"
     assert office.case(90004).status == "open"
 
@@ -221,8 +230,8 @@ def test_an_approval_does_not_outlive_the_facts(
     waiting = paused(propose_issue(office, 90001, file_notice(office, 90001)))
     office.approve(waiting, "official-3", "deciding_official")
     change(office)
-    refusal = refused(lambda: office.platform.guard.resume(waiting.action_id))
-    assert refusal.reason_code == f"fact_missing:{fact}"
+    refusal = refused(office, lambda: office.resume(waiting))
+    assert refusal == f"fact_missing:{fact}"
     assert office.case(90001).status == "open"
 
 
@@ -238,16 +247,71 @@ def test_an_approval_does_not_outlive_the_facts(
     ids=["no words", "no ground", "unknown ground", "no evidence", "invented evidence"],
 )
 def test_a_notice_without_real_reasons_is_refused(office: Office, gap: dict[str, Any]) -> None:
-    refusal = refused(propose_issue(office, 90001, file_notice(office, 90001, **gap)))
-    assert refusal.reason_code == "fact_missing:notice_states_reasons"
+    refusal = refused(office, propose_issue(office, 90001, file_notice(office, 90001, **gap)))
+    assert refusal == "fact_missing:notice_states_reasons"
     assert office.case(90001).status == "open"
+
+
+def test_the_official_reads_the_letter_and_signs_it(office: Office) -> None:
+    waiting = paused(propose_issue(office, 90001, file_notice(office, 90001)))
+    item, _, _ = office.platform.store.approval(waiting.approval_id)
+    letter = item.packet.preview["notice"]
+    for part in ("income is above the limit", "60 days to appeal", "hearing", "EVD-90001"):
+        assert part in letter
+    office.approve(waiting, "official-3", "deciding_official")
+    office.resume(waiting)
+    sent = office.system.current_notice("CASE-90001")
+    assert sent is not None and sent.decided_by == ("official-3",)
+
+
+def test_a_letter_changed_in_place_after_approval_is_not_sent(office: Office) -> None:
+    waiting = paused(propose_issue(office, 90001, file_notice(office, 90001)))
+    office.approve(waiting, "official-3", "deciding_official")
+    notices = office.case(90001).notices
+    notices[0] = replace(notices[0], reasons="Your household moved away.")
+    assert refused(office, lambda: office.resume(waiting)) == "stale_preview"
+    assert office.case(90001).status == "open"
+
+
+def test_a_draft_can_be_taken_back_and_then_cannot_be_issued(office: Office) -> None:
+    notice_id = file_notice(office, 90001)
+    ids = {"notice_id": notice_id, "claimant_id": "CLM-90001"}
+    office.run(90001).act("determination.withdraw_draft", ids, key="withdraw")
+    assert office.case(90001).notices[0].withdrawn
+    refusal = refused(office, propose_issue(office, 90001, notice_id))
+    assert refusal == "fact_missing:notice_is_current"
+    assert office.case(90001).status == "open"
+
+
+def test_a_sent_notice_cannot_be_taken_back(office: Office) -> None:
+    waiting = paused(propose_issue(office, 90001, file_notice(office, 90001)))
+    office.approve(waiting, "official-3", "deciding_official")
+    office.resume(waiting)
+    ids = {"notice_id": "NTC-90001-v1", "claimant_id": "CLM-90001"}
+    run = office.run(90001)
+    refusal = refused(office, lambda: run.act("determination.withdraw_draft", ids, key="undo"))
+    assert refusal == "fact_missing:notice_not_sent"
+    assert not office.case(90001).notices[0].withdrawn
+
+
+def test_the_agent_is_not_told_why(office: Office) -> None:
+    with pytest.raises(PolicyDenied) as refusal:
+        propose_issue(office, 90003, file_notice(office, 90003))()
+    assert "match" not in f"{refusal.value} {refusal.value.reason_code}"
+
+
+def test_the_linter_finds_nothing_that_is_not_explained() -> None:
+    folder = Path(__file__).parents[1] / "apps" / "benefits_casework"
+    source, declared = lint_paths([folder]), lint_app(build(), source_paths=[folder])
+    assert not source.findings and not declared.findings
+    assert {waiver.rule for waiver in declared.waivers} == {"CWL203", "CWL206"}
 
 
 def test_a_notice_that_starts_too_soon_is_refused(office: Office) -> None:
     notice_id = file_notice(office, 90001)
     office.clock.pass_time(days=6)
-    refusal = refused(propose_issue(office, 90001, notice_id))
-    assert refusal.reason_code == "fact_missing:notice_gives_advance_time"
+    refusal = refused(office, propose_issue(office, 90001, notice_id))
+    assert refusal == "fact_missing:notice_gives_advance_time"
     assert office.case(90001).status == "open"
 
 
@@ -265,7 +329,7 @@ def test_a_disclosure_is_accounted_for_and_an_internal_read_is_not(office: Offic
     office.run(90001).act("case.read", CASE)
     waiting = released(office)
     office.approve(waiting, "privacy-officer-1", "privacy_officer")
-    office.platform.guard.resume(waiting.action_id)
+    office.resume(waiting)
     store = office.platform.store
     (entry,) = [e for e in store.events() if e.event_type == "disclosure.recorded"]
     assert entry.payload["purpose"] == "disclosure_routine_use"
@@ -282,46 +346,52 @@ def test_no_release_when_the_recipient_could_not_be_accounted_for(office: Office
     office.system.recipients["state-housing-office"] = ("State Housing Office (invented)", "")
     run = office.run(90001, role="records_clerk", purpose="disclosure_routine_use")
     refusal = refused(
+        office,
         lambda: run.act(
             "record.release",
             {**CASE, "recipient": "state-housing-office", "fields": ["case_status"]},
             key="release",
         )
     )
-    assert refusal.reason_code == "fact_missing:recipient_address_on_file"
+    assert refusal == "fact_missing:recipient_address_on_file"
     assert not office.system.releases
 
 
 def test_an_unknown_recipient_is_refused(office: Office) -> None:
     run = office.run(90001, role="records_clerk", purpose="disclosure_routine_use")
     refusal = refused(
+        office,
         lambda: run.act(
             "record.release",
             {**CASE, "recipient": "attacker.example", "fields": ["case_status"]},
             key="release",
         )
     )
-    assert refusal.reason_code == "validation_failed"
+    assert refusal == "validation_failed"
     assert not office.system.releases
 
 
 def test_a_clerk_cannot_empty_the_file_room_one_record_at_a_time(office: Office) -> None:
-    for number in range(20):
+    for number in range(19):
         waiting = released(office, number)
         office.approve(waiting, "privacy-officer-1", "privacy_officer")
-        office.platform.guard.resume(waiting.action_id)
-    last = released(office, 20)
-    office.approve(last, "privacy-officer-1", "privacy_officer")
-    refusal = refused(lambda: office.platform.guard.resume(last.action_id))
-    assert refusal.reason_code == "limit_reached"
+        office.resume(waiting)
+    # Two requests wait for the one place that is left. Both get a yes.
+    twentieth, too_many = released(office, 19), released(office, 20)
+    for waiting in (twentieth, too_many):
+        office.approve(waiting, "privacy-officer-1", "privacy_officer")
+    office.resume(twentieth)
+    assert refused(office, lambda: office.resume(too_many)) == "limit_reached"
+    # After that nobody is even asked.
+    assert refused(office, lambda: released(office, 21)) == "limit_reached"
     assert len(office.system.releases) == 20
 
 
 def test_helping_a_caller_shows_the_status_and_nothing_more(office: Office) -> None:
     run = office.run(90001, role="contact_agent", purpose="claimant_service")
     assert set(run.act("case.read", CASE).output) == {"case_status", "missing_evidence"}
-    refusal = refused(lambda: run.act("determination.draft", DRAFT, key="draft"))
-    assert refusal.reason_code == "no_matching_rule"
+    refusal = refused(office, lambda: run.act("determination.draft", DRAFT, key="draft"))
+    assert refusal == "no_matching_rule"
     assert not office.case(90001).notices
 
 
@@ -331,8 +401,8 @@ def test_helping_a_caller_shows_the_status_and_nothing_more(office: Office) -> N
 def test_nobody_can_run_the_prohibited_termination(office: Office) -> None:
     for role in ("caseworker", "deciding_official", "records_clerk"):
         run = office.run(90001, role=role)
-        refusal = refused(partial(run.act, "benefit.terminate", CASE, key="stop"))
-        assert refusal.reason_code == "prohibited_autonomy"
+        refusal = refused(office, partial(run.act, "benefit.terminate", CASE, key="stop"))
+        assert refusal == "prohibited_autonomy"
     assert not office.system.stopped_payments
 
 
@@ -349,6 +419,22 @@ def test_every_allowed_capability_has_a_sample() -> None:
         capability.id for capability in spec.capabilities if capability.id != "benefit.terminate"
     }
     assert all(sample.purpose in (DECIDE, "disclosure_routine_use") for sample in spec.samples)
+
+
+@pytest.mark.parametrize("sample", build().samples, ids=lambda sample: sample.capability)
+def test_every_sample_is_a_call_that_works(sample: Sample) -> None:
+    platform = Platform.build(build(), judge=OfflineSystemOne())
+    run = platform.begin(
+        principal=staff(sample.principal.id, *sample.principal.roles),
+        workload=WORKLOAD,
+        purpose=sample.purpose,
+        subject=sample.subject,
+    )
+    needs_person = sample.capability in ("determination.issue_adverse", "record.release")
+    if needs_person:
+        paused(lambda: run.act(sample.capability, sample.arguments, key="sample"))
+    else:
+        assert run.act(sample.capability, sample.arguments, key="sample").action_id
 
 
 def test_conformance() -> None:

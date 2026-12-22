@@ -49,6 +49,18 @@
       "source": "GOV-REC-01"
     },
     {
+      "id": "withdraw-draft",
+      "effect": "allow",
+      "capabilities": ["determination.withdraw_draft"],
+      "principal_roles": ["caseworker"],
+      "purposes": ["eligibility_determination", "continuing_review"],
+      "obligations": ["retain_as_record"],
+      "facts": [{"name": "notice_not_sent"}],
+      "retention_class": "adjudication_record",
+      "description": "Undoes a draft. A notice that was sent can only be changed by a person.",
+      "source": "GOV-REC-01"
+    },
+    {
       "id": "propose-adverse-determination",
       "effect": "allow",
       "capabilities": ["determination.issue_adverse"],

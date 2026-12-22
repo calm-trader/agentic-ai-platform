@@ -81,9 +81,15 @@ class CaseFacts:
             current is not None
             and current.id == notice.id
             and notice.sent_at is None
+            and not notice.withdrawn
             and notice.outcome in ADVERSE_OUTCOMES
         )
         return holds, notice.id
+
+    def notice_not_sent(self, request: FactRequest) -> Answer:
+        """It is still only a draft."""
+        found = self._notice(request)
+        return None if found is None else (found[0].sent_at is None, found[0].id)
 
     def notice_states_reasons(self, request: FactRequest) -> Answer:
         """Grounds from the program's list, in words, resting on evidence in the file."""
