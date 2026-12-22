@@ -10,13 +10,13 @@ test:  ## Run the invariant and capability test suites
 	python -m pytest -q
 
 lint:  ## Lint
-	python -m ruff check src tests capabilities examples
+	python -m ruff check src tests apps tools
 
 typecheck:  ## Type-check the platform source
 	python -m mypy
 
 demo:  ## Run the sparring partner golden path end to end against the offline judge
-	python examples/run_sparring_partner.py
+	PYTHONPATH=src python -m apps.sparring_partner.scenarios
 
 check: lint typecheck test  ## Everything CI runs
 

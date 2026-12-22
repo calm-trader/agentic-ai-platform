@@ -38,7 +38,7 @@ from policy_kit import CLEAN, NOW, Case, capability
 
 PROFILE = load_profile("general")
 PACK = load_pack(
-    Path(__file__).resolve().parents[1] / "capabilities" / "sparring_partner" / "policy.json"
+    Path(__file__).resolve().parents[1] / "apps" / "sparring_partner" / "policy.json"
 )
 ENGINE = PolicyEngine(
     compose(PROFILE.guardrails, PACK), labels=PROFILE.labels, purposes=PROFILE.purposes
