@@ -1,0 +1,31 @@
+{
+  "name": "starter-app",
+  "version": "1",
+  "kind": "domain",
+  "description": "What the casework assistant may do. The government guardrails apply on top.",
+  "owns_domains": ["benefits"],
+  "rules": [
+    {
+      "id": "caseworker-reads-case",
+      "effect": "allow",
+      "capabilities": ["case.read"],
+      "principal_roles": ["caseworker"],
+      "purposes": ["claimant_service"],
+      "facts": [{"name": "case.assigned", "max_age_seconds": 300}],
+      "description": "A caseworker looks at a case assigned to them."
+    },
+    {
+      "id": "caseworker-writes-to-claimant",
+      "effect": "allow",
+      "capabilities": ["claimant.send_letter"],
+      "principal_roles": ["caseworker"],
+      "purposes": ["claimant_service"],
+      "facts": [
+        {"name": "case.assigned", "max_age_seconds": 300},
+        {"name": "claimant.accepts_channel", "max_age_seconds": 300}
+      ],
+      "obligations": ["require_human_approval"],
+      "description": "A letter goes only where the claimant said they want it, and only after a person approved it."
+    }
+  ]
+}

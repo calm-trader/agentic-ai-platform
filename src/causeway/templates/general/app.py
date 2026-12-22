@@ -1,0 +1,52 @@
+"""The whole app as one value. ``--app starter_app.app:build`` points here."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind
+from causeway.policy import load_pack
+from causeway.profiles import load_profile
+from causeway.sdk.app import AppSpec, Sample, UseCase
+
+from .capabilities import capabilities
+from .facts import Shop, ShopFacts
+
+
+def staff(person: str, role: str) -> Principal:
+    """Someone who just signed in. In production your identity provider says this."""
+    return Principal(
+        id=person,
+        kind=PrincipalKind.HUMAN,
+        tenant="example-shop",
+        roles=frozenset({role}),
+        auth_strength=AuthStrength.MULTI_FACTOR,
+        authenticated_at=datetime.now(UTC),
+    )
+
+
+def build(shop: Shop | None = None) -> AppSpec:
+    """Declare the app over ``shop``, or over invented records."""
+    shop = shop or Shop()
+    agent = staff("agent-1", "care_agent")
+    order = {"order_id": "ORD-1001", "customer_id": "CUS-1001"}
+    return AppSpec(
+        name="starter-app",
+        profile=load_profile("general"),
+        use_case=UseCase(
+            id="AI-001",
+            title="Customer care assistant",
+            owner="Head of Customer Care",
+            impact="standard",
+            review_by=date(2027, 12, 1),
+        ),
+        capabilities=capabilities(shop),
+        domain_packs=(load_pack(Path(__file__).with_name("policy.json")),),
+        fact_providers=(ShopFacts(shop),),
+        # One call of each that works. The conformance suite starts here and attacks.
+        samples=(
+            Sample("order.read", order, agent, "customer_service", "CUS-1001"),
+            Sample("refund.issue", order | {"amount": "25"}, agent, "customer_service", "CUS-1001"),
+        ),
+    )
