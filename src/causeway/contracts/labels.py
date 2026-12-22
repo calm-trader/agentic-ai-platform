@@ -43,6 +43,8 @@ class DataLabel:
     a card verification code after authorisation."""
     obligations: frozenset[Obligation] = field(default_factory=frozenset)
     """Added to every action that touches this label."""
+    marking: str = ""
+    """A banner or marking that documents holding this data must carry, if any."""
     source: str = ""
     """The rule this handling comes from, as a citation id in the profile's controls."""
 

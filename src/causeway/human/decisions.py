@@ -14,6 +14,7 @@ rules keep it real:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -91,6 +92,7 @@ class HumanDecisionService:
         quorum: int,
         agent_note: str,
         now: datetime,
+        preview: Mapping[str, str] | None = None,
         excluded: frozenset[str] = frozenset(),
         after_the_fact: bool = False,
         expires_at: datetime | None = None,
@@ -113,6 +115,7 @@ class HumanDecisionService:
             ),
             facts=tuple(f"{f.name}: {f.holds} ({f.source} {f.ref})" for f in decision.facts),
             signals=tuple(f"{k}={v:.2f}" for k, v in sorted(decision.signals.items())),
+            preview=dict(preview or {}),
             rollback=capability.compensation_capability,
             agent_note=agent_note,
         )

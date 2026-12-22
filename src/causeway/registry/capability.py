@@ -174,6 +174,9 @@ Handler = Callable[[ActionIntent, CredentialGrant], CapabilityResult]
 """A capability's implementation. It receives a just-in-time credential and
 never reads one from the environment."""
 
+Preview = Callable[[ActionIntent], Mapping[str, str]]
+"""Reads what a reviewer must see from the system that holds it. It must change nothing."""
+
 Verifier = Callable[[ActionIntent, CapabilityResult], bool]
 """A post-condition: did the side effect actually land? Retrying a mutation
 without checking is how duplicates happen."""
@@ -226,6 +229,9 @@ class Capability:
     requires_attested_workload: bool = False
     approval: ApprovalRequirement | None = None
     """Who approves when policy asks for a person. Required from R3 upward."""
+    preview: Preview | None = None
+    """What to show a reviewer when the arguments only name the thing, such as a
+    letter's id. Approving an id nobody opened is not approval."""
     conflicts_with: frozenset[str] = frozenset()
     """Capabilities the same person may not also have performed on this resource."""
     writes_facts: frozenset[str] = frozenset()
@@ -281,7 +287,7 @@ class Capability:
             problems.append("R3 and above must name who can approve")
         if self.irreversible and self.compensation_capability:
             problems.append("an irreversible capability cannot declare a compensation")
-        for callback in (self.handler, self.verifier, self.reconciler):
+        for callback in (self.handler, self.verifier, self.reconciler, self.preview):
             if inspect.iscoroutinefunction(callback):
                 problems.append("async callbacks are not supported; a coroutine is always truthy")
         if problems:

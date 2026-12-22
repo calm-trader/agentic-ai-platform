@@ -750,6 +750,7 @@ class TransactionGuard:
             quorum=2 if dual else 1,
             agent_note=attempt.agent_note,
             now=attempt.now,
+            preview=self._preview(attempt),
             excluded=self._conflicted(attempt),
         )
         self._store.move_action(
@@ -818,6 +819,8 @@ class TransactionGuard:
             raise PolicyDenied(
                 "an approver has since done a conflicting step", reason_code="separation_of_duties"
             )
+        if dict(tally.item.packet.preview) != self._preview(attempt):
+            raise PolicyDenied("what was approved has changed", reason_code="stale_preview")
         attempt.approvers = tuple(sorted(approvers))
 
     def _recheck_world(self, attempt: Attempt) -> None:
@@ -885,13 +888,14 @@ class TransactionGuard:
         if attempt.act.requested_fields is not None:
             fields &= attempt.act.requested_fields
         try:
-            attempt.grant = self._credentials.mint(
+            grant = self._credentials.mint(
                 intent=attempt.act,
                 capability=attempt.cap,
                 fields=fields,
                 audience=self._audience,
                 now=attempt.now,
             )
+            attempt.grant = replace(grant, approvers=attempt.approvers)
         except Exception as exc:
             self._did_not_run(attempt, exc)
 
@@ -1140,6 +1144,16 @@ class TransactionGuard:
                 )
             )
         return checks
+
+    def _preview(self, attempt: Attempt) -> dict[str, str]:
+        """What the reviewer must read, fetched from the system that holds it."""
+        if attempt.cap.preview is None:
+            return {}
+        try:
+            shown = attempt.cap.preview(attempt.act)
+        except Exception as exc:
+            raise FactUnavailable("the material to review could not be read") from exc
+        return {str(name): str(text) for name, text in shown.items()}
 
     def _check_headroom(self, attempt: Attempt) -> None:
         """Do not ask people to approve what a limit will refuse.

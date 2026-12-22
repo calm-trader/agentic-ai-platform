@@ -16,7 +16,7 @@ Two rules keep it meaningful:
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -70,6 +70,10 @@ class EvidencePacket:
     facts: tuple[str, ...] = ()
     signals: tuple[str, ...] = ()
     rollback: str | None = None
+    preview: Mapping[str, str] = field(default_factory=dict)
+    """The thing being approved, read from its own system: the text of a letter, the
+    name behind an account number. If it reads differently when the action is about to
+    run, the approval is stale."""
     agent_note: str = ""
     """Written by the agent. Shown separately and marked as unverified."""
 
