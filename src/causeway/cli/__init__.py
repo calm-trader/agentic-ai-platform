@@ -133,7 +133,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export.add_argument("out", help="the file to write; it must not exist yet")
     export.add_argument("--store", metavar="FILE", help="the SQLite store to read")
+    export.add_argument("--by", required=True, metavar="WHO", help="who takes the copy")
+    export.add_argument("--reason", required=True, metavar="WHY", help="why; both are recorded")
     export.set_defaults(func=check.evidence_export)
+    note = chain.add_parser(
+        "anchor", parents=[needs_app], help="sign where the chain ends now, to keep elsewhere"
+    )
+    note.add_argument("out", help="the file to write; it must not exist yet")
+    note.add_argument("--public-key", metavar="PEM", help="also write the key to check it with")
+    note.set_defaults(func=check.evidence_anchor)
     verify = chain.add_parser("verify", parents=[may_app], help="recompute a chain")
     verify.add_argument("file", nargs="?", help="an exported JSONL file")
     verify.add_argument("--store", metavar="FILE", help="a SQLite store instead")

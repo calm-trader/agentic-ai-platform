@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -18,12 +18,11 @@ import pytest
 from causeway.adapters.tools import dispatch
 from causeway.authority.ecdsa import EcdsaSigner
 from causeway.authority.signer import HmacSigner
-from causeway.canonical import canonical_json
 from causeway.cli import main
 from causeway.cli.check import _prove, _run_tests
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
-from causeway.evidence import anchor, export_jsonl
+from causeway.evidence import anchor, export_jsonl, read_anchor, write_anchor
 from causeway.profiles import Control, ControlStatus, Coverage
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
@@ -274,7 +273,7 @@ def test_evidence_verify(run: Run, tmp_path: Path) -> None:
     signer = EcdsaSigner(active_key_id="k", private_key=private, tag_key=b"t" * 32)
     platform = acted(MemoryStore(), signer)
     held = anchor(platform.store, signer)
-    (tmp_path / "anchor.json").write_text(canonical_json(asdict(held)))
+    write_anchor(held, tmp_path / "anchor.json")
     (tmp_path / "key.pem").write_bytes(public)
     exported = tmp_path / "chain.jsonl"
     export_jsonl(platform.store, exported)
@@ -296,20 +295,44 @@ def test_evidence_verify(run: Run, tmp_path: Path) -> None:
     assert run("evidence", "verify", str(shorter), *anchored, *key)[0] == 1
 
 
-def test_an_auditor_checks_an_export_without_the_platform(run: Run, tmp_path: Path) -> None:
+def test_an_auditor_checks_an_export_without_the_platform(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     private, public = EcdsaSigner.generate()
     signer = EcdsaSigner(active_key_id="k", private_key=private, tag_key=b"t" * 32)
     path = tmp_path / "store.db"
     store = SqliteStore(path)
     acted(store, signer)
-    held = anchor(store, signer)
+    seen = store.head().sequence
     store.close()
     away = tmp_path / "auditor"
     away.mkdir()
-    (away / "anchor.json").write_text(canonical_json(asdict(held)))
-    (away / "key.pem").write_bytes(public)
-    code, document = run("evidence", "export", "--store", str(path), str(away / "chain.jsonl"))
-    assert code == 0 and document["events"] == held.sequence
+    (tmp_path / "private.pem").write_bytes(private)
+    (tmp_path / "signed_shop.py").write_text(
+        "import pathlib\n"
+        "from causeway.authority.ecdsa import EcdsaSigner\n"
+        "from causeway.sdk.platform import Platform\n"
+        "from causeway.stores import SqliteStore\n"
+        "from causeway.templates.general.app import build\n"
+        "here = pathlib.Path(__file__).parent\n"
+        "def platform():\n"
+        "    key = (here / 'private.pem').read_bytes()\n"
+        "    signer = EcdsaSigner(active_key_id='k', private_key=key, tag_key=b't' * 32)\n"
+        "    return Platform.build(build(), store=SqliteStore(here / 'store.db'), signer=signer)\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    note = ("evidence", "anchor", str(away / "anchor.json"), "--app", "signed_shop:platform")
+    code, document = run(*note, "--public-key", str(away / "key.pem"))
+    anchored = document["anchored_at"]
+    assert code == 0 and anchored >= seen
+    assert run(*note)[0] == 2, "an anchor is never written over"
+    assert (away / "key.pem").read_bytes() == public
+
+    export = ("evidence", "export", "--store", str(path), str(away / "chain.jsonl"))
+    assert run(*export, "--by", "auditor-1", "--reason", " ")[0] == 2
+    code, document = run(*export, "--by", "auditor-1", "--reason", "yearly sample")
+    assert code == 0 and document["events"] == anchored + 1, "taking the copy is on the record"
+    assert "evidence.exported" in (away / "chain.jsonl").read_text()
     assert "Robin" not in (away / "chain.jsonl").read_text()
     path.unlink()
 
@@ -333,9 +356,22 @@ def test_an_auditor_checks_an_export_without_the_platform(run: Run, tmp_path: Pa
     assert audit() == 1
 
 
+def test_a_shared_secret_has_no_public_half_to_give_away(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CAUSEWAY_TEST_FOLDER", str(tmp_path))
+    out, key = tmp_path / "anchor.json", tmp_path / "key.pem"
+    note = ("evidence", "anchor", str(out), "--app", "adapters_app:platform")
+    assert run(*note, "--public-key", str(key))[0] == 2 and not key.exists()
+    assert run(*note)[0] == 0
+    out.write_text(out.read_text().replace("causeway-anchor/1", "causeway-anchor/9"))
+    with pytest.raises(ValueError):
+        read_anchor(out)
+
+
 def test_export_writes_over_nothing_and_exports_nothing_broken(run: Run, tmp_path: Path) -> None:
     path, out = tmp_path / "store.db", tmp_path / "chain.jsonl"
-    export = ("evidence", "export", str(out))
+    export = ("evidence", "export", str(out), "--by", "auditor-1", "--reason", "sample")
     assert run(*export, "--store", str(path))[0] == 2 and not path.exists()
     assert run(*export)[0] == 2
     assert run(*export, "--app", APP)[0] == 2  # a fresh sandbox has no evidence to give
