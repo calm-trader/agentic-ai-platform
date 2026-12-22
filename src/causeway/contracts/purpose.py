@@ -49,6 +49,18 @@ class PurposeRegistry:
         """Every registered purpose, in declaration order."""
         return tuple(self._purposes.values())
 
+    def extended(self, purposes: Iterable[Purpose]) -> PurposeRegistry:
+        """This registry plus an application's own, narrower purposes.
+
+        Each must sit under one that exists. A new top-level purpose would be a purpose
+        the profile's rules never considered.
+        """
+        added = tuple(purposes)
+        for purpose in added:
+            if purpose.parent is None:
+                raise ConfigurationError(f"purpose {purpose.id!r} needs a parent in the profile")
+        return PurposeRegistry((*self.all(), *added))
+
     def may_narrow(self, held: str, wanted: str) -> bool:
         """Whether ``wanted`` is ``held`` itself or sits underneath it."""
         self.require(held)
