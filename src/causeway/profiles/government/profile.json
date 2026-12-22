@@ -1,0 +1,226 @@
+{
+  "id": "government",
+  "title": "US federal civilian agency",
+  "version": "2026.12",
+  "effective_from": "2026-12-22",
+  "labels": [
+    {
+      "id": "cui_basic",
+      "title": "Controlled unclassified information, basic (banner CUI)",
+      "min_class": "restricted",
+      "source": "GOV-CUI-01"
+    },
+    {
+      "id": "privacy_act_record",
+      "title": "Record retrieved by a person's name or number, 5 USC 552a (banner CUI)",
+      "min_class": "restricted",
+      "source": "GOV-PA-01"
+    },
+    {
+      "id": "ssn",
+      "title": "Social security number (banner CUI)",
+      "min_class": "regulated",
+      "source": "GOV-CUI-01"
+    },
+    {
+      "id": "federal_tax_information",
+      "title": "Tax returns and return information, 26 USC 6103 (banner CUI//SP-TAX)",
+      "min_class": "regulated",
+      "obligations": [
+        "emit_enhanced_evidence"
+      ],
+      "source": "GOV-CUI-01"
+    },
+    {
+      "id": "health_information",
+      "title": "Health information held by the agency (banner depends on the authority)",
+      "min_class": "regulated",
+      "source": "GOV-CUI-01"
+    },
+    {
+      "id": "law_enforcement",
+      "title": "Law enforcement or investigation detail. The model is not told what it is",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "source": "GOV-CUI-01"
+    },
+    {
+      "id": "unverified_match",
+      "title": "Computer matching result that nobody has checked independently yet",
+      "min_class": "restricted",
+      "source": "GOV-PA-04"
+    },
+    {
+      "id": "prohibited_factor",
+      "title": "A personal trait this program may not use in a decision, such as race or religion",
+      "min_class": "restricted",
+      "fallback": "withhold",
+      "source": "GOV-DP-02"
+    },
+    {
+      "id": "classified",
+      "title": "Classified national security information. Out of scope here, always refused",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "storable": false,
+      "source": "GOV-CUI-02"
+    }
+  ],
+  "purposes": [
+    {
+      "id": "benefits_administration",
+      "title": "Run a benefits program",
+      "basis": "5 USC 552a(b)(1): agency staff who need the record for their duties"
+    },
+    {
+      "id": "eligibility_determination",
+      "title": "Decide an application or a change to a benefit",
+      "parent": "benefits_administration",
+      "basis": "5 USC 552a(b)(1) and the program's own statute"
+    },
+    {
+      "id": "continuing_review",
+      "title": "Check again whether an active case still qualifies",
+      "parent": "benefits_administration",
+      "basis": "5 USC 552a(b)(1) and the program's own statute"
+    },
+    {
+      "id": "claimant_service",
+      "title": "Answer a person about their own case",
+      "parent": "benefits_administration",
+      "basis": "5 USC 552a(b)(1)"
+    },
+    {
+      "id": "appeal_review",
+      "title": "A person reviews a decision that was appealed",
+      "parent": "benefits_administration",
+      "basis": "The program's appeal rules"
+    },
+    {
+      "id": "computer_matching",
+      "title": "Compare records under a written matching agreement",
+      "basis": "5 USC 552a(o). Never narrows to a determination"
+    },
+    {
+      "id": "program_integrity",
+      "title": "Look for improper payments and fraud",
+      "basis": "5 USC 552a(b)(1). Separate from serving the claimant"
+    },
+    {
+      "id": "outside_disclosure",
+      "title": "Give a record to a person or body outside the agency",
+      "basis": "5 USC 552a(b): written consent or one listed condition"
+    },
+    {
+      "id": "disclosure_with_consent",
+      "title": "Outside disclosure the person asked for or agreed to in writing",
+      "parent": "outside_disclosure",
+      "basis": "5 USC 552a(b), opening words"
+    },
+    {
+      "id": "disclosure_routine_use",
+      "title": "Outside disclosure under a published routine use",
+      "parent": "outside_disclosure",
+      "basis": "5 USC 552a(a)(7) and (b)(3). Not a reason for internal use"
+    },
+    {
+      "id": "disclosure_law_enforcement",
+      "title": "Outside disclosure on an agency head's written request",
+      "parent": "outside_disclosure",
+      "basis": "5 USC 552a(b)(7)"
+    },
+    {
+      "id": "disclosure_health_or_safety",
+      "title": "Outside disclosure for a compelling danger to health or safety",
+      "parent": "outside_disclosure",
+      "basis": "5 USC 552a(b)(8), with notice to the person"
+    },
+    {
+      "id": "disclosure_court_order",
+      "title": "Outside disclosure under a court order",
+      "parent": "outside_disclosure",
+      "basis": "5 USC 552a(b)(12)"
+    },
+    {
+      "id": "individual_access",
+      "title": "A person asks to see or correct their own record",
+      "basis": "5 USC 552a(d)"
+    },
+    {
+      "id": "foia_processing",
+      "title": "Answer a Freedom of Information Act request",
+      "basis": "5 USC 552 and 552a(b)(2)"
+    },
+    {
+      "id": "security_monitoring",
+      "title": "Protect the system",
+      "basis": "OMB M-26-14"
+    }
+  ],
+  "retention": [
+    {
+      "class_id": "adjudication_record",
+      "title": "Case file, decision, approval, notice and any AI output that was relied on",
+      "minimum": "Set by the agency's own schedule",
+      "days": null,
+      "source": "Agency records schedule approved by NARA",
+      "note": "No default. Nothing is disposed of until the agency sets a period."
+    },
+    {
+      "class_id": "disclosure_accounting",
+      "title": "Accounting of disclosures to outside parties",
+      "minimum": "5 years or the life of the record, whichever is longer",
+      "days": null,
+      "source": "5 USC 552a(c)(2); GRS 4.2 item 050",
+      "note": "Depends on the life of the record, so no fixed number of days is safe."
+    },
+    {
+      "class_id": "security_event_log",
+      "title": "Security event logs",
+      "minimum": "30 months",
+      "days": 913,
+      "source": "GRS 3.2 item 036; OMB M-26-14",
+      "note": "M-26-14 asks for at least 12 months. The schedule still names the rescinded M-21-31."
+    },
+    {
+      "class_id": "access_record_special",
+      "title": "Access records of systems with special accountability",
+      "minimum": "6 years after the account ends",
+      "days": null,
+      "source": "GRS 3.2 item 031",
+      "note": "The clock starts when the account closes, not at the event."
+    },
+    {
+      "class_id": "transitory",
+      "title": "Drafts and scratch prompts nobody relied on",
+      "minimum": "When no longer needed, under 180 days",
+      "days": 180,
+      "source": "GRS 5.2 item 010",
+      "note": "Not for anything that shows how a decision was made."
+    }
+  ],
+  "requirements": {
+    "durable_store": true,
+    "asymmetric_signer": true,
+    "validated_models": true,
+    "model_agreements": [
+      "no_training_on_agency_data",
+      "authorized_for_cui"
+    ],
+    "model_residency": [
+      "us"
+    ],
+    "forbid_offline_judge": true
+  },
+  "impact_classes": [
+    "high-impact",
+    "not-high-impact"
+  ],
+  "notes": [
+    "Reviewed 2026-12-22. Review again by 2027-03-01.",
+    "US residency is this profile's default, not a quotation of a law. The agency's authorization decides.",
+    "A person who reviews the output does not make a use case not-high-impact. OMB M-25-21 says so.",
+    "The hashing and signing here is not a FIPS 140-3 validated module. The agency supplies one.",
+    "Executive Order 14434 of 2026-09-29 uses the name Super Intelligence for what the laws and memos cited here call AI."
+  ]
+}
