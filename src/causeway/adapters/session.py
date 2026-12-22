@@ -3,6 +3,10 @@
 The file is the only place a person, tenant, role, purpose or subject comes from. A tool
 call that names one is a call with an unknown argument. Whoever starts the server has to
 have signed that person in; this module cannot check that they did.
+
+``workload.attested`` is false unless the file says otherwise. Whoever sets it vouches that
+the agent runs from the reviewed image. Nothing here checks it, and rules that demand an
+attested workload will believe it.
 """
 
 from __future__ import annotations
@@ -56,9 +60,7 @@ def load_session(path: str | Path) -> Session:
             purpose=obj.need("purpose", strict.name),
             subject=obj.get("subject", strict.text, None),
             capabilities=obj.get("capabilities", strict.set_of(strict.name), None),
-            max_tool_calls=obj.get(
-                "max_tool_calls", strict.integer(1), RunBudget().max_tool_calls
-            ),
+            max_tool_calls=obj.get("max_tool_calls", strict.integer(1), RunBudget().max_tool_calls),
             lifetime=timedelta(
                 minutes=obj.get("session_minutes", strict.integer(1), DEFAULT_MINUTES)
             ),
@@ -152,5 +154,3 @@ class SessionRun:
             budget=replace(RunBudget(), max_tool_calls=session.max_tool_calls),
             run_id=run_id,
         )
-
-
