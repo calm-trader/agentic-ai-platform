@@ -240,7 +240,10 @@ def test_losing_a_race_to_another_process_is_not_reported_as_nothing_happened(
     monkeypatch.setattr(store, "begin_action", after_the_other)
     result = resume(run, waiting["action_id"])
     assert len(shop.refunds) == 1
-    assert result["code"] in ("outcome_unknown", "duplicate"), result
+    assert (result["status"], result["code"]) == ("done", "duplicate"), result
+    record = store.action(waiting["action_id"])
+    assert record.status is ActionStatus.SUCCEEDED, "the loser must not close the winner's action"
+    assert run.platform.why(record.intent.action_id, reader="ops", reason="test")
 
 
 def test_a_side_effect_without_a_call_id_is_refused() -> None:
