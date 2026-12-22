@@ -322,7 +322,10 @@ class TransactionGuard:
         )
 
     def recover(self) -> tuple[ActionRecord, ...]:
-        """After a restart, mark every action found mid-flight as unknown.
+        """After a restart, settle what the last process left open.
+
+        A started action becomes unknown. A proposed one is closed, because it never
+        started. Returns the unknown ones, which need ``reconcile``.
 
         Call once, before serving traffic, when no other process is running actions.
         """
@@ -338,6 +341,21 @@ class TransactionGuard:
                     ],
                     reason_code="process_stopped",
                 )
+            )
+        for record in self._store.actions(status=ActionStatus.PROPOSED):
+            # Never started, so nothing happened. Closing it frees its idempotency key.
+            self._store.move_action(
+                record.intent.action_id,
+                expected=ActionStatus.PROPOSED,
+                to=ActionStatus.DENIED,
+                events=[
+                    self._event(
+                        record.intent,
+                        events.POLICY_DENIED,
+                        {"public_code": PublicCode.UNAVAILABLE.value, "retryable": True},
+                    )
+                ],
+                reason_code="process_stopped",
             )
         return tuple(found)
 
@@ -391,10 +409,33 @@ class TransactionGuard:
             except (ApprovalRequired, OutcomeUnknown, NotExecuted, VerificationFailed):
                 raise
             except CausewayError as exc:
-                raise self._refuse(attempt, exc) from exc
+                raise self._stop(attempt, exc) from exc
+            except Exception as exc:
+                # A bug in a rule, a provider or a handler's output. Never a way through.
+                raise self._stop(attempt, CausewayError(f"{type(exc).__name__}: {exc}")) from exc
             if attempt.receipt is not None and name in ("answer_repeat", "record_outcome"):
                 return attempt.receipt
         raise ContractViolation("the guard's steps ended without a receipt")
+
+    def _stop(self, attempt: Attempt, exc: CausewayError) -> CausewayError:
+        """Before the effect, a failure is a refusal. After it, the outcome is unknown."""
+        if attempt.status is not ActionStatus.STARTED:
+            return self._refuse(attempt, exc)
+        self._store.move_action(
+            attempt.action_id,
+            expected=ActionStatus.STARTED,
+            to=ActionStatus.UNKNOWN,
+            events=[
+                self._event(
+                    attempt.act,
+                    events.ACTION_UNKNOWN,
+                    {"cause": "platform_error"},
+                    protected={"reason_code": exc.reason_code, "detail": str(exc)},
+                )
+            ],
+            reason_code=exc.reason_code,
+        )
+        return OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id)
 
     def _refuse(self, attempt: Attempt, exc: CausewayError) -> PolicyDenied:
         """Close the action, record the exact reason, and tell the caller very little."""
@@ -1157,7 +1198,9 @@ class TransactionGuard:
             protected=protected,
             action_id=intent.action_id,
             subject_ref=(
-                self._signer.tag("subject", f"{intent.tenant}|{subject}") if subject else None
+                events.subject_ref(self._signer, tenant=intent.tenant, subject=subject)
+                if subject
+                else None
             ),
             retention_class=retention_class,
         )

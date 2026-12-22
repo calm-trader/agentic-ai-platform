@@ -255,20 +255,29 @@ class AgentRun:
         *,
         protected: Mapping[str, Any] | None = None,
         domain: EventDomain = EventDomain.AGENT,
+        by_principal: bool = False,
     ) -> None:
         """Write an event into the run's evidence.
 
         Your own events start with ``app.`` and their detail belongs in ``protected``.
         """
+        body = self.delegation.body
         self.platform.store.append(
             EventDraft(
                 domain=domain,
                 event_type=event_type,
                 run_id=self.run_id,
                 tenant=self.tenant,
-                actor=self.delegation.body.workload.service,
+                actor=body.principal.id if by_principal else body.workload.service,
                 payload=payload or {},
                 protected=protected,
+                subject_ref=(
+                    events.subject_ref(
+                        self.platform.signer, tenant=body.tenant, subject=body.subject
+                    )
+                    if body.subject
+                    else None
+                ),
             )
         )
 

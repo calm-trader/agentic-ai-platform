@@ -17,10 +17,12 @@ from ..authority.issuer import DelegationIssuer
 from ..authority.signer import HmacSigner, Signer
 from ..authority.verifier import DelegationVerifier
 from ..contracts.delegation import BreakGlass, Constraints
+from ..contracts.evidence import EventDomain
 from ..contracts.identity import Principal, WorkloadIdentity
 from ..contracts.judgment import SystemOne
 from ..contracts.store import Store
 from ..errors import ConfigurationError, ContractViolation, ProfileViolation
+from ..evidence import events
 from ..gateway.credentials import CredentialBroker
 from ..gateway.facts import FactDirectory
 from ..gateway.model_gateway import ModelGateway
@@ -200,11 +202,24 @@ class Platform:
         )
         from .run import AgentRun
 
-        return AgentRun(
+        run = AgentRun(
             platform=self,
             delegation=delegation,
             budget=BudgetLedger(budget or RunBudget()),
         )
+        run.record(
+            events.DELEGATION_MINTED,
+            {
+                "delegation_id": delegation.body.delegation_id,
+                "purpose": purpose,
+                "capability_count": len(ceiling),
+                "break_glass": emergency is not None,
+            },
+            protected={"emergency": emergency.reason} if emergency else None,
+            domain=EventDomain.IDENTITY,
+            by_principal=True,
+        )
+        return run
 
     def rejoin(
         self,
