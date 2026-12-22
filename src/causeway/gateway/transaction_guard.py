@@ -460,7 +460,10 @@ class TransactionGuard:
         """Close the action, record the exact reason, and tell the caller very little."""
         code = _public_code(exc)
         disclosed = isinstance(exc, PolicyDenied) and exc.disclosed
-        retryable = isinstance(exc, FactUnavailable | JudgmentUnavailable | CredentialUnavailable)
+        waiting = attempt.status is ActionStatus.WAITING
+        retryable = isinstance(
+            exc, FactUnavailable | JudgmentUnavailable | CredentialUnavailable
+        ) or (waiting and isinstance(exc, LimitReached))
         body = attempt.delegation.body
         protected = {
             "capability": attempt.capability_id,
@@ -484,9 +487,8 @@ class TransactionGuard:
             payload={"public_code": code.value, "retryable": retryable},
             protected=protected,
         )
-        waiting = attempt.status is ActionStatus.WAITING
-        if waiting and (retryable or isinstance(exc, LimitReached)):
-            # The approval is still good. Only the world was unavailable.
+        if waiting and retryable:
+            # The approval is still good. Only the world, or the headroom, was not there.
             self._store.append(event)
         elif attempt.status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
             self._store.move_action(
