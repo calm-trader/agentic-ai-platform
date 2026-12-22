@@ -1,0 +1,469 @@
+{
+  "controls": [
+    {
+      "id": "GOV-AI-01",
+      "source": "OMB M-25-21 (3 April 2025), Appendix, sections 4(a), 4(b)(i)-(ii), 5 and 6(m)",
+      "title": "High-impact decision, testing and impact assessment",
+      "requirement": "AI is high-impact when its output is a principal basis for a decision with legal, material, binding or significant effect, with or without human oversight. AI that adjudicates requests for federal benefits or decides continued eligibility is presumed high-impact. Such a use needs testing before deployment and an AI impact assessment. Documentation was due within 365 days of issue.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.whitehouse.gov/wp-content/uploads/2025/02/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Public-Trust.pdf",
+      "coverage": "supported",
+      "mechanism": "An application must name an impact class to start. Every action that changes something (tier R2 and above) needs the fact ai_use_authorized from the agency's AI governance system. If the file lapses, those actions stop.",
+      "checks": [
+        "CW-FACT-01",
+        "CW-FACT-04"
+      ],
+      "evidence": [
+        "The fact, with its file reference, on each policy decision"
+      ],
+      "you_must": "Make and sign the determination, run the tests, write the assessment, and have it reviewed by someone who did not build the system. Only the CAIO can waive a practice."
+    },
+    {
+      "id": "GOV-AI-02",
+      "source": "OMB M-25-21 (3 April 2025), Appendix, section 4(b)(iii)",
+      "title": "Ongoing monitoring",
+      "requirement": "Test and review a high-impact AI use periodically after deployment, including for harm to privacy, civil rights and civil liberties.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.whitehouse.gov/wp-content/uploads/2025/02/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Public-Trust.pdf",
+      "coverage": "supported",
+      "mechanism": "Every proposal, refusal, vote and outcome is recorded, so override and refusal rates can be counted. An operator can switch off a capability, a domain or everything.",
+      "checks": [
+        "CW-EV-01",
+        "CW-OPS-01"
+      ],
+      "evidence": [
+        "Event counts per capability",
+        "The switch record with who and why"
+      ],
+      "you_must": "Decide what to measure, compare outcomes across groups, read the results, and act on them."
+    },
+    {
+      "id": "GOV-AI-03",
+      "source": "OMB M-25-21 (3 April 2025), Appendix, sections 4(b)(iv)-(v)",
+      "title": "Human oversight, intervention and fail-safe",
+      "requirement": "People who operate high-impact AI are trained. They can intervene and are accountable. A fail-safe limits harm where practicable.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.whitehouse.gov/wp-content/uploads/2025/02/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Public-Trust.pdf",
+      "coverage": "enforced",
+      "mechanism": "An irreversible action at tier R3, and every action at R4, stops until an authenticated person with the named authority approves that exact action. The person who asked cannot approve. Silence is a refusal. A switch stops an action even after approval.",
+      "checks": [
+        "CW-HUM-01",
+        "CW-HUM-02",
+        "CW-HUM-03",
+        "CW-HUM-06",
+        "CW-HUM-07",
+        "CW-OPS-02"
+      ],
+      "evidence": [
+        "The signed vote, its authority and its reasons"
+      ],
+      "you_must": "Train the reviewers, give them time, and check that they do not just click. Software cannot show that a person thought about it."
+    },
+    {
+      "id": "GOV-AI-04",
+      "source": "OMB M-25-21 (3 April 2025), Appendix, section 4(b)(vi)",
+      "title": "Remedies and appeals",
+      "requirement": "People affected by an AI-enabled decision have access to timely human review and, when appropriate, a chance to appeal. The memo does not itself require telling people that AI was used.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.whitehouse.gov/wp-content/uploads/2025/02/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Public-Trust.pdf",
+      "coverage": "supported",
+      "mechanism": "An adverse determination needs the fact notice_states_appeal_rights. There is no capability that decides an appeal.",
+      "checks": [
+        "CW-FACT-01"
+      ],
+      "evidence": [
+        "The notice version and the fact that proves its content"
+      ],
+      "you_must": "Run the review and the appeal. Pick a reviewer who did not take part in the first decision."
+    },
+    {
+      "id": "GOV-AI-05",
+      "source": "OMB M-25-21 (3 April 2025), Appendix, section 3(b)(v)",
+      "title": "Annual AI use case inventory",
+      "requirement": "List AI use cases at least once a year, send the list to OMB and publish a public version. The Department of Defense and the Intelligence Community are excepted.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.whitehouse.gov/wp-content/uploads/2025/02/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Public-Trust.pdf",
+      "coverage": "organisation",
+      "mechanism": "The application record holds id, title, accountable owner, impact class and review date. That is a starting point for an entry, not the entry.",
+      "evidence": [
+        "The UseCase record in the application"
+      ],
+      "you_must": "Complete, approve, submit and publish the inventory."
+    },
+    {
+      "id": "GOV-AI-06",
+      "source": "OMB M-25-22 (3 April 2025), section 3(e)(iv)",
+      "title": "No training on agency data without consent",
+      "requirement": "AI contracts permanently bar the use of nonpublic agency inputs and outputs to train AI further without the agency's explicit consent. Applies to solicitations issued on or after 180 days from issue, and to options exercised after that.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.whitehouse.gov/wp-content/uploads/2025/02/M-25-22-Driving-Efficient-Acquisition-of-Artificial-Intelligence-in-Government.pdf",
+      "coverage": "supported",
+      "mechanism": "In production the platform does not start when a model card lacks the agreement no_training_on_agency_data.",
+      "evidence": [
+        "The model card with its agreements"
+      ],
+      "you_must": "Put the term in the contract and check that the vendor keeps it. The model card only repeats what you say."
+    },
+    {
+      "id": "GOV-PA-01",
+      "source": "5 USC 552a(b)",
+      "title": "Outside disclosure only on consent or a listed condition",
+      "requirement": "No record from a system of records goes to another person or agency without the individual's written request or consent, unless one of the listed conditions applies. The current text lists thirteen.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.law.cornell.edu/uscode/text/5/552a",
+      "coverage": "enforced",
+      "mechanism": "Outside disclosure is its own purpose with one child per condition. The fact privacy_act_condition_met is asked for that purpose, person and recipient, and read again just before release. A person approves each one.",
+      "checks": [
+        "CW-FACT-01",
+        "CW-FACT-04",
+        "CW-POL-06",
+        "CW-HUM-01"
+      ],
+      "evidence": [
+        "The condition and its record reference on the decision"
+      ],
+      "you_must": "Decide whether a condition really applies and keep the records that prove it. Software cannot judge compatibility."
+    },
+    {
+      "id": "GOV-PA-02",
+      "source": "5 USC 552a(a)(7) and (b)(3); OMB Circular A-108, section 6(k)",
+      "title": "Routine use is an outside disclosure, not everyday use",
+      "requirement": "A routine use is a disclosure outside the agency that is compatible with the reason the record was collected and is published in the system of records notice. A new or changed one is published at least 30 days before it takes effect.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.justice.gov/paoverview_omb-a-108/dl",
+      "coverage": "supported",
+      "mechanism": "disclosure_routine_use sits under outside_disclosure. No internal purpose can narrow to it, and it cannot be used for casework.",
+      "checks": [
+        "CW-POL-06",
+        "CW-FACT-01"
+      ],
+      "evidence": [
+        "The notice number and routine use number in the fact reference"
+      ],
+      "you_must": "Publish the notice, keep each routine use narrow, and keep the list your fact provider reads up to date."
+    },
+    {
+      "id": "GOV-PA-03",
+      "source": "5 USC 552a(c)",
+      "title": "Accounting of disclosures",
+      "requirement": "Record the date, nature and purpose of each outside disclosure and the recipient's name and address. Keep it five years or the life of the record, whichever is longer. Give it to the person on request, except disclosures under (b)(7). Disclosures under (b)(1) and (b)(2) need no accounting.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.law.cornell.edu/uscode/text/5/552a",
+      "coverage": "supported",
+      "mechanism": "A release writes a disclosure entry, found by a keyed reference to the person, in the same step that closes the action. The recipient's name and address must be on file before the release.",
+      "checks": [
+        "CW-EV-04",
+        "CW-FACT-01"
+      ],
+      "evidence": [
+        "disclosure.recorded with subject reference, recipient, purpose and field names"
+      ],
+      "you_must": "Keep the recipient directory, answer access requests, pass corrections on, and account for disclosures made outside this system."
+    },
+    {
+      "id": "GOV-PA-04",
+      "source": "5 USC 552a(o)-(p)",
+      "title": "No adverse action on a computer match alone",
+      "requirement": "Benefits are not suspended, ended, reduced or denied on a matching result until the information is independently verified (or the Data Integrity Board makes the finding the law allows), the person is told and can contest it, and the response period has passed: the program's own period, or 30 days if it has none.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.law.cornell.edu/uscode/text/5/552a",
+      "coverage": "supported",
+      "mechanism": "Raw matching results carry the label unverified_match, which no decision argument accepts. An adverse determination needs two facts: match_independently_verified and match_contest_period_closed.",
+      "checks": [
+        "CW-FACT-01",
+        "CW-FACT-04",
+        "CW-DATA-03"
+      ],
+      "evidence": [
+        "Both facts with the verification and notice references"
+      ],
+      "you_must": "Hold the matching agreement, verify with a person and a second source, and send the notice. A second model reading the same data is not independent verification."
+    },
+    {
+      "id": "GOV-PA-05",
+      "source": "5 USC 552a(e)(3); OMB Circular A-108, section 6(l)",
+      "title": "Privacy Act statement when asking for information",
+      "requirement": "When asking a person for information that goes into a system of records, state the authority, whether answering is mandatory or voluntary, the main purpose, the routine uses, the effect of not answering, and where to find the system of records notice. This holds for any medium, so also for a chat window.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.justice.gov/paoverview_omb-a-108/dl",
+      "coverage": "supported",
+      "mechanism": "In the reference application an evidence request needs the fact privacy_act_statement_current. The statement text comes from the agency, never from the model.",
+      "checks": [
+        "CW-FACT-01"
+      ],
+      "evidence": [
+        "The statement version in the fact reference"
+      ],
+      "you_must": "Write and approve the statement. Apply the same rule to every other capability that collects information."
+    },
+    {
+      "id": "GOV-DP-01",
+      "source": "5 USC 555(e); Goldberg v. Kelly, 397 U.S. 254, 267-271 (1970)",
+      "title": "Written notice with reasons before an adverse decision takes hold",
+      "requirement": "A denied written request gets prompt notice with a brief statement of the grounds. Before welfare benefits end, due process asks for timely and adequate notice detailing the reasons, a chance to be heard, a decision maker who took no part in the determination under review, and a decision that states its reasons and evidence. What other benefits need is a question for counsel.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.govinfo.gov/content/pkg/USREPORTS-397/pdf/USREPORTS-397-254.pdf",
+      "coverage": "supported",
+      "mechanism": "An adverse determination needs facts about the exact notice version: it states reasons and appeal rights. Then a named official is shown the text of that version and approves it. If the text changes, the approval no longer counts. The agent has no way to end a benefit by itself.",
+      "checks": [
+        "CW-FACT-01",
+        "CW-FACT-04",
+        "CW-HUM-01",
+        "CW-POL-01"
+      ],
+      "evidence": [
+        "Notice version, facts, signed vote and the official's id"
+      ],
+      "you_must": "Set the notice and continuation periods of your program with counsel, hold the hearing, and provide an impartial decision maker."
+    },
+    {
+      "id": "GOV-DP-02",
+      "source": "29 USC 794(a); OMB M-25-21 (3 April 2025), Appendix, sections 4(b)(ii)-(iii)",
+      "title": "No prohibited trait in a decision",
+      "requirement": "Programs run by executive agencies may not discriminate on the basis of disability. The AI impact assessment says whether data holds information about protected classes and how harm such as unlawful discrimination is reduced.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://uscode.house.gov/us/usc/t29/s794/",
+      "coverage": "supported",
+      "mechanism": "Data labelled prohibited_factor is refused in every step of a decision. The reference application never declares such a field as output, and reasons come from a closed list of program criteria.",
+      "checks": [
+        "CW-DATA-03",
+        "CW-DATA-05"
+      ],
+      "evidence": [
+        "Refusals with the label, in protected evidence"
+      ],
+      "you_must": "Decide which traits your program may and may not use. A disability program needs disability facts. Test for proxies such as postcode: no label can find those."
+    },
+    {
+      "id": "GOV-CUI-01",
+      "source": "32 CFR 2002.14, 2002.16 and 2002.20; CUI Registry",
+      "title": "CUI marking, sharing and safeguarding",
+      "requirement": "CUI is shared with people who have a lawful government purpose and when no other rule forbids it. Documents with CUI carry a banner marking. CUI Basic is protected at no less than moderate confidentiality. Tax information under 26 USC 6103 is CUI//SP-TAX.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2023-title32-vol6/pdf/CFR-2023-title32-vol6-part2002.pdf",
+      "coverage": "supported",
+      "mechanism": "Labels travel with values. An argument takes only the labels it declares, and nothing a model saw in clear leaves for a destination that does not accept it. The reference application puts the banner on what it releases.",
+      "checks": [
+        "CW-DATA-03",
+        "CW-DATA-04"
+      ],
+      "evidence": [
+        "Labels on the decision",
+        "The banner on the release record"
+      ],
+      "you_must": "Designate and decontrol CUI, set the banner for each authority from the CUI Registry, and protect the host at the right level."
+    },
+    {
+      "id": "GOV-CUI-02",
+      "source": "ISOO Notice 2026-01 (30 March 2026), sections 6 to 8",
+      "title": "No CUI in an AI system outside agency control",
+      "requirement": "Staff may not enter CUI into an AI system that is internet-enabled, connected to infrastructure outside the agency's control, or in an environment that does not meet CUI standards. The agency assesses an AI system before allowing CUI in it.",
+      "status": "guidance",
+      "status_date": "2026-12-22",
+      "url": "https://www.archives.gov/files/isoo/notices/isoo-notice-2026-01-responsible-use-of-cnsi-and-cui-with-ai-508.pdf",
+      "coverage": "enforced",
+      "mechanism": "A model sees a labelled value only when its card permits that label. Otherwise it gets a token. This holds for the platform's own guardrail judge too.",
+      "checks": [
+        "CW-DATA-06",
+        "CW-DATA-07"
+      ],
+      "evidence": [
+        "Model calls with the labels that were shown in clear"
+      ],
+      "you_must": "Assess and accredit the model endpoint before you permit a label on its card. Text nobody labelled is not caught."
+    },
+    {
+      "id": "GOV-NIST-01",
+      "source": "NIST SP 800-53 Rev. 5, Release 5.2.0, AC-3 and AC-6",
+      "title": "Access enforcement and least privilege",
+      "requirement": "Enforce approved authorizations. Allow users, and processes acting for them, only what the task needs.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
+      "coverage": "enforced",
+      "mechanism": "Only registered capabilities run. Each envelope names one capability, is short-lived and can only narrow. No credential exists before the decision is made.",
+      "checks": [
+        "CW-REG-01",
+        "CW-ID-01",
+        "CW-ID-02",
+        "CW-ID-04",
+        "CW-ID-08",
+        "CW-POL-01"
+      ],
+      "evidence": [
+        "The decision and the rules that matched"
+      ],
+      "you_must": "Decide who holds which role and review it. Anything that does not go through the guard is outside this control."
+    },
+    {
+      "id": "GOV-NIST-02",
+      "source": "NIST SP 800-53 Rev. 5, Release 5.2.0, AC-5 and AC-3(2)",
+      "title": "Separation of duties and dual authorization",
+      "requirement": "Define duties that must be kept apart and enforce it. For chosen actions, require two people. AC-3(2) is in no baseline, so an agency selects it on purpose.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
+      "coverage": "supported",
+      "mechanism": "The requester can never approve. A capability can name conflicting steps, and a rule can demand two different approvers.",
+      "checks": [
+        "CW-HUM-02",
+        "CW-HUM-04",
+        "CW-HUM-05"
+      ],
+      "evidence": [
+        "Requester and approver ids on the action"
+      ],
+      "you_must": "Choose the conflicting duties and assign the staff. Two people who agree to cheat are not stopped."
+    },
+    {
+      "id": "GOV-NIST-03",
+      "source": "NIST SP 800-53 Rev. 5, Release 5.2.0, AU-3, AU-3(3) and AU-12",
+      "title": "Audit records: content and generation",
+      "requirement": "Records say what happened, when, where, from what source, with what outcome and who was involved. Personal data in them is limited to what is needed.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
+      "coverage": "enforced",
+      "mechanism": "Every action through the guard ends in a receipt or a recorded refusal, and the start is written before the effect. Open events accept only listed keys. Personal detail sits apart, by reference.",
+      "checks": [
+        "CW-EV-01",
+        "CW-EV-03",
+        "CW-RUN-06"
+      ],
+      "evidence": [
+        "The evidence export"
+      ],
+      "you_must": "Choose the events for your system and log what happens outside the guard."
+    },
+    {
+      "id": "GOV-NIST-04",
+      "source": "NIST SP 800-53 Rev. 5, Release 5.2.0, AU-9, AU-9(3) and AU-10",
+      "title": "Protection of audit records",
+      "requirement": "Protect audit information from change and deletion, and alert on it. At the High baseline, also protect integrity with cryptography and give evidence of who did an act.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
+      "coverage": "supported",
+      "mechanism": "Events form a hash chain, so an edit or a cut is detected, not prevented. Votes and envelopes are signed. A signed chain head can be stored elsewhere.",
+      "checks": [
+        "CW-EV-02",
+        "CW-HUM-07"
+      ],
+      "evidence": [
+        "Chain verification result",
+        "Signed anchors"
+      ],
+      "you_must": "Store anchors on a separate system, use an asymmetric key that one service or person controls, and alert on a failed check."
+    },
+    {
+      "id": "GOV-NIST-05",
+      "source": "NIST SP 800-53 Rev. 5, Release 5.2.0, SI-10",
+      "title": "Input validation",
+      "requirement": "Check that information inputs are valid.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
+      "coverage": "enforced",
+      "mechanism": "Arguments are typed and unknown ones are refused. Limits are checked on the value the handler receives. Text is screened for injected instructions, and a missing screen is a refusal.",
+      "checks": [
+        "CW-ARG-01",
+        "CW-ARG-02",
+        "CW-POL-03",
+        "CW-POL-04"
+      ],
+      "evidence": [
+        "The refusal and its exact reason in protected evidence"
+      ],
+      "you_must": "Treat injection screening as a help, not a wall. The wall is that an injected instruction holds no authority."
+    },
+    {
+      "id": "GOV-LOG-01",
+      "source": "OMB M-26-14 (22 May 2026)",
+      "title": "Agency logging",
+      "requirement": "Logs cover user identity, network source and destination, data access and change, privilege change and alerts. The baseline is searchable for 6 months and retrievable for 12. Higher levels add encryption, regular hashing and two-gate approval to retire logs. It rescinded M-21-31.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.whitehouse.gov/wp-content/uploads/2026/05/M-26-14-Ensuring-Effective-and-Efficient-Agency-Logging-and-Network-Visibility-to-Defend-Against-Evolving-Cyber-Threats.pdf",
+      "coverage": "supported",
+      "mechanism": "Evidence exports as JSON lines with identity, action, outcome and time, ready for the agency's log system.",
+      "checks": [
+        "CW-EV-01",
+        "CW-EV-02"
+      ],
+      "evidence": [
+        "The JSONL export"
+      ],
+      "you_must": "Send the export to your log system and add network, host and identity logs. A maturity level belongs to the agency."
+    },
+    {
+      "id": "GOV-SUP-01",
+      "source": "OMB M-26-05 (23 January 2026)",
+      "title": "Risk-based software assurance",
+      "requirement": "Agencies keep a full software and hardware inventory and set assurance policies that fit their risk. The common attestation form and a bill of materials on request are options. It rescinded M-22-18 and M-23-16.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.whitehouse.gov/wp-content/uploads/2026/01/M-26-05-Adopting-a-Risk-based-Approach-to-Software-and-Hardware-Security.pdf",
+      "coverage": "organisation",
+      "mechanism": "The core has no third-party runtime dependency, which keeps the list short.",
+      "evidence": [
+        "The package metadata"
+      ],
+      "you_must": "Add this library to your inventory, assess it, and decide what assurance you want."
+    },
+    {
+      "id": "GOV-FED-01",
+      "source": "FedRAMP Consolidated Rules for 2026",
+      "title": "FedRAMP Certification of cloud services",
+      "requirement": "FedRAMP now speaks of Certification, not authorization, with classes A to D in place of Low, Moderate and High. The classes do not map one for one. The rules bind all stakeholders from 1 January 2027. New Rev. 5 applications end on 11 June 2027. Existing Rev. 5 certifications stay active until at least 31 December 2028.",
+      "status": "final_not_in_effect",
+      "status_date": "2026-12-22",
+      "url": "https://www.fedramp.gov/2026/timeline/",
+      "coverage": "organisation",
+      "you_must": "Categorize your own system first, then judge whether the certified cloud service you run on gives enough assurance. FedRAMP certifies a cloud service. This is a library and has no FedRAMP status. The agency still grants the authorization to operate."
+    },
+    {
+      "id": "GOV-CRY-01",
+      "source": "NIST SP 800-53 Rev. 5, Release 5.2.0, SC-13; FIPS 140-3",
+      "title": "Validated cryptography",
+      "requirement": "Use the cryptography the agency requires for each use. For federal systems that means modules validated by the NIST program. FIPS 140-2 certificates moved to the historical list in September 2026, and NIST still supports those modules in existing systems.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://csrc.nist.gov/projects/fips-140-3-transition-effort",
+      "coverage": "organisation",
+      "you_must": "Supply a validated module for signing and hashing, record its certificate number, and run it in its approved mode. Python's hashlib and hmac are not a validated module, and this library does not provide one. The signer is a plug-in point for yours."
+    },
+    {
+      "id": "GOV-REC-01",
+      "source": "NARA AC 11.2026 (21 August 2026) and the guidance it introduces, Parts I and II",
+      "title": "AI material as federal records",
+      "requirement": "Using AI does not by itself create a record. Prompts and outputs that are saved in an agency system and used for official business can be records. They follow the schedule of the work they belong to, and are disposed of only under a NARA-approved schedule.",
+      "status": "guidance",
+      "status_date": "2026-12-22",
+      "url": "https://www.archives.gov/records-mgmt/memos/ac-11-2026",
+      "coverage": "supported",
+      "mechanism": "Decision evidence carries a retention class. The class for case decisions has no period until the agency sets one. Disposal needs a named authority, skips a legal hold and leaves the chain intact.",
+      "checks": [
+        "CW-EV-05"
+      ],
+      "evidence": [
+        "Retention class on each event",
+        "The disposal event with its authority"
+      ],
+      "you_must": "Map each class to your approved schedule and place legal holds."
+    }
+  ]
+}
