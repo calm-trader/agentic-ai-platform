@@ -24,7 +24,7 @@ from typing import Any, Final
 
 from ..authority.signer import Signer
 from ..authority.verifier import DelegationVerifier
-from ..canonical import digest
+from ..canonical import canonical_json
 from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, ResultClass
 from ..contracts.delegation import SignedDelegation
 from ..contracts.evidence import EventDomain
@@ -378,7 +378,7 @@ class TransactionGuard:
         capability = self._registry.get(record.intent.capability)
         landed: bool | None = None
         if capability.reconciler is not None:
-            landed = capability.reconciler(record.intent, downstream_key(record.intent))
+            landed = capability.reconciler(record.intent, record.intent.idempotency_key)
         if not isinstance(landed, bool):
             raise OutcomeUnknown(
                 "the downstream system could not say whether this landed", action_id=action_id
@@ -577,13 +577,23 @@ class TransactionGuard:
             currency=(bound(bind.currency) or bind.fixed_currency) if amount is not None else None,
             requested_fields=frozenset(fields) if fields is not None else None,
             labels=capability.labels.union(*attempt.argument_labels.values()),
-            # A read is simply done again. Answering it from memory would hand back what
-            # it returned before consent was withdrawn.
-            idempotency_key=(
-                (attempt.idempotency_key or body.idempotency_key)
-                if capability.risk_tier.has_side_effect
-                else None
-            ),
+            idempotency_key=self._scoped_key(attempt),
+        )
+
+    def _scoped_key(self, attempt: Attempt) -> str | None:
+        """The caller's key, tied to this person and capability, and unreadable.
+
+        Two people may both use "invoice-7", and one must not be able to sit on the
+        other's. The same tag goes downstream, so the other system agrees. A read has
+        no key: answering it from memory would return what consent no longer allows.
+        """
+        body = attempt.delegation.body
+        key = attempt.idempotency_key or body.idempotency_key
+        if key is None or not attempt.cap.risk_tier.has_side_effect:
+            return None
+        return self._signer.tag(
+            "idempotency",
+            canonical_json([body.tenant, attempt.cap.id, body.principal.id, key]),
         )
 
     def _match_subject(self, attempt: Attempt) -> None:
@@ -896,6 +906,7 @@ class TransactionGuard:
             decision_id=ruling.decision_id,
             signals=attempt.signals,
             obligations=attempt.first_obligations or frozenset(),
+            retention_class=ruling.retention_class,
         )
         attempt.status = ActionStatus.STARTED
 
@@ -922,7 +933,7 @@ class TransactionGuard:
         except Exception as exc:
             raise CredentialUnavailable(f"broker failed: {type(exc).__name__}") from exc
         attempt.grant = replace(
-            grant, approvers=attempt.approvers, idempotency_key=downstream_key(attempt.act)
+            grant, approvers=attempt.approvers, idempotency_key=attempt.act.idempotency_key
         )
 
     def _run_handler(self, attempt: Attempt) -> None:
@@ -1341,20 +1352,3 @@ def _public_code(exc: CausewayError) -> PublicCode:
         case _:
             return PublicCode.UNAVAILABLE
 
-
-def downstream_key(intent: ActionIntent) -> str | None:
-    """The key the downstream system sees.
-
-    Two people may both use "invoice-7". Their actions are different, so the system on
-    the other side must not take one for a repeat of the other.
-    """
-    if intent.idempotency_key is None:
-        return None
-    return digest(
-        {
-            "tenant": intent.tenant,
-            "capability": intent.capability,
-            "principal": intent.principal_id,
-            "key": intent.idempotency_key,
-        }
-    )
