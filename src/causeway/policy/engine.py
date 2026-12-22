@@ -496,8 +496,12 @@ class PolicyEngine:
         subject = state.delegation.body.subject
         if subject is not None:
             if intent.subject is None:
-                raise refuse(Reason.SUBJECT_MISSING, "the run is about one subject; none is named")
-            if intent.subject != subject:
+                # Looking up a public form names nobody and touches nobody's data.
+                if intent.labels:
+                    raise refuse(
+                        Reason.SUBJECT_MISSING, "the run is about one subject; none is named"
+                    )
+            elif intent.subject != subject:
                 raise refuse(Reason.SUBJECT_OUT_OF_SCOPE, "the action is about another subject")
         if bounds.resources is not None:
             if intent.resource is None:
