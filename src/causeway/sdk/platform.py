@@ -95,12 +95,14 @@ class Platform:
         if environment not in (SANDBOX, PRODUCTION):
             raise ConfigurationError(f"environment must be {SANDBOX!r} or {PRODUCTION!r}")
         profile = spec.profile
+        purposes = profile.purposes.extended(spec.purposes)
         registry = CapabilityRegistry(spec.capabilities)
         registry.freeze()
         pack = compose(profile.guardrails, *spec.domain_packs)
         pack.validate_against(registry)
         directory = FactDirectory(spec.fact_providers)
         models = catalog or offline_catalog(spec)
+        models.require_agreements(profile.requirements.agreements_by_label)
         models.check(profile.labels)
         active_signer = signer or HmacSigner()
         active_store = store or MemoryStore()
@@ -118,7 +120,7 @@ class Platform:
         policy = PolicyEngine(
             pack,
             labels=profile.labels,
-            purposes=profile.purposes,
+            purposes=purposes,
             retention_days=profile.retention_days,
         )
         active_store.use_default_retention(profile.default_retention)
@@ -159,16 +161,14 @@ class Platform:
             facts=directory,
             issuer=DelegationIssuer(
                 active_signer,
-                purposes=profile.purposes,
+                purposes=purposes,
                 default_lifetime=delegation_lifetime,
             ),
             verifier=verifier,
             models=gateway,
             approvals=approvals,
             guard=guard,
-            retrieval=RetrievalGateway(
-                spec.knowledge, labels=profile.labels, purposes=profile.purposes
-            ),
+            retrieval=RetrievalGateway(spec.knowledge, labels=profile.labels, purposes=purposes),
             memory=MemoryPlane(store=active_store, labels=profile.labels),
             clock=clock,
         )
@@ -287,7 +287,14 @@ def offline_catalog(spec: AppSpec) -> ModelCatalog:
                 version="1",
                 provider="causeway",
                 status=ModelStatus.VALIDATED,
-                permitted_labels=frozenset(spec.profile.labels.ids()),
+                # Nothing leaves this process, so there is no provider to have a contract
+                # with. Without this it would see only tokens.
+                agreements=frozenset().union(
+                    *spec.profile.requirements.agreements_by_label.values()
+                ),
+                permitted_labels=frozenset(
+                    label.id for label in spec.profile.labels.all() if label.storable
+                ),
             )
         ]
     )
