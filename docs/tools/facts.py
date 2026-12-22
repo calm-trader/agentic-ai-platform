@@ -132,30 +132,6 @@ def _commit() -> str:
     return str(len(COMMIT_STEPS))
 
 
-def _steps(names: tuple[str, ...]) -> str:
-    from causeway.gateway.transaction_guard import TransactionGuard
-
-    rows = []
-    for number, name in enumerate(names, 1):
-        body = getattr(TransactionGuard, name, None) or getattr(TransactionGuard, f"_{name}")
-        rows.append((str(number), f"`{name}`", first_paragraph(inspect.getdoc(body))))
-    return table(("", "Step", "What it does"), rows)
-
-
-@fact("steps.entry.table")
-def _entry_table() -> str:
-    from causeway.gateway.transaction_guard import ENTRY_STEPS
-
-    return _steps(tuple(getattr(step, "__name__", step) for step in ENTRY_STEPS))
-
-
-@fact("steps.commit.table")
-def _commit_table() -> str:
-    from causeway.gateway.transaction_guard import COMMIT_STEPS
-
-    return _steps(tuple(getattr(step, "__name__", step) for step in COMMIT_STEPS))
-
-
 @fact("events.table")
 def _events() -> str:
     from causeway.evidence import events

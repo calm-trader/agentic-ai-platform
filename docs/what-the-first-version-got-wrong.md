@@ -25,6 +25,17 @@ written down what an attacker would try.
 | 10 | An envelope for one patient allowed an action that named nobody | No value was read as "no problem" | A bound on a value nobody stated is a no | [`test_policy_engine.py`](../tests/test_policy_engine.py) |
 | 11 | After a restart, the log no longer verified | The log was a text file that forgot where it ended | The store keeps the chain. The text file is an export only | [`test_store_processes.py`](../tests/test_store_processes.py) |
 
+You can run all eleven, against 0.1 and against this version, side by side. It needs the git history,
+because it takes the 0.1 code from there:
+
+```console
+$ make holes
+```
+
+An attack counts as closed only when the attack fails and the honest use next to it still works.
+The code is in [`tools/holes`](../tools/holes), and [`test_holes.py`](../tests/test_holes.py) runs it
+with the other tests.
+
 Look at 5, 9 and 11 together. All three come from one mistake: we had thought about what the system
 does, and not about what it knows after something breaks.
 

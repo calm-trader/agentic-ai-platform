@@ -107,6 +107,7 @@ does and what you must do.
 | The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->2,542<!-- /fact --> tests |
 | Your own app is guarded, and not only the examples | `causeway conformance --app your_app.app:build` attacks it with <!-- fact:checks.count -->56<!-- /fact --> checks. [The list](docs/reference/checks.md) |
 | Each step of the guard is needed | A test takes out one step at a time and shows what goes wrong. [The steps](docs/reference/guard-steps.md) |
+| The holes of version 0.1 are closed | `make holes` runs the eleven old attacks against 0.1 and against this version |
 | The examples are true | `python -m apps.patient_access.scenarios`. Every scene checks its own claim |
 | This documentation is current | `python docs/tools/facts.py --check` runs the code on these pages again |
 
