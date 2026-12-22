@@ -120,7 +120,7 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
 
     def model_serves(intent: ActionIntent, result: CapabilityResult) -> bool:
         asked = intent.arguments
-        return desk.production.get(asked["model_id"]) == asked["validation_ref"]
+        return bool(desk.production.get(asked["model_id"]) == asked["validation_ref"])
 
     def never(intent: ActionIntent, grant: CredentialGrant) -> NoReturn:
         """Registered so that it can be refused by name.

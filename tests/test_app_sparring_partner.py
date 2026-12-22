@@ -134,7 +134,8 @@ def test_a_session_survives_a_restart(tmp_path: Path) -> None:
         office.platform = start_up()
         office.approve(state.pending_approval_id, RISK_LEAD)
         again = office.platform.rejoin(run.run_id, principal=ENGINEER, workload=WORKLOAD)
-        assert again.delegation.body.constraints.resources == {WEAK_PROPOSAL["model_id"]}
+        assert again.delegation.body.constraints.permits("resources", WEAK_PROPOSAL["model_id"])
+        assert not again.delegation.body.constraints.permits("resources", "credit-limit-v9")
         state = runner.resume(again)
     assert state.status is RunStatus.COMPLETED
     assert (len(desk.cases), len(desk.notices)) == (1, 1)

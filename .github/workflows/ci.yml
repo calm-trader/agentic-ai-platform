@@ -13,6 +13,9 @@ jobs:
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The old release is attacked again below, so its commit has to be here.
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -23,3 +26,5 @@ jobs:
       - run: python -m pytest -q
       # The golden path must stay runnable with no API key and no network.
       - run: PYTHONPATH=src python -m apps.sparring_partner.scenarios
+      # The eleven attacks that worked in September: open on 0.1, closed here.
+      - run: PYTHONPATH=src python -m tools.holes
