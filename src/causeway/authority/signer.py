@@ -1,14 +1,12 @@
-"""Signing keys for delegation envelopes.
+"""One signer for everything the platform signs.
 
-The reference implementation uses HMAC-SHA256 with an in-process keyring,
-which is right for a prototype and for the local sandbox and wrong for
-production: a symmetric key means any service that can verify an envelope can
-also mint one. Production deployments implement ``Signer`` against an HSM, KMS
-or workload-identity signing service so that the minting authority is a
-separate trust domain from the verifying services.
+Delegations, votes, anchors and policy packs all use it, and every signature names
+its context. A signature made over a vote is therefore never valid as a signature
+over a delegation, even if someone finds two bodies that encode the same.
 
-The ``key_id`` travels with every signature so keys can rotate without
-invalidating envelopes that are still inside their validity window.
+``HmacSigner`` is for the sandbox and for tests. Its key is shared, so whoever can
+check a signature can also make one. ``EcdsaSigner`` (``causeway.authority.ecdsa``)
+separates the two. No other module in the package uses ``hmac``.
 """
 
 from __future__ import annotations
@@ -16,16 +14,21 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
-from typing import Protocol, runtime_checkable
+from collections.abc import Mapping
+from typing import Any, Final, Protocol, runtime_checkable
 
 from ..canonical import canonical_bytes
-from ..contracts.delegation import Delegation
 from ..errors import ConfigurationError
+
+SIGN_CONTEXTS: Final = frozenset({"delegation", "vote", "anchor", "pack"})
+TAG_CONTEXTS: Final = frozenset({"subject", "token", "idempotency"})
+MIN_KEY_BYTES: Final = 32
+"""HMAC-SHA256 is only as strong as its key. A pass phrase is not a key."""
 
 
 @runtime_checkable
 class Signer(Protocol):
-    """Mints and verifies signatures over delegation bodies."""
+    """Signs, verifies and tags."""
 
     @property
     def algorithm(self) -> str:
@@ -34,63 +37,127 @@ class Signer(Protocol):
 
     @property
     def active_key_id(self) -> str:
-        """The key new signatures are minted with."""
+        """The key new signatures are made with."""
         ...
 
-    def sign(self, body: Delegation) -> tuple[str, str]:
-        """Return ``(signature, key_id)`` for ``body``."""
+    @property
+    def shared_secret(self) -> bool:
+        """Whether verifying needs the same key as signing. Production refuses that."""
         ...
 
-    def verify(self, body: Delegation, signature: str, key_id: str) -> bool:
-        """Whether ``signature`` is valid for ``body`` under ``key_id``."""
+    def sign(self, context: str, body: Any) -> tuple[str, str]:
+        """Return ``(signature, key_id)`` for ``body`` in ``context``."""
         ...
+
+    def verify(self, context: str, body: Any, signature: str, key_id: str) -> bool:
+        """Whether ``signature`` was made for ``body``, in ``context``, by ``key_id``."""
+        ...
+
+    def tag(self, context: str, value: str) -> str:
+        """A keyed stand-in for ``value``: 64 lower-case hex characters.
+
+        The same value always gives the same tag, so records about one person can be
+        found together. Without the key nobody can test guesses against it.
+        """
+        ...
+
+
+def signing_input(context: str, body: Any) -> bytes:
+    """The exact bytes a signature covers."""
+    if context not in SIGN_CONTEXTS:
+        raise ConfigurationError(f"unknown signing context {context!r}")
+    return f"causeway/1/sign/{context}\n".encode() + canonical_bytes(body)
+
+
+def keyed_tag(key: bytes, context: str, value: str) -> str:
+    """The tag computation every signer shares."""
+    if context not in TAG_CONTEXTS:
+        raise ConfigurationError(f"unknown tag context {context!r}")
+    message = f"causeway/1/tag/{context}\n".encode() + canonical_bytes(value)
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+def check_key(name: str, key: bytes) -> bytes:
+    """Refuse a key too short to be one."""
+    if len(key) < MIN_KEY_BYTES:
+        raise ConfigurationError(f"{name} needs at least {MIN_KEY_BYTES} random bytes")
+    return key
 
 
 class HmacSigner:
-    """HMAC-SHA256 signer over the canonical encoding of a delegation body.
+    """HMAC-SHA256 with keys held in this process. Sandbox and tests only.
 
-    Suitable for the local sandbox, tests and single-trust-domain prototypes.
+    The tag key is separate from the signing keys and does not rotate with them.
+    If it did, a person's history would split in two on the day of the rotation.
     """
 
-    algorithm = "HS256"
-
     def __init__(
-        self, keys: dict[str, bytes] | None = None, active_key_id: str = "local-1"
+        self,
+        keys: Mapping[str, bytes] | None = None,
+        active_key_id: str = "local-1",
+        *,
+        tag_key: bytes | None = None,
     ) -> None:
-        self._keys: dict[str, bytes] = dict(keys or {active_key_id: secrets.token_bytes(32)})
+        self._keys = dict(keys) if keys else {active_key_id: secrets.token_bytes(MIN_KEY_BYTES)}
+        for key_id, key in self._keys.items():
+            check_key(f"key {key_id!r}", key)
         if active_key_id not in self._keys:
             raise ConfigurationError(f"active key {active_key_id!r} is not in the keyring")
         self._active_key_id = active_key_id
+        if tag_key is None:
+            if len(self._keys) > 1:
+                raise ConfigurationError("with several keys, say which tag_key to use")
+            tag_key = hmac.new(
+                self._keys[active_key_id], b"causeway/1/tag-key", hashlib.sha256
+            ).digest()
+        self._tag_key = check_key("tag_key", tag_key)
+
+    @property
+    def algorithm(self) -> str:
+        """HMAC with SHA-256."""
+        return "HS256"
 
     @property
     def active_key_id(self) -> str:
-        """The key new signatures are minted with."""
+        """The key new signatures are made with."""
         return self._active_key_id
 
+    @property
+    def shared_secret(self) -> bool:
+        """Always ``True``: a verifier could forge."""
+        return True
+
     def add_key(self, key_id: str, secret: bytes) -> None:
-        """Add a verification key without making it the active signing key."""
-        self._keys[key_id] = secret
+        """Add a key for verification without signing with it."""
+        if key_id in self._keys:
+            raise ConfigurationError(f"key {key_id!r} exists; a new key needs a new id")
+        self._keys[key_id] = check_key(f"key {key_id!r}", secret)
 
     def rotate_to(self, key_id: str) -> None:
-        """Make ``key_id`` the active signing key, keeping the old one for verify."""
+        """Sign with ``key_id`` from now on. Older signatures still verify."""
         if key_id not in self._keys:
             raise ConfigurationError(f"cannot rotate to unknown key {key_id!r}")
         self._active_key_id = key_id
 
-    def sign(self, body: Delegation) -> tuple[str, str]:
-        """Return ``(signature, key_id)`` for ``body``."""
+    def sign(self, context: str, body: Any) -> tuple[str, str]:
+        """Return ``(signature, key_id)`` for ``body`` in ``context``."""
         key_id = self._active_key_id
-        return self._mac(body, key_id), key_id
+        return self._mac(self._keys[key_id], context, body), key_id
 
-    def verify(self, body: Delegation, signature: str, key_id: str) -> bool:
-        """Whether ``signature`` is valid for ``body`` under ``key_id``."""
-        secret = self._keys.get(key_id)
-        if secret is None:
-            # An unknown key is a verification failure, never a pass-through.
+    def verify(self, context: str, body: Any, signature: str, key_id: str) -> bool:
+        """Whether the signature holds. An unknown key is a plain no."""
+        key = self._keys.get(key_id)
+        if key is None:
             return False
-        # Constant-time comparison: a timing oracle here would leak the MAC.
-        return hmac.compare_digest(self._mac(body, key_id), signature)
+        # Constant time, and on bytes: compare_digest raises on non-ASCII text.
+        return hmac.compare_digest(
+            self._mac(key, context, body).encode(), signature.encode("utf-8", "replace")
+        )
 
-    def _mac(self, body: Delegation, key_id: str) -> str:
-        secret = self._keys[key_id]
-        return hmac.new(secret, canonical_bytes(body), hashlib.sha256).hexdigest()
+    def tag(self, context: str, value: str) -> str:
+        """A keyed stand-in for ``value``. See ``Signer.tag``."""
+        return keyed_tag(self._tag_key, context, value)
+
+    @staticmethod
+    def _mac(key: bytes, context: str, body: Any) -> str:
+        return hmac.new(key, signing_input(context, body), hashlib.sha256).hexdigest()

@@ -76,14 +76,7 @@ class ArgumentSpec:
             case ArgumentType.STRING:
                 if not isinstance(value, str):
                     raise ValidationFailed(f"{self.name!r} must be a string")
-                text = value.strip()
-                if self.max_length is not None and len(text) > self.max_length:
-                    raise ValidationFailed(
-                        f"{self.name!r} exceeds its {self.max_length}-character limit"
-                    )
-                if self.pattern is not None and re.fullmatch(self.pattern, text) is None:
-                    raise ValidationFailed(f"{self.name!r} does not have the expected form")
-                return text
+                return self._text(value)
             case ArgumentType.INTEGER:
                 if isinstance(value, bool) or not isinstance(value, int):
                     raise ValidationFailed(f"{self.name!r} must be an integer")
@@ -104,19 +97,29 @@ class ArgumentSpec:
                 return value
             case ArgumentType.ENUM:
                 if value not in self.choices:
-                    raise ValidationFailed(
-                        f"{self.name!r} must be one of {list(self.choices)}, got {value!r}"
-                    )
+                    raise ValidationFailed(f"{self.name!r} must be one of {list(self.choices)}")
                 return value
             case ArgumentType.STRING_LIST:
                 if not isinstance(value, (list, tuple)) or not all(
                     isinstance(item, str) for item in value
                 ):
                     raise ValidationFailed(f"{self.name!r} must be a list of strings")
+                items = {self._text(item) for item in value}
+                if self.choices and not items <= set(self.choices):
+                    raise ValidationFailed(f"{self.name!r} takes only {list(self.choices)}")
                 # Sorted and de-duplicated: membership is what the argument
                 # means, so two orderings are the same action.
-                return sorted({item.strip() for item in value})
+                return sorted(items)
         raise ConfigurationError(f"unhandled argument type {self.type!r}")
+
+    def _text(self, value: str) -> str:
+        """Trim one string and hold it to its length and pattern."""
+        text = value.strip()
+        if self.max_length is not None and len(text) > self.max_length:
+            raise ValidationFailed(f"{self.name!r} exceeds its {self.max_length}-character limit")
+        if self.pattern is not None and re.fullmatch(self.pattern, text) is None:
+            raise ValidationFailed(f"{self.name!r} does not have the expected form")
+        return text
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +160,9 @@ class CapabilityResult:
 
     output: dict[str, Any] = field(default_factory=dict)
     external_ref: str | None = None
+    disclosed: tuple[str, ...] = ()
+    """What was sent to someone outside, by category, for the disclosure record. Leave it
+    empty and the record lists the output fields."""
 
     @property
     def output_digest(self) -> str:
@@ -167,6 +173,9 @@ class CapabilityResult:
 Handler = Callable[[ActionIntent, CredentialGrant], CapabilityResult]
 """A capability's implementation. It receives a just-in-time credential and
 never reads one from the environment."""
+
+Preview = Callable[[ActionIntent], Mapping[str, str]]
+"""Reads what a reviewer must see from the system that holds it. It must change nothing."""
 
 Verifier = Callable[[ActionIntent, CapabilityResult], bool]
 """A post-condition: did the side effect actually land? Retrying a mutation
@@ -220,6 +229,9 @@ class Capability:
     requires_attested_workload: bool = False
     approval: ApprovalRequirement | None = None
     """Who approves when policy asks for a person. Required from R3 upward."""
+    preview: Preview | None = None
+    """What to show a reviewer when the arguments only name the thing, such as a
+    letter's id. Approving an id nobody opened is not approval."""
     conflicts_with: frozenset[str] = frozenset()
     """Capabilities the same person may not also have performed on this resource."""
     writes_facts: frozenset[str] = frozenset()
@@ -238,14 +250,16 @@ class Capability:
             spec = specs.get(name)
             if spec is None:
                 problems.append(f"{role} is bound to unknown argument {name!r}")
+            elif role != "fields" and not spec.required:
+                problems.append(f"{name!r} carries the {role}, so it must be required")
             elif role in ("resource", "subject", "destination") and not (
                 spec.pattern or spec.type is ArgumentType.ENUM
             ):
                 problems.append(f"{name!r} carries the {role}, so it needs a pattern or choices")
             elif role == "amount" and spec.type is not ArgumentType.DECIMAL:
                 problems.append(f"{name!r} carries the amount, so it must be a decimal")
-            elif role == "fields" and spec.type is not ArgumentType.STRING_LIST:
-                problems.append(f"{name!r} carries the fields, so it must be a string list")
+            elif role == "fields" and not (spec.type is ArgumentType.STRING_LIST and spec.choices):
+                problems.append(f"{name!r} carries the fields, so it must be a list with choices")
         bounds_amount = self.max_amount is not None or any(
             limit.max_amount is not None for limit in self.limits
         )
@@ -273,7 +287,7 @@ class Capability:
             problems.append("R3 and above must name who can approve")
         if self.irreversible and self.compensation_capability:
             problems.append("an irreversible capability cannot declare a compensation")
-        for callback in (self.handler, self.verifier, self.reconciler):
+        for callback in (self.handler, self.verifier, self.reconciler, self.preview):
             if inspect.iscoroutinefunction(callback):
                 problems.append("async callbacks are not supported; a coroutine is always truthy")
         if problems:
@@ -304,12 +318,14 @@ class Capability:
 
         Unknown arguments are rejected rather than dropped: silently ignoring a
         field a caller thought was meaningful is how an approver ends up
-        reviewing a different action than the one that executes.
+        reviewing a different action than the one that executes. Errors never repeat what
+        was sent: they are kept as evidence, and a refused value may be one, such as a
+        card code, that must not be kept at all.
         """
         specs = {spec.name: spec for spec in self.arguments}
-        unknown = sorted(set(arguments) - set(specs))
+        unknown = set(arguments) - set(specs)
         if unknown:
-            raise ValidationFailed(f"{self.id}: unknown arguments {unknown}")
+            raise ValidationFailed(f"{self.id}: {len(unknown)} unknown argument(s)")
 
         normalised: dict[str, Any] = {}
         for name, spec in specs.items():

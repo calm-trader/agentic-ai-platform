@@ -1,290 +1,677 @@
-"""Policy packs: policy as a versioned, signed, replayable artifact.
+"""Policy packs: rules as versioned data that a risk owner can read and compare.
 
-Policy is not code scattered through the runtime and it is not a prompt. It is
-a data artifact with a version, a signature and a test suite, which is what
-makes three things possible that matter more than any individual rule:
+There are two kinds, because two different people write them.
 
-* **Replay.** "Why was this allowed in March?" is answerable by evaluating the
-  March pack against the recorded intent, because the pack version is on the
-  decision and the pack is immutable.
-* **Simulation.** A proposed pack can be run against recorded traffic before it
-  ships, so a tightening is measured rather than discovered in production.
-* **Independent review.** Risk and security can read the pack without reading
-  the runtime, and diff two versions without diffing a codebase.
+* A **guardrail** pack says what must always hold. It may deny, and it may require.
+  It can never allow. An industry profile ships one.
+* A **domain** pack says what one business domain permits. It may allow only the
+  capabilities of the domains it owns.
 
-Packs compose. A platform baseline pack and a domain pack (payments, privacy,
-model risk) evaluate together, and the result is the *tightest* of them: a
-domain pack can add obligations and denials but cannot grant what the baseline
-withholds. That is the same attenuation rule delegation uses, applied to policy.
+``compose`` joins them. Every rule that matches applies, a deny wins, and an action
+no rule allows is denied. Adding a pack can therefore add demands and denials, and
+the only thing that adds a permission is a domain pack, inside its own domain. In
+0.1 the same promise was in the documentation, but a pack could lose an approval
+requirement when it was composed.
+
+A pack built in Python passes the same checks as one loaded from JSON.
 """
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields, replace
+from datetime import timedelta
+from decimal import Decimal
+from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
-from ..canonical import canonical_bytes, digest
+from ..canonical import digest
+from ..contracts.facts import FactCondition
 from ..contracts.identity import AuthStrength
-from ..contracts.policy import Effect, Obligation
+from ..contracts.policy import Obligation
 from ..contracts.risk import RiskTier
-from ..errors import ConfigurationError, SignatureInvalid
+from ..errors import ConfigurationError
+from . import strict
+
+if TYPE_CHECKING:
+    from ..registry.capability import CapabilityRegistry
+
+
+class RuleEffect(StrEnum):
+    """What a matching rule does."""
+
+    ALLOW = "allow"
+    """Permits, on the conditions the rule states."""
+    DENY = "deny"
+    """Refuses. Nothing overrides it: not an allow, not an approval, not an emergency."""
+    REQUIRE = "require"
+    """Permits nothing. Adds demands to whatever another rule allows."""
+
+
+class PackKind(StrEnum):
+    """Who a pack speaks for."""
+
+    GUARDRAIL = "guardrail"
+    DOMAIN = "domain"
+    COMPOSED = "composed"
+    """The result of :func:`compose`. The only kind an engine accepts."""
+
+
+@dataclass(frozen=True, slots=True)
+class RuleQuery:
+    """What a rule can look at. Built by the engine from trusted values only."""
+
+    capability: str
+    domain: str
+    """The capability's registered domain, not the one a run claims."""
+    roles: frozenset[str]
+    purpose: str
+    purpose_line: frozenset[str]
+    """The purpose and everything above it."""
+    labels: frozenset[str]
+    amount: Decimal | None
+    risk_tier: RiskTier
+
+
+def _check_type(owner: str, name: str, value: object, kind: type | tuple[type, ...]) -> None:
+    if not isinstance(value, kind):
+        raise ConfigurationError(f"{owner}: {name} has the wrong type {type(value).__name__}")
 
 
 @dataclass(frozen=True, slots=True)
 class Rule:
-    """One authorization rule.
+    """One rule. It matches when every condition it states matches.
 
-    A rule matches when *every* stated condition matches; conditions left empty
-    are wildcards. Rules never carry priorities: evaluation is deny-overrides
-    with a default deny, so a reader does not have to simulate an ordering in
-    their head to know what a pack does.
+    Rules have no priorities. The order in a file changes nothing except which of
+    several denials is reported first.
+
+    Two conditions read differently for a grant, so that a gap never widens access:
+
+    * ``purposes``: a deny or require rule also covers every purpose *under* the ones
+      it names, or narrowing a run would step around it. An allow rule covers only
+      the purposes it names.
+    * ``labels``: a deny or require rule matches when *any* of its labels is present.
+      An allow rule matches only when there are labels and *all* of them are named.
     """
 
     id: str
-    effect: Effect
-    capabilities: frozenset[str] = field(default_factory=frozenset)
-    principal_roles: frozenset[str] = field(default_factory=frozenset)
-    purposes: frozenset[str] = field(default_factory=frozenset)
-    domains: frozenset[str] = field(default_factory=frozenset)
-    max_risk_tier: RiskTier | None = None
-    min_auth_strength: AuthStrength | None = None
-    obligations: frozenset[Obligation] = field(default_factory=frozenset)
-    reason_code: str = ""
-    description: str = ""
+    effect: RuleEffect
 
-    def matches(
-        self,
-        *,
-        capability_id: str,
-        roles: frozenset[str],
-        purpose: str,
-        domain: str,
-        risk_tier: RiskTier,
-    ) -> bool:
-        """Whether this rule applies to the action being evaluated."""
-        if self.capabilities and capability_id not in self.capabilities:
+    # Conditions. Leaving one out means "any".
+    capabilities: frozenset[str] = frozenset()
+    principal_roles: frozenset[str] = frozenset()
+    purposes: frozenset[str] = frozenset()
+    domains: frozenset[str] = frozenset()
+    labels: frozenset[str] = frozenset()
+    amount_over: Decimal | None = None
+    """Matches amounts strictly above this, as a bare number in the action's own
+    currency. Name the capabilities too when currencies differ."""
+    risk_tier_at_least: RiskTier | None = None
+
+    # Demands. What must hold, or be done, when the rule matches.
+    min_auth_strength: AuthStrength | None = None
+    obligations: frozenset[Obligation] = frozenset()
+    facts: tuple[FactCondition, ...] = ()
+    waivable_facts: frozenset[str] = frozenset()
+    """Which of *this rule's* facts a declared emergency may skip."""
+    permitted_fields: frozenset[str] | None = None
+    """Output fields this rule leaves visible. Empty means none; ``None`` means no limit."""
+    retention_class: str | None = None
+
+    reason_code: str = ""
+    disclose_reason: bool = False
+    """Let the caller see why this rule refused. Off by default: a reason can be a leak."""
+    description: str = ""
+    source: str = ""
+    """The control this rule comes from, as an id in the profile's controls."""
+
+    def __post_init__(self) -> None:
+        owner = f"rule {self.id!r}"
+        _check_type(owner, "effect", self.effect, RuleEffect)
+        for name in ("capabilities", "principal_roles", "purposes", "domains", "labels",
+                     "obligations", "waivable_facts"):
+            _check_type(owner, name, getattr(self, name), frozenset)
+        problems: list[str] = []
+        demands = self.has_demands
+        if self.effect is RuleEffect.ALLOW:
+            if not self.capabilities:
+                problems.append("an allow rule must name its capabilities")
+            if self.amount_over is not None or self.risk_tier_at_least is not None:
+                # "Allow above 500" is nearly always a cap written backwards.
+                problems.append(
+                    "an allow rule cannot use amount_over or risk_tier_at_least; "
+                    "bound the capability, or add a deny or require rule"
+                )
+        elif self.effect is RuleEffect.DENY and demands:
+            # "Deny, min_auth_strength 3" can be read as deny the strong or the weak.
+            problems.append("a deny rule carries conditions only, no demands")
+        elif self.effect is RuleEffect.REQUIRE and not demands:
+            problems.append("a require rule that demands nothing does nothing")
+        if self.reason_code and self.effect is not RuleEffect.DENY:
+            problems.append("reason_code belongs on a deny rule")
+        if self.disclose_reason and self.effect is not RuleEffect.DENY and not self.facts:
+            problems.append("disclose_reason needs a rule that can refuse: a deny, or facts")
+        names = [condition.name for condition in self.facts]
+        if len(set(names)) != len(names):
+            problems.append("a fact is demanded twice")
+        if not self.waivable_facts <= set(names):
+            problems.append("waivable_facts names a fact the rule does not demand")
+        for condition in self.facts:
+            age = condition.max_age
+            if age is not None and (age <= timedelta(0) or age.microseconds):
+                problems.append(f"max_age of {condition.name!r} must be whole seconds above zero")
+        if Obligation.RETAIN_AS_RECORD in self.obligations and self.retention_class is None:
+            problems.append("retain_as_record needs a retention_class to say how long")
+        if self.amount_over is not None and not (
+            self.amount_over.is_finite() and self.amount_over >= 0
+        ):
+            problems.append("amount_over must be finite and not negative")
+        if problems:
+            raise ConfigurationError(f"{owner}: " + "; ".join(problems))
+
+    @property
+    def has_demands(self) -> bool:
+        """Whether matching this rule asks for anything."""
+        return bool(
+            self.obligations
+            or self.facts
+            or self.min_auth_strength is not None
+            or self.permitted_fields is not None
+            or self.retention_class is not None
+        )
+
+    def matches(self, query: RuleQuery) -> bool:
+        """Whether this rule applies to the action."""
+        grants = self.effect is RuleEffect.ALLOW
+        if self.capabilities and query.capability not in self.capabilities:
             return False
-        if self.principal_roles and not (self.principal_roles & roles):
+        if self.principal_roles and not self.principal_roles & query.roles:
             return False
-        if self.purposes and purpose not in self.purposes:
+        if self.domains and query.domain not in self.domains:
             return False
-        if self.domains and domain not in self.domains:
+        if self.purposes:
+            held = frozenset({query.purpose}) if grants else query.purpose_line
+            if not self.purposes & held:
+                return False
+        if self.labels:
+            if grants and not (query.labels and query.labels <= self.labels):
+                return False
+            if not grants and not self.labels & query.labels:
+                return False
+        if self.amount_over is not None and (
+            query.amount is None or query.amount <= self.amount_over
+        ):
             return False
-        return not (self.max_risk_tier is not None and risk_tier > self.max_risk_tier)
+        return self.risk_tier_at_least is None or query.risk_tier >= self.risk_tier_at_least
 
 
 @dataclass(frozen=True, slots=True)
 class TierPosture:
-    """The control posture the platform applies to a whole risk tier.
+    """The controls a whole risk tier carries.
 
-    Expressed per tier rather than per capability so that a new R3 capability
-    inherits R3's controls the day it is registered, instead of depending on
-    whoever registered it having remembered them.
+    Set per tier, so a new capability has its tier's controls on the day it is
+    registered, whether or not anyone remembered them.
     """
 
-    obligations: frozenset[Obligation] = field(default_factory=frozenset)
+    obligations: frozenset[Obligation] = frozenset()
     min_auth_strength: AuthStrength = AuthStrength.SINGLE_FACTOR
     requires_attested_workload: bool = False
     review_queue: str | None = None
 
+    def __post_init__(self) -> None:
+        if Obligation.RETAIN_AS_RECORD in self.obligations:
+            raise ConfigurationError("a tier cannot say how long; put retain_as_record in a rule")
+
+    def join(self, other: TierPosture) -> TierPosture:
+        """Everything either one demands."""
+        return TierPosture(
+            obligations=self.obligations | other.obligations,
+            min_auth_strength=max(self.min_auth_strength, other.min_auth_strength),
+            requires_attested_workload=(
+                self.requires_attested_workload or other.requires_attested_workload
+            ),
+            review_queue=self.review_queue or other.review_queue,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class Thresholds:
-    """Numeric gates the engine applies to typed judgment signals.
+    """Where judgment signals start to matter, and how recent a step-up must be.
 
-    Kept in the pack rather than in code because these are risk decisions, not
-    engineering decisions: moving the injection-deny threshold from 0.7 to 0.5
-    is a change a risk owner should be able to make, review and replay.
+    Risk decisions, so they live in the pack where a risk owner can change, review
+    and replay them.
     """
 
     injection_deny: float = 0.7
-    """P(prompt injection) at or above which an action is denied outright."""
+    """Deny at or above this probability of prompt injection."""
     egress_deny: float = 0.6
-    """P(output carries data above the destination's class) at or above which
-    an action is denied."""
+    """Deny at or above this probability that data leaves above its class."""
     board_block_review: float = 0.5
-    """Aggregated supervisor concern at or above which an action goes to review."""
+    """Send to a person at or above this level of concern from the model supervisors."""
     min_decision_confidence: float = 0.5
-    """Below this, a judgment-informed decision is too uncertain to act on and
-    routes to a human rather than guessing."""
+    """Send to a person when the model supervisors are less sure than this."""
     groundedness_floor: float = 0.6
-    """Minimum support probability for a claim the platform will repeat."""
+    """Send to a person when the text is less supported by its sources than this."""
+    anomaly_review: float = 0.7
+    """Send to a person at or above this level of anomaly."""
+    step_up_max_age_seconds: int = 300
+    """A step-up older than this is no longer one."""
+
+    def __post_init__(self) -> None:
+        for item in fields(self):
+            value = getattr(self, item.name)
+            if item.name == "step_up_max_age_seconds":
+                strict.integer(1)(value, item.name)
+            else:
+                strict.probability(value, item.name)
+
+    def join(self, other: Thresholds) -> Thresholds:
+        """The tighter of the two, one by one."""
+        return Thresholds(
+            **{
+                item.name: (max if item.name in FLOORS else min)(
+                    getattr(self, item.name), getattr(other, item.name)
+                )
+                for item in fields(self)
+            }
+        )
+
+
+FLOORS = frozenset({"min_decision_confidence", "groundedness_floor"})
+"""Thresholds where a higher number is stricter. For all others, lower is stricter."""
 
 
 @dataclass(frozen=True, slots=True)
 class PolicyPack:
-    """A versioned bundle of rules, postures and thresholds."""
+    """A versioned set of rules and, in a guardrail pack, tier postures and thresholds."""
 
     name: str
     version: str
-    rules: tuple[Rule, ...]
-    tier_posture: dict[RiskTier, TierPosture] = field(default_factory=dict)
-    thresholds: Thresholds = field(default_factory=Thresholds)
-    hard_deny_capabilities: frozenset[str] = field(default_factory=frozenset)
-    """Capabilities an agent may never invoke, whatever any rule says. This is
-    the R5 list: it is checked at L0, before any rule is read."""
+    kind: PackKind
+    rules: tuple[Rule, ...] = ()
+    owns_domains: frozenset[str] = frozenset()
+    tier_posture: Mapping[RiskTier, TierPosture] = field(default_factory=dict)
+    thresholds: Thresholds | None = None
+    """Set on every guardrail pack; leaving them out means the defaults. A pack that
+    said nothing would otherwise be loosened by the next one that did."""
+    hard_deny_capabilities: frozenset[str] = frozenset()
+    """Never run by an agent, whatever any rule says. Checked before any rule."""
     description: str = ""
+    parts: tuple[PolicyPack, ...] = ()
+    """The packs a composed pack was made from."""
+
+    def __post_init__(self) -> None:
+        owner = f"policy pack {self.name!r}"
+        _check_type(owner, "kind", self.kind, PackKind)
+        for name in ("owns_domains", "hard_deny_capabilities"):
+            _check_type(owner, name, getattr(self, name), frozenset)
+        problems: list[str] = []
+        ids = [rule.id for rule in self.rules]
+        repeated = sorted({rule_id for rule_id in ids if ids.count(rule_id) > 1})
+        if repeated:
+            problems.append(f"rule ids repeat: {repeated}")
+        allows = [rule for rule in self.rules if rule.effect is RuleEffect.ALLOW]
+        if self.kind is PackKind.GUARDRAIL:
+            if allows:
+                problems.append(f"a guardrail pack cannot allow: {[rule.id for rule in allows]}")
+            if self.owns_domains:
+                problems.append("a guardrail pack owns no domain")
+        if self.kind is PackKind.DOMAIN:
+            if not self.owns_domains:
+                problems.append("a domain pack must say which domains it owns")
+            if self.tier_posture or self.thresholds is not None:
+                problems.append("tier_posture and thresholds belong in a guardrail pack")
+            foreign = [rule.id for rule in allows if not rule.domains <= self.owns_domains]
+            if foreign:
+                problems.append(f"rules allow in a domain the pack does not own: {foreign}")
+        if (self.kind is PackKind.COMPOSED) != bool(self.parts):
+            problems.append("only compose() makes a composed pack")
+        if problems:
+            raise ConfigurationError(f"{owner}: " + "; ".join(problems))
+        if self.kind is not PackKind.DOMAIN and self.thresholds is None:
+            object.__setattr__(self, "thresholds", Thresholds())
+        if self.kind is PackKind.DOMAIN:
+            # Write the owned domains into each allow rule. Ownership then survives
+            # composition, where the pack a rule came from is no longer visible.
+            bound = tuple(
+                replace(rule, domains=self.owns_domains)
+                if rule.effect is RuleEffect.ALLOW and not rule.domains
+                else rule
+                for rule in self.rules
+            )
+            object.__setattr__(self, "rules", bound)
+        object.__setattr__(self, "tier_posture", MappingProxyType(dict(self.tier_posture)))
+
+    @property
+    def label(self) -> str:
+        """``name@version``, as recorded on every decision."""
+        return f"{self.name}@{self.version}"
+
+    def posture_for(self, tier: RiskTier) -> TierPosture:
+        """Everything declared for ``tier`` *and for every tier below it*.
+
+        A higher tier can only add. In 0.1 each tier stood alone, and the baseline's
+        R4 lost the idempotency key that R3 demanded.
+        """
+        posture = TierPosture()
+        for declared in sorted(self.tier_posture, reverse=True):
+            if declared <= tier:
+                posture = posture.join(self.tier_posture[declared])
+        return posture
+
+    def to_document(self) -> dict[str, Any]:
+        """The pack as JSON data. This is what is digested, signed and stored."""
+        document: dict[str, Any] = {
+            "name": self.name,
+            "version": self.version,
+            "kind": self.kind.value,
+            "description": self.description,
+            "rules": [rule_document(rule) for rule in self.rules],
+            "hard_deny_capabilities": sorted(self.hard_deny_capabilities),
+        }
+        if self.owns_domains:
+            document["owns_domains"] = sorted(self.owns_domains)
+        if self.tier_posture:
+            document["tier_posture"] = {
+                str(int(tier)): {
+                    "obligations": sorted(posture.obligations),
+                    "min_auth_strength": posture.min_auth_strength.name.lower(),
+                    "requires_attested_workload": posture.requires_attested_workload,
+                    **({"review_queue": posture.review_queue} if posture.review_queue else {}),
+                }
+                for tier, posture in sorted(self.tier_posture.items())
+            }
+        if self.thresholds is not None:
+            document["thresholds"] = {
+                item.name: getattr(self.thresholds, item.name) for item in fields(self.thresholds)
+            }
+        if self.parts:
+            document["parts"] = [part.to_document() for part in self.parts]
+        return document
 
     @property
     def artifact_digest(self) -> str:
-        """The digest an evidence record cites to identify this exact pack."""
-        return digest(self)
+        """Identifies this exact pack, whatever its name and version say."""
+        return digest(self.to_document())
 
-    def posture_for(self, tier: RiskTier) -> TierPosture:
-        """The posture for ``tier``, defaulting to the tightest declared below it.
+    def fact_names(self) -> frozenset[str]:
+        """Every fact any rule can demand, including those an emergency may skip."""
+        return frozenset(condition.name for rule in self.rules for condition in rule.facts)
 
-        A tier with no declared posture inherits the nearest lower tier's, so
-        adding R4 to a pack that only declares up to R3 tightens rather than
-        silently drops controls.
+    def unresolved(self, registry: CapabilityRegistry) -> tuple[str, ...]:
+        """Capabilities and domains this pack names that are not registered.
+
+        A misspelt capability in a deny rule denies nothing, so these matter. A
+        guardrail pack may name things one application does not have; a linter can
+        show them there. For a domain pack :meth:`validate_against` refuses them.
         """
-        for candidate in sorted(self.tier_posture, reverse=True):
-            if candidate <= tier:
-                return self.tier_posture[candidate]
-        return TierPosture()
+        capabilities = registry.ids()
+        domains = {capability.domain for capability in registry.all()}
+        found = [
+            f"{self.label} hard_deny_capabilities: {name}"
+            for name in sorted(self.hard_deny_capabilities - capabilities)
+        ]
+        for rule in self.rules:
+            found += [f"{self.label} rule {rule.id}: capability {name}"
+                      for name in sorted(rule.capabilities - capabilities)]
+            found += [f"{self.label} rule {rule.id}: domain {name}"
+                      for name in sorted(rule.domains - domains)]
+        return tuple(found)
 
-    def sign(self, secret: bytes) -> str:
-        """Return a detached HMAC over the canonical pack encoding."""
-        return hmac.new(secret, canonical_bytes(self), hashlib.sha256).hexdigest()
+    def validate_against(self, registry: CapabilityRegistry) -> None:
+        """Refuse a pack that does not fit the registered capabilities.
 
-    def verify(self, signature: str, secret: bytes) -> None:
-        """Raise unless ``signature`` authenticates this pack."""
-        if not hmac.compare_digest(self.sign(secret), signature):
-            raise SignatureInvalid(f"policy pack {self.name}@{self.version} failed verification")
+        Checks, for each domain pack, that every name it uses is registered and that
+        it allows only capabilities of the domains it owns. Checks that no
+        capability belongs to a domain without an owner.
+        """
+        packs = self.parts or (self,)
+        problems: list[str] = []
+        for pack in packs:
+            if pack.kind is not PackKind.DOMAIN:
+                continue
+            problems += [f"{item} is not registered" for item in pack.unresolved(registry)]
+            for rule in pack.rules:
+                if rule.effect is not RuleEffect.ALLOW:
+                    continue
+                for name in sorted(rule.capabilities & registry.ids()):
+                    domain = registry.get(name).domain
+                    if domain not in pack.owns_domains:
+                        problems.append(
+                            f"{pack.label} rule {rule.id} allows {name}, "
+                            f"which belongs to domain {domain}"
+                        )
+        if self.kind is PackKind.COMPOSED:
+            for capability in registry.all():
+                if capability.domain not in self.owns_domains:
+                    problems.append(
+                        f"no pack owns domain {capability.domain} of capability {capability.id}"
+                    )
+        if problems:
+            raise ConfigurationError(f"policy pack {self.name!r}: " + "; ".join(problems))
 
 
-def _as_frozenset(value: Any) -> frozenset[str]:
-    if value is None:
-        return frozenset()
-    if not isinstance(value, list):
-        raise ConfigurationError(f"expected a list, got {type(value)!r}")
-    return frozenset(str(item) for item in value)
+def compose(*packs: PolicyPack, name: str = "composed", version: str = "") -> PolicyPack:
+    """Join packs into the one an engine evaluates.
 
+    Every tier is composed through ``posture_for``, so a control a pack declares at
+    R2 still holds at R3 when only another pack mentions R3.
 
-def _as_obligations(value: Any) -> frozenset[Obligation]:
-    return frozenset(Obligation(item) for item in (value or []))
-
-
-def load_pack(source: str | Path | dict[str, Any]) -> PolicyPack:
-    """Load a pack from a JSON file or an already-parsed mapping.
-
-    Unknown keys are rejected rather than ignored: a typo in an obligation name
-    must fail loudly at load time, not quietly weaken a control at runtime.
+    Refuses two packs that own the same domain, two that share a name or a rule id,
+    and a set without a guardrail pack, because then no tier would carry controls.
     """
-    if isinstance(source, (str, Path)):
-        raw: dict[str, Any] = json.loads(Path(source).read_text(encoding="utf-8"))
-    else:
-        raw = dict(source)
-
-    known = {
-        "name",
-        "version",
-        "description",
-        "rules",
-        "tier_posture",
-        "thresholds",
-        "hard_deny_capabilities",
-    }
-    unknown = sorted(set(raw) - known)
-    if unknown:
-        raise ConfigurationError(f"policy pack has unknown top-level keys: {unknown}")
-
-    rules = []
-    for entry in raw.get("rules", []):
-        rules.append(
-            Rule(
-                id=entry["id"],
-                effect=Effect(entry["effect"]),
-                capabilities=_as_frozenset(entry.get("capabilities")),
-                principal_roles=_as_frozenset(entry.get("principal_roles")),
-                purposes=_as_frozenset(entry.get("purposes")),
-                domains=_as_frozenset(entry.get("domains")),
-                max_risk_tier=(
-                    RiskTier(entry["max_risk_tier"]) if "max_risk_tier" in entry else None
-                ),
-                min_auth_strength=(
-                    AuthStrength(entry["min_auth_strength"])
-                    if "min_auth_strength" in entry
-                    else None
-                ),
-                obligations=_as_obligations(entry.get("obligations")),
-                reason_code=entry.get("reason_code", ""),
-                description=entry.get("description", ""),
-            )
-        )
-
-    posture: dict[RiskTier, TierPosture] = {}
-    for tier_key, entry in (raw.get("tier_posture") or {}).items():
-        posture[RiskTier(int(tier_key))] = TierPosture(
-            obligations=_as_obligations(entry.get("obligations")),
-            min_auth_strength=AuthStrength(
-                entry.get("min_auth_strength", AuthStrength.SINGLE_FACTOR.value)
-            ),
-            requires_attested_workload=bool(entry.get("requires_attested_workload", False)),
-            review_queue=entry.get("review_queue"),
-        )
-
-    threshold_entry = raw.get("thresholds") or {}
-    thresholds = Thresholds(
-        injection_deny=float(threshold_entry.get("injection_deny", 0.7)),
-        egress_deny=float(threshold_entry.get("egress_deny", 0.6)),
-        board_block_review=float(threshold_entry.get("board_block_review", 0.5)),
-        min_decision_confidence=float(threshold_entry.get("min_decision_confidence", 0.5)),
-        groundedness_floor=float(threshold_entry.get("groundedness_floor", 0.6)),
-    )
-
-    return PolicyPack(
-        name=raw["name"],
-        version=raw["version"],
-        description=raw.get("description", ""),
-        rules=tuple(rules),
-        tier_posture=posture,
-        thresholds=thresholds,
-        hard_deny_capabilities=_as_frozenset(raw.get("hard_deny_capabilities")),
-    )
-
-
-def compose(*packs: PolicyPack, name: str, version: str) -> PolicyPack:
-    """Compose packs so the result is the tightest of them.
-
-    Denials and obligations union; hard-deny lists union; thresholds take the
-    strictest value; postures take the strongest requirement. A composed pack
-    can therefore only ever be more restrictive than any of its inputs.
-    """
-    if not packs:
-        raise ConfigurationError("cannot compose an empty set of policy packs")
-
-    rules: list[Rule] = []
-    hard_deny: set[str] = set()
+    if not any(pack.kind is PackKind.GUARDRAIL for pack in packs):
+        raise ConfigurationError("compose needs at least one guardrail pack")
+    if any(pack.kind is PackKind.COMPOSED for pack in packs):
+        raise ConfigurationError("compose takes the original packs, not a composed one")
+    names = [pack.name for pack in packs]
+    if len(set(names)) != len(names):
+        raise ConfigurationError(f"two packs share a name: {sorted(names)}")
+    owners: dict[str, str] = {}
+    rule_owners: dict[str, str] = {}
     for pack in packs:
-        rules.extend(pack.rules)
-        hard_deny |= pack.hard_deny_capabilities
+        for domain in sorted(pack.owns_domains):
+            if domain in owners:
+                raise ConfigurationError(
+                    f"domain {domain!r} is owned by both {owners[domain]!r} and {pack.name!r}"
+                )
+            owners[domain] = pack.name
+        for rule in pack.rules:
+            if rule.id in rule_owners:
+                raise ConfigurationError(
+                    f"rule id {rule.id!r} is in both {rule_owners[rule.id]!r} and {pack.name!r}"
+                )
+            rule_owners[rule.id] = pack.name
 
     tiers: dict[RiskTier, TierPosture] = {}
-    for tier in {tier for pack in packs for tier in pack.tier_posture}:
-        postures = [pack.tier_posture[tier] for pack in packs if tier in pack.tier_posture]
-        tiers[tier] = TierPosture(
-            obligations=frozenset().union(*(p.obligations for p in postures)),
-            min_auth_strength=max(p.min_auth_strength for p in postures),
-            requires_attested_workload=any(p.requires_attested_workload for p in postures),
-            review_queue=next((p.review_queue for p in postures if p.review_queue), None),
-        )
+    for tier in RiskTier:
+        posture = TierPosture()
+        for pack in packs:
+            posture = posture.join(pack.posture_for(tier))
+        tiers[tier] = posture
+
+    stated = [pack.thresholds for pack in packs if pack.thresholds is not None]
+    thresholds = stated[0]
+    for other in stated[1:]:
+        thresholds = thresholds.join(other)
 
     return PolicyPack(
         name=name,
-        version=version,
-        description="composed: " + ", ".join(f"{p.name}@{p.version}" for p in packs),
-        rules=tuple(rules),
+        version=version or "+".join(pack.label for pack in packs),
+        kind=PackKind.COMPOSED,
+        rules=tuple(rule for pack in packs for rule in pack.rules),
+        owns_domains=frozenset(owners),
         tier_posture=tiers,
-        thresholds=Thresholds(
-            injection_deny=min(p.thresholds.injection_deny for p in packs),
-            egress_deny=min(p.thresholds.egress_deny for p in packs),
-            board_block_review=min(p.thresholds.board_block_review for p in packs),
-            min_decision_confidence=max(p.thresholds.min_decision_confidence for p in packs),
-            groundedness_floor=max(p.thresholds.groundedness_floor for p in packs),
+        thresholds=thresholds,
+        hard_deny_capabilities=frozenset().union(
+            *(pack.hard_deny_capabilities for pack in packs)
         ),
-        hard_deny_capabilities=frozenset(hard_deny),
+        description="composed from " + ", ".join(pack.label for pack in packs),
+        parts=packs,
     )
+
+
+# -- reading and writing JSON ---------------------------------------------------
+
+
+def load_pack(source: str | Path | Mapping[str, Any]) -> PolicyPack:
+    """Load a pack from a JSON file or from parsed JSON, strictly.
+
+    Any key the format does not know is refused with its place in the file. See
+    :mod:`causeway.policy.strict` for everything else that is refused.
+    """
+    raw = strict.read_json(Path(source)) if isinstance(source, (str, Path)) else source
+    return read_pack(raw, "$")
+
+
+def read_pack(raw: Any, path: str) -> PolicyPack:
+    """Read a pack out of a larger document, reporting places under ``path``."""
+    with strict.StrictObject(raw, path) as obj:
+        kind = obj.need("kind", strict.enumeration(PackKind))
+        if kind is PackKind.COMPOSED:
+            strict.fail(f"{path}.kind", "a composed pack is computed, never loaded")
+        if kind is PackKind.DOMAIN:
+            for key in ("tier_posture", "thresholds"):
+                if obj.has(key):
+                    strict.fail(f"{path}.{key}", "belongs in a guardrail pack")
+        values: dict[str, Any] = {
+            "name": obj.need("name", strict.name),
+            "version": obj.need("version", strict.name),
+            "kind": kind,
+            "description": obj.get("description", strict.optional_text, ""),
+            "owns_domains": obj.get("owns_domains", strict.set_of(strict.name), frozenset()),
+            "rules": obj.need("rules", strict.list_of(_read_rule, allow_empty=True)),
+            "hard_deny_capabilities": obj.get(
+                "hard_deny_capabilities",
+                strict.set_of(strict.name, allow_empty=True),
+                frozenset(),
+            ),
+            "tier_posture": obj.get("tier_posture", _read_postures, {}),
+            "thresholds": obj.get("thresholds", _read_thresholds, None),
+        }
+    return strict.build(path, lambda: PolicyPack(**values))
+
+
+def _read_rule(raw: Any, path: str) -> Rule:
+    names = strict.set_of(strict.name)
+    none: frozenset[str] = frozenset()
+    with strict.StrictObject(raw, path) as obj:
+        values: dict[str, Any] = {
+            "id": obj.need("id", strict.name),
+            "effect": obj.need("effect", strict.enumeration(RuleEffect)),
+            "capabilities": obj.get("capabilities", names, none),
+            "principal_roles": obj.get("principal_roles", names, none),
+            "purposes": obj.get("purposes", names, none),
+            "domains": obj.get("domains", names, none),
+            "labels": obj.get("labels", names, none),
+            "amount_over": obj.get("amount_over", strict.amount, None),
+            "risk_tier_at_least": obj.get("risk_tier_at_least", _read_tier, None),
+            "min_auth_strength": obj.get("min_auth_strength", _read_auth, None),
+            "obligations": obj.get(
+                "obligations", strict.set_of(strict.enumeration(Obligation)), frozenset()
+            ),
+            "facts": obj.get("facts", strict.list_of(_read_fact), ()),
+            "waivable_facts": obj.get("waivable_facts", names, none),
+            "permitted_fields": obj.get(
+                "permitted_fields", strict.set_of(strict.name, allow_empty=True), None
+            ),
+            "retention_class": obj.get("retention_class", strict.name, None),
+            "reason_code": obj.get("reason_code", strict.name, ""),
+            "disclose_reason": obj.get("disclose_reason", strict.boolean, False),
+            "description": obj.get("description", strict.optional_text, ""),
+            "source": obj.get("source", strict.optional_text, ""),
+        }
+    return strict.build(path, lambda: Rule(**values))
+
+
+def _read_fact(raw: Any, path: str) -> FactCondition:
+    with strict.StrictObject(raw, path) as obj:
+        seconds = obj.get("max_age_seconds", strict.integer(1), 0)
+        return FactCondition(
+            name=obj.need("name", strict.name),
+            max_age=timedelta(seconds=seconds) if seconds else None,
+        )
+
+
+def _read_tier(raw: Any, path: str) -> RiskTier:
+    value = strict.integer(0)(raw, path)
+    if value > max(RiskTier):
+        strict.fail(path, f"there is no risk tier {value}")
+    return RiskTier(value)
+
+
+def _read_auth(raw: Any, path: str) -> AuthStrength:
+    """A strength by name, such as ``"multi_factor"``. A bare number says nothing to a reader."""
+    for member in AuthStrength:
+        if raw == member.name.lower():
+            return member
+    strict.fail(path, f"{raw!r} is not one of {[item.name.lower() for item in AuthStrength]}")
+
+
+def _read_postures(raw: Any, path: str) -> dict[RiskTier, TierPosture]:
+    postures: dict[RiskTier, TierPosture] = {}
+    with strict.StrictObject(raw, path) as obj:
+        for tier in RiskTier:
+            posture = obj.get(str(int(tier)), _read_posture, None)
+            if posture is not None:
+                postures[tier] = posture
+    return postures
+
+
+def _read_posture(raw: Any, path: str) -> TierPosture | None:
+    with strict.StrictObject(raw, path) as obj:
+        obligations: frozenset[Obligation] = obj.get(
+            "obligations",
+            strict.set_of(strict.enumeration(Obligation), allow_empty=True),
+            frozenset(),
+        )
+        strength = obj.get("min_auth_strength", _read_auth, AuthStrength.SINGLE_FACTOR)
+        attested = obj.get("requires_attested_workload", strict.boolean, False)
+        queue = obj.get("review_queue", strict.name, None)
+    return strict.build(path, lambda: TierPosture(obligations, strength, attested, queue))
+
+
+def _read_thresholds(raw: Any, path: str) -> Thresholds | None:
+    values: dict[str, Any] = {}
+    with strict.StrictObject(raw, path) as obj:
+        for item in fields(Thresholds):
+            parser: strict.Parser[Any] = (
+                strict.integer(1)
+                if item.name == "step_up_max_age_seconds"
+                else strict.probability
+            )
+            values[item.name] = obj.get(item.name, parser, item.default)
+    return Thresholds(**values)
+
+
+def rule_document(rule: Rule) -> dict[str, Any]:
+    """The rule as JSON, leaving out what it does not state."""
+    document: dict[str, Any] = {"id": rule.id, "effect": rule.effect.value}
+    for item in fields(rule):
+        value = getattr(rule, item.name)
+        if item.name in document or value is None or value == item.default:
+            continue
+        document[item.name] = _plain(value)
+    return document
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, frozenset):
+        return sorted(value)
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, AuthStrength):
+        return value.name.lower()
+    if isinstance(value, RiskTier):
+        return int(value)
+    if isinstance(value, tuple):
+        return [_plain(item) for item in value]
+    if isinstance(value, FactCondition):
+        age = value.max_age
+        return {
+            "name": value.name,
+            **({} if age is None else {"max_age_seconds": int(age.total_seconds())}),
+        }
+    return value

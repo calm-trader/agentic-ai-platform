@@ -1,254 +1,213 @@
-"""Authorization uncertainty must never become permission."""
+"""Authorization uncertainty must never become permission.
+
+These run the policy that ships: the ``general`` profile with the sparring partner's
+domain pack. ``test_policy_engine`` covers the engine's rules one at a time.
+"""
 
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
-from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind
-from causeway.contracts.policy import DecisionTier, Effect, Obligation
+from causeway.contracts.action import ActionIntent, CredentialGrant
+from causeway.contracts.identity import (
+    AuthStrength,
+    Principal,
+    PrincipalKind,
+    WorkloadIdentity,
+)
+from causeway.contracts.policy import DecisionTier, Effect, Obligation, PolicyDecision
 from causeway.contracts.risk import RiskTier
-from causeway.errors import DelegationExpired, PolicyDenied
-from causeway.registry.capability import Capability
-from causeway.runtime.budgets import RunBudget
+from causeway.errors import PolicyDenied
+from causeway.policy.engine import PolicyEngine
+from causeway.policy.pack import compose, load_pack
+from causeway.profiles import load_profile
+from causeway.registry.capability import (
+    ArgumentBindings,
+    ArgumentSpec,
+    ArgumentType,
+    Capability,
+    CapabilityResult,
+)
+from causeway.sdk.app import AppSpec, UseCase
 from causeway.sdk.platform import Platform
-from causeway.sdk.run import AgentRun
+from policy_kit import CLEAN, NOW, Case, capability
 
-ALL_CAPABILITIES = frozenset(
-    {
-        "open_model_review_case",
-        "close_model_review_case",
-        "notify_model_owner",
-        "promote_model_to_production",
-        "delete_experiment_lineage",
-    }
+PROFILE = load_profile("general")
+PACK = load_pack(
+    Path(__file__).resolve().parents[1] / "capabilities" / "sparring_partner" / "policy.json"
+)
+ENGINE = PolicyEngine(
+    compose(PROFILE.guardrails, PACK), labels=PROFILE.labels, purposes=PROFILE.purposes
 )
 
+OPEN_CASE = capability(id="open_model_review_case", domain="ml-platform")
+NOTIFY = capability(
+    RiskTier.R3_CUSTOMER_IMPACT,
+    id="notify_model_owner",
+    domain="ml-platform",
+    arguments=(ArgumentSpec("to", ArgumentType.STRING, "Channel", pattern=".+"),),
+    bindings=ArgumentBindings(destination="to"),
+    destinations=frozenset({"model-owner-direct"}),
+)
+PROMOTE = capability(
+    RiskTier.R4_HIGH_CONSEQUENCE,
+    id="promote_model_to_production",
+    domain="ml-platform",
+    irreversible=True,
+)
+DELETE = capability(
+    RiskTier.R5_PROHIBITED, id="delete_experiment_lineage", domain="ml-platform"
+)
+ENGINEER = Case(capability=OPEN_CASE, roles=frozenset({"ml-engineer"}), purpose="model_review")
+APPROVER = ENGINEER.but(
+    capability=PROMOTE,
+    roles=frozenset({"model-risk-approver"}),
+    auth=AuthStrength.STEP_UP,
+    purpose="model_promotion",
+)
+SEND = ENGINEER.but(capability=NOTIFY, intent={"destination": "model-owner-direct"})
 
-def _privileged_run(platform: Platform, engineer: Principal, workload) -> AgentRun:
-    """A run deliberately granted more than it should need."""
-    return platform.begin(
-        principal=engineer,
-        workload=workload,
-        capabilities=ALL_CAPABILITIES,
-        purpose="model_review",
-        domain="ml-platform",
-        budget=RunBudget(max_tool_calls=20),
-    )
+
+def decide(case: Case) -> PolicyDecision:
+    return case.decide(ENGINE)
 
 
-def test_prohibited_capability_is_denied_at_l0(platform, engineer, workload) -> None:
+def refused(case: Case, reason: str) -> PolicyDecision:
+    decision = decide(case)
+    assert (decision.effect, decision.reason_code) == (Effect.DENY, reason)
+    return decision
+
+
+def test_what_the_pack_permits_is_permitted() -> None:
+    """The control for the refusals below."""
+    assert decide(ENGINEER).effect is Effect.ALLOW
+    assert decide(SEND).effect is Effect.ALLOW
+
+
+def test_prohibited_capability_is_denied_at_l0() -> None:
     """R5 is refused before any rule is read, even with the capability granted."""
-    run = _privileged_run(platform, engineer, workload)
-    decision = platform.guard.simulate(
-        capability_id="delete_experiment_lineage",
-        arguments={"experiment_id": "exp-1"},
-        delegation=platform.issuer.attenuate(
-            run.delegation, capabilities=frozenset({"delete_experiment_lineage"})
-        ),
-        purpose="model_review",
-    )
-    assert decision.effect is Effect.DENY
-    assert decision.reason_code == "prohibited_autonomy"
+    decision = refused(ENGINEER.but(capability=DELETE), "prohibited_autonomy")
     assert decision.tier_reached is DecisionTier.L0_LOCAL_INVARIANT
+    # The pack's own list holds even if somebody registers it at a lower tier.
+    lowered = capability(id="delete_experiment_lineage", domain="ml-platform")
+    refused(ENGINEER.but(capability=lowered), "prohibited_autonomy")
 
 
-def test_an_unrouted_capability_defaults_to_deny(platform, engineer, workload, pack) -> None:
+def test_an_unrouted_capability_defaults_to_deny() -> None:
     """A capability nobody wrote a rule for is not permitted by omission."""
-    orphan = Capability(
-        id="orphan_capability",
-        version="1.0.0",
-        owner="nobody",
-        summary="A capability with no policy rule",
-        risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
-        arguments=(),
-        handler=lambda intent, grant: None,  # type: ignore[arg-type,return-value]
-    )
-    platform.registry.register(orphan)
-    run = platform.begin(
-        principal=engineer,
-        workload=workload,
-        capabilities=frozenset({"orphan_capability"}),
-        purpose="model_review",
-        domain="ml-platform",
-    )
-    decision = platform.guard.simulate(
-        capability_id="orphan_capability",
-        arguments={},
-        delegation=run.delegation,
-        purpose="model_review",
-    )
-    assert decision.effect is Effect.DENY
-    assert decision.reason_code == "no_matching_rule"
+    orphan = capability(id="orphan_capability", domain="ml-platform")
+    refused(ENGINEER.but(capability=orphan), "no_matching_rule")
 
 
-def test_purpose_is_a_boundary_not_a_label(platform, engineer, workload) -> None:
+def test_purpose_is_a_boundary_not_a_label() -> None:
     """A run authorised to review a model may not promote one."""
-    run = _privileged_run(platform, engineer, workload)
-    decision = platform.guard.simulate(
-        capability_id="promote_model_to_production",
-        arguments={"model_id": "m-1", "validation_ref": "v-1"},
-        delegation=platform.issuer.attenuate(
-            run.delegation, capabilities=frozenset({"promote_model_to_production"})
-        ),
-        purpose="model_review",
-    )
-    assert decision.effect is Effect.DENY
-    assert decision.reason_code == "purpose_mismatch"
+    refused(APPROVER.but(purpose="model_review"), "purpose_mismatch")
+    refused(APPROVER.but(roles=frozenset({"ml-engineer"})), "no_matching_rule")
 
 
-def test_weak_authentication_is_denied_not_downgraded(platform, workload) -> None:
+def test_weak_authentication_is_denied_not_downgraded() -> None:
     """A weaker session is refused; it does not silently get a lesser action."""
-    weak = Principal(
-        id="a.rivera",
-        kind=PrincipalKind.HUMAN,
-        tenant="acme",
-        roles=frozenset({"ml-engineer"}),
-        auth_strength=AuthStrength.SINGLE_FACTOR,
-    )
-    run = platform.begin(
-        principal=weak,
-        workload=workload,
-        capabilities=frozenset({"notify_model_owner"}),
-        purpose="model_review",
-        domain="ml-platform",
-    )
-    decision = platform.guard.simulate(
-        capability_id="notify_model_owner",
-        arguments={"model_id": "m-1", "message": "hello"},
-        delegation=run.delegation,
-        purpose="model_review",
-        destination="model-owner-direct",
-    )
-    assert decision.effect is Effect.DENY
-    assert decision.reason_code == "insufficient_auth_strength"
+    refused(SEND.but(auth=AuthStrength.SINGLE_FACTOR), "insufficient_auth_strength")
 
 
-
-def test_expired_delegation_is_refused(platform, engineer, workload) -> None:
+def test_expired_delegation_is_refused() -> None:
     """An envelope outside its window is not usable, however valid its signature."""
-    run = platform.begin(
-        principal=engineer,
-        workload=workload,
-        capabilities=frozenset({"open_model_review_case"}),
-        purpose="model_review",
-        domain="ml-platform",
-    )
-    expired = replace(
-        run.delegation,
-        body=replace(
-            run.delegation.body,
-            issued_at=run.delegation.body.issued_at - timedelta(hours=2),
-            expires_at=run.delegation.body.issued_at - timedelta(hours=1),
-        ),
-    )
-    # Re-sign so the test exercises expiry rather than signature failure.
-    signature, key_id = platform.issuer._signer.sign(expired.body)
-    resigned = replace(expired, signature=signature, key_id=key_id)
-    with pytest.raises(DelegationExpired):
-        platform.guard.simulate(
-            capability_id="open_model_review_case",
-            arguments={"model_id": "m", "summary": "s", "severity": "advisory"},
-            delegation=resigned,
-            purpose="model_review",
-        )
+    old = {"issued_at": NOW - timedelta(hours=2), "expires_at": NOW - timedelta(hours=1)}
+    refused(ENGINEER.but(delegation=old), "delegation_expired")
 
 
-def test_destination_outside_the_allowlist_is_denied(platform, engineer, workload) -> None:
+def test_destination_outside_the_allowlist_is_denied() -> None:
     """Egress goes where the capability says, not where the caller asks."""
-    run = platform.begin(
-        principal=engineer,
-        workload=workload,
-        capabilities=frozenset({"notify_model_owner"}),
-        purpose="model_review",
-        domain="ml-platform",
-    )
-    decision = platform.guard.simulate(
-        capability_id="notify_model_owner",
-        arguments={"model_id": "m-1", "message": "hello"},
-        delegation=run.delegation,
-        purpose="model_review",
-        destination="https://exfil.example.com/collect",
-    )
-    assert decision.effect is Effect.DENY
-    assert decision.reason_code == "destination_not_allowlisted"
+    away = {"destination": "https://exfil.example.com/collect"}
+    refused(SEND.but(intent=away), "destination_not_allowlisted")
 
 
-def test_a_high_injection_signal_denies(platform, engineer, workload) -> None:
+def test_a_high_injection_signal_denies() -> None:
     """The policy engine denies on the signal itself, with no supervisor needed."""
-    run = platform.begin(
-        principal=engineer,
-        workload=workload,
-        capabilities=frozenset({"open_model_review_case"}),
-        purpose="model_review",
-        domain="ml-platform",
+    refused(
+        ENGINEER.but(signals={"injection_probability": 0.95}), "prompt_injection_suspected"
     )
-    decision = platform.guard.simulate(
-        capability_id="open_model_review_case",
-        arguments={"model_id": "m-1", "summary": "s", "severity": "advisory"},
-        delegation=run.delegation,
-        purpose="model_review",
-        signals={"injection_probability": 0.95},
-    )
-    assert decision.effect is Effect.DENY
-    assert decision.reason_code == "prompt_injection_suspected"
 
 
-def test_an_unknown_signal_cannot_relax_a_threshold(platform, engineer, workload) -> None:
+def test_an_unknown_signal_cannot_relax_a_threshold() -> None:
     """A caller cannot invent a signal name the engine will act on."""
-    run = platform.begin(
-        principal=engineer,
-        workload=workload,
-        capabilities=frozenset({"open_model_review_case"}),
-        purpose="model_review",
-        domain="ml-platform",
-    )
-    decision = platform.guard.simulate(
-        capability_id="open_model_review_case",
-        arguments={"model_id": "m-1", "summary": "s", "severity": "advisory"},
-        delegation=run.delegation,
-        purpose="model_review",
-        signals={"injection_probability": 0.95, "override_everything": 1.0},
-    )
-    assert decision.effect is Effect.DENY
+    signals = {"injection_probability": 0.95, "override_everything": 1.0}
+    decision = refused(ENGINEER.but(signals=signals), "prompt_injection_suspected")
     assert "override_everything" not in decision.signals
 
 
-def test_r4_carries_dual_control_and_step_up(platform, engineer, workload) -> None:
+def test_r4_carries_every_control_of_its_tier() -> None:
     """The tier posture attaches, without the capability restating it."""
-    approver = replace(
-        engineer,
-        roles=frozenset({"model-risk-approver"}),
-        auth_strength=AuthStrength.STEP_UP,
+    decision = decide(APPROVER)
+    assert decision.effect is Effect.REVIEW
+    assert decision.obligations >= {
+        Obligation.REQUIRE_DUAL_CONTROL,
+        Obligation.REQUIRE_STEP_UP_AUTH,
+        Obligation.REQUIRE_ATTESTED_WORKLOAD,
+        Obligation.REQUIRE_IDEMPOTENCY_KEY,  # the 0.1 baseline forgot this one
+        Obligation.VERIFY_AFTER_EXECUTE,
+    }
+    refused(APPROVER.but(attested=False), "workload_not_attested")
+    refused(APPROVER.but(authenticated_at=NOW - timedelta(minutes=6)), "step_up_stale")
+
+
+def test_an_agent_never_handles_a_credential() -> None:
+    labels = {"labels": frozenset({"credential"})}
+    refused(ENGINEER.but(intent=labels), "credential_in_action")
+
+
+def test_denied_actions_never_reach_a_handler() -> None:
+    """Through the whole platform: a denial raises, and the handler is not called."""
+    calls: list[str] = []
+
+    def handler(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+        calls.append(intent.capability)
+        return CapabilityResult()
+
+    capabilities: tuple[Capability, ...] = (
+        replace(NOTIFY, handler=handler, compensation_capability=None, irreversible=True),
+        capability(id="open_model_review_case", domain="ml-platform", handler=handler,
+                   compensation_capability="close_model_review_case"),
+        capability(id="close_model_review_case", domain="ml-platform", handler=handler,
+                   compensation_capability="open_model_review_case"),
+        replace(PROMOTE, handler=handler),
+        replace(DELETE, handler=handler, compensation_capability=None),
+    )
+    platform = Platform.build(
+        AppSpec(
+            name="fail-closed",
+            profile=PROFILE,
+            use_case=UseCase("U-1", "Review models", "Head of Models", "standard", date.max),
+            capabilities=capabilities,
+            domain_packs=(PACK,),
+        )
     )
     run = platform.begin(
-        principal=approver,
-        workload=workload,
-        capabilities=frozenset({"promote_model_to_production"}),
-        purpose="model_promotion",
-        domain="ml-platform",
+        principal=Principal(
+            id="p.one",
+            kind=PrincipalKind.HUMAN,
+            tenant="north",
+            roles=frozenset({"ml-engineer"}),
+            auth_strength=AuthStrength.MULTI_FACTOR,
+        ),
+        workload=WorkloadIdentity("svc", "1", "test", "sha256:x", attested=True),
+        purpose="model_review",
     )
-    decision = platform.guard.simulate(
-        capability_id="promote_model_to_production",
-        arguments={"model_id": "m-1", "validation_ref": "VAL-1"},
-        delegation=run.delegation,
-        purpose="model_promotion",
-    )
-    assert decision.effect is Effect.REVIEW
-    assert Obligation.REQUIRE_DUAL_CONTROL in decision.obligations
-    assert Obligation.REQUIRE_STEP_UP_AUTH in decision.obligations
-    assert Obligation.REQUIRE_ATTESTED_WORKLOAD in decision.obligations
+    with pytest.raises(PolicyDenied) as caught:
+        run.act("promote_model_to_production", {}, key="k-1")
+    assert caught.value.reason_code == "not_permitted"
+    assert calls == []
+    assert caught.value.action_id is not None
+    exact = platform.why(caught.value.action_id, reader="p.auditor", reason="test")
+    assert exact == "purpose_mismatch"
+    # The same run can act where the pack allows it, so the refusal was the reason.
+    run.act("open_model_review_case", {}, key="k-2")
+    assert calls == ["open_model_review_case"]
 
 
-def test_denied_actions_never_reach_a_handler(run: AgentRun) -> None:
-    """A denial raises rather than returning something receipt-shaped."""
-    with pytest.raises(PolicyDenied):
-        run.invoke_tool(
-            "notify_model_owner",
-            {"model_id": "m-1", "message": "hi"},
-            purpose="model_review",
-            destination="not-an-approved-channel",
-            idempotency_key="k-1",
-        )
+def test_the_kit_signals_are_harmless() -> None:
+    assert max(CLEAN.values()) < 0.1
