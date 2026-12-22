@@ -262,7 +262,7 @@
       "status_date": "2026-12-22",
       "url": "https://www.hhs.gov/hipaa/for-professionals/faq/does-hipaa-require-covered-entities-to-keep-medical-records-for-any-period/index.html",
       "coverage": "organisation",
-      "mechanism": "None. The class clinical_record has no end date, so nothing is disposed of by accident.",
+      "mechanism": "None. The class clinical_record has no end date, so nothing filed under it is disposed of by accident.",
       "checks": [],
       "evidence": [],
       "you_must": "Set the period from your state's law, including the rules for minors."

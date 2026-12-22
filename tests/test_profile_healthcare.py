@@ -17,6 +17,7 @@ import causeway.profiles as profiles
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.delegation import BreakGlass
 from causeway.contracts.facts import Fact, FactRequest
+from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.risk import RiskTier
 from causeway.errors import ApprovalRequired, PolicyDenied, ProfileViolation
 from causeway.gateway.facts import answer
@@ -119,7 +120,7 @@ def refused(label: str, purpose: str, *facts: str, emergency: bool = False) -> s
     with pytest.raises(PolicyDenied) as caught:
         read(built, purpose, emergency=emergency)
     assert calls == []
-    return caught.value.reason_code
+    return built.why(str(caught.value.action_id), reader="test", reason="test")
 
 
 # -- minimum necessary ---------------------------------------------------------
@@ -239,6 +240,27 @@ def test_disclosures_without_authorization_wait_for_a_person(purpose: str) -> No
         read(built, purpose)
     assert calls == []
     assert refused("phi", purpose) == "fact_missing:recipient.verified"
+
+
+@pytest.mark.parametrize(
+    "purpose", ["public_health", "health_oversight", "legal_process", "research"]
+)
+def test_an_approved_public_interest_read_still_gets_only_its_fields(purpose: str) -> None:
+    built, _ = platform("phi", "recipient.verified")
+    run = built.begin(
+        principal=PHYSICIAN, workload=WORKLOAD, purpose=purpose, subject="PT-1001"
+    )
+    with pytest.raises(ApprovalRequired):
+        run.act("probe.read", {"patient": "PT-1001"})
+    (item,) = built.approvals.pending()
+    built.approvals.vote(
+        approval_id=item.approval_id,
+        approver=person("approver", "platform-approver"),
+        outcome=DecisionOutcome.APPROVED,
+        packet_digest=item.packet_digest,
+        now=datetime.now(UTC),
+    )
+    assert set(run.act("probe.read", {"patient": "PT-1001"}).output) == {"medications"}
 
 
 # -- production ----------------------------------------------------------------

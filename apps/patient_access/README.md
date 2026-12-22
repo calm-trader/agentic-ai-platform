@@ -45,6 +45,11 @@ consent registry again just before it acts.
 - **Treatment is not limited by minimum necessary.** The law exempts disclosures to
   a provider for treatment, and hiding data from a clinician can hurt someone. Use inside
   the clinic is still limited by role and by the treating relationship. Other purposes get a field list.
+- **The reviewer sees the real thing.** The approval shows the names, the exact text and the
+  exact record lines, read from the clinic's systems. If any of it changes before the action
+  runs, the approval no longer counts.
+- **The agent is not told why it was refused.** "Contains Part 2 records" would itself reveal
+  them. The story prints exact reasons because it looks them up as an auditor would.
 - **The label follows the source.** `Placidon` in a medication list looks ordinary. It came
   from a substance use programme, so a release of that list is refused.
 - **The chart summary does not say that something was left out.** Saying so would reveal

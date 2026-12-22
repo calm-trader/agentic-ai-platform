@@ -88,11 +88,17 @@ class Clinic:
     def refused(
         self, run: AgentRun, capability: str, arguments: dict[str, Any], key: str | None = None
     ) -> str:
-        """Make a call that must be refused, and return the exact reason."""
+        """Make a call that must be refused, and return the exact reason.
+
+        The agent is told only "not permitted". An auditor may look the reason up, and
+        that look is recorded.
+        """
         try:
             run.act(capability, arguments, key=key)
         except PolicyDenied as refusal:
-            return refusal.reason_code
+            return self.platform.why(
+                str(refusal.action_id), reader=PRIVACY_OFFICER.id, reason="scenario check"
+            )
         raise AssertionError(f"{capability} was not refused")
 
     def waits(
@@ -230,8 +236,11 @@ def consent_withdrawn_while_waiting(clinic: Clinic) -> str:
     clinic.now += timedelta(minutes=5)
     clinic.records.revoke_authorization("AUTH-501", clinic.now)
     clinic.now += timedelta(minutes=1)
+    action = str(state.pending_action_id)
     state = runner.resume(run)
     need(state.status is RunStatus.FAILED, f"the release ended {state.status}")
+    why = clinic.platform.why(action, reader=PRIVACY_OFFICER.id, reason="scenario check")
+    need(why == "fact_missing:authorization.valid", why)
     need(not clinic.records.releases, "nothing may go out after a withdrawal")
     need(events_of(clinic, "disclosure.recorded") == 0, "no disclosure happened")
     return "Stopped. The approval was valid, but the authorization no longer was. Nothing left."

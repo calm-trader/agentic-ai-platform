@@ -52,6 +52,10 @@
       "source": "hipaa.patient-restrictions"
     }
   ],
+  "detectors": {
+    "email": "phi",
+    "us_phone": "phi"
+  },
   "purposes": [
     {
       "id": "treatment",
@@ -160,23 +164,52 @@
       "id": "hipaa_documentation",
       "title": "Documentation HIPAA requires: authorizations, disclosure accounting, records of required actions",
       "days": 2192,
+      "minimum": "6 years",
       "source": "45 CFR 164.316(b)(2)(i), 164.530(j)(2)"
+    },
+    {
+      "id": "access_evidence",
+      "title": "Evidence no rule classified, such as an ordinary chart access",
+      "days": 2192,
+      "minimum": "Not set by HIPAA",
+      "source": "Our choice",
+      "note": "HIPAA states no period for access logs. We use the six years it sets for documentation."
     },
     {
       "id": "clinical_record",
       "title": "The medical record itself. State law decides, so no end is set here",
       "days": null,
+      "minimum": "Set by state law",
       "source": "State law. Medicare hospitals: at least 5 years, 42 CFR 482.24(b)(1). HIPAA sets no period"
     }
   ],
+  "default_retention": "access_evidence",
   "requirements": {
     "durable_store": true,
     "asymmetric_signer": true,
     "validated_models": true,
-    "model_agreements": [
-      "baa",
-      "no_training"
-    ],
+    "model_agreements": {
+      "phi": [
+        "baa",
+        "no_training"
+      ],
+      "phi.psychotherapy_notes": [
+        "baa",
+        "no_training"
+      ],
+      "phi.part2": [
+        "baa",
+        "no_training"
+      ],
+      "phi.part2.counseling_notes": [
+        "baa",
+        "no_training"
+      ],
+      "phi.self_pay_restricted": [
+        "baa",
+        "no_training"
+      ]
+    },
     "model_residency": [
       "us"
     ],
@@ -195,6 +228,7 @@
     "Part 2 records and psychotherapy notes are labelled by the system they come from, never by a model or by a diagnosis code.",
     "The 2026 Privacy Rule changes (91 FR 74848) take effect on 2027-01-19, with compliance by 2027-07-19. They are not applied here. The Security Rule changes (90 FR 898) are only proposed.",
     "The accounting of disclosures in 42 CFR 2.25 has no compliance date yet. The data is recorded; no present duty is claimed.",
+    "A Social Security, card or bank routing number found in free text has no label here, so it is refused everywhere. An e-mail address or phone number counts as phi.",
     "Residency in the United States is our default. Texas requires it for some records (Health and Safety Code 183.002). HIPAA does not.",
     "State law is not covered beyond the controls listed. Add your states as a further guardrail pack."
   ]

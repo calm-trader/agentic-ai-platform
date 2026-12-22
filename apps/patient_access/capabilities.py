@@ -6,7 +6,7 @@ refused by name and leaves a record, instead of looking like a typing mistake.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from typing import Any, Final
 
@@ -40,8 +40,22 @@ PHI: Final = "phi"
 PART2: Final = "phi.part2"
 
 CHART_SECTIONS: Final = ("problems", "medications", "allergies", "recent_results")
+CHART_FIELDS: Final = (
+    "name",
+    "date_of_birth",
+    "contact",
+    "next_appointment",
+    "encounter_dates",
+    *CHART_SECTIONS,
+)
 RELEASABLE: Final = (*CHART_SECTIONS, "encounter_dates")
 """What the release desk may send. Notes and Part 2 records are not on this list."""
+
+RECIPIENTS: Final = {
+    "org-alder-disability": "Alder Disability Services",
+    "org-birch-legal": "Birch Legal Aid",
+}
+"""Where records may go at all. Whether one may go there today is a fact."""
 
 AI_NOTICE: Final = (
     "This message was drafted with generative AI and read by our staff. "
@@ -57,10 +71,10 @@ PRESCRIPTION = ArgumentSpec(
 )
 
 
-def _only_releasable(arguments: Mapping[str, Any]) -> None:
-    unknown = sorted(set(arguments["sections"]) - set(RELEASABLE))
-    if unknown or not arguments["sections"]:
-        raise ValidationFailed(f"sections must be chosen from {list(RELEASABLE)}")
+def _at_least_one_section(arguments: Mapping[str, Any]) -> None:
+    # An authorization covers "no sections" trivially, so an empty list would pass it.
+    if not arguments["sections"]:
+        raise ValidationFailed("name at least one section")
 
 
 def _key(intent: ActionIntent) -> str:
@@ -97,40 +111,54 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
         wanted = grant.fields if grant.fields is not None else frozenset(available)
         return CapabilityResult({k: v for k, v in available.items() if k in wanted})
 
+    def letter(intent: ActionIntent) -> str:
+        return f"{AI_NOTICE}\n\n{intent.arguments['body']}"
+
+    def show_message(intent: ActionIntent) -> dict[str, str]:
+        return {"to": records.patients[str(intent.subject)].name, "text": letter(intent)}
+
     def send_message(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         key = _key(intent)
         records.messages[key] = {
             "patient": str(intent.subject),
             "channel": str(intent.destination),
-            "text": f"{AI_NOTICE}\n\n{intent.arguments['body']}",
+            "text": letter(intent),
         }
         return CapabilityResult({"status": "sent"}, external_ref=f"msg/{key}")
 
-    def release(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        key = _key(intent)
-        asked = records.release_requests.get(str(intent.resource))
-        sections = frozenset(intent.arguments["sections"])
-        if (
-            asked is None
-            or (asked.patient, asked.recipient) != (intent.subject, intent.destination)
-            or sections != asked.sections
-            or (grant.fields is not None and not sections <= grant.fields)
-        ):
-            # The authorization was checked for the logged request. Sending anything
-            # else would be a disclosure nobody checked.
-            raise NotExecuted("nothing was sent: the call does not match the logged request")
-        patient = records.patients[asked.patient]
-        parcel = {
+    def parcel(intent: ActionIntent, sections: Iterable[str]) -> dict[str, list[str]]:
+        patient = records.patients[str(intent.subject)]
+        return {
             name: patient.encounter_dates if name == "encounter_dates" else patient.section(name)
             for name in sorted(sections)
         }
-        records.releases[key] = parcel
-        # Counts, not contents: the agent has no need to read what was sent. The field
-        # names also become the "what" of the disclosure record.
+
+    def show_release(intent: ActionIntent) -> dict[str, str]:
+        contents = parcel(intent, intent.arguments["sections"])
+        return {
+            "patient": records.patients[str(intent.subject)].name,
+            "recipient": RECIPIENTS[str(intent.destination)],
+            **{name: "; ".join(lines) for name, lines in contents.items()},
+        }
+
+    def release(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+        key = _key(intent)
+        contents = parcel(intent, grant.fields or frozenset())
+        records.releases[key] = contents
+        # Counts, not contents: the agent has no need to read what was sent.
         return CapabilityResult(
-            {name: f"{len(lines)} released" for name, lines in parcel.items()},
+            {name: f"{len(lines)} released" for name, lines in contents.items()},
             external_ref=f"release/{key}",
+            disclosed=tuple(contents),
         )
+
+    def show_refill(intent: ActionIntent) -> dict[str, str]:
+        order = records.prescriptions[str(intent.resource)]
+        return {
+            "patient": records.patients[order.patient].name,
+            "order": f"{order.drug} {order.dose}",
+            "refills_left": str(order.refills_left),
+        }
 
     def request_refill(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         key = _key(intent)
@@ -157,7 +185,6 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
 
         return check
 
-    phi_fields = ("name", "date_of_birth", "contact", "next_appointment", "encounter_dates")
     return (
         Capability(
             id=READ_CHART,
@@ -172,11 +199,12 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
                     "fields",
                     ArgumentType.STRING_LIST,
                     "Only these fields. Leave out to get every field the purpose allows.",
+                    choices=CHART_FIELDS,
                     required=False,
                 ),
             ),
             bindings=ArgumentBindings(subject="patient_id", fields="fields"),
-            outputs=tuple(OutputSpec(name, PHI) for name in (*phi_fields, *CHART_SECTIONS)),
+            outputs=tuple(OutputSpec(name, PHI) for name in CHART_FIELDS),
             labels=frozenset({PHI}),
             handler=read_chart,
             approval=ApprovalRequirement("privacy-office", frozenset({"privacy_officer"})),
@@ -200,6 +228,7 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             # Used for the review after an emergency.
             approval=ApprovalRequirement("privacy-office", frozenset({"privacy_officer"})),
         ),
+        # causeway: allow CWL202 -- the packet's preview shows the reviewer the full text
         Capability(
             id=SEND_MESSAGE,
             version="1.0.0",
@@ -230,11 +259,14 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             destinations=frozenset({"patient-portal", "postal-letter"}),
             irreversible=True,
             handler=send_message,
+            preview=show_message,
             verifier=confirmed(records.messages),
             reconciler=landed(records.messages),
             approval=ApprovalRequirement("clinical-review", frozenset({"licensed_clinician"})),
             limits=(Limit(LimitScope.SUBJECT, timedelta(days=1), max_count=3),),
         ),
+        # causeway: allow CWL204 -- the outputs are counts per section, not contents
+        # causeway: allow CWL206 -- it only reads the chart; the source system sets what is Part 2
         Capability(
             id=RELEASE,
             version="1.0.0",
@@ -260,8 +292,7 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
                     "sections",
                     ArgumentType.STRING_LIST,
                     "Exactly the sections in the logged request",
-                    free_text=True,
-                    max_length=200,
+                    choices=RELEASABLE,
                 ),
             ),
             bindings=ArgumentBindings(
@@ -272,10 +303,11 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             ),
             outputs=tuple(OutputSpec(name) for name in RELEASABLE),
             labels=frozenset({PHI}),
-            destinations=frozenset({"org-alder-disability", "org-birch-legal"}),
+            destinations=frozenset(RECIPIENTS),
             irreversible=True,
-            semantic_validators=(_only_releasable,),
+            semantic_validators=(_at_least_one_section,),
             handler=release,
+            preview=show_release,
             verifier=confirmed(records.releases),
             reconciler=landed(records.releases),
             approval=ApprovalRequirement("privacy-office", frozenset({"privacy_officer"})),
@@ -305,6 +337,7 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             destinations=frozenset({"pharmacy-harbor", "pharmacy-hill"}),
             irreversible=True,
             handler=request_refill,
+            preview=show_refill,
             verifier=confirmed(records.refills),
             reconciler=landed(records.refills),
             approval=ApprovalRequirement("clinical-review", frozenset({"prescriber"})),

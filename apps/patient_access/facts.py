@@ -1,8 +1,8 @@
 """What the clinic's systems of record can answer.
 
-A provider gets a closed question: which patient, which recipient, which request. It
-never sees the agent's arguments or words, so nothing a model writes can turn into a
-consent. No record means no answer, and no answer means the action is refused.
+A provider gets a closed question: which patient, which recipient, which request, which
+sections from a fixed list. It never sees the agent's words, so nothing a model writes can
+turn into a consent. No record means no answer, and no answer means a refusal.
 """
 
 from __future__ import annotations
@@ -58,6 +58,8 @@ class ConsentRegistry:
             request.counterparty,
         ):
             return None
+        if request.fields != asked.sections:
+            return False, asked.id
         forms = [
             form
             for form in self.records.authorizations
@@ -66,7 +68,7 @@ class ConsentRegistry:
             and request.purpose in form.purposes
         ]
         for form in forms:
-            if form.live(request.at) and asked.sections <= form.sections:
+            if form.live(request.at) and request.fields <= form.sections:
                 return True, form.ref
         return (False, forms[0].ref) if forms else None
 
@@ -138,9 +140,8 @@ class ClinicFacts:
 
         The source system knows this. The text of a medication line does not say it.
         """
-        asked = self.records.release_requests.get(request.resource or "")
         patient = self.records.patients.get(request.subject or "")
-        if asked is None or patient is None:
+        if patient is None:
             return None
-        found = any(patient.section(name, Source.PART2) for name in asked.sections)
-        return not found, f"source-check/{asked.id}"
+        found = any(patient.section(name, Source.PART2) for name in request.fields)
+        return not found, f"source-check/{patient.id}"

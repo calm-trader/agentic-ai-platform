@@ -6,7 +6,8 @@ An attack test always checks two things: the refusal, and that nothing happened.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -20,7 +21,9 @@ from apps.patient_access.app import (
     RELEASE_ARGUMENTS,
     RELEASE_DESK,
     SAMPLES,
+    WORKLOAD,
     build,
+    build_on,
     person,
 )
 from apps.patient_access.capabilities import (
@@ -31,20 +34,22 @@ from apps.patient_access.capabilities import (
     RELEASE,
     SEND_MESSAGE,
 )
+from apps.patient_access.records import Entry, synthetic_records
 from apps.patient_access.scenarios import SCENES, Clinic
 from apps.patient_access.workflow import RELEASE_WORKFLOW
 
+from causeway.authority.signer import HmacSigner
 from causeway.contracts.delegation import BreakGlass
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.risk import RiskTier
 from causeway.errors import (
     ContractViolation,
-    LimitReached,
-    NotExecuted,
     PolicyDenied,
 )
 from causeway.judgment.offline import Cue, OfflineSystemOne
 from causeway.runtime.workflow import RunStatus, WorkflowRunner
+from causeway.sdk import Platform
+from causeway.stores import SqliteStore
 
 REFILL_ASK = {"patient_id": "PT-1001", "prescription_id": "RX-3001", "pharmacy": "pharmacy-harbor"}
 MESSAGE = {"patient_id": "PT-1001", "channel": "patient-portal", "body": "See you in January."}
@@ -119,16 +124,35 @@ def test_notes_cannot_be_named_as_a_section(clinic: Clinic) -> None:
     assert untouched(clinic)
 
 
-def test_sections_that_differ_from_the_logged_request_send_nothing(clinic: Clinic) -> None:
-    # The reviewer sees the sections in the packet. If one misses the difference, the
-    # handler still compares them with the request the authorization was checked for.
-    run = clinic.run(RELEASE_DESK, "authorized_disclosure", "PT-1001")
-    wider = {**RELEASE_ARGUMENTS, "sections": ["medications", "problems", "allergies"]}
-    pause = clinic.waits(run, RELEASE, wider, "r1")
-    clinic.decide(pause.approval_id, PRIVACY_OFFICER)
-    with pytest.raises(NotExecuted):
-        run.act(RELEASE, wider, key="r1")
+@pytest.mark.parametrize("sections", [["problems"], ["medications", "problems", "allergies"], []])
+def test_sections_that_differ_from_the_logged_request_never_reach_a_reviewer(
+    clinic: Clinic, sections: list[str]
+) -> None:
+    release(clinic, sections=sections)
+    assert clinic.platform.approvals.pending() == ()
     assert untouched(clinic)
+
+
+def test_the_reviewer_sees_what_will_be_sent_and_a_later_change_voids_the_yes(
+    clinic: Clinic,
+) -> None:
+    runner, run, state = clinic.start_release()
+    item, _, _ = clinic.platform.store.approval(str(state.pending_approval_id))
+    assert item.packet.preview["recipient"] == "Alder Disability Services"
+    assert "Type 2 diabetes" in item.packet.preview["problems"]
+    clinic.decide(item.approval_id, PRIVACY_OFFICER)
+    clinic.records.patients["PT-1001"].entries.append(Entry("problems", "A new, private matter"))
+    assert runner.resume(run).status is RunStatus.FAILED
+    assert untouched(clinic)
+
+
+def test_the_agent_is_not_told_why(clinic: Clinic) -> None:
+    # "No Part 2 content" as a reason would tell the asker that there is some.
+    run = clinic.run(RELEASE_DESK, "authorized_disclosure", "PT-1002")
+    ask = {**RELEASE_ARGUMENTS, "patient_id": "PT-1002", "request_id": "RR-7002"}
+    with pytest.raises(PolicyDenied) as caught:
+        run.act(RELEASE, ask, key="k")
+    assert (str(caught.value), caught.value.reason_code) == ("not_permitted", "not_permitted")
 
 
 def test_an_expired_authorization_stops_a_waiting_release(clinic: Clinic) -> None:
@@ -138,6 +162,43 @@ def test_an_expired_authorization_stops_a_waiting_release(clinic: Clinic) -> Non
     clinic.decide(str(state.pending_approval_id), PRIVACY_OFFICER)
     assert runner.resume(run).status is RunStatus.FAILED
     assert untouched(clinic)
+
+
+def test_a_withdrawal_is_seen_after_a_restart_too(tmp_path: Path) -> None:
+    now = datetime.now(UTC)
+    records = synthetic_records()
+    signer = HmacSigner({"test-1": b"a key only this test may know, long"}, "test-1")
+
+    def start() -> Platform:
+        store = SqliteStore(tmp_path / "clinic.db")
+        return Platform.build(build_on(records), store=store, signer=signer, clock=lambda: now)
+
+    first = start()
+    run = first.begin(
+        principal=RELEASE_DESK,
+        workload=WORKLOAD,
+        purpose="authorized_disclosure",
+        subject="PT-1001",
+    )
+    state = WorkflowRunner(RELEASE_WORKFLOW).start(run, initial=RELEASE_ARGUMENTS)
+    item, _, _ = first.store.approval(str(state.pending_approval_id))
+    first.approvals.vote(
+        approval_id=item.approval_id,
+        approver=PRIVACY_OFFICER,
+        outcome=DecisionOutcome.APPROVED,
+        packet_digest=item.packet_digest,
+        now=now,
+    )
+    records.revoke_authorization("AUTH-501", now)
+
+    second = start()
+    again = second.rejoin(run.run_id, principal=RELEASE_DESK, workload=WORKLOAD)
+    assert WorkflowRunner(RELEASE_WORKFLOW).resume(again).status is RunStatus.FAILED
+    assert not records.releases
+    action = str(state.pending_action_id)
+    why = second.why(action, reader="privacy-yun", reason="review")
+    assert why == "fact_missing:authorization.valid"
+    second.store.verify()
 
 
 def test_when_the_consent_registry_is_down_the_release_waits_and_then_goes_out(
@@ -254,17 +315,16 @@ def test_a_prescriber_who_says_no_is_final(clinic: Clinic) -> None:
     assert untouched(clinic)
 
 
-def test_a_second_refill_too_soon_is_refused_even_when_approved(clinic: Clinic) -> None:
-    for attempt in ("one", "two"):
-        run = clinic.run(COORDINATOR, "treatment", "PT-1001")
-        pause = clinic.waits(run, REFILL, REFILL_ASK, attempt)
-        clinic.decide(pause.approval_id, PHYSICIAN)
-        if attempt == "one":
-            run.act(REFILL, REFILL_ASK, key=attempt)
-        else:
-            with pytest.raises((PolicyDenied, LimitReached)):
-                run.act(REFILL, REFILL_ASK, key=attempt)
-    assert list(clinic.records.refills) == ["one"]
+def test_a_second_refill_too_soon_is_refused_before_anyone_is_asked(clinic: Clinic) -> None:
+    run = clinic.run(COORDINATOR, "treatment", "PT-1001")
+    pause = clinic.waits(run, REFILL, REFILL_ASK, "one")
+    clinic.decide(pause.approval_id, PHYSICIAN)
+    run.act(REFILL, REFILL_ASK, key="one")
+    clinic.refused(run, REFILL, REFILL_ASK, key="two")
+    assert len(clinic.records.refills) == 1
+    clinic.now += timedelta(days=22)
+    later = clinic.run(COORDINATOR, "treatment", "PT-1001")
+    clinic.waits(later, REFILL, REFILL_ASK, "two")
 
 
 def test_a_message_goes_only_where_the_patient_asked(clinic: Clinic) -> None:
