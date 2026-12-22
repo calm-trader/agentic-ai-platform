@@ -48,7 +48,7 @@
     {
       "id": "model-risk-promotion",
       "effect": "allow",
-      "description": "Only model risk approvers may promote a model version to production",
+      "description": "Only model risk approvers may promote a model version, and only while an independent validation of it stands",
       "capabilities": [
         "promote_model_to_production"
       ],
@@ -58,7 +58,12 @@
       "purposes": [
         "model_promotion"
       ],
-      "min_auth_strength": "step_up"
+      "min_auth_strength": "step_up",
+      "facts": [
+        {
+          "name": "validation_stands"
+        }
+      ]
     },
     {
       "id": "no-promotion-from-review-purpose",

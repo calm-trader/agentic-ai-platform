@@ -11,6 +11,8 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from apps.sparring_partner.facts import ValidationRegister
+from apps.sparring_partner.records import synthetic_desk
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.identity import (
@@ -38,7 +40,7 @@ from policy_kit import CLEAN, NOW, Case, capability
 
 PROFILE = load_profile("general")
 PACK = load_pack(
-    Path(__file__).resolve().parents[1] / "capabilities" / "sparring_partner" / "policy.json"
+    Path(__file__).resolve().parents[1] / "apps" / "sparring_partner" / "policy.json"
 )
 ENGINE = PolicyEngine(
     compose(PROFILE.guardrails, PACK), labels=PROFILE.labels, purposes=PROFILE.purposes
@@ -142,7 +144,7 @@ def test_an_unknown_signal_cannot_relax_a_threshold() -> None:
 
 def test_r4_carries_every_control_of_its_tier() -> None:
     """The tier posture attaches, without the capability restating it."""
-    decision = decide(APPROVER)
+    decision = APPROVER.decide(ENGINE, APPROVER.fact("validation_stands"))
     assert decision.effect is Effect.REVIEW
     assert decision.obligations >= {
         Obligation.REQUIRE_DUAL_CONTROL,
@@ -153,6 +155,11 @@ def test_r4_carries_every_control_of_its_tier() -> None:
     }
     refused(APPROVER.but(attested=False), "workload_not_attested")
     refused(APPROVER.but(authenticated_at=NOW - timedelta(minutes=6)), "step_up_stale")
+
+
+def test_promotion_needs_a_validation_that_stands() -> None:
+    """Without the fact there is nothing for the committee to approve."""
+    refused(APPROVER, "fact_missing:validation_stands")
 
 
 def test_an_agent_never_handles_a_credential() -> None:
@@ -184,6 +191,7 @@ def test_denied_actions_never_reach_a_handler() -> None:
             use_case=UseCase("U-1", "Review models", "Head of Models", "standard", date.max),
             capabilities=capabilities,
             domain_packs=(PACK,),
+            fact_providers=(ValidationRegister(synthetic_desk()),),
         )
     )
     run = platform.begin(

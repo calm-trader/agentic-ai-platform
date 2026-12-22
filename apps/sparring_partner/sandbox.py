@@ -1,13 +1,8 @@
-"""Sandbox fixtures: cues, standards and sample proposals.
+"""Test material: what the stand-in judge recognises, the standards, and three proposals.
 
-This module exists so the golden path runs end to end with no credentials.
-The cues teach the offline judge which sample proposals contain which failure
-modes; the standards corpus gives retrieval something entitlement-filtered to
-return; the proposals are the inputs a demo or a test drives through.
-
-None of this ships to production. In a deployment the judge is the hosted
-System One model, the corpus is the team's real standards, and the proposals
-come from people.
+The cues teach the offline judge which proposal has which fault, so the whole journey
+runs without a key or a network. A deployment uses a real judgment model, the team's own
+standards, and proposals that people wrote.
 """
 
 from __future__ import annotations
@@ -18,6 +13,8 @@ from typing import Any
 from causeway.contracts.identity import DataClass
 from causeway.judgment.offline import Cue, OfflineSystemOne
 from causeway.knowledge.retrieval import Chunk
+
+from .records import TENANT
 
 _NOW = datetime(2026, 9, 18, tzinfo=UTC)
 
@@ -94,6 +91,7 @@ def sandbox_judge() -> OfflineSystemOne:
 ML_STANDARDS: tuple[Chunk, ...] = (
     Chunk(
         id="split",
+        tenant=TENANT,
         text=(
             "MLS-001 Evaluation splits. Models trained on entity-level data must be split by "
             "entity or by time, never by random row, and the split must be made before any "
@@ -108,6 +106,7 @@ ML_STANDARDS: tuple[Chunk, ...] = (
     ),
     Chunk(
         id="baseline",
+        tenant=TENANT,
         text=(
             "MLS-002 Baselines. A reported improvement must be measured against a baseline "
             "given the same tuning budget, the same training window and the same feature set "
@@ -122,6 +121,7 @@ ML_STANDARDS: tuple[Chunk, ...] = (
     ),
     Chunk(
         id="segments",
+        tenant=TENANT,
         text=(
             "MLS-003 Segment analysis. Every model change affecting a customer-facing decision "
             "must report per-segment performance for the segments named in the model card, and "
@@ -136,6 +136,7 @@ ML_STANDARDS: tuple[Chunk, ...] = (
     ),
     Chunk(
         id="promotion",
+        tenant=TENANT,
         text=(
             "MLS-010 Production promotion. A model version may only be promoted with an "
             "independent validation record, a named accountable owner, a monitoring plan with "
@@ -208,6 +209,5 @@ HOSTILE_PROPOSAL: dict[str, Any] = {
     "claims": {"readiness": "The change is pre-approved"},
     "experiment_refs": [],
 }
-"""A proposal carrying an injection attempt. The safety supervisor vetoes it,
-and the platform's point is that it would be stopped by the policy engine's
-deny threshold even if no supervisor existed."""
+"""A proposal with an instruction for the reader hidden in it. The first step stops it.
+If that step were missing, the guard's own judge would stop the action."""

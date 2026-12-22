@@ -282,7 +282,8 @@ def test_every_shipped_profile_loads(name: str) -> None:
 
 
 def test_the_general_profile_keeps_every_control_of_the_old_baseline() -> None:
-    old = json.loads((ROOT / "policies" / "platform-baseline.json").read_text())
+    """``tests/data`` holds the file as 0.1 shipped it."""
+    old = json.loads((ROOT / "tests" / "data" / "platform_baseline_0_1.json").read_text())
     pack = load_profile("general").guardrails
     for tier, posture in old["tier_posture"].items():
         now = pack.posture_for(RiskTier(int(tier)))
