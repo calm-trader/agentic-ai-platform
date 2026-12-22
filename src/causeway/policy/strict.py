@@ -16,6 +16,7 @@ import difflib
 import json
 import re
 from collections.abc import Callable, Mapping
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 from pathlib import Path
@@ -225,3 +226,37 @@ def set_of(parser: Parser[T], *, allow_empty: bool = False) -> Parser[frozenset[
         return frozenset(items)
 
     return parse
+
+
+def map_of(parser: Parser[T]) -> Parser[dict[str, T]]:
+    """An object with free keys, each a plain name, and values of one kind."""
+
+    def parse(value: Any, path: str) -> dict[str, T]:
+        if not isinstance(value, Mapping):
+            fail(path, f"expected an object, got {type(value).__name__}")
+        return {name(key, path): parser(item, f"{path}.{key}") for key, item in value.items()}
+
+    return parse
+
+
+def optional(parser: Parser[T]) -> Parser[T | None]:
+    """A value that may be ``null``, where ``null`` has a stated meaning."""
+    return lambda value, path: None if value is None else parser(value, path)
+
+
+def day(value: Any, path: str) -> date:
+    """A calendar date as ``YYYY-MM-DD``."""
+    if not isinstance(value, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) is None:
+        fail(path, f"expected a date such as 2026-12-22, got {value!r}")
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        fail(path, f"{value!r} is not a real date")
+
+
+def build(path: str, make: Callable[[], T]) -> T:
+    """Run a constructor that checks its own rules, and add the place to its complaint."""
+    try:
+        return make()
+    except ConfigurationError as exc:
+        raise ConfigurationError(f"{path}: {exc}") from exc

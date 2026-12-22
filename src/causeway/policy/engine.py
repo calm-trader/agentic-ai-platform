@@ -150,6 +150,7 @@ def fact_request(name: str, intent: ActionIntent, *, now: datetime) -> FactReque
         subject=intent.subject,
         counterparty=intent.destination,
         resource=intent.resource,
+        fields=intent.requested_fields or frozenset(),
         labels=intent.labels,
     )
 

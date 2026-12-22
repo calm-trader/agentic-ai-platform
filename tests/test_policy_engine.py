@@ -45,8 +45,8 @@ from policy_kit import (
 R1, R2, R3, R4 = (RiskTier(level) for level in (1, 2, 3, 4))
 PAY = capability(
     arguments=(
-        ArgumentSpec("amount", ArgumentType.DECIMAL, "How much", required=False),
-        ArgumentSpec("to", ArgumentType.STRING, "Where", required=False, pattern="[a-z]+"),
+        ArgumentSpec("amount", ArgumentType.DECIMAL, "How much"),
+        ArgumentSpec("to", ArgumentType.STRING, "Where", pattern="[a-z]+"),
     ),
     bindings=ArgumentBindings(amount="amount", fixed_currency="USD", destination="to"),
     max_amount=Decimal(500),
