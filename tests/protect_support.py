@@ -176,7 +176,6 @@ def capability(**changes: Any) -> Capability:
                 ArgumentType.ENUM,
                 "Who receives it",
                 choices=("clinic", "lab"),
-                required=False,
             ),
         ),
         "bindings": ArgumentBindings(destination="recipient"),

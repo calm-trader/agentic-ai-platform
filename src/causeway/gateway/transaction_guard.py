@@ -457,7 +457,7 @@ class TransactionGuard:
         protected = {
             "capability": attempt.capability_id,
             "reason_code": exc.reason_code,
-            "detail": str(exc),
+            "detail": getattr(exc, "detail", str(exc)),
         }
         if attempt.authentic:
             run_id, tenant = body.run_id, body.tenant
