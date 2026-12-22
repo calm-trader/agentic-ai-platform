@@ -176,7 +176,9 @@ class RunState:
 
     def as_json(self) -> dict[str, Any]:
         """Plain values for the store."""
-        return {name: getattr(self, name) for name in self.__slots__}
+        return {name: getattr(self, name) for name in self.__slots__} | {
+            "status": self.status.value
+        }
 
     @staticmethod
     def from_json(raw: Mapping[str, Any]) -> RunState:
