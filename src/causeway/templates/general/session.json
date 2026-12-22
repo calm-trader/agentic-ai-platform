@@ -1,0 +1,11 @@
+{
+  "principal": {
+    "id": "agent-1",
+    "tenant": "example-shop",
+    "roles": ["care_agent"],
+    "auth_strength": "multi_factor"
+  },
+  "workload": {"service": "starter-app", "version": "1", "environment": "laptop"},
+  "purpose": "customer_service",
+  "subject": "CUS-1001"
+}
