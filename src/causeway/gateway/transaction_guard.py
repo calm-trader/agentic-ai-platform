@@ -1088,6 +1088,7 @@ class TransactionGuard:
         closing += self._disclosure(
             intent,
             attempt.first_obligations,
+            certain=confirmed,
             what=attempt.result.disclosed if attempt.result else (),
             retention_class=retention,
         )

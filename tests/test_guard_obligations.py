@@ -18,7 +18,13 @@ from causeway.contracts.identity import AuthStrength
 from causeway.contracts.labels import LabelScheme
 from causeway.contracts.policy import Effect, Obligation, PolicyDecision
 from causeway.contracts.store import ActionStatus
-from causeway.errors import ApprovalRequired, ContractViolation, PolicyDenied, ReplayDetected
+from causeway.errors import (
+    ApprovalRequired,
+    ContractViolation,
+    OutcomeUnknown,
+    PolicyDenied,
+    ReplayDetected,
+)
 from causeway.evidence import events
 from causeway.policy.engine import PolicyEngine
 from causeway.policy.pack import Rule, RuleEffect
@@ -36,6 +42,7 @@ from guard_kit import (
     WORKLOAD,
     Desk,
     fields_only,
+    raising,
 )
 
 O = Obligation  # noqa: E741
@@ -171,6 +178,40 @@ def test_an_obligation_changes_what_happens(store: Any, obligation: Obligation) 
 def test_without_the_obligation_it_goes_the_other_way(store: Any, obligation: Obligation) -> None:
     _, story, without, _ = CASES[obligation]
     assert story(Desk(store, profile=plain_profile(), agent_model="offline-judge")) == without
+
+
+@pytest.mark.parametrize(
+    ("trouble", "certain"),
+    [({}, [True]), ({"confirms": False}, [False]), ({"after": raising(TimeoutError())}, [False])],
+)
+def test_a_disclosure_says_how_sure_it_is(
+    store: Any, trouble: dict[str, Any], certain: list[bool]
+) -> None:
+    """A release nobody could confirm may have arrived. The entry must not claim it did,
+    and a later confirmation adds an entry instead of changing this one."""
+    rule = Rule(
+        "one-demand",
+        RuleEffect.REQUIRE,
+        capabilities=frozenset({"send_notice"}),
+        obligations=frozenset({O.RECORD_DISCLOSURE}),
+    )
+    desk = Desk(store, profile=plain_profile(), rules=(rule,))
+    for name, value in trouble.items():
+        setattr(desk.library, name, value)
+    _, pause = desk.approved("send_notice", NOTICE)
+
+    def entries() -> list[bool]:
+        return [e.payload["certain"] for e in desk.events(events.DISCLOSURE_RECORDED)]
+
+    if not trouble:
+        desk.resume(pause)
+        assert entries() == certain
+        return
+    with pytest.raises(OutcomeUnknown):
+        desk.resume(pause)
+    assert entries() == certain
+    desk.guard.reconcile(pause.action_id)
+    assert entries() == [*certain, True]
 
 
 class Invented(StrEnum):
