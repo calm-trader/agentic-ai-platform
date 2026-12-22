@@ -11,9 +11,9 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
-
 from apps.sparring_partner.facts import ValidationRegister
 from apps.sparring_partner.records import synthetic_desk
+
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.identity import (
     AuthStrength,
