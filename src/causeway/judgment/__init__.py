@@ -7,9 +7,8 @@ judgment is never authorization.
 
 from __future__ import annotations
 
-import os
-
 from ..contracts.judgment import SystemOne
+from .counting import CountingJudge
 from .offline import Cue, OfflineSystemOne, render_state
 from .questions import (
     RISK_TIER_RUBRIC,
@@ -21,17 +20,17 @@ from .questions import (
     risk_tier_question,
     routing_question,
 )
-from .recording import RecordingJudge
 from .systemone import DEFAULT_MODEL, HostedSystemOne
+from .validation import validate_answers
 
 __all__ = [
     "DEFAULT_MODEL",
     "RISK_TIER_RUBRIC",
+    "CountingJudge",
     "Cue",
     "GuardrailReading",
     "HostedSystemOne",
     "OfflineSystemOne",
-    "RecordingJudge",
     "SystemOne",
     "default_judge",
     "egress_questions",
@@ -41,19 +40,16 @@ __all__ = [
     "render_state",
     "risk_tier_question",
     "routing_question",
+    "validate_answers",
 ]
 
 
 def default_judge(*, cues: tuple[Cue, ...] = ()) -> SystemOne:
-    """Return the hosted judge when it is configured, else the offline fixture.
+    """The offline judge, always.
 
-    The fallback direction is the safe one: a missing credential degrades to a
-    deterministic local fixture that the test suite understands, rather than to
-    an unavailable platform or, worse, to skipping the guardrail entirely.
+    In 0.1 this returned the hosted judge when an API key was in the environment, so
+    a variable set for something else could send case data to an outside provider.
+    Sending data out is a decision someone writes down: construct ``HostedSystemOne``
+    yourself and give it a card in the model catalog.
     """
-    if os.environ.get("TYPESAFE_API_KEY"):
-        try:
-            return HostedSystemOne(model=os.environ.get("TYPESAFE_DEFAULT_MODEL", DEFAULT_MODEL))
-        except Exception:
-            pass
     return OfflineSystemOne(cues=cues)
