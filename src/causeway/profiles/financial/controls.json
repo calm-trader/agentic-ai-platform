@@ -1,0 +1,463 @@
+{
+  "profile": "financial",
+  "as_of": "2026-12-22",
+  "controls": [
+    {
+      "id": "model-risk-sr-26-2",
+      "source": "SR 26-2; OCC Bulletin 2026-13 (17 April 2026)",
+      "title": "Model risk management guidance",
+      "requirement": "Replaces SR 11-7 and OCC Bulletin 2011-12. Describes sound practice for banks, most relevant above 30 billion dollars in assets. It sets no enforceable standards and says generative and agentic AI models are not within its scope.",
+      "status": "guidance",
+      "status_date": "2026-12-22",
+      "url": "https://www.federalreserve.gov/supervisionreg/srletters/SR2602.pdf",
+      "coverage": "organisation",
+      "mechanism": "A model catalogue with version, owner state and validation state, and production start-up that refuses a model not marked validated. Borrowed from the guidance as good practice, not required by it for agents.",
+      "checks": [],
+      "evidence": [
+        "model.called"
+      ],
+      "you_must": "Do the independent validation and challenge yourself. Keep your own inventory of credit, fraud and other models that are in scope. Watch for the request for information on AI that the agencies announced."
+    },
+    {
+      "id": "finra-2027-agents",
+      "source": "FINRA 2027 Annual Regulatory Oversight Report, AI section (December 2026)",
+      "title": "Effective practices for AI agents",
+      "requirement": "Reports effective practices, not rules: limit what agents reach, keep them away from trading, payment and account modification systems, say which actions need explicit human authorisation, log enough to reconstruct what happened, and be able to suspend at once.",
+      "status": "guidance",
+      "status_date": "2026-12-22",
+      "url": "https://www.finra.org/rules-guidance/guidance/reports/2027-finra-annual-regulatory-oversight-report/ai",
+      "coverage": "supported",
+      "mechanism": "Typed capabilities, approval by people, stop switches and evidence for each action. The trading domain is refused.",
+      "checks": [
+        "CW-REG-01",
+        "CW-HUM-01",
+        "CW-OPS-01",
+        "CW-OPS-02",
+        "CW-EV-01"
+      ],
+      "evidence": [
+        "tool.action_proposed",
+        "policy.evaluated",
+        "switch.changed"
+      ],
+      "you_must": "Decide whether an agent may propose payments at all. If you are a broker-dealer, the practice points to leaving them out. Name who may order a stop."
+    },
+    {
+      "id": "finra-24-09",
+      "source": "FINRA Regulatory Notice 24-09 (27 June 2024)",
+      "title": "Existing rules apply when a firm uses AI",
+      "requirement": "Says FINRA rules are meant to be technology neutral and continue to apply when a firm uses generative AI. The notice creates no new requirements.",
+      "status": "guidance",
+      "status_date": "2026-12-22",
+      "url": "https://www.finra.org/rules-guidance/notices/24-09",
+      "coverage": "organisation",
+      "mechanism": "None. This is a reminder that using a tool moves no duty away from the firm.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Map your existing written procedures to each use of AI, including AI inside vendor products."
+    },
+    {
+      "id": "bank-security-guidelines",
+      "source": "12 CFR part 30, appendix B, III.C.1 (OCC; the other bank agencies have parallel versions)",
+      "title": "Information security: access, dual control, segregation of duties",
+      "requirement": "A bank must consider, and adopt where it finds them appropriate, access controls, encryption, dual control procedures, segregation of duties, monitoring and response programs.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.ecfr.gov/current/title-12/chapter-I/part-30/appendix-Appendix%20B%20to%20Part%2030",
+      "coverage": "enforced",
+      "mechanism": "Two different people approve every R4 action. A person who did a declared conflicting step on a payee cannot request the payment. Credentials exist only at the commit point.",
+      "checks": [
+        "CW-HUM-02",
+        "CW-HUM-04",
+        "CW-HUM-05",
+        "CW-ID-08"
+      ],
+      "evidence": [
+        "human.vote_cast",
+        "tool.action_started"
+      ],
+      "you_must": "Have the board approve the program. Keep the roles in your identity system apart, screen staff and oversee vendors. The text does not demand dual control everywhere, so record where you chose it."
+    },
+    {
+      "id": "glba-reg-p",
+      "source": "15 USC 6802; 12 CFR 1016.11 and 1016.12 (Regulation P)",
+      "title": "Limits on reuse and on account numbers for marketing",
+      "requirement": "Nonpublic personal information goes to a nonaffiliated third party only after notice and a chance to opt out, with exceptions. Data received under a servicing exception is used for that purpose. Account numbers are not given to nonaffiliated third parties for marketing, with narrow exceptions.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.consumerfinance.gov/rules-policy/regulations/1016/12/",
+      "coverage": "supported",
+      "mechanism": "Purposes form a closed tree in which servicing never narrows to marketing. Labelled data reaches an uncleared agent as a token. Each capability lists where it may send.",
+      "checks": [
+        "CW-POL-06",
+        "CW-DATA-04",
+        "CW-DATA-05",
+        "CW-DATA-06"
+      ],
+      "evidence": [
+        "policy.evaluated"
+      ],
+      "you_must": "Write and send the privacy notices, record opt-outs and connect them as a fact if you share data. Broker-dealers and advisers look to Regulation S-P instead."
+    },
+    {
+      "id": "sec-reg-sp",
+      "source": "17 CFR 248.30 (Regulation S-P, as amended in 2024)",
+      "title": "Safeguards, incident response and customer notice",
+      "requirement": "Covered firms keep safeguards and an incident response program, notify affected people as soon as practicable and within 30 days of becoming aware, and have providers report breaches within 72 hours. Compliance dates have passed for larger firms (3 December 2025) and smaller firms (3 June 2026).",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.ecfr.gov/current/title-17/chapter-II/part-248/subpart-A/subject-group-ECFR60d8a2c2f3ee05a/section-248.30",
+      "coverage": "supported",
+      "mechanism": "Protected values stay out of open evidence, and actions are indexed by a keyed customer reference, which helps you find whose data a run touched.",
+      "checks": [
+        "CW-EV-03",
+        "CW-DATA-06",
+        "CW-DATA-07"
+      ],
+      "evidence": [
+        "tool.action_succeeded",
+        "model.called"
+      ],
+      "you_must": "Run the program, judge whether harm is likely, send the notices in time and put the 72 hour term in vendor contracts, including your model vendor."
+    },
+    {
+      "id": "nydfs-500",
+      "source": "23 NYCRR 500.6, 500.7 and 500.12",
+      "title": "New York cybersecurity: audit trail, access and MFA",
+      "requirement": "Licensed entities keep audit trails (five years for transaction reconstruction, three for security events), limit access privileges, and use multi-factor authentication for individuals who access their information systems.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.dfs.ny.gov/industry_guidance/regulations/final_adoptions_fs/rf_fs_2amend23NYCRR500_text_20231101_alt",
+      "coverage": "supported",
+      "mechanism": "Every tier with data or effects needs a multi-factor sign-in here. Approvers need it too. R4 needs a fresh step-up.",
+      "checks": [
+        "CW-HUM-03",
+        "CW-POL-05",
+        "CW-EV-02"
+      ],
+      "evidence": [
+        "human.vote_cast"
+      ],
+      "you_must": "Sign the yearly filing, review privileges yearly, list agents and models in the asset inventory and report incidents. Only applies if you are licensed by NYDFS."
+    },
+    {
+      "id": "pci-dss-3",
+      "source": "PCI DSS v4.0.1, requirement 3.3.1 (including 3.3.1.2), 3.4.1 and 3.5.1",
+      "title": "Stored card data",
+      "requirement": "Sensitive authentication data, such as the card verification code, is not kept after authorisation, even encrypted. A displayed card number shows at most the BIN and last four digits without a documented need. A stored card number is unreadable.",
+      "status": "industry_standard",
+      "status_date": "2026-12-22",
+      "url": "https://www.pcisecuritystandards.org/faqs/1492/",
+      "coverage": "supported",
+      "mechanism": "The security code label can never be stored, so an action that carries one is refused before it is recorded. A code is found when it stands next to its name, a card number by its shape.",
+      "checks": [
+        "CW-DATA-03",
+        "CW-EV-03"
+      ],
+      "evidence": [
+        "policy.denied"
+      ],
+      "you_must": "Keep card entry out of the chat. A bare three digit code has no shape a detector can find. Set your PCI scope with an assessor. This is a contract standard, not a statute."
+    },
+    {
+      "id": "pci-ai-principles",
+      "source": "PCI SSC AI principles (11 September 2025)",
+      "title": "AI in payment environments",
+      "requirement": "Guidance only. Do not trust AI with high-impact secrets or unprotected sensitive data, or with management approval. Log its actions, hold a person responsible and make it easy to disable.",
+      "status": "guidance",
+      "status_date": "2026-12-22",
+      "url": "https://blog.pcisecuritystandards.org/ai-principles-securing-the-use-of-ai-in-payment-environments",
+      "coverage": "supported",
+      "mechanism": "A credential is minted after the decision and passed only to the handler. Only people vote on approvals. Switches stop a capability, a domain or everything.",
+      "checks": [
+        "CW-ID-08",
+        "CW-HUM-01",
+        "CW-OPS-01"
+      ],
+      "evidence": [
+        "switch.changed"
+      ],
+      "you_must": "Name the person who answers for the agent and rehearse the stop."
+    },
+    {
+      "id": "finra-3110",
+      "source": "FINRA Rule 3110(b)(2), (b)(4) and (b)(6)",
+      "title": "Supervision by a registered principal",
+      "requirement": "A registered principal reviews transactions and correspondence, with written evidence. Supervisory staff do not supervise their own activities or report to, or have pay set by, a person they supervise.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.finra.org/rules-guidance/rulebooks/finra-rules/3110",
+      "coverage": "supported",
+      "mechanism": "The capability names the authority that must approve, the requester cannot approve, and the vote is signed over what was shown. A model never fills this role.",
+      "checks": [
+        "CW-HUM-01",
+        "CW-HUM-02",
+        "CW-HUM-03",
+        "CW-HUM-07"
+      ],
+      "evidence": [
+        "human.approval_requested",
+        "human.vote_cast"
+      ],
+      "you_must": "Grant the registered-principal role only to people with that registration and keep it current. Check reporting lines and pay. Design the supervisory system and its written procedures."
+    },
+    {
+      "id": "finra-2210",
+      "source": "FINRA Rule 2210(a)(2), (a)(5) and (b)(1)(A)",
+      "title": "Approval of communications with the public",
+      "requirement": "A qualified registered principal approves each retail communication before the earlier of its use or filing. Retail means more than 25 retail investors within any 30 calendar-day period. Correspondence is 25 or fewer. Rule text permitting some projections takes effect on 1 February 2027.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.finra.org/rules-guidance/rulebooks/finra-rules/2210",
+      "coverage": "supported",
+      "mechanism": "The action waits for a person with the named authority. The approval is bound to the exact text. A cumulative limit can count recipients over 30 days.",
+      "checks": [
+        "CW-HUM-01",
+        "CW-HUM-03",
+        "CW-HUM-07",
+        "CW-RUN-05"
+      ],
+      "evidence": [
+        "human.vote_cast",
+        "tool.action_succeeded"
+      ],
+      "you_must": "Decide if the content is fair and balanced. Classify each communication, file what must be filed and cover near copies that go out under different ids."
+    },
+    {
+      "id": "finra-2210-proposal",
+      "source": "FINRA Regulatory Notice 26-14 (9 July 2026)",
+      "title": "Proposed risk-based approval of retail communications",
+      "requirement": "Would replace approval of every retail communication with written, risk-based procedures. Comments closed on 11 September 2026. It is a request for comment, and approval before use still applies.",
+      "status": "proposed",
+      "status_date": "2026-12-22",
+      "url": "https://www.finra.org/rules-guidance/notices/26-14",
+      "coverage": "organisation",
+      "mechanism": "None. This profile keeps approval before use.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Do not relax approval because of the proposal. Follow the filing with the SEC."
+    },
+    {
+      "id": "finra-4511",
+      "source": "FINRA Rule 4511",
+      "title": "General books and records",
+      "requirement": "Members keep required books and records in a format and media that meet SEC Rule 17a-4, for at least six years where no other period is stated.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.finra.org/rules-guidance/rulebooks/finra-rules/4511",
+      "coverage": "supported",
+      "mechanism": "A rule gives evidence a retention class. Disposal works by class, is itself recorded, keeps the chain intact and skips anything on legal hold.",
+      "checks": [
+        "CW-EV-05"
+      ],
+      "evidence": [
+        "tool.action_succeeded",
+        "protected.disposed"
+      ],
+      "you_must": "Decide which agent records are required records and export them to your record system. Choose the disposal date: the store removes what you name."
+    },
+    {
+      "id": "sec-17a-4",
+      "source": "17 CFR 240.17a-4(b)(4) and (f)(2)(i)",
+      "title": "Broker-dealer electronic records",
+      "requirement": "Communications relating to the business are kept for at least three years, the first two in an easily accessible place. An electronic system keeps a complete time-stamped audit trail that allows the original to be recreated, or keeps records only in a non-rewriteable, non-erasable format.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.ecfr.gov/current/title-17/chapter-II/part-240/section-240.17a-4",
+      "coverage": "supported",
+      "mechanism": "The hash chain shows that a record was changed or cut. That alone meets neither option. It does not stop deletion and does not recreate an original.",
+      "checks": [
+        "CW-EV-02",
+        "CW-EV-05"
+      ],
+      "evidence": [
+        "tool.action_succeeded"
+      ],
+      "you_must": "Send content and evidence to storage that meets one of the two options, such as object lock storage. File the undertakings. Be able to produce records on request."
+    },
+    {
+      "id": "advisers-204-2",
+      "source": "17 CFR 275.204-2(a)(7), (e)(1) and (g)",
+      "title": "Adviser books and records",
+      "requirement": "Advisers keep written communications about recommendations, fund movements and orders for at least five years from the end of the fiscal year of the last entry, indexed for retrieval. Amendments were proposed on 10 December 2026 and are not in force.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.ecfr.gov/current/title-17/chapter-II/part-275/section-275.204-2",
+      "coverage": "supported",
+      "mechanism": "Retention classes and an index by run, action and keyed customer reference.",
+      "checks": [
+        "CW-EV-05"
+      ],
+      "evidence": [
+        "tool.action_succeeded"
+      ],
+      "you_must": "Decide which prompts, drafts and agent messages are required records. Applies to registered advisers."
+    },
+    {
+      "id": "exchange-act-15g",
+      "source": "Securities Exchange Act section 15(g)",
+      "title": "Broker-dealer information barriers",
+      "requirement": "Registered broker-dealers establish, maintain and enforce written policies and procedures reasonably designed to prevent misuse of material nonpublic information.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.sec.gov/about/offices/ocie/informationbarriers.pdf",
+      "coverage": "supported",
+      "mechanism": "Data with this label needs a fresh fact from the control room for this person and this issuer. The refusal is neutral. A run that read the data in clear cannot send to a place not registered for it.",
+      "checks": [
+        "CW-FACT-01",
+        "CW-FACT-02",
+        "CW-FACT-04",
+        "CW-DATA-04"
+      ],
+      "evidence": [
+        "policy.denied",
+        "policy.evaluated"
+      ],
+      "you_must": "Decide what is material, keep the insider and restricted lists, approve wall crossings and review trading. Software cannot make a person forget."
+    },
+    {
+      "id": "advisers-act-204a",
+      "source": "Investment Advisers Act section 204A, 15 USC 80b-4a",
+      "title": "Adviser procedures on material nonpublic information",
+      "requirement": "Advisers subject to section 204 establish, maintain and enforce written policies and procedures reasonably designed to prevent misuse of material nonpublic information.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.law.cornell.edu/uscode/text/15/80b-4a",
+      "coverage": "supported",
+      "mechanism": "Same mechanism as for broker-dealers.",
+      "checks": [
+        "CW-FACT-01",
+        "CW-FACT-04",
+        "CW-DATA-04"
+      ],
+      "evidence": [
+        "policy.denied"
+      ],
+      "you_must": "Write and enforce the procedures. Decide what is material."
+    },
+    {
+      "id": "reg-e-disputes",
+      "source": "12 CFR 1005.11 and 1005.13(b) (Regulation E)",
+      "title": "Errors in electronic fund transfers",
+      "requirement": "Investigate within 10 business days of the notice, or take up to 45 days with provisional credit given within the 10. Correct an error within one business day after finding it and report within three business days after finishing. Some periods are longer for new accounts and certain transfers. Keep evidence of compliance for two years.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.ecfr.gov/current/title-12/chapter-X/part-1005/subpart-A/section-1005.11",
+      "coverage": "supported",
+      "mechanism": "One action under one key opens one dispute. Provisional credit is capped per action and in total and needs a person. The app computes the ordinary dates.",
+      "checks": [
+        "CW-RUN-02",
+        "CW-RUN-05",
+        "CW-HUM-01"
+      ],
+      "evidence": [
+        "tool.action_succeeded"
+      ],
+      "you_must": "Do the investigation. Decide denials and reversals with a person, and send the explanations. Set your business day calendar and handle the longer periods."
+    },
+    {
+      "id": "reg-z-billing-errors",
+      "source": "12 CFR 1026.13 and 1026.25(a) (Regulation Z)",
+      "title": "Billing errors on credit cards and other open-end credit",
+      "requirement": "Acknowledge a billing error notice in writing within 30 days unless it is resolved sooner. Resolve it within two complete billing cycles and no later than 90 days. The creditor may not try to collect the disputed amount or threaten an adverse report on it meanwhile. Keep evidence of compliance for two years.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.consumerfinance.gov/rules-policy/regulations/1026/13/",
+      "coverage": "supported",
+      "mechanism": "The account type in the system of record picks the regime, not the agent. The app computes the outer dates.",
+      "checks": [
+        "CW-FACT-01",
+        "CW-RUN-02"
+      ],
+      "evidence": [
+        "tool.action_succeeded"
+      ],
+      "you_must": "Stop collection and adverse reporting on the disputed amount in your own systems. Use the earlier date when two billing cycles end before day 90."
+    },
+    {
+      "id": "bank-sar-confidentiality",
+      "source": "31 CFR 1020.320(e); 31 USC 5318(g)(2)",
+      "title": "Confidentiality of suspicious activity reports, banks",
+      "requirement": "No bank, director, officer, employee or agent discloses a report or any information that would reveal that one exists, except as the rule allows. A joint statement of 2 September 2026 says banks may discuss suspected fraud and the facts of a transaction without revealing a report.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.ecfr.gov/current/title-31/subtitle-B/chapter-X/part-1020/subpart-C/section-1020.320",
+      "coverage": "supported",
+      "mechanism": "The capability is prohibited and its name is neutral. Callers get one public code, never the reason. No system is asked, so the answer cannot depend on whether a report exists.",
+      "checks": [
+        "CW-POL-01",
+        "CW-EV-03"
+      ],
+      "evidence": [
+        "policy.denied"
+      ],
+      "you_must": "Keep these records in a separate system that no agent can reach. Limit who reads restricted evidence. Send subpoenas to counsel and notify FinCEN."
+    },
+    {
+      "id": "bd-sar-confidentiality",
+      "source": "31 CFR 1023.320(e)",
+      "title": "Confidentiality of suspicious activity reports, broker-dealers",
+      "requirement": "The same prohibition for broker-dealers. A report, and any information that would reveal one, is confidential.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.ecfr.gov/current/title-31/subtitle-B/chapter-X/part-1023/subpart-C/section-1023.320",
+      "coverage": "supported",
+      "mechanism": "Same mechanism as for banks.",
+      "checks": [
+        "CW-POL-01",
+        "CW-EV-03"
+      ],
+      "evidence": [
+        "policy.denied"
+      ],
+      "you_must": "As for banks. Train the people who approve, because they can also tip someone off."
+    },
+    {
+      "id": "bsa-funds-transfer-records",
+      "source": "31 CFR 1020.410(a) and 1010.430(d)",
+      "title": "Records of funds transfers",
+      "requirement": "A bank keeps originator, amount, date, instructions and beneficiary details for the payment orders the rule covers. Records under the chapter are kept for five years.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.ecfr.gov/current/title-31/subtitle-B/chapter-X/part-1020/subpart-D/section-1020.410",
+      "coverage": "supported",
+      "mechanism": "The full payment order, the approvers and the facts are kept as restricted evidence under a five year class.",
+      "checks": [
+        "CW-EV-01",
+        "CW-EV-05"
+      ],
+      "evidence": [
+        "tool.action_succeeded"
+      ],
+      "you_must": "Keep the payment system's own records. Pass on the required information with the transfer."
+    },
+    {
+      "id": "ofac-501-601",
+      "source": "31 CFR 501.601",
+      "title": "Sanctions records",
+      "requirement": "Records of transactions under sanctions rules are kept for 10 years, up from five, since 21 March 2025.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.govinfo.gov/content/pkg/FR-2025-03-21/html/2025-04864.htm",
+      "coverage": "organisation",
+      "mechanism": "A ten year retention class is available. No sanctions screening is included.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Screen every party before a payment is proposed and connect the result as a fact. An agent must not clear a match."
+    },
+    {
+      "id": "reg-b-adverse-action",
+      "source": "12 CFR 1002.9(a)(2) and (b)(2) (Regulation B)",
+      "title": "Reasons for adverse action on credit",
+      "requirement": "The statement of reasons must be specific and give the principal reasons. Saying that an applicant did not meet internal standards is not enough.",
+      "status": "in_force",
+      "status_date": "2026-12-22",
+      "url": "https://www.consumerfinance.gov/rules-policy/regulations/1002/2026-07-21/9/",
+      "coverage": "organisation",
+      "mechanism": "No credit capability is included. Credit bureau data is refused for servicing, payments and research.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Take the reasons from the decision system, never from text a model wrote. Send the notice within the period."
+    }
+  ]
+}

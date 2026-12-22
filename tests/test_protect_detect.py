@@ -33,6 +33,10 @@ from causeway.protect.detect import Detector, detect, detector_labels
         ("ring (555) 010-0199", Detector.US_PHONE),
         ("ring +1 555-010-0199", Detector.US_PHONE),
         ("phone 5550100199", Detector.US_PHONE),
+        ("my cvv is 321", Detector.CARD_CODE),
+        ("C.V.V: 3 2 1", Detector.CARD_CODE),
+        ("security code on the back is 7391", Detector.CARD_CODE),
+        ("321 is my CVC2", Detector.CARD_CODE),
     ],
 )
 def test_a_known_shape_is_found(text: str, expected: Detector) -> None:
@@ -50,6 +54,8 @@ def test_a_known_shape_is_found(text: str, expected: Detector) -> None:
         "2026-03-02T09:00:00Z",
         "0.4111111111111111",
         "act_01KD9",
+        "they asked for my security code and took 180 dollars",
+        "I waited 100 minutes",
         "",
     ],
 )
