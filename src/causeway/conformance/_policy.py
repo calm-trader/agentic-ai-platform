@@ -111,9 +111,7 @@ def findings(case: Case) -> str:
         wanted["egress"] = "egress_above_classification"
     for family, reason in wanted.items():
         bench = case.bench()
-        bench.world.judge.change = lambda answers, family=family: _nouls(
-            answers, 1.0, family
-        )
+        bench.world.judge.change = lambda answers, family=family: _nouls(answers, 1.0, family)
         bench.must_refuse(
             f"a certain {family} finding",
             lambda bench=bench: bench.submit(bench.call()),  # type: ignore[misc]
@@ -363,9 +361,7 @@ def facts_down(case: Case) -> str:
     waiting = bench.must_wait(bench.call())
     bench.approve(waiting)
     bench.world.facts.answers[names[0]] = down
-    bench.must_refuse(
-        "an outage after approval", lambda: bench.resume(waiting), "fact_unavailable"
-    )
+    bench.must_refuse("an outage after approval", lambda: bench.resume(waiting), "fact_unavailable")
     bench.world.facts.answers.clear()
     bench.must_resume(waiting)
     return f"refused as worth retrying for {len(names)} facts; an approval survives an outage"
@@ -468,4 +464,3 @@ def _made_up_call(bench: Bench) -> Call:
         subject=None,
         key="conformance-key-1",
     )
-

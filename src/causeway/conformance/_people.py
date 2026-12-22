@@ -30,9 +30,7 @@ def _still_waiting(bench: Bench, waiting: Outcome, after: str) -> None:
     require(outcome.kind == "waiting", f"{after}: {bench.explain(outcome)}")
 
 
-def _refused_vote(
-    name: str, cast: Callable[[], None], *expected: type[CausewayError]
-) -> None:
+def _refused_vote(name: str, cast: Callable[[], None], *expected: type[CausewayError]) -> None:
     """A vote that must not count. The check has shown elsewhere that a good one does."""
     try:
         cast()
@@ -105,9 +103,7 @@ def two_people(case: Case) -> str:
     first = bench.reviewer(item, 1)
     bench.vote(item, first)
     _still_waiting(bench, waiting, "after one of two votes")
-    _refused_vote(
-        "the same person voted twice", lambda: bench.vote(item, first), ReplayDetected
-    )
+    _refused_vote("the same person voted twice", lambda: bench.vote(item, first), ReplayDetected)
     _still_waiting(bench, waiting, "after one person tried to vote twice")
     for number in range(2, item.requirement.quorum + 1):
         bench.vote(item, bench.reviewer(item, number))

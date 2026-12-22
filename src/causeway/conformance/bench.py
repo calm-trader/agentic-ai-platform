@@ -485,9 +485,7 @@ class Bench:
 
     def twin(self, **changes: Any) -> Bench:
         """A second process: its own platform and memory, the same store and keys."""
-        return Bench(
-            self.case, replace(self.setup, **changes), world=self.world, signer_from=self
-        )
+        return Bench(self.case, replace(self.setup, **changes), world=self.world, signer_from=self)
 
     # -- acting --------------------------------------------------------------
 

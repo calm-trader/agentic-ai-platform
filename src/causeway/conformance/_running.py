@@ -303,9 +303,7 @@ def switched_off_late(case: Case) -> str:
         def throw() -> None:
             _switch(bench, scope, off=True)
 
-        bench.must_refuse(
-            name, lambda: act(bench, waiting, throw), "kill_switch", before="minted"
-        )
+        bench.must_refuse(name, lambda: act(bench, waiting, throw), "kill_switch", before="minted")
 
     def while_waiting(bench: Bench, waiting: Outcome, throw: Callable[[], None]) -> Outcome:
         throw()

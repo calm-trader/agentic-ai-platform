@@ -114,7 +114,7 @@ class ConformanceReport:
             f"{counts['pass']} hold, {counts['fail']} failed, "
             f"{counts['not_applicable']} do not apply here.",
             "Handlers and fact sources were replaced by stand-ins. No real system was touched.",
-            "[2 of 5] after a control: it applies to two of the five capabilities.",
+            "[2 of 5] after a control: it applies to two of the five capabilities that can run.",
         ]
         if counts["fail"]:
             lines += ["", "What failed", "-" * 11, *self._failure_lines()]

@@ -383,4 +383,3 @@ def _texts(value: Any) -> list[str]:
     """The pieces of a value long enough to look for in other text."""
     items = value if isinstance(value, (list, tuple)) else [value]
     return [str(item) for item in items if len(str(item)) >= MIN_KNOWN_LENGTH]
-

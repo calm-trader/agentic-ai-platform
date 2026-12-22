@@ -75,8 +75,9 @@ def always_recorded(case: Case) -> str:
 
 
 def _has_event(bench: Bench, action_id: str | None, event_type: str, what: str) -> None:
-    found = [event.event_type for event in bench.platform.store.events()
-             if event.action_id == action_id]
+    found = [
+        event.event_type for event in bench.platform.store.events() if event.action_id == action_id
+    ]
     require(event_type in found, f"{what} left no {event_type} event")
 
 
@@ -92,7 +93,7 @@ def tampered_chain(case: Case) -> str:
             db, "sequence > (SELECT max(sequence) - 2 FROM events)"
         ),
         "protected detail was edited": lambda db: db.execute(
-            "UPDATE protected SET payload = '{\"reason\":\"none\"}'"
+            'UPDATE protected SET payload = \'{"reason":"none"}\''
         ),
         "protected detail was removed": lambda db: db.execute("DELETE FROM protected"),
     }
@@ -200,9 +201,7 @@ def disclosures(case: Case) -> str:
 def _disclosure(bench: Bench, run_id: str, *, certain: bool) -> dict[str, Any]:
     store, call = bench.platform.store, bench.call()
     subject = bench.world.ran[-1].intent.subject or ""
-    ref = events.subject_ref(
-        bench.platform.signer, tenant=call.principal.tenant, subject=subject
-    )
+    ref = events.subject_ref(bench.platform.signer, tenant=call.principal.tenant, subject=subject)
     found = [
         event
         for event in store.events(subject_ref=ref)
@@ -262,4 +261,3 @@ def _readable(bench: Bench, ref: str) -> bool:
     except ContractViolation:
         return False
     return True
-

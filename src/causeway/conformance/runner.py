@@ -45,9 +45,7 @@ def run_conformance(
     results: list[CheckResult] = []
 
     def add(check_id: str, capability: str | None, status: Status, detail: str) -> None:
-        results.append(
-            CheckResult(check_id, CHECKS[check_id].title, capability, status, detail)
-        )
+        results.append(CheckResult(check_id, CHECKS[check_id].title, capability, status, detail))
 
     def finish() -> ConformanceReport:
         order = list(CHECKS)
