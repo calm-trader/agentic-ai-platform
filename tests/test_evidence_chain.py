@@ -1,114 +1,353 @@
-"""Evidence is part of the transaction, and tampering with it is detectable."""
+"""Anchors, export, and reading the ledger back."""
 
 from __future__ import annotations
 
+import json
+import stat
+from collections.abc import Iterator
 from dataclasses import replace
+from pathlib import Path
+from typing import Any
 
 import pytest
 
-from causeway.errors import EvidenceChainBroken
-from causeway.evidence.ledger import InMemoryEvidenceLedger
-from causeway.evidence.replay import forensic_package, reconstruct
-from causeway.sdk.run import AgentRun
+from causeway.authority import HmacSigner
+from causeway.contracts.evidence import EventDomain
+from causeway.contracts.store import ActionStatus
+from causeway.errors import ContractViolation, EvidenceChainBroken, SignatureInvalid
+from causeway.evidence import (
+    anchor,
+    events,
+    export_jsonl,
+    forensic_package,
+    history_for,
+    reconstruct,
+    verify_anchor,
+    verify_jsonl,
+)
+from causeway.stores import MemoryStore
+from store_helpers import (
+    KEY,
+    SIGNER,
+    SUBJECT,
+    approval_for,
+    begin,
+    draft,
+    proposed,
+    record,
+    vote_event,
+    vote_on,
+)
 
 
-def test_every_executed_action_leaves_evidence(run: AgentRun) -> None:
-    """A run that produced a side effect cannot be a run with no record of it."""
-    run.invoke_tool(
-        "open_model_review_case",
-        {"model_id": "churn-v3", "summary": "s", "severity": "advisory"},
-        purpose="model_review",
-        idempotency_key="case-1",
-    )
-    reconstruction = reconstruct(run.platform.ledger, run.run_id)
-    assert reconstruction.had_side_effect
-    assert len(reconstruction.actions) == 1
-    assert len(reconstruction.decisions) == 1
+@pytest.fixture
+def store() -> Iterator[MemoryStore]:
+    with MemoryStore() as made:
+        yield made
 
 
-def test_a_denial_is_recorded_as_specifically_as_an_allow(run: AgentRun) -> None:
-    """"Denied" and "we could not tell" are different outcomes to an auditor."""
-    from causeway.errors import PolicyDenied
-
-    with pytest.raises(PolicyDenied):
-        run.invoke_tool(
-            "notify_model_owner",
-            {"model_id": "m", "message": "x"},
-            purpose="model_review",
-            destination="somewhere-else",
-            idempotency_key="k",
+def fill(store: MemoryStore, count: int = 5, note: str = "a") -> None:
+    for number in range(count):
+        store.append(
+            draft(events.RUN_FINISHED, payload={"steps": number}, protected={"note": note})
         )
-    reconstruction = reconstruct(run.platform.ledger, run.run_id)
-    assert any(
-        decision["reason_code"] == "destination_not_allowlisted"
-        for decision in reconstruction.decisions
-    )
 
 
-def test_editing_an_event_breaks_the_chain() -> None:
-    """A silent edit becomes a detectable one."""
-    ledger = InMemoryEvidenceLedger()
-    from causeway.contracts.evidence import EventDomain
-
-    for index in range(3):
-        ledger.append(
-            domain=EventDomain.AGENT,
-            event_type="test.event",
-            run_id="run-1",
-            tenant="acme",
-            actor="tester",
-            payload={"index": index},
+def truncate(store: MemoryStore, keep: int) -> None:
+    """Cut the end off, the way someone with write access would."""
+    with store._transaction() as db:
+        db.execute("DROP TRIGGER events_no_delete")
+        db.execute(
+            "DELETE FROM protected WHERE ref IN"
+            " (SELECT protected_ref FROM events WHERE sequence > ?)",
+            (keep,),
         )
-    ledger.verify()
-
-    ledger._events[1] = replace(ledger._events[1], payload={"index": 99})
-    with pytest.raises(EvidenceChainBroken, match="does not chain"):
-        ledger.verify()
+        db.execute("DELETE FROM events WHERE sequence > ?", (keep,))
 
 
-def test_removing_an_event_breaks_the_chain() -> None:
-    """Deletion is as detectable as modification."""
-    ledger = InMemoryEvidenceLedger()
-    from causeway.contracts.evidence import EventDomain
+# -- anchors ------------------------------------------------------------------
 
-    for index in range(3):
-        ledger.append(
-            domain=EventDomain.AGENT,
-            event_type="test.event",
-            run_id="run-1",
-            tenant="acme",
-            actor="tester",
-            payload={"index": index},
-        )
-    del ledger._events[1]
+
+def test_an_anchor_holds_while_the_chain_grows(store: MemoryStore) -> None:
+    empty = anchor(store, SIGNER)
+    fill(store)
+    held = anchor(store, SIGNER)
+    fill(store)
+    for item in (empty, held):
+        verify_anchor(store, item, SIGNER)
+
+
+def test_an_anchor_detects_a_cut(store: MemoryStore) -> None:
+    fill(store)
+    held = anchor(store, SIGNER)
+    truncate(store, 3)
+    store.verify()  # the chain alone sees nothing wrong
+    with pytest.raises(EvidenceChainBroken, match="ends before"):
+        verify_anchor(store, held, SIGNER)
+    fill(store, 5, "filled up again")
+    with pytest.raises(EvidenceChainBroken, match="rewritten"):
+        verify_anchor(store, held, SIGNER)
+
+
+def test_an_anchor_detects_a_full_rewrite(store: MemoryStore) -> None:
+    fill(store)
+    held = anchor(store, SIGNER)
+    with MemoryStore() as forged:
+        fill(forged, note="nicer")
+        forged.verify()
+        with pytest.raises(EvidenceChainBroken, match="rewritten"):
+            verify_anchor(forged, held, SIGNER)
+
+
+def test_a_cut_after_the_anchor_is_not_detected(store: MemoryStore) -> None:
+    """The limit the docstring states, kept true by a test."""
+    fill(store)
+    held = anchor(store, SIGNER)
+    fill(store)
+    truncate(store, 5)
+    verify_anchor(store, held, SIGNER)
+
+
+def test_a_changed_anchor_is_refused(store: MemoryStore) -> None:
+    fill(store)
+    held = anchor(store, SIGNER)
+    for change in ({"sequence": 1}, {"event_hash": "x"}, {"algorithm": "none"}, {"key_id": "z"}):
+        with pytest.raises(SignatureInvalid):
+            verify_anchor(store, replace(held, **change), SIGNER)
+    with pytest.raises(SignatureInvalid):
+        verify_anchor(store, held, HmacSigner({"k1": KEY[::-1]}, "k1"))
+
+
+def test_a_broken_chain_is_not_anchored(store: MemoryStore) -> None:
+    fill(store)
+    with store._transaction() as db:
+        db.execute("DELETE FROM protected")
     with pytest.raises(EvidenceChainBroken):
-        ledger.verify()
+        anchor(store, SIGNER)
 
 
-def test_sensitive_payloads_stay_behind_a_protected_reference(run: AgentRun) -> None:
-    """The open ledger proves what happened without holding the arguments."""
-    run.invoke_tool(
-        "open_model_review_case",
-        {"model_id": "churn-v3", "summary": "a sensitive summary", "severity": "advisory"},
-        purpose="model_review",
-        idempotency_key="case-1",
+# -- export -------------------------------------------------------------------
+
+
+def test_an_export_verifies_without_the_store(store: MemoryStore, tmp_path: Path) -> None:
+    fill(store, note="secret-note")
+    path = tmp_path / "out.jsonl"
+    assert export_jsonl(store, path) == store.head() == verify_jsonl(path)
+    assert verify_jsonl(path, held=anchor(store, SIGNER), signer=SIGNER) == store.head()
+    assert "secret-note" not in path.read_text()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_an_empty_export_verifies(store: MemoryStore, tmp_path: Path) -> None:
+    export_jsonl(store, tmp_path / "e")
+    assert verify_jsonl(tmp_path / "e").sequence == 0
+
+
+def test_a_changed_export_is_detected(store: MemoryStore, tmp_path: Path) -> None:
+    fill(store)
+    path = tmp_path / "out.jsonl"
+    export_jsonl(store, path)
+    lines = path.read_text().splitlines(keepends=True)
+    last = lines[-1]
+    changed: dict[str, list[str]] = {
+        "last event edited": [*lines[:-1], last.replace('"steps":4', '"steps":9')],
+        "end cut off": lines[:-1],
+        "middle removed": lines[:2] + lines[3:],
+        "order changed": [lines[0], lines[2], lines[1], *lines[3:]],
+        "no header": lines[1:],
+        "key given twice": [*lines[:-1], last.replace('"steps":4', '"steps":9,"steps":4')],
+        "extra field": [*lines[:-1], last.replace('"event":', '"note":1,"event":')],
+        "not json": [*lines, "oops\n"],
+        "empty": [],
+    }
+    for name, content in changed.items():
+        assert content != lines, name
+        path.write_text("".join(content))
+        with pytest.raises(EvidenceChainBroken):
+            verify_jsonl(path)
+
+
+def test_a_rebuilt_export_needs_an_anchor_to_expose_it(tmp_path: Path) -> None:
+    with MemoryStore() as real, MemoryStore() as forged:
+        fill(real)
+        fill(forged)
+        export_jsonl(forged, tmp_path / "f")
+        verify_jsonl(tmp_path / "f")
+        with pytest.raises(EvidenceChainBroken, match="rewritten"):
+            verify_jsonl(tmp_path / "f", held=anchor(real, SIGNER), signer=SIGNER)
+        with pytest.raises(SignatureInvalid):
+            verify_jsonl(tmp_path / "f", held=anchor(real, SIGNER))
+
+
+# -- replay -------------------------------------------------------------------
+
+
+def about(event_type: str, item: Any, **changes: Any) -> Any:
+    return draft(
+        event_type,
+        item.intent.run_id,
+        action_id=item.intent.action_id,
+        subject_ref=SUBJECT,
+        **changes,
     )
-    events = run.platform.ledger.events(run_id=run.run_id)
-    proposed = next(e for e in events if e.event_type == "tool.action_proposed")
-    assert proposed.protected_ref is not None
-    assert proposed.protected_digest is not None
-    assert "a sensitive summary" not in str(proposed.payload)
 
 
-def test_a_forensic_package_states_its_own_integrity(run: AgentRun) -> None:
-    """A package taken from a broken chain says so on its face."""
-    run.invoke_tool(
-        "open_model_review_case",
-        {"model_id": "churn-v3", "summary": "s", "severity": "advisory"},
-        purpose="model_review",
-        idempotency_key="case-1",
+@pytest.fixture
+def lived(store: MemoryStore) -> Any:
+    """One run: an approved payment that succeeded, and one that broke off."""
+    store.append(
+        draft(events.RUN_STARTED, actor="agent-service", payload={"workflow": "w"})
     )
-    package = forensic_package(run.platform.ledger, run.run_id)
+    paid, broken = record(), record()
+    for item in (paid, broken):
+        store.create_action(item, proposed(item))
+    approval = approval_for(paid)
+    store.save_approval(approval)
+    store.move_action(
+        paid.intent.action_id,
+        expected=ActionStatus.PROPOSED,
+        to=ActionStatus.WAITING,
+        approval_id=approval.approval_id,
+        events=[about(events.APPROVAL_REQUESTED, paid, payload={"queue": "payments"})],
+    )
+    store.add_vote(vote_on(approval), vote_event(approval))
+    begin(store, paid, expected=ActionStatus.WAITING, approval_id=approval.approval_id)
+    store.move_action(
+        paid.intent.action_id,
+        expected=ActionStatus.STARTED,
+        to=ActionStatus.SUCCEEDED,
+        events=[
+            about(events.ACTION_SUCCEEDED, paid, payload={"capability": "pay", "verified": True}),
+            about(
+                events.DISCLOSURE_RECORDED,
+                paid,
+                payload={"purpose": "refund"},
+                protected={"recipient": "Example Bank"},
+            ),
+        ],
+    )
+    begin(store, broken)
+    store.append(
+        draft(events.POLICY_DENIED, action_id="act-denied", subject_ref=SUBJECT, actor="guard")
+    )
+    return paid, broken
+
+
+def test_a_run_can_be_told_from_its_evidence(store: MemoryStore, lived: Any) -> None:
+    paid, broken = (item.intent.action_id for item in lived)
+    run = reconstruct(store, "run-1")
+    assert run.principal_id == "p.moreau"  # the person, not the agent's service
+    assert run.status == "running"
+    assert {k: v["status"] for k, v in run.actions.items()} == {
+        paid: "succeeded",
+        broken: "started",
+        "act-denied": "denied",
+    }
+    assert run.possible_side_effects == (paid, broken)
+    assert run.to_reconcile == (broken,)
+    assert [a["event_type"] for a in run.approvals] == [
+        events.APPROVAL_REQUESTED,
+        events.VOTE_CAST,
+    ]
+    assert len(run.disclosures) == len(run.decisions) == 1
+
+
+@pytest.mark.parametrize(("landed", "status"), [(True, "succeeded"), (False, "not_executed")])
+def test_reconciliation_settles_the_story(
+    store: MemoryStore, lived: Any, landed: bool, status: str
+) -> None:
+    broken = lived[1]
+    store.append(about(events.ACTION_RECONCILED, broken, payload={"landed": landed}))
+    run = reconstruct(store, "run-1")
+    assert run.actions[broken.intent.action_id]["status"] == status
+    assert run.to_reconcile == ()
+    unsure = [
+        e for e in history_for(store, SUBJECT)
+        if e.event_type == events.ACTION_STARTED and e.action_id == broken.intent.action_id
+    ]
+    assert bool(unsure) is landed
+
+
+def test_no_story_is_told_from_a_broken_chain(store: MemoryStore, lived: Any) -> None:
+    with store._transaction() as db:
+        db.execute("DELETE FROM protected")
+    for read in (lambda: reconstruct(store, "run-1"), lambda: history_for(store, SUBJECT)):
+        with pytest.raises(EvidenceChainBroken):
+            read()
+    package = forensic_package(
+        store, "run-1", reader="r", reason="incident", include_protected=True
+    )
+    assert package["chain_intact"] is False
+    assert package["integrity_error"]
+    assert "protected_unavailable" in package["events"][1]
+
+
+def test_making_a_package_is_recorded(store: MemoryStore, lived: Any) -> None:
+    before = store.head()
+    package = forensic_package(store, "run-1", reader="a.diallo", reason="audit sample 12")
     assert package["chain_intact"] is True
-    assert package["chain_head"]
-    assert package["event_count"] > 0
+    assert package["chain_head"]["event_hash"] == before.event_hash
+    assert "Example Bank" not in json.dumps(package, default=str)
+    last = store.events()[-1]
+    assert (last.event_type, last.actor) == (events.EVIDENCE_EXPORTED, "a.diallo")
+    assert "audit sample" not in repr(last)
+    for reader, reason in (("", "x"), ("x", "")):
+        with pytest.raises(ContractViolation):
+            forensic_package(store, "run-1", reader=reader, reason=reason)
+    with pytest.raises(ContractViolation):
+        forensic_package(store, "no-such-run", reader="a", reason="b")
+
+
+def test_a_package_with_protected_detail_records_every_read(
+    store: MemoryStore, lived: Any
+) -> None:
+    sizes = []
+    for _ in range(3):
+        before = store.head().sequence
+        package = forensic_package(
+            store, "run-1", reader="a.diallo", reason="incident", include_protected=True
+        )
+        shown = [e for e in package["events"] if "protected" in e]
+        assert "Example Bank" in json.dumps(shown, default=str)
+        sizes.append(store.head().sequence - before)
+        assert sizes[-1] == 1 + len(shown)
+    assert len(set(sizes)) == 1  # earlier reads are not read again, or this would double
+    store.verify()
+
+
+def test_who_saw_this_persons_data(store: MemoryStore, lived: Any) -> None:
+    paid, broken = lived
+    history = history_for(store, SUBJECT)
+    told = {(e.kind, e.on_behalf_of, e.action_id) for e in history}
+    assert ("accessed", "p.moreau", paid.intent.action_id) in told
+    assert ("disclosed", "p.moreau", paid.intent.action_id) in told
+    assert ("may_have_accessed", "p.moreau", broken.intent.action_id) in told
+    # The vote event has no subject reference, but its action is about this person.
+    assert ("reviewed", "s.okafor", paid.intent.action_id) in told
+    assert not any(e.action_id == "act-denied" for e in history)
+    assert not any(e.event_type == events.ACTION_PROPOSED for e in history)
+    assert [e.sequence for e in history] == sorted(e.sequence for e in history)
+
+    ref = next(e.protected_ref for e in history if e.kind == "disclosed")
+    assert ref is not None
+    assert store.protected(ref, reader="a.diallo", reason="request by the person") == {
+        "recipient": "Example Bank"
+    }
+    assert history_for(store, SUBJECT)[-1].on_behalf_of == "a.diallo"
+    other = events.subject_ref(SIGNER, tenant="northwind", subject="cust-2")
+    assert history_for(store, other) == ()
+
+
+def test_a_run_that_only_read_documents_still_has_someone_behind_it(store: MemoryStore) -> None:
+    store.append(draft(events.RUN_STARTED, "r9", actor="p.moreau"))
+    store.append(
+        draft(
+            events.RETRIEVAL_PERFORMED,
+            "r9",
+            domain=EventDomain.RETRIEVAL,
+            actor="agent",
+            subject_ref=SUBJECT,
+        )
+    )
+    assert [e.on_behalf_of for e in history_for(store, SUBJECT)] == ["p.moreau"]
