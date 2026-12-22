@@ -164,7 +164,9 @@ store.move_action(item.intent.action_id, expected=ActionStatus.STARTED, to=Actio
         assert (last.event_type, last.action_id) == (events.ACTION_STARTED, action_id)
         store.verify()
         # The key is still held, so a retry cannot repeat the effect.
-        held = store.action_by_key(tenant="northwind", capability="pay", key="k")
+        held = store.action_by_key(
+            tenant="northwind", capability="pay", principal_id="p.moreau", key="k"
+        )
         assert held is not None and held.intent.action_id == action_id
         store.move_action(action_id, expected=ActionStatus.STARTED, to=ActionStatus.UNKNOWN)
 

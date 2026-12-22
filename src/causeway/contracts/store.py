@@ -80,6 +80,16 @@ HOLDS_KEY = frozenset(
 )
 """States that keep an idempotency key taken. Only a certain non-effect frees it."""
 
+SETTLED = frozenset(
+    {
+        ActionStatus.SUCCEEDED,
+        ActionStatus.DENIED,
+        ActionStatus.NOT_EXECUTED,
+        ActionStatus.STALE,
+    }
+)
+"""States an action never leaves. Only these can be disposed of."""
+
 COUNTS_TOWARD_LIMITS = frozenset(
     {
         ActionStatus.STARTED,
@@ -128,6 +138,14 @@ class ActionRecord:
     agent_note: str = ""
     receipt: ExecutionReceipt | None = None
     reason_code: str = ""
+    retention_class: str | None = None
+    """How long this action and all its evidence are kept. The policy's class if one
+    was given, else the store's default, fixed when the action settles."""
+    redacted: bool = False
+    """The content was disposed of. The intent is a blank with ids: do not compare it,
+    run it or take its digest. A repeat of its key is a duplicate, and that is all."""
+    action_digest: str = ""
+    """Set when redacted, because the intent can no longer produce it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +172,7 @@ class Store(Protocol):
 
         Raises ``ReplayDetected`` if the nonce was used, so one narrowed envelope
         can only ever propose one action. Raises ``ContractViolation`` if the
-        idempotency key is held by another live action.
+        idempotency key is held by another live action of the same principal.
         """
         ...
 
@@ -162,8 +180,14 @@ class Store(Protocol):
         """Fetch one action, raising ``ContractViolation`` if it does not exist."""
         ...
 
-    def action_by_key(self, *, tenant: str, capability: str, key: str) -> ActionRecord | None:
-        """The action currently holding an idempotency key, if any."""
+    def action_by_key(
+        self, *, tenant: str, capability: str, principal_id: str, key: str
+    ) -> ActionRecord | None:
+        """The action currently holding an idempotency key, if any.
+
+        A key belongs to one principal. Otherwise one person could sit on the key
+        another is about to use, and block their payment.
+        """
         ...
 
     def actions(
@@ -185,7 +209,12 @@ class Store(Protocol):
         events: Sequence[EventDraft] = (),
         **changes: Any,
     ) -> ActionRecord:
-        """Compare-and-set one legal transition, with its events."""
+        """Compare-and-set one legal transition, with its events.
+
+        ``retention_class=`` is one of the ``changes``, here and in ``begin_action``.
+        Give the policy's class as soon as it is known. An action that settles without
+        one gets the default.
+        """
         ...
 
     def begin_action(
@@ -250,12 +279,35 @@ class Store(Protocol):
         ...
 
     def dispose(self, *, before: datetime, retention_class: str, authority: str) -> int:
-        """Remove protected detail whose period ended, skipping anything on hold.
-        The chain links stay, so disposal is visible and the chain still verifies."""
+        """Remove what was kept under ``retention_class`` and settled before ``before``.
+
+        That is protected evidence, and the content of settled actions with their
+        approvals, votes and run checkpoints. The chain links and the ids stay, so
+        disposal is visible and the chain still verifies. Skips anything on hold,
+        anything not settled, and an emergency nobody has reviewed. Refuses a cutoff
+        inside the longest limit window, because blank amounts would create headroom.
+        Returns how many things were removed.
+        """
         ...
 
-    def set_hold(self, *, run_id: str, hold_id: str, active: bool, authority: str) -> None:
-        """Place or lift a legal hold on a run's protected detail."""
+    def use_default_retention(self, class_id: str) -> None:
+        """Set the class for events and actions that no rule gave one."""
+        ...
+
+    def set_hold(
+        self,
+        *,
+        hold_id: str,
+        active: bool,
+        authority: str,
+        run_id: str | None = None,
+        subject_ref: str | None = None,
+    ) -> None:
+        """Place or lift a legal hold on one run, or on one person.
+
+        A hold on a person covers every run that has an event about them, including
+        runs that start later.
+        """
         ...
 
     # -- runs and switches ----------------------------------------------------

@@ -18,7 +18,8 @@ import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import TracebackType
 from typing import Any, Final, Self
@@ -30,6 +31,7 @@ from ..contracts.limits import LimitCheck
 from ..contracts.store import (
     COUNTS_TOWARD_LIMITS,
     HOLDS_KEY,
+    SETTLED,
     ActionRecord,
     ActionStatus,
     ChainHead,
@@ -44,9 +46,9 @@ from ..errors import (
 )
 from ..evidence import events as names
 from ..evidence.chain import EMPTY, check_link, event_from_json, protected_digest
-from . import _rules, codec
+from . import _redact, _rules, codec
 
-SCHEMA_VERSION: Final = 1
+SCHEMA_VERSION: Final = 2
 APPLICATION_ID: Final = 0x43575331
 """Marks the file as a Causeway store, so another program's file is refused."""
 
@@ -62,6 +64,8 @@ SCHEMA: Final = (
     CREATE TABLE actions (
         n INTEGER PRIMARY KEY AUTOINCREMENT,
         action_id TEXT NOT NULL UNIQUE,
+        action_digest TEXT NOT NULL,
+        run_id TEXT NOT NULL,
         tenant TEXT NOT NULL,
         capability TEXT NOT NULL,
         principal_id TEXT NOT NULL,
@@ -72,16 +76,21 @@ SCHEMA: Final = (
         idempotency_key TEXT,
         status TEXT NOT NULL,
         started_at TEXT,
+        settled_at TEXT,
+        retention_class TEXT,
+        redacted INTEGER NOT NULL DEFAULT 0,
         body TEXT NOT NULL
     )
     """,
-    # The database itself holds the rule that one key has one live action.
+    # The database itself holds the rule that a person's key has one live action.
     f"""
-    CREATE UNIQUE INDEX actions_live_key ON actions (tenant, capability, idempotency_key)
+    CREATE UNIQUE INDEX actions_live_key 
+    ON actions (tenant, capability, principal_id, idempotency_key)
     WHERE idempotency_key IS NOT NULL AND status IN ({_sql_set(HOLDS_KEY)})
     """,
     "CREATE INDEX actions_window ON actions (tenant, capability, started_at)",
     "CREATE INDEX actions_status ON actions (status)",
+    "CREATE INDEX actions_run ON actions (run_id)",
     "CREATE INDEX actions_resource ON actions (resource)",
     """
     CREATE TABLE nonces (
@@ -95,6 +104,7 @@ SCHEMA: Final = (
         approval_id TEXT NOT NULL UNIQUE,
         action_id TEXT NOT NULL REFERENCES actions (action_id),
         queue TEXT NOT NULL,
+        after_the_fact INTEGER NOT NULL,
         spent INTEGER NOT NULL DEFAULT 0,
         body TEXT NOT NULL
     )
@@ -148,12 +158,14 @@ SCHEMA: Final = (
     """,
     """
     CREATE TABLE holds (
-        run_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('run', 'subject')),
+        target TEXT NOT NULL,
         hold_id TEXT NOT NULL,
-        PRIMARY KEY (run_id, hold_id)
+        PRIMARY KEY (kind, target, hold_id)
     )
     """,
-    "CREATE TABLE runs (run_id TEXT PRIMARY KEY, state TEXT NOT NULL)",
+    "CREATE TABLE runs (run_id TEXT PRIMARY KEY, saved_at TEXT NOT NULL, state TEXT NOT NULL)",
+    "CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)",
     """
     CREATE TABLE run_labels (
         run_id TEXT NOT NULL,
@@ -168,6 +180,19 @@ _EVENT_COLUMNS: Final = (
     "sequence, prev_hash, recorded_at, domain, event_type, run_id, tenant, actor, payload, "
     "action_id, subject_ref, retention_class, protected_ref, protected_digest"
 )
+
+
+_HELD_SUBJECTS: Final = "(SELECT target FROM holds WHERE kind = 'subject')"
+_HELD_RUNS: Final = f"""(
+    SELECT target FROM holds WHERE kind = 'run'
+    UNION SELECT run_id FROM events
+    WHERE subject_ref IN {_HELD_SUBJECTS} AND run_id <> '{names.PLATFORM}'
+)"""
+"""A hold on a person holds the whole run: a vote or a denial in it may not name them.
+The platform's own events are not a run, so there only the event itself is held."""
+
+_DEFAULT_RETENTION: Final = "default_retention"
+_LONGEST_WINDOW: Final = "longest_limit_window_us"
 
 
 def utc_now() -> datetime:
@@ -272,15 +297,18 @@ class SqlStore:
             ).fetchone():
                 raise ContractViolation(f"action {intent.action_id} already exists")
             if intent.idempotency_key is not None and self._holder(
-                db, intent.tenant, intent.capability, intent.idempotency_key
+                db, intent.tenant, intent.capability, intent.principal_id, intent.idempotency_key
             ):
                 raise ContractViolation("another live action holds this idempotency key")
             db.execute(
-                "INSERT INTO actions (action_id, tenant, capability, principal_id, subject,"
-                " resource, amount, currency, idempotency_key, status, body)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO actions (action_id, action_digest, run_id, tenant, capability, "
+                " principal_id, subject, resource, amount, currency, idempotency_key, status, body)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     intent.action_id,
+                    # Now, while the salt exists. Disposal destroys it.
+                    intent.digest,
+                    intent.run_id,
                     intent.tenant,
                     intent.capability,
                     intent.principal_id,
@@ -303,10 +331,12 @@ class SqlStore:
         with self._reading() as db:
             return self._load_action(db, action_id)
 
-    def action_by_key(self, *, tenant: str, capability: str, key: str) -> ActionRecord | None:
-        """The action currently holding an idempotency key, if any."""
+    def action_by_key(
+        self, *, tenant: str, capability: str, principal_id: str, key: str
+    ) -> ActionRecord | None:
+        """The action currently holding this person's idempotency key, if any."""
         with self._reading() as db:
-            body = self._holder(db, tenant, capability, key)
+            body = self._holder(db, tenant, capability, principal_id, key)
             return None if body is None else codec.loads(body, ActionRecord)
 
     def actions(
@@ -348,7 +378,7 @@ class SqlStore:
                 at=self._clock(),
                 changes=changes,
             )
-            self._save_action(db, record)
+            record = self._save_action(db, record)
             for event in events:
                 self._append(db, event)
         return record
@@ -383,6 +413,7 @@ class SqlStore:
             for check in limits:
                 _rules.check_limit_matches(check, record.intent)
                 _rules.check_headroom(check, *self._spent(db, check, now))
+            self._note_windows(db, limits)
             if approval_id is not None:
                 db.execute("UPDATE approvals SET spent = 1 WHERE approval_id = ?", (approval_id,))
                 changes["approval_id"] = approval_id
@@ -438,12 +469,12 @@ class SqlStore:
 
     @staticmethod
     def _holder(
-        db: sqlite3.Connection, tenant: str, capability: str, key: str
+        db: sqlite3.Connection, tenant: str, capability: str, principal_id: str, key: str
     ) -> str | None:
         row = db.execute(
-            "SELECT body FROM actions WHERE tenant = ? AND capability = ?"
+            "SELECT body FROM actions WHERE tenant = ? AND capability = ? AND principal_id = ?"
             f" AND idempotency_key = ? AND status IN ({_sql_set(HOLDS_KEY)})",
-            (tenant, capability, key),
+            (tenant, capability, principal_id, key),
         ).fetchone()
         return None if row is None else str(row[0])
 
@@ -456,12 +487,43 @@ class SqlStore:
             raise ContractViolation(f"there is no action {action_id!r}")
         return codec.loads(row[0], ActionRecord)
 
-    @staticmethod
-    def _save_action(db: sqlite3.Connection, record: ActionRecord) -> None:
+    def _save_action(self, db: sqlite3.Connection, record: ActionRecord) -> ActionRecord:
+        """Write the record. One that settles gets its retention class fixed here."""
+        settled_at = None
+        if record.status in SETTLED:
+            settled_at = to_rfc3339(record.updated_at)
+            if record.retention_class is None:
+                record = replace(record, retention_class=self._setting(db, _DEFAULT_RETENTION))
+        if record.retention_class is not None:
+            names.check_identifier("retention_class", record.retention_class)
         db.execute(
-            "UPDATE actions SET status = ?, body = ? WHERE action_id = ?",
-            (record.status.value, codec.dumps(record), record.intent.action_id),
+            "UPDATE actions SET status = ?, settled_at = ?, retention_class = ?, body = ?"
+            " WHERE action_id = ?",
+            (
+                record.status.value,
+                settled_at,
+                record.retention_class,
+                codec.dumps(record),
+                record.intent.action_id,
+            ),
         )
+        return record
+
+    def _note_windows(self, db: sqlite3.Connection, limits: Sequence[LimitCheck]) -> None:
+        """Remember the longest limit window ever used, for ``dispose``."""
+        known = timedelta(microseconds=int(self._setting(db, _LONGEST_WINDOW) or 0))
+        longest = max((check.limit.window for check in limits), default=known)
+        if longest > known:
+            self._set(db, _LONGEST_WINDOW, str(longest // timedelta(microseconds=1)))
+
+    @staticmethod
+    def _setting(db: sqlite3.Connection, name: str) -> str | None:
+        row = db.execute("SELECT value FROM settings WHERE name = ?", (name,)).fetchone()
+        return None if row is None else str(row[0])
+
+    @staticmethod
+    def _set(db: sqlite3.Connection, name: str, value: str) -> None:
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (name, value))
 
     # -- approvals ------------------------------------------------------------
 
@@ -475,9 +537,15 @@ class SqlStore:
             if self._load_action(db, item.action_id).intent.digest != item.action_digest:
                 raise DigestMismatch("the approval item describes a different action")
             db.execute(
-                "INSERT INTO approvals (approval_id, action_id, queue, body)"
-                " VALUES (?, ?, ?, ?)",
-                (item.approval_id, item.action_id, item.requirement.queue, codec.dumps(item)),
+                "INSERT INTO approvals (approval_id, action_id, queue, after_the_fact, body)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (
+                    item.approval_id,
+                    item.action_id,
+                    item.requirement.queue,
+                    item.after_the_fact,
+                    codec.dumps(item),
+                ),
             )
 
     def approval(self, approval_id: str) -> tuple[ApprovalItem, tuple[Vote, ...], bool]:
@@ -495,6 +563,8 @@ class SqlStore:
             item, spent = self._load_approval(db, vote.approval_id)
             if spent:
                 raise ReplayDetected(f"approval {vote.approval_id} was already spent")
+            if self._load_action(db, item.action_id).redacted:
+                raise ContractViolation("what this item was about has been disposed of")
             if (vote.action_digest, vote.packet_digest) != (item.action_digest, item.packet_digest):
                 raise DigestMismatch("the vote is about something else")
             if db.execute(
@@ -509,10 +579,14 @@ class SqlStore:
             self._append(db, event)
 
     def approvals(self, *, queue: str | None = None) -> tuple[ApprovalItem, ...]:
-        """Unspent items, oldest first."""
+        """Unspent items, oldest first. Without those whose content was disposed of."""
         where, values = _where(spent=0, queue=queue)
         with self._reading() as db:
-            rows = db.execute(f"SELECT body FROM approvals{where} ORDER BY n", values).fetchall()
+            rows = db.execute(
+                f"SELECT body FROM approvals{where} AND action_id NOT IN"
+                " (SELECT action_id FROM actions WHERE redacted = 1) ORDER BY n",
+                values,
+            ).fetchall()
         return tuple(codec.loads(row[0], ApprovalItem) for row in rows)
 
     @staticmethod
@@ -550,13 +624,14 @@ class SqlStore:
     def verify(self) -> None:
         """Recompute the chain, raising ``EvidenceChainBroken`` if it does not hold.
 
-        Also checks the protected detail. A missing payload is accepted only when a
-        disposal event in the chain names it.
+        Also checks the protected detail. A missing payload, or an action without its
+        content, is accepted only when a disposal event in the chain names it.
         """
         with self._reading() as db:
             head = EMPTY
             expected: dict[str, tuple[int, str | None]] = {}
             disposed: set[str] = set()
+            blanked: set[str] = set()
             for row in db.execute(
                 f"SELECT {_EVENT_COLUMNS}, event_hash FROM events ORDER BY sequence"
             ):
@@ -566,6 +641,7 @@ class SqlStore:
                     expected[event.protected_ref] = (event.sequence, event.protected_digest)
                 if event.event_type == names.PROTECTED_DISPOSED:
                     disposed.update(event.payload["refs"])
+                    blanked.update(event.payload["action_ids"])
             for ref, salt, payload in db.execute("SELECT ref, salt, payload FROM protected"):
                 sequence, wanted = expected.pop(ref, (0, None))
                 if ref in disposed or protected_digest(_plain(payload), salt) != wanted:
@@ -577,6 +653,9 @@ class SqlStore:
                     raise EvidenceChainBroken(
                         f"protected detail of event {sequence} was removed without a disposal"
                     )
+            for (action_id,) in db.execute("SELECT action_id FROM actions WHERE redacted = 1"):
+                if action_id not in blanked:
+                    raise EvidenceChainBroken(f"action {action_id} was blanked without a disposal")
 
     def protected(self, ref: str, *, reader: str, reason: str) -> Mapping[str, Any]:
         """Read restricted detail. The read is itself recorded.
@@ -624,29 +703,40 @@ class SqlStore:
         return payload
 
     def dispose(self, *, before: datetime, retention_class: str, authority: str) -> int:
-        """Remove protected detail whose period ended. See ``Store.dispose``.
+        """Remove what was kept under one class and settled before ``before``.
 
-        The salt goes with the payload, so what is left in the chain cannot be used
-        to guess the content back. This covers evidence only: arguments also live in
-        the action, approval and run records, which this does not touch.
+        See ``Store.dispose``. An event about a stored action follows that action: its
+        class and its settlement decide, not the event's own. Otherwise the arguments
+        in the proposal, written before any rule was known, would go before the rest.
+
+        The longest limit window is the longest one any started action was checked
+        against. Before introducing a longer limit, check what was already disposed.
         """
         if not authority.strip():
             raise ContractViolation("a disposal needs an authority")
+        cutoff = to_rfc3339(before)
         with self._transaction() as db:
-            rows = db.execute(
-                "SELECT e.tenant, p.ref FROM protected p JOIN events e ON e.protected_ref = p.ref"
-                " WHERE e.retention_class = ? AND e.recorded_at < ?"
-                " AND NOT EXISTS (SELECT 1 FROM holds h WHERE h.run_id = e.run_id)"
-                " ORDER BY e.tenant, e.sequence",
-                (retention_class, to_rfc3339(before)),
-            ).fetchall()
-            by_tenant: dict[str, list[str]] = {}
-            for tenant, ref in rows:
-                by_tenant.setdefault(tenant, []).append(ref)
-            for tenant, refs in by_tenant.items():
-                for start in range(0, len(refs), DISPOSAL_BATCH):
-                    batch = refs[start : start + DISPOSAL_BATCH]
-                    db.executemany("DELETE FROM protected WHERE ref = ?", [(r,) for r in batch])
+            window = timedelta(microseconds=int(self._setting(db, _LONGEST_WINDOW) or 0))
+            if window and before > self._clock() - window:
+                raise ContractViolation("the cutoff is inside a limit's window; use an earlier one")
+            removed: dict[str, dict[str, list[str]]] = {}
+
+            def note(tenant: str, kind: str, item: str) -> None:
+                lists = removed.setdefault(tenant, {"refs": [], "action_ids": [], "run_ids": []})
+                lists[kind].append(item)
+
+            for tenant, action_id in self._blank_actions(db, cutoff, retention_class):
+                note(tenant, "action_ids", action_id)
+            for tenant, ref in self._drop_details(db, cutoff, retention_class):
+                note(tenant, "refs", ref)
+            for tenant, run_id in self._drop_runs(db, cutoff, retention_class):
+                note(tenant, "run_ids", run_id)
+            total = 0
+            for tenant, lists in removed.items():
+                longest = max(len(items) for items in lists.values())
+                total += sum(len(items) for items in lists.values())
+                for start in range(0, longest, DISPOSAL_BATCH):
+                    batch = {k: v[start : start + DISPOSAL_BATCH] for k, v in lists.items()}
                     self._append(
                         db,
                         EventDraft(
@@ -656,37 +746,139 @@ class SqlStore:
                             tenant=tenant,
                             actor=authority,
                             payload={
-                                "refs": batch,
-                                "count": len(batch),
+                                **batch,
+                                "count": len(batch["refs"]),
+                                "action_count": len(batch["action_ids"]),
+                                "run_count": len(batch["run_ids"]),
                                 "disposed_class": retention_class,
                             },
                         ),
                         by_store=True,
                     )
-        if rows:
+        if total:
             with self._lock:
                 if self._db is not None:
                     self._erase_leftovers(self._db)
-        return len(rows)
+        return total
 
-    def set_hold(self, *, run_id: str, hold_id: str, active: bool, authority: str) -> None:
-        """Place or lift a legal hold on a run's protected detail.
+    def _blank_actions(
+        self, db: sqlite3.Connection, cutoff: str, retention_class: str
+    ) -> list[tuple[str, str]]:
+        rows = db.execute(
+            "SELECT tenant, action_id, action_digest FROM actions a"
+            f" WHERE redacted = 0 AND status IN ({_sql_set(SETTLED)})"
+            f" AND retention_class = ? AND settled_at < ? AND run_id NOT IN {_HELD_RUNS}"
+            # An emergency nobody has looked at yet. Its evidence is the review.
+            " AND NOT EXISTS (SELECT 1 FROM approvals p WHERE p.action_id = a.action_id"
+            "  AND p.after_the_fact = 1 AND NOT EXISTS"
+            "  (SELECT 1 FROM votes v WHERE v.approval_id = p.approval_id))"
+            " ORDER BY tenant, n",
+            (retention_class, cutoff),
+        ).fetchall()
+        for _, action_id, action_digest in rows:
+            blank = _redact.action(self._load_action(db, action_id), action_digest=action_digest)
+            db.execute(
+                "UPDATE actions SET subject = NULL, resource = NULL, amount = NULL,"
+                " currency = NULL, redacted = 1, body = ? WHERE action_id = ?",
+                (codec.dumps(blank), action_id),
+            )
+            for approval_id, body in db.execute(
+                "SELECT approval_id, body FROM approvals WHERE action_id = ?", (action_id,)
+            ).fetchall():
+                item = _redact.approval(codec.loads(body, ApprovalItem))
+                db.execute(
+                    "UPDATE approvals SET body = ? WHERE approval_id = ?",
+                    (codec.dumps(item), approval_id),
+                )
+                for n, cast in db.execute(
+                    "SELECT n, body FROM votes WHERE approval_id = ?", (approval_id,)
+                ).fetchall():
+                    vote = _redact.vote(codec.loads(cast, Vote))
+                    db.execute("UPDATE votes SET body = ? WHERE n = ?", (codec.dumps(vote), n))
+        return [(row[0], row[1]) for row in rows]
 
-        A run may have several holds, and all must be lifted. Lifting one that does
-        not exist is an error: a silent typo would leave the real one in place.
+    @staticmethod
+    def _drop_details(
+        db: sqlite3.Connection, cutoff: str, retention_class: str
+    ) -> list[tuple[str, str]]:
+        rows = db.execute(
+            "SELECT e.tenant, p.ref FROM protected p JOIN events e ON e.protected_ref = p.ref"
+            " LEFT JOIN actions a ON a.action_id = e.action_id"
+            " WHERE e.recorded_at < ? AND CASE WHEN a.action_id IS NULL"
+            "  THEN e.retention_class = ?"
+            "  ELSE a.redacted = 1 AND a.retention_class = ? END"
+            f" AND e.run_id NOT IN {_HELD_RUNS}"
+            f" AND (e.subject_ref IS NULL OR e.subject_ref NOT IN {_HELD_SUBJECTS})"
+            " ORDER BY e.tenant, e.sequence",
+            (cutoff, retention_class, retention_class),
+        ).fetchall()
+        db.executemany("DELETE FROM protected WHERE ref = ?", [(ref,) for _, ref in rows])
+        return rows
+
+    def _drop_runs(
+        self, db: sqlite3.Connection, cutoff: str, retention_class: str
+    ) -> list[tuple[str, str]]:
+        """Checkpoints, once every action of the run is gone. A run that never acted
+        has only the default class to go by."""
+        rows = db.execute(
+            "SELECT coalesce((SELECT tenant FROM events e WHERE e.run_id = r.run_id LIMIT 1), ?),"
+            " r.run_id FROM runs r WHERE r.saved_at < ?"
+            " AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.run_id = r.run_id AND redacted = 0)"
+            " AND CASE WHEN EXISTS (SELECT 1 FROM actions a WHERE a.run_id = r.run_id)"
+            "  THEN EXISTS (SELECT 1 FROM actions a WHERE a.run_id = r.run_id"
+            "   AND a.retention_class = ?)"
+            "  ELSE ? = ? END"
+            f" AND r.run_id NOT IN {_HELD_RUNS}",
+            (
+                names.PLATFORM,
+                cutoff,
+                retention_class,
+                retention_class,
+                self._setting(db, _DEFAULT_RETENTION),
+            ),
+        ).fetchall()
+        db.executemany("DELETE FROM runs WHERE run_id = ?", [(run_id,) for _, run_id in rows])
+        return rows
+
+    def use_default_retention(self, class_id: str) -> None:
+        """Set the class for events and actions that no rule gave one.
+
+        Kept in the database, so every process that opens the file agrees. It applies
+        from now on: an event's class is part of its hash and cannot be changed.
         """
+        names.check_identifier("retention class", class_id)
+        with self._transaction() as db:
+            self._set(db, _DEFAULT_RETENTION, class_id)
+
+    def set_hold(
+        self,
+        *,
+        hold_id: str,
+        active: bool,
+        authority: str,
+        run_id: str | None = None,
+        subject_ref: str | None = None,
+    ) -> None:
+        """Place or lift a legal hold on one run or one person. See ``Store.set_hold``.
+
+        Holds add up, and all must be lifted. Lifting one that does not exist is an
+        error: a silent typo would leave the real one in place.
+        """
+        if (run_id is None) == (subject_ref is None):
+            raise ContractViolation("a hold is on one run or on one person")
+        if subject_ref is not None:
+            names.check_subject_ref(subject_ref)
+        key = ("run" if run_id is not None else "subject", run_id or subject_ref, hold_id)
         with self._transaction() as db:
             held = db.execute(
-                "SELECT 1 FROM holds WHERE run_id = ? AND hold_id = ?", (run_id, hold_id)
+                "SELECT 1 FROM holds WHERE kind = ? AND target = ? AND hold_id = ?", key
             ).fetchone()
             if active and held is None:
-                db.execute("INSERT INTO holds VALUES (?, ?)", (run_id, hold_id))
+                db.execute("INSERT INTO holds VALUES (?, ?, ?)", key)
             elif not active:
                 if held is None:
-                    raise ContractViolation(f"run {run_id!r} has no hold {hold_id!r}")
-                db.execute(
-                    "DELETE FROM holds WHERE run_id = ? AND hold_id = ?", (run_id, hold_id)
-                )
+                    raise ContractViolation(f"there is no such hold {hold_id!r} to lift")
+                db.execute("DELETE FROM holds WHERE kind = ? AND target = ? AND hold_id = ?", key)
             tenant = db.execute(
                 "SELECT tenant FROM events WHERE run_id = ? ORDER BY sequence LIMIT 1", (run_id,)
             ).fetchone()
@@ -695,10 +887,11 @@ class SqlStore:
                 EventDraft(
                     domain=EventDomain.HUMAN,
                     event_type=names.HOLD_SET if active else names.HOLD_LIFTED,
-                    run_id=run_id,
+                    run_id=names.PLATFORM if run_id is None else run_id,
                     tenant=names.PLATFORM if tenant is None else tenant[0],
                     actor=authority,
                     payload={"hold_id": hold_id},
+                    subject_ref=subject_ref,
                 ),
                 by_store=True,
             )
@@ -736,7 +929,7 @@ class SqlStore:
             payload=payload,
             action_id=draft.action_id,
             subject_ref=draft.subject_ref,
-            retention_class=draft.retention_class,
+            retention_class=draft.retention_class or self._setting(db, _DEFAULT_RETENTION),
             protected_ref=ref,
             protected_digest=content_digest,
         )
@@ -771,7 +964,10 @@ class SqlStore:
         """Checkpoint a workflow run. Contract types and Decimals come back as they were."""
         text = codec.dumps(dict(state))
         with self._transaction() as db:
-            db.execute("INSERT OR REPLACE INTO runs VALUES (?, ?)", (run_id, text))
+            db.execute(
+                "INSERT OR REPLACE INTO runs VALUES (?, ?, ?)",
+                (run_id, to_rfc3339(self._clock()), text),
+            )
 
     def load_run(self, run_id: str) -> Mapping[str, Any] | None:
         """Load the last checkpoint."""

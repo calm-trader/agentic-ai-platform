@@ -223,6 +223,7 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
             "waivers",
             "store_durable",
             "signer_algorithm",
+            "default_retention",
             "judge_offline",
         }
     ),
@@ -306,10 +307,12 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
         {"scope", "purpose", "operation", "expires_at", "delegation_id", "public_code"}
     ),
     DISCLOSURE_RECORDED: frozenset(
-        {"capability", "capability_version", "purpose", "recipient_kind", "field_count"}
+        {"capability", "capability_version", "purpose", "recipient_kind", "field_count", "certain"}
     ),
     PROTECTED_READ: frozenset({"ref", "source_event_type", "source_sequence"}),
-    PROTECTED_DISPOSED: frozenset({"refs", "count", "disposed_class"}),
+    PROTECTED_DISPOSED: frozenset(
+        {"refs", "count", "action_ids", "action_count", "run_ids", "run_count", "disposed_class"}
+    ),
     HOLD_SET: frozenset({"hold_id"}),
     HOLD_LIFTED: frozenset({"hold_id"}),
     EVIDENCE_EXPORTED: frozenset({"format", "event_count", "include_protected"}),
@@ -340,6 +343,20 @@ def open_fields(event_type: str) -> frozenset[str]:
         raise ContractViolation(f"unknown evidence event type {event_type!r}") from None
 
 
+def check_identifier(name: str, value: str) -> None:
+    """Refuse a value that could not be an open field."""
+    if not value:
+        raise ContractViolation(f"{name} is empty")
+    _check_value("store", name, value)
+
+
+def check_subject_ref(value: str) -> None:
+    """Refuse anything but a keyed tag. The likely mistake is the person's real id,
+    which the ledger would then print. A tag has one shape, so the mistake shows."""
+    if not _SUBJECT_REF.fullmatch(value):
+        raise ContractViolation("subject_ref must come from events.subject_ref(), not be the id")
+
+
 def check_draft(draft: EventDraft) -> dict[str, Any]:
     """Validate one draft and return its open payload as plain JSON values.
 
@@ -363,12 +380,8 @@ def check_draft(draft: EventDraft) -> dict[str, Any]:
         value = getattr(draft, name)
         if value is not None:
             _check_value(draft.event_type, name, value)
-    if draft.subject_ref is not None and not _SUBJECT_REF.fullmatch(draft.subject_ref):
-        # The likely mistake is passing the subject's real id, which the ledger
-        # would then print. A keyed tag has one shape, so the mistake is visible.
-        raise ContractViolation(
-            f"{draft.event_type}: subject_ref must come from events.subject_ref(), not be the id"
-        )
+    if draft.subject_ref is not None:
+        check_subject_ref(draft.subject_ref)
     return payload
 
 
