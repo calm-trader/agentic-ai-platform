@@ -378,13 +378,21 @@ class TransactionGuard:
         capability = self._registry.get(record.intent.capability)
         landed: bool | None = None
         if capability.reconciler is not None:
-            landed = capability.reconciler(record.intent, record.intent.idempotency_key)
+            try:
+                landed = capability.reconciler(record.intent, record.intent.idempotency_key)
+            except Exception:
+                # Still "cannot tell". The message stays out: it may quote the record.
+                landed = None
         if not isinstance(landed, bool):
             raise OutcomeUnknown(
                 "the downstream system could not say whether this landed", action_id=action_id
             )
         to = ActionStatus.SUCCEEDED if landed else ActionStatus.NOT_EXECUTED
-        receipt = self._receipt(record.intent, capability, record, ResultClass.SUCCESS, True)
+        if record.receipt is not None:
+            # An unverified effect did come back with an answer. Keep it.
+            receipt = replace(record.receipt, result_class=ResultClass.SUCCESS, verified=True)
+        else:
+            receipt = self._receipt(record.intent, capability, record, ResultClass.SUCCESS, True)
         self._store.move_action(
             action_id,
             expected=record.status,
@@ -1268,6 +1276,8 @@ class TransactionGuard:
                 raise OutcomeUnknown("this action is still in progress", action_id=action_id)
             case ActionStatus.UNKNOWN | ActionStatus.UNVERIFIED:
                 raise OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=action_id)
+            case ActionStatus.NOT_EXECUTED:
+                raise NotExecuted("the action did not run")
             case _:
                 refusal = PolicyDenied(
                     PublicCode.NOT_PERMITTED.value, reason_code=PublicCode.NOT_PERMITTED.value
