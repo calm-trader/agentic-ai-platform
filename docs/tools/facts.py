@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import types
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from functools import partial
@@ -345,13 +346,16 @@ def _has(module: str) -> bool:
 
 def _run_blocks(page: Path, text: str) -> str:
     """Do what a reader would do: run the page's blocks in order, in one empty folder."""
-    space: dict[str, object] = {"__name__": f"docs_{page.stem}"}
+    module = types.ModuleType("docs_" + page.stem.replace("-", "_"))
+    sys.modules[module.__name__] = module  # dataclasses look their module up there
+    space = module.__dict__
 
     def python(match: re.Match[str]) -> str:
         block, code, opening, old, closing = match.group(1, 2, 3, 4, 5)
         printed = io.StringIO()
+        code = "\n" * text.count("\n", 0, match.start(2)) + code  # so errors name the line
         with contextlib.redirect_stdout(printed):
-            exec(compile(code, str(page), "exec"), space)
+            exec(compile(code, str(page), "exec", dont_inherit=True), space)
         new = printed.getvalue().rstrip() + "\n"
         if opening is None:
             if new.strip():

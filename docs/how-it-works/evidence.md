@@ -33,7 +33,7 @@ from causeway.stores import MemoryStore
 
 def add(store: MemoryStore, times: int) -> None:
     for _ in range(times):
-        store.append(EventDraft(EventDomain.OPERATIONS, "app.note", "run-1", "clinic", "agent"))
+        store.append(EventDraft(EventDomain.AGENT, "app.note", "run-1", "clinic", "agent"))
 
 
 signer = HmacSigner()
@@ -54,6 +54,9 @@ except EvidenceChainBroken as problem:
 ```
 
 ```text output
+five events, and the anchor fits
+the shorter chain looks fine on its own
+with the anchor: the chain ends before event 5, which an anchor proves existed
 ```
 
 How often you take an anchor is how much you can lose. Once an hour means that up to an hour at

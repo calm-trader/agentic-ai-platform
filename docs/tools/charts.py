@@ -671,14 +671,14 @@ CYCLE = (
     ("Design", "causeway-design-intake", "No owner, no purpose, or a decision a person must make",
      "check_intake.py"),
     ("Build", "causeway-capability-review", "A tool too broad to check, or a way around the guard",
-     "causeway lint"),
+     "check_capability.py"),
     ("Rules", "causeway-policy-review", "A change that quietly allows more",
-     "causeway policy-diff"),
+     "check_policy.py"),
     ("Attack", "causeway-falsify", "A control that is there and does not work",
-     "causeway conformance"),
-    ("Release", "causeway-release-gate", "A claim with no evidence behind it", "causeway gate"),
+     "run_attacks.py"),
+    ("Release", "causeway-release-gate", "A claim with no evidence behind it", "check_release.py"),
     ("Operate", "causeway-incident-replay", "An incident nobody can explain",
-     "causeway verify-evidence"),
+     "replay.py"),
 )
 
 
@@ -696,13 +696,13 @@ def cycle() -> Chart:
         c.text(46, y + 47, stage, bold=True)
         c.model(132, y, 346, 88, skill, mistake)
         c.arrow((480, y + 44), (502, y + 44))
-        c.guard(504, y + 12, 188, 64, "", "", mono=command.replace("causeway ", "causeway\n"))
+        c.guard(504, y + 12, 188, 64, "", "", mono=command)
         if index < len(CYCLE) - 1:
             c.arrow((74, y + 58), (74, y + 138))
         y += 108
     c.arrow((44, y - 66), (18, y - 66), (18, 140), (42, 140))
-    c.note(y + 10, "A skill gives judgment, and a model can be wrong. So the verdict that blocks "
-                   "always comes from a command.")
+    c.note(y + 10, "A skill is a model reading, and a model can be wrong. A script gives the "
+                   "verdict. The skill may add a problem and never remove one.")
     return c
 
 

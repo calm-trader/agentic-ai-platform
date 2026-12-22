@@ -177,15 +177,15 @@ platform.store.verify()  # raises if any event was changed, removed or moved
 ```
 
 ```text output
-1 delegation.minted 
-2 tool.action_proposed refund.issue
-3 model.called 
-4 model.answered 
-5 policy.evaluated 
-6 human.approval_requested 
-7 human.vote_cast 
-8 tool.action_started refund.issue
-9 tool.action_succeeded refund.issue
+1 delegation.minted
+2 tool.action_proposed
+3 model.called
+4 model.answered
+5 policy.evaluated
+6 human.approval_requested
+7 human.vote_cast
+8 tool.action_started
+9 tool.action_succeeded
 ```
 
 `tool.action_started` is written before the refund and not after. If the process dies in the
@@ -199,10 +199,10 @@ $ pytest -q refund_helper
 4 passed in 0.23s
 $ causeway lint --app refund_helper.app:build
 5 files read, 0 errors, 0 warnings, 0 waivers
-$ causeway conformance --app refund_helper.app:build | head -4
+$ causeway conformance --app refund_helper.app:build | sed -n 1,4p
 Conformance of refund-helper, profile general
 ========================================
-56 controls attacked on 2 capabilities: 49 hold, 1 failed, 6 do not apply here.
+56 controls attacked on 2 capabilities: 50 hold, 0 failed, 6 do not apply here.
 Handlers and fact sources were replaced by stand-ins. No real system was touched.
 ```
 

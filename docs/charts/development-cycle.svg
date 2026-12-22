@@ -31,36 +31,31 @@
 <text x="305" y="255.6" font-size="15" fill="#1f2328" data-in="132,206,346,88" text-anchor="middle">A tool too broad to check,</text>
 <text x="305" y="275.1" font-size="15" fill="#1f2328" data-in="132,206,346,88" text-anchor="middle">or a way around the guard</text>
 <g data-shape="504,218,188,64" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="504" y="218" width="188" height="64" rx="4"/><rect x="504" y="218" width="7" height="64" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="522" y="245.84" font-size="13" fill="#4b535d" data-in="504,218,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">causeway</text>
-<text x="522" y="262.74" font-size="13" fill="#4b535d" data-in="504,218,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">lint</text>
+<text x="522" y="254.29" font-size="13" fill="#4b535d" data-in="504,218,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">check_capability.py</text>
 <text x="46" y="361" font-size="16" fill="#1f2328" font-weight="650">Rules</text>
 <g data-shape="132,314,346,88" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="146,314 464,314 478,358 464,402 146,402 132,358"/></g>
 <text x="305" y="353.53" font-size="16" fill="#1f2328" data-in="132,314,346,88" font-weight="650" text-anchor="middle">causeway-policy-review</text>
 <text x="305" y="373.35" font-size="15" fill="#1f2328" data-in="132,314,346,88" text-anchor="middle">A change that quietly allows more</text>
 <g data-shape="504,326,188,64" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="504" y="326" width="188" height="64" rx="4"/><rect x="504" y="326" width="7" height="64" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="522" y="353.84" font-size="13" fill="#4b535d" data-in="504,326,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">causeway</text>
-<text x="522" y="370.74" font-size="13" fill="#4b535d" data-in="504,326,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">policy-diff</text>
+<text x="522" y="362.29" font-size="13" fill="#4b535d" data-in="504,326,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">check_policy.py</text>
 <text x="46" y="469" font-size="16" fill="#1f2328" font-weight="650">Attack</text>
 <g data-shape="132,422,346,88" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="146,422 464,422 478,466 464,510 146,510 132,466"/></g>
 <text x="305" y="461.53" font-size="16" fill="#1f2328" data-in="132,422,346,88" font-weight="650" text-anchor="middle">causeway-falsify</text>
 <text x="305" y="481.35" font-size="15" fill="#1f2328" data-in="132,422,346,88" text-anchor="middle">A control that is there and does not work</text>
 <g data-shape="504,434,188,64" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="504" y="434" width="188" height="64" rx="4"/><rect x="504" y="434" width="7" height="64" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="522" y="461.84" font-size="13" fill="#4b535d" data-in="504,434,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">causeway</text>
-<text x="522" y="478.74" font-size="13" fill="#4b535d" data-in="504,434,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">conformance</text>
+<text x="522" y="470.29" font-size="13" fill="#4b535d" data-in="504,434,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">run_attacks.py</text>
 <text x="46" y="577" font-size="16" fill="#1f2328" font-weight="650">Release</text>
 <g data-shape="132,530,346,88" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="146,530 464,530 478,574 464,618 146,618 132,574"/></g>
 <text x="305" y="569.53" font-size="16" fill="#1f2328" data-in="132,530,346,88" font-weight="650" text-anchor="middle">causeway-release-gate</text>
 <text x="305" y="589.35" font-size="15" fill="#1f2328" data-in="132,530,346,88" text-anchor="middle">A claim with no evidence behind it</text>
 <g data-shape="504,542,188,64" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="504" y="542" width="188" height="64" rx="4"/><rect x="504" y="542" width="7" height="64" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="522" y="569.84" font-size="13" fill="#4b535d" data-in="504,542,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">causeway</text>
-<text x="522" y="586.74" font-size="13" fill="#4b535d" data-in="504,542,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">gate</text>
+<text x="522" y="578.29" font-size="13" fill="#4b535d" data-in="504,542,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">check_release.py</text>
 <text x="46" y="685" font-size="16" fill="#1f2328" font-weight="650">Operate</text>
 <g data-shape="132,638,346,88" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="146,638 464,638 478,682 464,726 146,726 132,682"/></g>
 <text x="305" y="677.53" font-size="16" fill="#1f2328" data-in="132,638,346,88" font-weight="650" text-anchor="middle">causeway-incident-replay</text>
 <text x="305" y="697.35" font-size="15" fill="#1f2328" data-in="132,638,346,88" text-anchor="middle">An incident nobody can explain</text>
 <g data-shape="504,650,188,64" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="504" y="650" width="188" height="64" rx="4"/><rect x="504" y="650" width="7" height="64" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="522" y="677.84" font-size="13" fill="#4b535d" data-in="504,650,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">causeway</text>
-<text x="522" y="694.74" font-size="13" fill="#4b535d" data-in="504,650,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">verify-evidence</text>
+<text x="522" y="686.29" font-size="13" fill="#4b535d" data-in="504,650,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">replay.py</text>
 <text x="28" y="784" font-size="16" fill="#1f2328" font-weight="650">A skill gives judgment, and a model can be wrong. So</text>
-<text x="28" y="805" font-size="16" fill="#1f2328" font-weight="650">the verdict that blocks always comes from a command.</text>
+<text x="28" y="805" font-size="16" fill="#1f2328" font-weight="650">the verdict that blocks always comes from a script.</text>
 </svg>

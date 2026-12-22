@@ -47,6 +47,8 @@ except PolicyDenied as refusal:
 ```
 
 ```text output
+the agent sees: [PHI:jmfpakcooa]
+made-up token: invalid_request
 ```
 
 The same value gives the same token within one run, so the agent can see that two fields match. A

@@ -119,6 +119,9 @@ print("after asking the bank:", platform.store.action(action_id).status, receipt
 ```
 
 ```text output
+attempt 1: outcome_unknown. The bank has 1 payment
+attempt 2: outcome_unknown. The bank has 1 payment
+after asking the bank: succeeded success
 ```
 
 The second attempt did not pay again, although nobody knew yet whether the first one had worked.

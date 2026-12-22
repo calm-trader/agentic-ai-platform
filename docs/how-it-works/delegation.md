@@ -48,6 +48,9 @@ for wish in (
 ```
 
 ```text output
+helper works for: treatment.care_coordination
+refused: child delegation requests capabilities the parent does not hold: ['medication.request_refill']
+refused: purpose 'marketing' is not a narrowing of 'treatment'
 ```
 
 ## Purposes form a tree
