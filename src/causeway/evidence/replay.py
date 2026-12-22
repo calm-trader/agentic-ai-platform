@@ -187,7 +187,7 @@ class HistoryEntry:
     at: datetime
     kind: str
     """``accessed``, ``may_have_accessed``, ``shown_to_model``, ``reviewed``,
-    ``disclosed`` or ``evidence_read``."""
+    ``disclosed``, ``may_have_been_disclosed`` or ``evidence_read``."""
     on_behalf_of: str
     """The person or service responsible: the principal, the reviewer or the reader."""
     run_id: str
@@ -224,7 +224,8 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
 
     ``subject_ref`` comes from ``events.subject_ref``. An action that started and never
     reported back is listed as ``may_have_accessed``. A proposal or a denial is not
-    listed, because nobody received anything. Reviewers are listed when their vote is
+    listed, because nobody received anything. A disclosure recorded as uncertain says
+    so until the action is reconciled. Reviewers are listed when their vote is
     on an action about this person.
 
     It is as complete as the events are: an access outside the guard, or an event
@@ -243,6 +244,11 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
     ]
     events = sorted([*about, *votes], key=lambda e: e.sequence)
     principals = {run_id: _principal(store, run) for run_id, run in runs.items()}
+    reconciled = {
+        e.action_id: bool(e.payload.get("landed"))
+        for e in events
+        if e.event_type == names.ACTION_RECONCILED
+    }
     settled = {
         e.action_id
         for e in events
@@ -256,6 +262,12 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
             event.event_type == names.ACTION_STARTED and event.action_id in settled
         ):
             continue
+        if event.payload.get("certain") is False:
+            landed = reconciled.get(event.action_id)
+            if landed is False:
+                continue
+            if landed is None:
+                kind = "may_have_been_disclosed"
         person = event.actor
         if event.event_type not in _ACTOR_IS_THE_PERSON:
             person = principals[event.run_id] or event.actor

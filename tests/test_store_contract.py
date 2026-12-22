@@ -142,7 +142,9 @@ def test_a_key_is_held_until_it_is_certain_nothing_happened(
 ) -> None:
     first = record(idempotency_key="k")
     store.create_action(first, [])
-    find = lambda: store.action_by_key(tenant="northwind", capability="pay", key="k")  # noqa: E731
+    find = lambda: store.action_by_key(  # noqa: E731
+        tenant="northwind", capability="pay", principal_id="p.moreau", key="k"
+    )
     rival = record(idempotency_key="k")
 
     def blocked() -> None:
@@ -165,9 +167,15 @@ def test_a_key_is_held_until_it_is_certain_nothing_happened(
     assert find() == rival
 
 
-def test_the_same_key_is_free_in_another_tenant(store: AnyStore) -> None:
-    store.create_action(record(idempotency_key="k"), [])
-    store.create_action(record(idempotency_key="k", tenant="southwind"), [])
+@pytest.mark.parametrize("other", [{"tenant": "southwind"}, {"principal_id": "q.adeyemi"}])
+def test_nobody_can_sit_on_someone_elses_key(store: AnyStore, other: dict[str, str]) -> None:
+    store.create_action(record(idempotency_key="k", **other), [])
+    mine = record(idempotency_key="k")
+    store.create_action(mine, [])
+    found = store.action_by_key(
+        tenant="northwind", capability="pay", principal_id="p.moreau", key="k"
+    )
+    assert found == mine
 
 
 def test_only_listed_transitions_are_possible(store: AnyStore) -> None:
@@ -714,8 +722,9 @@ def test_a_full_disk_stops_the_action_and_leaves_nothing(store: AnyStore) -> Non
 def test_the_database_itself_refuses_a_second_live_key(store: AnyStore) -> None:
     """Even code that skipped the store's own check could not do it."""
     store.create_action(record(idempotency_key="k"), [])
-    with store._transaction() as db, pytest.raises(sqlite3.IntegrityError):
+    with store._transaction() as db, pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
         db.execute(
-            "INSERT INTO actions (action_id, tenant, capability, principal_id, idempotency_key,"
-            " status, body) VALUES ('z', 'northwind', 'pay', 'p', 'k', 'proposed', '{}')"
+            "INSERT INTO actions (action_id, action_digest, run_id, tenant, capability,"
+            " principal_id, idempotency_key, status, body) VALUES"
+            " ('z', 'd', 'r', 'northwind', 'pay', 'p.moreau', 'k', 'proposed', '{}')"
         )

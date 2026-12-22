@@ -339,6 +339,21 @@ def test_who_saw_this_persons_data(store: MemoryStore, lived: Any) -> None:
     assert history_for(store, other) == ()
 
 
+@pytest.mark.parametrize(
+    ("landed", "kinds"),
+    [(None, ["may_have_been_disclosed"]), (True, ["disclosed"]), (False, [])],
+)
+def test_an_uncertain_disclosure_says_so_until_it_is_settled(
+    store: MemoryStore, landed: bool | None, kinds: list[str]
+) -> None:
+    item = record()
+    store.create_action(item, [])
+    store.append(about(events.DISCLOSURE_RECORDED, item, payload={"certain": False}))
+    if landed is not None:
+        store.append(about(events.ACTION_RECONCILED, item, payload={"landed": landed}))
+    assert [e.kind for e in history_for(store, SUBJECT)] == kinds
+
+
 def test_a_run_that_only_read_documents_still_has_someone_behind_it(store: MemoryStore) -> None:
     store.append(draft(events.RUN_STARTED, "r9", actor="p.moreau"))
     store.append(

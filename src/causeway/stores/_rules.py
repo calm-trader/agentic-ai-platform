@@ -24,6 +24,7 @@ MUTABLE: Final = frozenset(
         "approval_id",
         "receipt",
         "reason_code",
+        "retention_class",
     }
 )
 """What may change after creation. The intent, the delegation and the agent's note
@@ -48,6 +49,9 @@ def moved(
     changes: Mapping[str, Any],
 ) -> ActionRecord:
     """The record after one legal move."""
+    # A caller with no class to give says None, which must not erase one given before.
+    if changes.get("retention_class", "") is None:
+        changes = {k: v for k, v in changes.items() if k != "retention_class"}
     fixed = sorted(set(changes) - MUTABLE)
     if fixed:
         raise ContractViolation(f"{fixed} cannot change after an action is created")

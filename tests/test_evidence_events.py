@@ -121,7 +121,7 @@ def test_one_person_has_one_reference_per_tenant() -> None:
         (events.APPROVAL_REQUESTED, "approval_id queue quorum"),
         (events.VOTE_CAST, "approval_id outcome"),
         (events.EMERGENCY_REVIEW_OPENED, "approval_id"),
-        (events.DISCLOSURE_RECORDED, "purpose"),
+        (events.DISCLOSURE_RECORDED, "purpose certain"),
         (events.FALSIFICATION_RUN, "suite verdict refuted"),
         (events.BOARD_DELIBERATED, "outcome members"),
         (events.RETRIEVAL_PERFORMED, "returned withheld"),
