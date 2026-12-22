@@ -8,12 +8,13 @@ and forgotten.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..contracts.facts import FactProvider
+from ..contracts.identity import Principal
 from ..knowledge.retrieval import Chunk
 from ..policy.pack import PolicyPack
 from ..registry.capability import Capability
@@ -41,6 +42,21 @@ class UseCase:
 
 
 @dataclass(frozen=True, slots=True)
+class Sample:
+    """One ordinary, permitted use of a capability.
+
+    The conformance suite starts from this and breaks one thing at a time. Without a
+    known-good call, a check could pass because everything was refused.
+    """
+
+    capability: str
+    arguments: Mapping[str, Any]
+    principal: Principal
+    purpose: str
+    subject: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class AppSpec:
     """One team's application on the platform."""
 
@@ -52,6 +68,8 @@ class AppSpec:
     fact_providers: tuple[FactProvider, ...] = ()
     workflows: tuple[Workflow, ...] = ()
     knowledge: tuple[Chunk, ...] = ()
+    samples: tuple[Sample, ...] = ()
+    """One per capability that policy can allow. Conformance fails if one is missing."""
     agent_model: str | None = None
     """Catalog id of the model that reads tool output. It sees a label in clear only if
     its card permits it. Leave it out and every protected value arrives as a token."""
