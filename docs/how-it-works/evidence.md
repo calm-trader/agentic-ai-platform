@@ -82,7 +82,7 @@ its own demands, and the chain on its own meets neither of its two options.
 | A package for an investigator or auditor | `forensic_package(store, run_id, reader=..., reason=...)` |
 | Who touched this person's data | `history_for(store, subject_ref)` |
 | Why an action was refused | `platform.why(action_id, reader=..., reason=...)` |
-| Whether an exported file is whole | `causeway evidence verify FILE --anchor ANCHOR --public-key KEY` |
+| Whether the record is whole, without the platform | [Three files and one command](../guides/hand-evidence-to-an-auditor.md) |
 
 All of these are in [`causeway.evidence`](../../src/causeway/evidence/__init__.py). A look at
 protected detail is an event too.

@@ -56,6 +56,6 @@
 <text x="305" y="697.35" font-size="15" fill="#1f2328" data-in="132,638,346,88" text-anchor="middle">An incident nobody can explain</text>
 <g data-shape="504,650,188,64" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="504" y="650" width="188" height="64" rx="4"/><rect x="504" y="650" width="7" height="64" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="522" y="686.29" font-size="13" fill="#4b535d" data-in="504,650,188,64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">replay.py</text>
-<text x="28" y="784" font-size="16" fill="#1f2328" font-weight="650">A skill gives judgment, and a model can be wrong. So</text>
-<text x="28" y="805" font-size="16" fill="#1f2328" font-weight="650">the verdict that blocks always comes from a script.</text>
+<text x="28" y="784" font-size="16" fill="#1f2328" font-weight="650">A skill is a model reading, and a model can be wrong. A script gives</text>
+<text x="28" y="805" font-size="16" fill="#1f2328" font-weight="650">the verdict. The skill may add a problem and never remove one.</text>
 </svg>

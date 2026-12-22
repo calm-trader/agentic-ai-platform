@@ -69,6 +69,7 @@ is an event, with who and why.
 | Why was it refused? | `platform.why(action_id, reader=..., reason=...)` |
 | What did the approver see? | `platform.store.approval(approval_id)` returns the packet and the votes |
 | Who touched this person's data? | `history_for(store, subject_ref)` |
+| A record an auditor can check alone | [Hand evidence to an auditor](hand-evidence-to-an-auditor.md) |
 | Everything for an investigator | `forensic_package(store, run_id, reader=..., reason=...)` |
 | Is the record whole? | `causeway evidence verify --store FILE --anchor FILE --public-key KEY` |
 

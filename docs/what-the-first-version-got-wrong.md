@@ -69,6 +69,8 @@ except CausewayError as problem:
 ```
 
 ```text output
+['entry_steps', 'commit_steps', 'submit', 'resume', 'simulate', 'recover', 'reconcile', 'vault']
+capability 'wire.send': a side effect needs a verifier; declare a compensation, or say irreversible=True; R3 and above must name who can approve
 ```
 
 ## What was wrong in the documentation

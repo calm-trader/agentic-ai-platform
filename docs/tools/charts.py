@@ -755,12 +755,12 @@ def where() -> Chart:
     return c
 
 
-def main() -> int:
+def main(arguments: list[str]) -> int:
     """Draw everything, or with ``--check`` report files that are out of date."""
     folder, stale = ROOT / "docs" / "charts", []
     for name, draw in CHARTS.items():
         path, svg = folder / f"{name}.svg", draw().svg()
-        if "--check" in sys.argv:
+        if "--check" in arguments:
             if not path.is_file() or path.read_text(encoding="utf-8") != svg:
                 stale.append(path.name)
         else:
@@ -771,4 +771,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

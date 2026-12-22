@@ -291,7 +291,7 @@ print("all controls hold:", report.ok)
 ```
 
 ```text output
-all controls hold: False
+all controls hold: True
 ```
 
 It starts from your sample and changes one thing at a time. Then run `causeway lint` over your

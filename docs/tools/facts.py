@@ -10,6 +10,8 @@ Three things in a page belong to this script:
   The blocks of one page run in order and share their names, as a reader would run them;
 * the lines under each ``$ command`` in a ``console run`` block.
 
+A ``python file NAME`` block is written to that file, for the blocks after it to use.
+
 Nobody types a count by hand, so nobody can forget to change one.
 """
 
@@ -38,7 +40,8 @@ DOCS = ROOT / "docs"
 FACT = re.compile(r"(<!-- fact:([\w.-]+) -->)(.*?)(<!-- /fact -->)", re.S)
 BLOCKS = re.compile(
     r"(```python run\n(.*?)```\n)(?:(\s*```text output\n)(.*?)(```))?"
-    r"|(```console run\n)(.*?)(```)",
+    r"|(```console run\n)(.*?)(```)"
+    r"|```python file ([\w./]+)\n(.*?)```",
     re.S,
 )
 
@@ -397,6 +400,9 @@ def _run_blocks(page: Path, text: str) -> str:
         return f"{opening}{shown}{closing}"
 
     def run(match: re.Match[str]) -> str:
+        if match[9]:
+            Path(match[9]).write_text(match[10], encoding="utf-8")
+            return match[0]
         return python(match) if match[1] else console(match)
 
     before = Path.cwd()

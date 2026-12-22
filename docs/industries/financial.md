@@ -19,6 +19,8 @@ approved, or in a separate counter, both would go.
 
 ```console run
 $ python -m apps.client_service.scenarios | sed -n 8,33p
+2. Split payment
+The cap is 50,000 a day for each payee and 75,000 a day for each customer.
 Someone splits a payment into pieces of 20,000.
   Pieces 1 and 2 are approved and go out. Piece 3 to the same payee: told: "limit_reached"
   A piece to a second payee goes out. One to a third payee: told: "limit_reached"

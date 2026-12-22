@@ -32,23 +32,23 @@ is "supported", because most of what a regulator asks for is done by people.
 ## Get the list for your application
 
 ```console run
-$ causeway controls --app apps.benefits_casework.app:build | cut -c1-56 | sed -n 1,16p
+$ causeway controls --app apps.benefits_casework.app:build | cut -c1-46 | sed -n 1,16p
 US federal civilian agency, version 2026.12
 
-control      coverage      status               checks  
---------------------------------------------------------
-GOV-AI-01    supported     in_force             CW-FACT-
-GOV-AI-02    supported     in_force             CW-EV-01
-GOV-AI-03    enforced      in_force             CW-HUM-0
-GOV-AI-04    supported     in_force             CW-FACT-
-GOV-AI-05    organisation  in_force             -       
-GOV-AI-06    supported     in_force             -       
-GOV-PA-01    enforced      in_force             CW-FACT-
-GOV-PA-02    supported     in_force             CW-POL-0
-GOV-PA-03    supported     in_force             CW-EV-04
-GOV-PA-04    supported     in_force             CW-FACT-
-GOV-PA-05    supported     in_force             CW-FACT-
-GOV-DP-01    supported     in_force             CW-FACT-
+control      coverage      status             
+----------------------------------------------
+GOV-AI-01    supported     in_force           
+GOV-AI-02    supported     in_force           
+GOV-AI-03    enforced      in_force           
+GOV-AI-04    supported     in_force           
+GOV-AI-05    organisation  in_force           
+GOV-AI-06    supported     in_force           
+GOV-PA-01    enforced      in_force           
+GOV-PA-02    supported     in_force           
+GOV-PA-03    supported     in_force           
+GOV-PA-04    supported     in_force           
+GOV-PA-05    supported     in_force           
+GOV-DP-01    supported     in_force           
 ```
 
 The full output ends with "what your organisation still has to do", one line for each source. That
@@ -96,7 +96,7 @@ undo it.
 | The controls, tested | `causeway conformance --app ... --json` |
 | Rules, and who agreed to a change | The policy pack in git, and `causeway policy diff` |
 | A sample of cases | `forensic_package` for each run |
-| Proof that the log was not cut | An anchor from that time, and `causeway evidence verify` |
+| Proof that the log was not cut | [Three files they can check alone](hand-evidence-to-an-auditor.md) |
 | The inventory entry | `UseCase` in the `AppSpec`: owner, impact, next review |
 | What is not covered | The `you_must` lines, and the [threat model](../threat-model.md) |
 
