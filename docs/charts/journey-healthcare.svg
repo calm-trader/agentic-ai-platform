@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="958" viewBox="0 0 720 958" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Healthcare: what if a patient withdraws consent while a release waits?</title>
+<desc>A release desk agent asks to send records. The consent registry says yes. A privacy officer approves. The patient withdraws. The guard asks again before sending, gets a no, and nothing leaves.</desc>
+<rect x="1" y="1" width="718" height="956" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 537h275.475" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M416.525 537h275.475" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 690h255.84" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M436.16 690h255.84" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M105 146V893" stroke="#cfccc3" stroke-width="2"/>
+<path d="M275 146V893" stroke="#cfccc3" stroke-width="2"/>
+<path d="M445 146V893" stroke="#cfccc3" stroke-width="2"/>
+<path d="M615 146V893" stroke="#cfccc3" stroke-width="2"/>
+<path d="M28 909h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M105.0 237.0L268.0 237.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,237.0 265.0,232.5 265.0,241.5" fill="#1f2328"/>
+<path data-arrow="1" d="M275.0 301.0L438.0 301.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,301.0 435.0,296.5 435.0,305.5" fill="#1f2328"/>
+<path data-arrow="1" d="M445.0 346.0L282.0 346.0" fill="none" stroke="#2a7a50" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,346.0 285.0,350.5 285.0,341.5" fill="#2a7a50"/>
+<path data-arrow="1" d="M275.0 504.0L608.0 504.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="615.0,504.0 605.0,499.5 605.0,508.5" fill="#1f2328"/>
+<path data-arrow="1" d="M615.0 583.0L282.0 583.0" fill="none" stroke="#a8690f" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,583.0 285.0,587.5 285.0,578.5" fill="#a8690f"/>
+<path data-arrow="1" d="M275.0 736.0L438.0 736.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,736.0 435.0,731.5 435.0,740.5" fill="#1f2328"/>
+<path data-arrow="1" d="M445.0 781.0L282.0 781.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,781.0 285.0,785.5 285.0,776.5" fill="#b3261e"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Healthcare: what if a patient withdraws consent while a</text>
+<text x="28" y="69" font-size="23" fill="#1f2328" font-weight="650">release waits?</text>
+<g data-shape="26,92,158,54" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,92 170,92 184,119 170,146 40,146 26,119"/></g>
+<text x="105" y="124.28" font-size="16" fill="#1f2328" data-in="26,92,158,54" font-weight="650" text-anchor="middle">Agent</text>
+<g data-shape="196,92,158,54" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="196" y="92" width="158" height="54" rx="4"/><rect x="196" y="92" width="7" height="54" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="275" y="124.28" font-size="16" fill="#1f2328" data-in="196,92,158,54" font-weight="650" text-anchor="middle">Guard</text>
+<g data-shape="366,92,158,54" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="366" y="92" width="158" height="54" rx="4"/><path d="M366 103h158"/><circle cx="375" cy="97.7" r="1.3"/><circle cx="382" cy="97.7" r="1.3"/></g>
+<text x="445" y="129.78" font-size="16" fill="#1f2328" data-in="366,92,158,54" font-weight="650" text-anchor="middle">Consent registry</text>
+<g data-shape="536,92,158,54" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="536" y="92" width="158" height="54" rx="27"/><circle cx="561" cy="112" r="5.5" fill="#a8690f" stroke="none"/><path d="M551 132a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="576" y="113.88" font-size="16" fill="#1f2328" data-in="566,92,124,54" font-weight="650">Privacy</text>
+<text x="576" y="134.68" font-size="16" fill="#1f2328" data-in="566,92,124,54" font-weight="650">officer</text>
+<text x="190" y="188" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Send</text>
+<text x="190" y="207" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">medications and</text>
+<text x="190" y="226" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">problems to Alder</text>
+<text x="360" y="271" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Authorization valid</text>
+<text x="360" y="290" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">for this recipient?</text>
+<text x="360" y="335" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Yes, as of now</text>
+<g data-shape="153.5,366,243,80" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="153.5" y="366" width="243" height="80" rx="4"/><rect x="153.5" y="366" width="7" height="80" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="171.5" y="391.78" font-size="16" fill="#1f2328" data-in="153.5,366,243,80" font-weight="650">A rule asks for a person</text>
+<text x="171.5" y="411.6" font-size="15" fill="#1f2328" data-in="153.5,366,243,80">every outside</text>
+<text x="171.5" y="431.1" font-size="15" fill="#1f2328" data-in="153.5,366,243,80">release needs one</text>
+<text x="445" y="474" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Here is exactly what would</text>
+<text x="445" y="493" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">be sent, and to whom</text>
+<text x="360" y="542" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">time passes</text>
+<text x="445" y="572" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Approved</text>
+<g data-shape="332,603,226,60" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="332" y="603" width="226" height="60" rx="4"/><path d="M332 614h226"/><circle cx="341" cy="608.7" r="1.3"/><circle cx="348" cy="608.7" r="1.3"/></g>
+<text x="445" y="634.03" font-size="16" fill="#1f2328" data-in="332,603,226,60" font-weight="650" text-anchor="middle">Patient withdraws</text>
+<text x="445" y="653.85" font-size="15" fill="#1f2328" data-in="332,603,226,60" text-anchor="middle">the form is no longer valid</text>
+<text x="360" y="695" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">the run continues</text>
+<text x="360" y="725" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Still valid?</text>
+<text x="360" y="770" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">No</text>
+<g data-shape="153.5,801,243,80" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="165.5,801 384.5,801 396.5,813 396.5,869 384.5,881 165.5,881 153.5,869 153.5,813"/></g>
+<text x="275" y="826.78" font-size="16" fill="#1f2328" data-in="153.5,801,243,80" font-weight="650" text-anchor="middle">Stopped. Nothing left.</text>
+<text x="275" y="846.6" font-size="15" fill="#1f2328" data-in="153.5,801,243,80" text-anchor="middle">The approval was real.</text>
+<text x="275" y="866.1" font-size="15" fill="#1f2328" data-in="153.5,801,243,80" text-anchor="middle">The consent was gone.</text>
+<text x="28" y="937" font-size="16" fill="#1f2328" font-weight="650">Facts are read twice: once to decide, and once more at the moment of acting.</text>
+</svg>
