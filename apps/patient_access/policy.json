@@ -1,0 +1,67 @@
+{
+  "name": "patient-access",
+  "version": "2026.12.22",
+  "kind": "domain",
+  "description": "What agents may do for the patient access desk. The healthcare guardrails apply on top.",
+  "owns_domains": ["patient_access"],
+  "rules": [
+    {
+      "id": "pa-clinician-reads-chart",
+      "effect": "allow",
+      "capabilities": ["chart.read_summary"],
+      "principal_roles": ["physician", "nurse", "care_coordinator"],
+      "purposes": ["treatment"],
+      "description": "The treating team reads the chart. No field limit: this is treatment.",
+      "source": "hipaa.minimum-necessary"
+    },
+    {
+      "id": "pa-front-desk-books",
+      "effect": "allow",
+      "capabilities": ["chart.read_summary"],
+      "principal_roles": ["front_desk"],
+      "purposes": ["operations.scheduling"],
+      "description": "The front desk reads what booking needs. The guardrails set the fields.",
+      "source": "hipaa.minimum-necessary"
+    },
+    {
+      "id": "pa-physician-opens-part2",
+      "effect": "allow",
+      "capabilities": ["chart.read_part2_record"],
+      "principal_roles": ["physician"],
+      "purposes": ["treatment"],
+      "description": "A treating physician opens a Part 2 record when the patient consented.",
+      "source": "part2.consent"
+    },
+    {
+      "id": "pa-team-messages-patient",
+      "effect": "allow",
+      "capabilities": ["patient.send_portal_message"],
+      "principal_roles": ["physician", "nurse", "care_coordinator"],
+      "purposes": ["treatment"],
+      "facts": [{"name": "communication.channel_accepted", "max_age_seconds": 300}],
+      "description": "The treating team writes to a patient, on the channel the patient chose.",
+      "source": "hipaa.patient-restrictions"
+    },
+    {
+      "id": "pa-release-desk-releases",
+      "effect": "allow",
+      "capabilities": ["records.release_to_third_party"],
+      "principal_roles": ["release_specialist"],
+      "purposes": ["authorized_disclosure"],
+      "facts": [{"name": "release.no_part2_content", "max_age_seconds": 300}],
+      "description": "The release desk sends what an authorization covers, without Part 2 records.",
+      "source": "hipaa.authorization"
+    },
+    {
+      "id": "pa-team-requests-refill",
+      "effect": "allow",
+      "capabilities": ["medication.request_refill"],
+      "principal_roles": ["nurse", "care_coordinator"],
+      "purposes": ["treatment"],
+      "facts": [{"name": "prescription.refillable", "max_age_seconds": 300}],
+      "obligations": ["require_human_approval"],
+      "description": "Staff ask for a refill of an existing order. A prescriber decides.",
+      "source": "clinical.orders"
+    }
+  ]
+}

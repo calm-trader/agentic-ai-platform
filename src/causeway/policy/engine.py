@@ -496,8 +496,9 @@ class PolicyEngine:
         subject = state.delegation.body.subject
         if subject is not None:
             if intent.subject is None:
-                # Looking up a public form names nobody and touches nobody's data.
-                if intent.labels:
+                # Reading a public form names nobody and touches nobody's data.
+                # A write that names nobody could still be about somebody else.
+                if intent.labels or state.capability.risk_tier.has_side_effect:
                     raise refuse(
                         Reason.SUBJECT_MISSING, "the run is about one subject; none is named"
                     )

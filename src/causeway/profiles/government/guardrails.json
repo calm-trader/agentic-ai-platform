@@ -1,0 +1,96 @@
+{
+  "name": "government-guardrails",
+  "version": "2026.12",
+  "kind": "guardrail",
+  "description": "What every agent in a federal civilian agency must meet. It can refuse and it can demand. It never allows.",
+  "tier_posture": {
+    "0": {"min_auth_strength": "multi_factor"},
+    "2": {
+      "obligations": ["require_idempotency_key", "verify_after_execute"]
+    },
+    "3": {
+      "obligations": ["emit_enhanced_evidence", "require_step_up_auth"],
+      "min_auth_strength": "step_up",
+      "requires_attested_workload": true
+    }
+  },
+  "thresholds": {
+    "injection_deny": 0.6,
+    "egress_deny": 0.5,
+    "step_up_max_age_seconds": 300
+  },
+  "rules": [
+    {
+      "id": "gov-classified-out-of-scope",
+      "effect": "deny",
+      "labels": ["classified"],
+      "reason_code": "classified_out_of_scope",
+      "description": "Classified information does not belong in this system at all.",
+      "source": "GOV-CUI-02"
+    },
+    {
+      "id": "gov-no-prohibited-factor-in-decision",
+      "effect": "deny",
+      "purposes": ["eligibility_determination", "continuing_review", "appeal_review"],
+      "labels": ["prohibited_factor"],
+      "reason_code": "prohibited_factor",
+      "description": "A trait the program may not consider cannot enter any step of a decision.",
+      "source": "GOV-DP-02"
+    },
+    {
+      "id": "gov-no-unverified-match-in-decision",
+      "effect": "deny",
+      "purposes": ["eligibility_determination", "continuing_review"],
+      "labels": ["unverified_match"],
+      "risk_tier_at_least": 2,
+      "reason_code": "unverified_match",
+      "description": "A raw matching result may be read as a lead. It cannot be written into a decision.",
+      "source": "GOV-PA-04"
+    },
+    {
+      "id": "gov-ai-use-authorized",
+      "effect": "require",
+      "risk_tier_at_least": 2,
+      "facts": [{"name": "ai_use_authorized"}],
+      "description": "The agency has a current file for this AI use: the minimum practices, or a documented waiver or not-high-impact determination.",
+      "source": "GOV-AI-01"
+    },
+    {
+      "id": "gov-tax-information-needs-authority",
+      "effect": "require",
+      "labels": ["federal_tax_information"],
+      "facts": [{"name": "tax_authority_on_file"}],
+      "description": "Tax information needs a named Title 26 authority for this use.",
+      "source": "GOV-CUI-01"
+    },
+    {
+      "id": "gov-adverse-determination-due-process",
+      "effect": "require",
+      "purposes": ["eligibility_determination", "continuing_review"],
+      "risk_tier_at_least": 3,
+      "obligations": ["require_human_approval", "retain_as_record"],
+      "facts": [
+        {"name": "notice_states_reasons"},
+        {"name": "notice_states_appeal_rights"},
+        {"name": "match_independently_verified"},
+        {"name": "match_contest_period_closed"}
+      ],
+      "retention_class": "adjudication_record",
+      "description": "In a decision purpose, tier R3 and above means the outcome reaches the person. Nobody loses a benefit without a written notice, reasons, a way to appeal and a person who decides.",
+      "source": "GOV-DP-01"
+    },
+    {
+      "id": "gov-outside-disclosure",
+      "effect": "require",
+      "purposes": ["outside_disclosure"],
+      "obligations": ["require_human_approval", "record_disclosure", "retain_as_record"],
+      "facts": [
+        {"name": "privacy_act_condition_met"},
+        {"name": "recipient_address_on_file"}
+      ],
+      "retention_class": "disclosure_accounting",
+      "description": "A record leaves the agency only on consent or a listed condition, and the disclosure is accounted for.",
+      "source": "GOV-PA-01"
+    }
+  ]
+}
