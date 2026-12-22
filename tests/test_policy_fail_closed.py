@@ -198,12 +198,12 @@ def test_denied_actions_never_reach_a_handler() -> None:
         purpose="model_review",
     )
     with pytest.raises(PolicyDenied) as caught:
-        run.act("notify_model_owner", {"to": "somewhere-else"}, key="k-1")
+        run.act("promote_model_to_production", {}, key="k-1")
     assert caught.value.reason_code == "not_permitted"
     assert calls == []
     assert caught.value.action_id is not None
     exact = platform.why(caught.value.action_id, reader="p.auditor", reason="test")
-    assert exact == "destination_not_allowlisted"
+    assert exact == "purpose_mismatch"
     # The same run can act where the pack allows it, so the refusal was the reason.
     run.act("open_model_review_case", {}, key="k-2")
     assert calls == ["open_model_review_case"]
