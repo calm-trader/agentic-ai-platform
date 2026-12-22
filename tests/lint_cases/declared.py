@@ -1,0 +1,242 @@
+"""A well-declared app, and one planted fault per declaration rule.
+
+``CLEAN`` builds the sound version. Each entry in ``FAULTS`` changes one thing, so the
+clean app is the twin of every fault.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
+
+from causeway.contracts.action import ActionIntent, CredentialGrant
+from causeway.contracts.facts import Fact, FactRequest
+from causeway.contracts.human import ApprovalRequirement
+from causeway.contracts.limits import Limit, LimitScope
+from causeway.contracts.risk import RiskTier
+from causeway.registry.capability import (
+    ArgumentBindings,
+    ArgumentSpec,
+    ArgumentType,
+    Capability,
+    CapabilityResult,
+    OutputSpec,
+)
+
+TODAY = date(2030, 1, 1)
+
+
+@dataclass(frozen=True)
+class StandInRule:
+    """The fields of the policy rule that the linter reads."""
+
+    id: str
+    effect: str
+    capabilities: frozenset[str]
+    principal_roles: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class StandInPack:
+    rules: tuple[StandInRule, ...]
+    hard_deny_capabilities: frozenset[str] = frozenset()
+
+
+class ConsentRecords:
+    """Reads release consent."""
+
+    names = frozenset({"release_consent_on_file"})
+
+    def fetch(self, request: FactRequest) -> Fact | None:
+        return Fact(
+            name=request.name,
+            holds=True,
+            source="consents",
+            ref="c-1",
+            observed_at=datetime.now(UTC),
+            request_digest=request.digest,
+        )
+
+
+def summarise(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+    return CapabilityResult(output={"summary": "..."})
+
+
+def pay(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+    return CapabilityResult(output={"payment_ref": "p-1"})
+
+
+def pay_and_tell(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+    answer = {"payment_ref": "p-1", "ledger_row": 7}
+    return CapabilityResult(output=answer)
+
+
+def landed(intent: ActionIntent, result: CapabilityResult) -> bool:
+    return True
+
+
+def settled(intent: ActionIntent, key: str | None) -> bool | None:
+    return None
+
+
+READ = Capability(
+    id="summarise_claim",
+    version="1",
+    owner="Director of Claims",
+    domain="claims",
+    summary="Summarise one claim for the officer handling it",
+    risk_tier=RiskTier.R1_INTERNAL_READ,
+    arguments=(ArgumentSpec("claim_id", ArgumentType.STRING, "claim", pattern=r"CL-\d{6}"),),
+    bindings=ArgumentBindings(subject="claim_id"),
+    handler=summarise,
+    labels=frozenset({"claim_file"}),
+    outputs=(OutputSpec("summary", label="claim_file"),),
+)
+
+PAY = Capability(
+    id="pay_claim",
+    version="1",
+    owner="Director of Claims",
+    domain="claims",
+    summary="Pay an approved claim",
+    risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
+    arguments=(
+        ArgumentSpec("claim_id", ArgumentType.STRING, "claim", pattern=r"CL-\d{6}"),
+        ArgumentSpec("total", ArgumentType.DECIMAL, "how much"),
+        ArgumentSpec("note", ArgumentType.STRING, "why", free_text=True, max_length=400),
+    ),
+    bindings=ArgumentBindings(subject="claim_id", amount="total", fixed_currency="USD"),
+    handler=pay,
+    verifier=landed,
+    reconciler=settled,
+    irreversible=True,
+    max_amount=Decimal(500),
+    limits=(Limit(LimitScope.SUBJECT, timedelta(days=30), max_amount=Decimal(1000)),),
+    approval=ApprovalRequirement("claims", frozenset({"claims_supervisor"})),
+    outputs=(OutputSpec("payment_ref"),),
+)
+
+
+@dataclass
+class App:
+    """Stands in for ``AppSpec`` while its profile module is being written."""
+
+    capabilities: list[Capability] = field(default_factory=lambda: [READ, PAY])
+    owner: str = "Director of Claims"
+    review_by: date = TODAY
+    requesters: frozenset[str] = frozenset({"claims_officer"})
+    allowed: frozenset[str] | None = None
+
+    def spec(self) -> Any:
+        ids = frozenset(c.id for c in self.capabilities)
+        rule = StandInRule(
+            "claims-work", "allow", ids if self.allowed is None else self.allowed, self.requesters
+        )
+        return SimpleNamespace(
+            name="claims-desk",
+            use_case=SimpleNamespace(owner=self.owner, review_by=self.review_by),
+            capabilities=tuple(self.capabilities),
+            domain_packs=(StandInPack((rule,)),),
+            fact_providers=(ConsentRecords(),),
+        )
+
+
+def CLEAN() -> Any:
+    return App().spec()
+
+
+def _pay(**changes: Any) -> App:
+    return App(capabilities=[READ, replace(PAY, **changes)])
+
+
+def _note(**changes: Any) -> App:
+    first, second, note = PAY.arguments
+    return _pay(arguments=(first, second, replace(note, **changes)))
+
+
+def _claim_pattern(pattern: str) -> App:
+    return _pay(arguments=(replace(PAY.arguments[0], pattern=pattern), *PAY.arguments[1:]))
+
+
+FAULTS: dict[str, dict[str, Callable[[], App]]] = {
+    "CWL201": {
+        "generic id": lambda: _pay(id="run_sql"),
+        "generic id with a prefix": lambda: _pay(id="claims.execute"),
+        "http verb": lambda: _pay(id="httpPost"),
+        "generic verb and object": lambda: _pay(id="send_request"),
+        "raw argument": lambda: App(
+            capabilities=[
+                replace(
+                    READ,
+                    arguments=(*READ.arguments, ArgumentSpec("sql", ArgumentType.STRING, "query")),
+                )
+            ]
+        ),
+    },
+    "CWL202": {
+        "prose not marked": lambda: _note(free_text=False),
+        "prose with no end": lambda: _note(max_length=None),
+        "a list, whose pattern is not applied": lambda: _pay(
+            arguments=(
+                *PAY.arguments,
+                ArgumentSpec("reasons", ArgumentType.STRING_LIST, "why", pattern=r"[A-Z]{3}"),
+            )
+        ),
+        "prose the approver sees masked": lambda: _note(accepts_labels=frozenset({"claim_file"})),
+    },
+    "CWL203": {
+        "permanent and only R2": lambda: _pay(risk_tier=RiskTier.R2_REVERSIBLE_WRITE),
+    },
+    "CWL204": {
+        "read with bare output": lambda: App(
+            capabilities=[replace(READ, outputs=(OutputSpec("summary"),))]
+        ),
+        "personal name": lambda: _pay(
+            outputs=(OutputSpec("payment_ref"), OutputSpec("claimant_email"))
+        ),
+    },
+    "CWL205": {"extra key": lambda: _pay(handler=pay_and_tell)},
+    "CWL206": {
+        "records the consent it relies on": lambda: _pay(
+            summary="Record consent to release a claim file"
+        ),
+    },
+    "CWL207": {"no reconciler": lambda: _pay(reconciler=None)},
+    "CWL208": {
+        "cap but no total": lambda: _pay(limits=()),
+        "count without a cap": lambda: _pay(
+            max_amount=None,
+            limits=(Limit(LimitScope.SUBJECT, timedelta(days=1), max_count=3),),
+        ),
+        "money that is not bound": lambda: _pay(
+            arguments=(
+                PAY.arguments[0],
+                ArgumentSpec("refund_amount", ArgumentType.DECIMAL, "how much"),
+            ),
+            bindings=ArgumentBindings(subject="claim_id"),
+            max_amount=None,
+            limits=(),
+        ),
+    },
+    "CWL209": {
+        "anything": lambda: _claim_pattern(r".+"),
+        "letters and spaces": lambda: _claim_pattern(r"[A-Za-z .,'-]{1,80}"),
+        "long only": lambda: _claim_pattern(r"[\w\s]{70,}"),
+        "capitals": lambda: _claim_pattern(r"[A-Z ]+"),
+        "tabs": lambda: _claim_pattern(r"[a-z\t]+"),
+        "slow": lambda: _claim_pattern(r"([a-z ]+)+X"),
+    },
+    "CWL210": {
+        name: lambda name=name: App(owner=name)  # type: ignore[misc]
+        for name in ("Claims Team", "claims@example.test", "#claims", "ml-platform", " ", "TBD")
+    },
+    "CWL211": {"yesterday": lambda: App(review_by=TODAY - timedelta(days=1))},
+    "CWL212": {
+        "same role": lambda: App(requesters=frozenset({"claims_officer", "claims_supervisor"})),
+    },
+    "CWL213": {"no rule": lambda: App(allowed=frozenset({"summarise_claim"}))},
+}
