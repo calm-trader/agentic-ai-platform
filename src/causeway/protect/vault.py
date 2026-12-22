@@ -40,7 +40,11 @@ _TAG_LETTERS = str.maketrans("0123456789abcdef", "abcdefghijklmnop")
 """Tags use letters only, so a token can never look like an account number."""
 
 _TOKEN = re.compile(r"\[([A-Za-z0-9_.\-]+):([a-p]{10,64})\]")
-_WITHHELD = re.compile(r"\[\s*([A-Za-z0-9_.\-]+)\s+withheld\s*\]", re.IGNORECASE)
+WITHHELD = "[withheld]"
+"""Says nothing about what was held back. "[NOTES withheld]" would tell a reader that
+there are psychotherapy notes, which is the thing being protected."""
+
+_WITHHELD = re.compile(r"\[\s*(?:[A-Za-z0-9_.\-]+\s+)?withheld\s*\]", re.IGNORECASE)
 _TOKEN_LIKE = re.compile(r"\[\s*([A-Za-z0-9_.\-]+)\s*:[^\]\n]{0,80}\]?")
 
 
@@ -157,7 +161,7 @@ class TokenVault:
         if declared.storable:
             self._remember(value, label)
         if declared.fallback is Fallback.WITHHOLD or not declared.storable:
-            return f"[{_display(label)} withheld]"
+            return WITHHELD
         return self._issue(value, body, declared, inner | {label})
 
     def protect_all(self, value: Any, labels: Iterable[str]) -> str:
@@ -436,7 +440,7 @@ class TokenVault:
         for hit in detect(text, context=context):
             label = self._label_for(hit.detector)
             if label is None:
-                marker = f"[{hit.detector.value.upper()} withheld]"
+                marker = WITHHELD
                 spans.append(_Span(hit.start, hit.end, frozenset(), marker))
             else:
                 spans.append(_Span(hit.start, hit.end, frozenset({label})))

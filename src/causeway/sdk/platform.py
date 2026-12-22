@@ -101,6 +101,7 @@ class Platform:
         pack.validate_against(registry)
         directory = FactDirectory(spec.fact_providers)
         models = catalog or offline_catalog(spec)
+        models.check(profile.labels)
         active_signer = signer or HmacSigner()
         active_store = store or MemoryStore()
 
@@ -136,7 +137,9 @@ class Platform:
             models=gateway,
             approvals=approvals,
             credentials=credentials,
-            agent_clear_labels=agent_card.permitted_labels if agent_card else frozenset(),
+            agent_clear_labels=(
+                models.cleared_labels(agent_card, profile.labels) if agent_card else frozenset()
+            ),
             audience=AUDIENCE,
             clock=clock,
         )
@@ -157,8 +160,10 @@ class Platform:
             models=gateway,
             approvals=approvals,
             guard=guard,
-            retrieval=RetrievalGateway(spec.knowledge),
-            memory=MemoryPlane(),
+            retrieval=RetrievalGateway(
+                spec.knowledge, labels=profile.labels, purposes=profile.purposes
+            ),
+            memory=MemoryPlane(store=active_store, labels=profile.labels),
             clock=clock,
         )
 

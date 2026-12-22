@@ -85,13 +85,13 @@ def test_ordinary_brackets_are_text() -> None:
 
 def test_a_withheld_label_gives_a_marker_that_does_not_resolve() -> None:
     box = vault()
-    assert box.protect("session text", "notes") == "[NOTES withheld]"
-    assert box.protect("other text", "notes") == "[NOTES withheld]"
+    assert box.protect("session text", "notes") == "[withheld]"
+    assert box.protect("other text", "notes") == "[withheld]"
 
 
 def test_data_that_may_not_be_stored_is_not_even_kept_here() -> None:
     box = vault()
-    assert box.protect("9731", "cvv") == "[CVV withheld]"
+    assert box.protect("9731", "cvv") == "[withheld]"
     assert box._entries == {} and box._known == {}
 
 
@@ -141,7 +141,7 @@ def test_order_does_not_matter_when_looking_for_copies() -> None:
 def test_shapes_nobody_labelled_are_masked_too() -> None:
     shown = vault().protect_tree({"text": f"{SSN} or a@b.example"}, {})
     assert shown["text"].startswith("[SSN:")
-    assert shown["text"].endswith("or [EMAIL withheld]")
+    assert shown["text"].endswith("or [withheld]")
 
 
 def test_labels_apply_at_any_depth_and_by_path() -> None:
@@ -214,7 +214,7 @@ def test_a_cleared_reader_sees_the_label_and_nothing_nested_in_it() -> None:
 
 def test_what_may_not_be_stored_is_never_clear() -> None:
     view = vault().view({"c": "9731"}, {"c": "cvv"}, clear=frozenset({"cvv"}))
-    assert view.data == {"c": "[CVV withheld]"}
+    assert view.data == {"c": "[withheld]"}
     assert view.clear == frozenset()
 
 

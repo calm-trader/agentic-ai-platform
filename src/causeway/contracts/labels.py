@@ -11,7 +11,7 @@ configuration error, never "probably fine".
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -50,12 +50,19 @@ class DataLabel:
 class LabelScheme:
     """The closed set of labels a deployment knows."""
 
-    def __init__(self, labels: Iterable[DataLabel] = ()) -> None:
+    def __init__(
+        self, labels: Iterable[DataLabel] = (), *, detectors: Mapping[str, str] | None = None
+    ) -> None:
+        """``detectors`` maps a pattern detector, such as ``email``, to the label its
+        hits belong to. A hit nobody mapped is protected and accepted nowhere."""
         self._labels: dict[str, DataLabel] = {}
         for label in labels:
             if label.id in self._labels:
                 raise ConfigurationError(f"label {label.id!r} is declared twice")
             self._labels[label.id] = label
+        self.detectors: dict[str, str] = dict(detectors or {})
+        for label_id in self.detectors.values():
+            self.get(label_id)
 
     def get(self, label_id: str) -> DataLabel:
         """Look a label up, refusing one nobody declared."""

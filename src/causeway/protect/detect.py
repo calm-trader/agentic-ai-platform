@@ -182,7 +182,7 @@ def detector_labels(
     A hit nobody mapped returns ``None``. Callers must treat that as "protected and
     accepted nowhere", because the deployment never said how to handle it.
     """
-    chosen = dict(mapping or {})
+    chosen = {**labels.detectors, **(mapping or {})}
     unknown = sorted(set(chosen) - {item.value for item in Detector})
     if unknown:
         raise ConfigurationError(f"no such detector: {unknown}")

@@ -55,7 +55,7 @@ from ..human.decisions import HumanDecisionService, Standing
 from ..ids import new_action_id, new_nonce
 from ..judgment.questions import read_guardrails
 from ..policy.engine import PolicyEngine
-from ..protect import TokenVault, check_arguments, check_egress, project_output
+from ..protect import TokenVault, check_arguments, check_egress, imply_labels, project_output
 from ..registry.capability import Capability, CapabilityRegistry, CapabilityResult
 from .credentials import CredentialBroker, LocalCredentialBroker
 from .facts import FactDirectory
@@ -131,7 +131,6 @@ class Attempt:
     result: CapabilityResult | None = None
     verified: bool | None = None
     output: dict[str, Any] = field(default_factory=dict)
-    output_labels: frozenset[str] = frozenset()
     receipt: ExecutionReceipt | None = None
 
     @property
@@ -523,6 +522,9 @@ class TransactionGuard:
     def _normalise_arguments(self, attempt: Attempt) -> None:
         """Validate against the schema. Unknown arguments are refused, not dropped."""
         attempt.arguments = attempt.cap.normalise(attempt.arguments)
+        attempt.argument_labels = imply_labels(
+            attempt.cap, attempt.arguments, attempt.argument_labels
+        )
 
     def _derive_intent(self, attempt: Attempt) -> None:
         """Read every value policy cares about out of the arguments themselves."""
@@ -926,15 +928,13 @@ class TransactionGuard:
             attempt.cap, attempt.result.output, attempt.grant.fields, attempt.act.requested_fields
         )
         by_field = {s.name: s.label for s in attempt.cap.outputs if s.label and s.name in released}
-        attempt.output_labels = frozenset(by_field.values())
         clear = self._agent_clear_labels
         if Obligation.REDACT_PROTECTED_FIELDS in attempt.ruling.obligations:
             clear = frozenset()
-        masked = {name: label for name, label in by_field.items() if label not in clear}
-        attempt.output = self.vault(attempt.act.run_id).protect_tree(released, masked)
-        shown = attempt.output_labels - frozenset(masked.values())
-        if shown:
-            self._store.add_run_labels(attempt.act.run_id, shown)
+        shown = self.vault(attempt.act.run_id).view(released, by_field, clear=clear)
+        attempt.output = shown.data
+        if shown.clear:
+            self._store.add_run_labels(attempt.act.run_id, shown.clear)
 
     def _record_outcome(self, attempt: Attempt) -> None:
         """Close the action and write the receipt, with any disclosure entry."""

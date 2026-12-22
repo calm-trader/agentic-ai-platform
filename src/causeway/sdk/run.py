@@ -29,6 +29,7 @@ from ..contracts.store import EventDraft
 from ..errors import ApprovalRequired, ContractViolation, OutcomeUnknown, PolicyDenied
 from ..evidence import events
 from ..gateway.model_gateway import RunContext
+from ..knowledge.memory import MemoryEntry, MemoryScope
 from ..knowledge.retrieval import RetrievalResult
 from ..runtime.budgets import BudgetLedger
 from ..verify.falsify import FalsificationReport, FalsificationSuite
@@ -193,11 +194,18 @@ class AgentRun:
         return self.judge(labels).ask(state, questions)
 
     def falsify(
-        self, suite: FalsificationSuite, state: State, *, subject: str = ""
+        self,
+        suite: FalsificationSuite,
+        state: State,
+        *,
+        subject: str = "",
+        labels: Mapping[str, frozenset[str]] | None = None,
     ) -> FalsificationReport:
         """Try to break a claim, and record what survived."""
-        self.budget.charge_judgment(cost=JUDGMENT_COST)
-        report = suite.run(self.judge(), state, subject=subject)
+        report = suite.run(self.judge(labels), state, subject=subject)
+        self.budget.charge_judgment(
+            calls=report.judge_calls, cost=JUDGMENT_COST * report.judge_calls
+        )
         self.record(
             events.FALSIFICATION_RUN,
             {
@@ -210,10 +218,18 @@ class AgentRun:
         )
         return report
 
-    def deliberate(self, case: ReviewCase, supervisors: Sequence[Supervisor]) -> BoardDecision:
+    def deliberate(
+        self,
+        case: ReviewCase,
+        supervisors: Sequence[Supervisor],
+        *,
+        labels: Mapping[str, frozenset[str]] | None = None,
+    ) -> BoardDecision:
         """Ask a board of model supervisors, each with a narrow charter."""
-        self.budget.charge_judgment(calls=len(supervisors), cost=JUDGMENT_COST * len(supervisors))
-        decision = SupervisorBoard(list(supervisors)).deliberate(case, self.judge())
+        decision = SupervisorBoard(list(supervisors)).deliberate(case, self.judge(labels))
+        self.budget.charge_judgment(
+            calls=decision.judge_calls, cost=JUDGMENT_COST * decision.judge_calls
+        )
         self.record(
             events.BOARD_DELIBERATED,
             {"outcome": decision.outcome.value, "members": len(decision.verdicts)},
@@ -234,9 +250,20 @@ class AgentRun:
 
     # -- knowledge ------------------------------------------------------------
 
-    def retrieve(self, query: str, *, limit: int = 5) -> RetrievalResult:
-        """Search documents this person may see, for this run's purpose."""
-        result = self.platform.retrieval.query(query, delegation=self.delegation, limit=limit)
+    def retrieve(
+        self, query: str, *, limit: int = 5, allowed_labels: frozenset[str] = frozenset()
+    ) -> RetrievalResult:
+        """Search documents this person may see, for this run's purpose.
+
+        Labelled documents are left out unless their label is named here.
+        """
+        result = self.platform.retrieval.query(
+            query,
+            delegation=self.delegation,
+            allowed_labels=allowed_labels,
+            limit=limit,
+            now=self.platform.clock(),
+        )
         self.budget.charge_retrieval(len(result.chunks))
         self.record(
             events.RETRIEVAL_PERFORMED,
@@ -245,6 +272,42 @@ class AgentRun:
             domain=EventDomain.RETRIEVAL,
         )
         return result
+
+    def remember(
+        self,
+        key: str,
+        value: str,
+        *,
+        scope: MemoryScope = MemoryScope.TASK,
+        provenance: str = "agent",
+        case_id: str | None = None,
+        ttl: timedelta | None = None,
+    ) -> MemoryEntry:
+        """Write a note. It carries the labels of everything this run saw in clear."""
+        return self.platform.memory.write(
+            delegation=self.delegation,
+            vault=self.platform.guard.vault(self.run_id),
+            scope=scope,
+            key=key,
+            value=value,
+            provenance=provenance,
+            case_id=case_id,
+            ttl=ttl,
+            now=self.platform.clock(),
+        )
+
+    def recall(
+        self, key: str, *, scope: MemoryScope = MemoryScope.TASK, case_id: str | None = None
+    ) -> MemoryEntry | None:
+        """Read a note back. Treat it as untrusted: an earlier run wrote it."""
+        return self.platform.memory.read(
+            delegation=self.delegation,
+            vault=self.platform.guard.vault(self.run_id),
+            scope=scope,
+            key=key,
+            case_id=case_id,
+            now=self.platform.clock(),
+        )
 
     # -- evidence -------------------------------------------------------------
 

@@ -25,7 +25,7 @@ from ..contracts.identity import DataClass
 from ..contracts.labels import Fallback, LabelScheme
 from ..contracts.purpose import PurposeRegistry
 from ..errors import ConfigurationError, ContractViolation
-from ..protect.vault import TokenVault
+from ..protect.vault import WITHHELD, TokenVault
 from .access import EnvelopeCheck, class_within, open_envelope
 
 SHARED = "*"
@@ -123,7 +123,7 @@ class RetrievalResult:
             return vault.protect_tree(state, labels)
         for source, chunk in zip(state["sources"], self.chunks, strict=True):
             if chunk.label is not None:
-                source["text"] = f"[{chunk.label.upper()} withheld]"
+                source["text"] = WITHHELD
         return state
 
 
