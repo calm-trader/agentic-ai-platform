@@ -1,0 +1,444 @@
+"""Fill in every number, table and program output the documentation quotes.
+
+    python docs/tools/facts.py            write them
+    python docs/tools/facts.py --check    say what is out of date, change nothing
+
+Three things in a page belong to this script:
+
+* a value between ``<!-- fact:NAME -->`` and ``<!-- /fact -->``;
+* the ``text output`` block after a ``python run`` block, which is what that code printed.
+  The blocks of one page run in order and share their names, as a reader would run them;
+* the lines under each ``$ command`` in a ``console run`` block.
+
+Nobody types a count by hand, so nobody can forget to change one.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import inspect
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
+from functools import partial
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DOCS = ROOT / "docs"
+
+FACT = re.compile(r"(<!-- fact:([\w.-]+) -->)(.*?)(<!-- /fact -->)", re.S)
+BLOCKS = re.compile(
+    r"(```python run\n(.*?)```\n)(?:(\s*```text output\n)(.*?)(```))?"
+    r"|(```console run\n)(.*?)(```)",
+    re.S,
+)
+
+VARIES = (
+    (re.compile(r"\[([A-Z][A-Z_.]*):[a-z]{10}\]"), r"[\1:]"),
+    (re.compile(r"\b(act|run|apr|dec|dlg|evt)[-_][0-9A-Za-z]{6,}\b"), r"\1"),
+    (re.compile(r"\b20\d\d-\d\d-\d\d(T[\d:.+Z-]+)?"), "date"),
+    (re.compile(r"\bin \d+(\.\d+)? ?(ms|s)\b"), "time"),
+    (re.compile(r"\b[0-9a-f]{12,64}\b"), "digest"),
+)
+"""What differs between two honest runs. It is left as it was if nothing else changed."""
+
+_FACTS: dict[str, Callable[[], str]] = {}
+
+
+def fact(name: str) -> Callable[[Callable[[], str]], Callable[[], str]]:
+    """Register the source of one value."""
+
+    def keep(source: Callable[[], str]) -> Callable[[], str]:
+        _FACTS[name] = source
+        return source
+
+    return keep
+
+
+def table(head: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
+    """A Markdown table on lines of its own."""
+    lines = [head, tuple("---" for _ in head), *rows]
+    cells = ("| " + " | ".join(cell.replace("|", "\\|") for cell in line) + " |" for line in lines)
+    return "\n\n" + "\n".join(cells) + "\n\n"
+
+
+def first_paragraph(text: str | None) -> str:
+    """The first paragraph of a docstring, on one line."""
+    lead = " ".join((text or "").strip().split("\n\n")[0].split())
+    return re.sub(r"\*(\w+)\*", r"\1", lead).replace("``", "`")
+
+
+# -- the code -------------------------------------------------------------------
+
+
+def _lines(folder: Path) -> int:
+    return sum(
+        1
+        for path in folder.rglob("*.py")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    )
+
+
+@fact("src.lines")
+def _src_lines() -> str:
+    return f"{_lines(ROOT / 'src/causeway'):,}"
+
+
+@fact("tests.count")
+def _tests() -> str:
+    found = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "tests"],
+        cwd=ROOT, env=_env(), capture_output=True, text=True, check=False,
+    )
+    count = re.search(r"^(\d+) tests? collected", found.stdout, re.M)
+    if count is None:
+        raise RuntimeError(f"pytest could not collect the tests:\n{found.stdout[-1500:]}")
+    return f"{int(count[1]):,}"
+
+
+@fact("dependencies.count")
+def _dependencies() -> str:
+    import tomllib
+
+    listed = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    count = len(listed["project"]["dependencies"])
+    return "no" if count == 0 else str(count)
+
+
+@fact("steps.entry.count")
+def _entry() -> str:
+    from causeway.gateway.transaction_guard import ENTRY_STEPS
+
+    return str(len(ENTRY_STEPS))
+
+
+@fact("steps.commit.count")
+def _commit() -> str:
+    from causeway.gateway.transaction_guard import COMMIT_STEPS
+
+    return str(len(COMMIT_STEPS))
+
+
+def _steps(names: tuple[str, ...]) -> str:
+    from causeway.gateway.transaction_guard import TransactionGuard
+
+    rows = []
+    for number, name in enumerate(names, 1):
+        body = getattr(TransactionGuard, name, None) or getattr(TransactionGuard, f"_{name}")
+        rows.append((str(number), f"`{name}`", first_paragraph(inspect.getdoc(body))))
+    return table(("", "Step", "What it does"), rows)
+
+
+@fact("steps.entry.table")
+def _entry_table() -> str:
+    from causeway.gateway.transaction_guard import ENTRY_STEPS
+
+    return _steps(tuple(getattr(step, "__name__", step) for step in ENTRY_STEPS))
+
+
+@fact("steps.commit.table")
+def _commit_table() -> str:
+    from causeway.gateway.transaction_guard import COMMIT_STEPS
+
+    return _steps(tuple(getattr(step, "__name__", step) for step in COMMIT_STEPS))
+
+
+@fact("events.table")
+def _events() -> str:
+    from causeway.evidence import events
+
+    kinds = sorted(
+        value
+        for name, value in vars(events).items()
+        if name.isupper() and isinstance(value, str) and re.fullmatch(r"[a-z]+\.[a-z_]+", value)
+    )
+    rows = [(f"`{k}`", ", ".join(f"`{f}`" for f in sorted(events.open_fields(k)))) for k in kinds]
+    return table(("Event", "What its open part may hold"), rows)
+
+
+@fact("lint.count")
+def _lint_count() -> str:
+    from causeway.lint.catalogue import RULES
+
+    return str(len(RULES))
+
+
+@fact("lint.table")
+def _lint_table() -> str:
+    from causeway.lint.catalogue import RULES
+
+    rows = [(f"`{name}`", rule.severity.name.lower(), rule.title) for name, rule in RULES.items()]
+    return table(("Rule", "Kind", "What it finds"), rows)
+
+
+# -- checks and commands --------------------------------------------------------
+
+
+@fact("checks.count")
+def _checks() -> str:
+    from causeway.conformance.catalogue import CHECKS
+
+    return str(len(CHECKS))
+
+
+@fact("checks.table")
+def _checks_table() -> str:
+    from causeway.conformance.catalogue import CHECKS
+
+    checks = CHECKS.values() if isinstance(CHECKS, dict) else CHECKS
+    return table(
+        ("Check", "What holds when it passes", "Without it, someone could"),
+        [(f"`{c.id}`", c.title, c.without_it) for c in checks],
+    )
+
+
+# -- profiles and applications --------------------------------------------------
+
+
+def _controls(profile: str) -> list[dict[str, object]]:
+    path = ROOT / "src/causeway/profiles" / profile / "controls.json"
+    found = json.loads(path.read_text(encoding="utf-8"))["controls"]
+    assert isinstance(found, list)
+    return found
+
+
+_STATUS = {
+    "in_force": "in force",
+    "final_not_in_effect": "final, not in effect yet",
+    "proposed": "proposed, not law",
+    "guidance": "guidance",
+    "industry_standard": "industry standard",
+}
+
+
+def _control_table(profile: str) -> str:
+    rows = []
+    for item in _controls(profile):
+        proof = [f"`{name}`" for name in [*(item.get("checks") or []), *(item.get("tests") or [])]]
+        rows.append(
+            (
+                str(item["source"]),
+                _STATUS[str(item["status"])],
+                str(item["coverage"]),
+                ", ".join(proof) or "none",
+            )
+        )
+    return table(("Source", "Status", "Coverage", "Shown by"), rows)
+
+
+def _control_count(profile: str) -> str:
+    return str(len(_controls(profile)))
+
+
+for _profile in ("healthcare", "financial", "government"):
+    fact(f"controls.{_profile}.table")(partial(_control_table, _profile))
+    fact(f"controls.{_profile}.count")(partial(_control_count, _profile))
+
+
+@fact("controls.summary")
+def _summary() -> str:
+    rows = []
+    for name in ("healthcare", "financial", "government"):
+        count = Counter(str(item["coverage"]) for item in _controls(name))
+        kinds = ("enforced", "supported", "organisation")
+        rows.append((f"`{name}`", *(str(count[kind]) for kind in kinds)))
+    return table(("Profile", "Enforced", "Supported", "Your organisation"), rows)
+
+
+def _scenes(app: str) -> str:
+    """How many scenes an application's story has, counted in what it prints."""
+    out = _shell(f"python -m apps.{app}.scenarios")
+    return str(len(re.findall(r"^ ?\d+\. ", out, re.M)))
+
+
+for _app in ("patient_access", "client_service", "benefits_casework"):
+    fact(f"scenes.{_app}")(partial(_scenes, _app))
+
+
+@fact("decisions.table")
+def _decisions() -> str:
+    rows = []
+    for path in sorted((DOCS / "decisions").glob("0*.md")):
+        text = path.read_text(encoding="utf-8")
+        title = text.splitlines()[0].removeprefix("# ")
+        number, name = title.split(" ", 1)
+        status = re.search(r"\*\*Status:\*\* (.+)", text)
+        rows.append((f"[{number}]({path.name})", name, status[1] if status else ""))
+    return table(("", "Decision", "Status"), rows)
+
+
+@fact("charts.count")
+def _charts() -> str:
+    return str(len(list((DOCS / "charts").glob("*.svg"))))
+
+
+@fact("sources.date")
+def _as_of() -> str:
+    path = ROOT / "src/causeway/profiles/healthcare/controls.json"
+    return str(json.loads(path.read_text(encoding="utf-8"))["as_of"])
+
+
+# -- running what a page shows --------------------------------------------------
+
+
+def _env() -> dict[str, str]:
+    here = str(Path(sys.executable).parent)
+    return {
+        **os.environ,
+        "PATH": here + os.pathsep + os.environ.get("PATH", ""),
+        "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT)]),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "COLUMNS": "100",
+        "NO_COLOR": "1",
+    }
+
+
+def _shell(command: str, folder: Path = ROOT) -> str:
+    """What a command prints, errors included, whatever it exits with."""
+    ran = subprocess.run(
+        command, shell=True, cwd=folder, env=_env(), check=False, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600,
+    )
+    return ran.stdout
+
+
+def same(old: str, new: str) -> bool:
+    """Whether two outputs differ only in ids, tokens and dates."""
+
+    def plain(text: str) -> str:
+        for pattern, short in VARIES:
+            text = pattern.sub(short, text)
+        return "\n".join(line.rstrip() for line in text.strip().splitlines())
+
+    return plain(old) == plain(new)
+
+
+def missing_part(code: str) -> str | None:
+    """A part of the project this code needs and this checkout does not have."""
+    needs = {
+        "causeway ": "causeway.cli.check",
+        "causeway.conformance": "causeway.conformance",
+        "causeway.adapters": "causeway.adapters",
+        "apps.sparring_partner": "apps.sparring_partner",
+    }
+    for text, module in needs.items():
+        in_console = text != "causeway " or re.search(r"^\$ causeway ", code, re.M)
+        if text in code and in_console and not _has(module):
+            return module
+    return None
+
+
+def _has(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+def _run_blocks(page: Path, text: str) -> str:
+    """Do what a reader would do: run the page's blocks in order, in one empty folder."""
+    space: dict[str, object] = {"__name__": f"docs_{page.stem}"}
+
+    def python(match: re.Match[str]) -> str:
+        block, code, opening, old, closing = match.group(1, 2, 3, 4, 5)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            exec(compile(code, str(page), "exec"), space)
+        new = printed.getvalue().rstrip() + "\n"
+        if opening is None:
+            if new.strip():
+                raise RuntimeError(f"{page.name}: a block prints and has no output block")
+            return str(block)
+        return f"{block}{opening}{old if same(old, new) else new}{closing}"
+
+    def console(match: re.Match[str]) -> str:
+        opening, body, closing = match.group(6, 7, 8)
+        parts = re.split(r"^(\$ .*)\n", body, flags=re.M)
+        shown = ""
+        for command, old in zip(parts[1::2], parts[2::2], strict=True):
+            new = _shell(command[2:], Path.cwd()).strip("\n") + "\n"
+            shown += command + "\n" + (old if same(old, new) else new)
+        return f"{opening}{shown}{closing}"
+
+    def run(match: re.Match[str]) -> str:
+        return python(match) if match[1] else console(match)
+
+    before = Path.cwd()
+    with tempfile.TemporaryDirectory() as folder:
+        # A page may write files, such as a store. They do not belong in the repository.
+        os.chdir(folder)
+        sys.path.insert(0, folder)
+        try:
+            return BLOCKS.sub(run, text)
+        finally:
+            sys.path.remove(folder)
+            os.chdir(before)
+
+
+def refresh(page: Path) -> str:
+    """The text a page should have."""
+    text = page.read_text(encoding="utf-8")
+
+    def fill(match: re.Match[str]) -> str:
+        opening, name, _, closing = match.groups()
+        if name not in _FACTS:
+            raise KeyError(f"{page.name} asks for a fact nobody provides: {name}")
+        if name.startswith("checks.") and not _has("causeway.conformance"):
+            return match[0]
+        return opening + value(name) + closing
+
+    text = FACT.sub(fill, text)
+    code = "\n".join(match[0] for match in BLOCKS.finditer(text))
+    if not code:
+        return text
+    absent = missing_part(code)
+    if absent is not None:
+        print(f"{page.relative_to(ROOT)}: not run, this checkout has no {absent}")
+        return text
+    return _run_blocks(page, text)
+
+
+_known: dict[str, str] = {}
+
+
+def value(name: str) -> str:
+    """One fact, worked out once."""
+    if name not in _known:
+        _known[name] = _FACTS[name]()
+    return _known[name]
+
+
+def pages() -> Iterator[Path]:
+    """Every page this script looks after."""
+    yield ROOT / "README.md"
+    yield ROOT / "CHANGELOG.md"
+    yield from sorted(DOCS.rglob("*.md"))
+
+
+def main(arguments: list[str]) -> int:
+    """Write the values, or only report the pages that are out of date."""
+    sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
+    check, names = "--check" in arguments, [a for a in arguments if not a.startswith("-")]
+    stale = []
+    for page in pages():
+        if names and not any(name in str(page) for name in names):
+            continue
+        new = refresh(page)
+        if new != page.read_text(encoding="utf-8"):
+            stale.append(str(page.relative_to(ROOT)))
+            if not check:
+                page.write_text(new, encoding="utf-8")
+    print(("out of date: " if check else "updated: ") + (", ".join(stale) or "nothing"))
+    return 1 if check and stale else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
