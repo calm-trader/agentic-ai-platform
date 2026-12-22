@@ -99,3 +99,37 @@ def test_one_person_has_one_reference_per_tenant() -> None:
     ref = lambda tenant: events.subject_ref(SIGNER, tenant=tenant, subject="c-1")  # noqa: E731
     assert ref("a") == ref("a") == SIGNER.tag("subject", "a|c-1")
     assert ref("a") != ref("b")
+
+
+@pytest.mark.parametrize(
+    ("kind", "fields"),
+    [
+        (events.RUN_STARTED, "workflow workflow_version"),
+        (events.RUN_RESUMED, "workflow"),
+        (events.RUN_PAUSED, "status step"),
+        (events.RUN_FINISHED, "status step steps"),
+        (events.RUN_FAILED, "status step steps"),
+        (events.DELEGATION_ATTENUATED, "depth capabilities"),
+        (events.ACTION_PROPOSED, "capability capability_version risk_tier purpose"),
+        (events.ACTION_SUCCEEDED, "capability verified"),
+        (events.ACTION_UNVERIFIED, "capability verified"),
+        (events.ACTION_UNKNOWN, "cause"),
+        (events.ACTION_RECONCILED, "landed"),
+        (events.ACTION_DUPLICATE, "original_action_id"),
+        (events.POLICY_EVALUATED, "decision_id effect policy_version tier_reached"),
+        (events.POLICY_DENIED, "public_code retryable"),
+        (events.APPROVAL_REQUESTED, "approval_id queue quorum"),
+        (events.VOTE_CAST, "approval_id outcome"),
+        (events.EMERGENCY_REVIEW_OPENED, "approval_id"),
+        (events.DISCLOSURE_RECORDED, "purpose"),
+        (events.FALSIFICATION_RUN, "suite verdict refuted"),
+        (events.BOARD_DELIBERATED, "outcome members"),
+        (events.RETRIEVAL_PERFORMED, "returned withheld"),
+        (events.MODEL_ANSWERED, "model_id input_tokens output_tokens"),
+        (events.MEMORY_WRITTEN, "operation public_code"),
+    ],
+)
+def test_the_fields_the_guard_and_workflow_write_are_allowed(kind: str, fields: str) -> None:
+    """A field dropped from the table would stop an action in the middle."""
+    with MemoryStore() as store:
+        store.append(draft(kind, payload=dict.fromkeys(fields.split(), "x")))
