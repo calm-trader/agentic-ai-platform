@@ -189,7 +189,10 @@ class HistoryEntry:
     """``accessed``, ``may_have_accessed``, ``shown_to_model``, ``reviewed``,
     ``disclosed``, ``may_have_been_disclosed`` or ``evidence_read``."""
     on_behalf_of: str
-    """The person or service responsible: the principal, the reviewer or the reader."""
+    """The person or service responsible: the principal, the reviewer or the reader.
+
+    ``queue:<name>`` means the people who work that review queue. An item waiting there
+    can be seen by any of them, and the platform records votes, not looks."""
     run_id: str
     event_type: str
     sequence: int
@@ -216,6 +219,8 @@ _HISTORY: Final = {
 _SETTLES: Final = frozenset(
     {names.ACTION_SUCCEEDED, names.ACTION_UNVERIFIED, names.ACTION_NOT_EXECUTED}
 )
+_SHOWN_TO_A_QUEUE: Final = frozenset({names.APPROVAL_REQUESTED, names.EMERGENCY_REVIEW_OPENED})
+"""Anyone who works that queue may have opened the item, and opening it is not recorded."""
 _ACTOR_IS_THE_PERSON: Final = frozenset({names.VOTE_CAST, names.PROTECTED_READ})
 
 
@@ -269,7 +274,9 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
             if landed is None:
                 kind = "may_have_been_disclosed"
         person = event.actor
-        if event.event_type not in _ACTOR_IS_THE_PERSON:
+        if event.event_type in _SHOWN_TO_A_QUEUE:
+            person = f"queue:{event.payload.get('queue', 'unknown')}"
+        elif event.event_type not in _ACTOR_IS_THE_PERSON:
             person = principals[event.run_id] or event.actor
         entries.append(
             HistoryEntry(

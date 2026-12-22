@@ -1338,7 +1338,7 @@ class TransactionGuard:
             self._event(
                 attempt.act,
                 events.EMERGENCY_REVIEW_OPENED,
-                {"approval_id": item.approval_id},
+                {"approval_id": item.approval_id, "queue": item.requirement.queue},
                 protected={"waived_facts": sorted(attempt.ruling.waived_facts)},
             )
         )
