@@ -651,7 +651,10 @@ class TransactionGuard:
         """
         body = attempt.delegation.body
         key = attempt.idempotency_key or body.idempotency_key
-        if key is None or not attempt.cap.risk_tier.has_side_effect:
+        if not attempt.cap.risk_tier.has_side_effect:
+            return None
+        if key is None or not key.strip():
+            # A blank is a variable someone forgot to fill in, and every one is the same.
             return None
         return self._signer.tag(
             "idempotency",
