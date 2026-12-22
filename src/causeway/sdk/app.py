@@ -52,6 +52,9 @@ class AppSpec:
     fact_providers: tuple[FactProvider, ...] = ()
     workflows: tuple[Workflow, ...] = ()
     knowledge: tuple[Chunk, ...] = ()
+    agent_model: str | None = None
+    """Catalog id of the model that reads tool output. It sees a label in clear only if
+    its card permits it. Leave it out and every protected value arrives as a token."""
 
 
 AppFactory = Callable[[], AppSpec]

@@ -2,7 +2,6 @@
 
 from .budgets import BudgetLedger, RunBudget
 from .workflow import (
-    Checkpoint,
     RunState,
     RunStatus,
     Step,
@@ -13,7 +12,6 @@ from .workflow import (
 
 __all__ = [
     "BudgetLedger",
-    "Checkpoint",
     "RunBudget",
     "RunState",
     "RunStatus",

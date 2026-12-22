@@ -1,266 +1,219 @@
 """The human decision service.
 
-Human approval is the most expensive control the platform has and the easiest
-to ruin. Route everything ambiguous to a queue and the queue stops being read;
-route it to a generic "AI review" queue and it is read by people who cannot
-judge it. So this service is built around four rules:
+Human approval is the most expensive control here and the easiest to ruin. Five
+rules keep it real:
 
-* **Authorization first.** A reviewer is only ever asked about actions the
-  caller was already authorized to request. Missing authority is a deny, which
-  the policy engine has already returned before anything reaches here.
-* **Digest binding.** A decision names one action digest and is spent once.
-  There is no approval of a plan, a description or an intent-in-principle.
-* **Domain queues.** Items route to the team that can actually judge them.
-* **Expiry denies.** A lapsed window is a denial, never a timeout into allow.
-
-The reference implementation is in-memory and single-process, which is right
-for the sandbox and wrong for production: a real deployment needs a durable
-queue, because an approval that is lost on restart is an action that silently
-never happens.
+* **Not the requester.** In 0.1 the person who asked could approve themselves.
+* **The right authority, freshly proven.** An approver is an authenticated person,
+  signed in with more than a password, who holds an authority the capability named.
+* **Bound to what was shown.** A vote covers the action digest and the digest of the
+  packet, so it cannot be moved to another action or another description of it.
+* **The guard writes the packet.** Text from the agent sits apart, marked as such.
+* **Silence denies.** A window that lapses is a no.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from enum import StrEnum
 
-from ..canonical import digest
+from ..authority.signer import Signer
+from ..contracts.action import ActionIntent
+from ..contracts.evidence import EventDomain
 from ..contracts.human import (
     ApprovalItem,
+    ApprovalRequirement,
     DecisionOutcome,
     EvidencePacket,
-    SignedDecision,
+    Vote,
 )
-from ..contracts.risk import RiskTier
-from ..errors import ContractViolation, DigestMismatch, ReplayDetected
+from ..contracts.identity import AuthStrength, Principal, PrincipalKind
+from ..contracts.policy import PolicyDecision
+from ..contracts.store import EventDraft, Store
+from ..errors import ContractViolation, ReplayDetected, SignatureInvalid
+from ..evidence import events
 from ..ids import new_approval_id
+from ..registry.capability import Capability
 
 DEFAULT_WINDOW = timedelta(hours=4)
-"""How long a reviewer has before the item expires and denies."""
+"""How long reviewers have before the item lapses into a denial."""
 
-DEFAULT_DECISION_VALIDITY = timedelta(minutes=30)
-"""How long an approval may be spent after it is granted. Short, because the
-world the reviewer looked at goes stale."""
+DEFAULT_VALIDITY = timedelta(minutes=30)
+"""How long one vote may be used. Short, because the world the reviewer saw moves on."""
+
+FALLBACK_REQUIREMENT = ApprovalRequirement(
+    queue="platform-review", authority=frozenset({"platform-approver"})
+)
+"""Used when policy sends an action to a person and the capability named nobody."""
 
 
-@dataclass(slots=True)
-class _Record:
+class Standing(StrEnum):
+    """Where an approval item stands right now."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    DENIED = "denied"
+    EXPIRED = "expired"
+
+
+@dataclass(frozen=True, slots=True)
+class Tally:
+    """An item's standing and the votes that decided it."""
+
+    standing: Standing
     item: ApprovalItem
-    decisions: list[SignedDecision] = field(default_factory=list)
-    spent: bool = False
+    votes: tuple[Vote, ...]
 
 
 class HumanDecisionService:
-    """A digest-bound approval queue with dual control and expiry."""
+    """Opens review items, takes votes, and counts them."""
 
     def __init__(
         self,
         *,
+        store: Store,
+        signer: Signer,
         window: timedelta = DEFAULT_WINDOW,
-        validity: timedelta = DEFAULT_DECISION_VALIDITY,
+        validity: timedelta = DEFAULT_VALIDITY,
     ) -> None:
+        self._store = store
+        self._signer = signer
         self._window = window
         self._validity = validity
-        self._by_approval: dict[str, _Record] = {}
-        self._by_digest: dict[str, str] = {}
 
-    def request(
+    def open(
         self,
         *,
-        action_digest: str,
-        run_id: str,
-        tenant: str,
-        queue: str,
-        packet: EvidencePacket,
-        required_approvals: int = 1,
-        required_authority: frozenset[str] = frozenset(),
-        now: datetime | None = None,
+        intent: ActionIntent,
+        capability: Capability,
+        decision: PolicyDecision,
+        quorum: int,
+        agent_note: str,
+        now: datetime,
+        after_the_fact: bool = False,
+        expires_at: datetime | None = None,
     ) -> ApprovalItem:
-        """Open a review item for one action digest.
-
-        Re-requesting the same digest returns the existing item rather than
-        opening a second one: the same action retried must not produce two
-        queue entries that two reviewers each approve half of.
-        """
-        moment = now or datetime.now(UTC)
-        existing_id = self._by_digest.get(action_digest)
-        if existing_id is not None:
-            return self._by_approval[existing_id].item
-
+        """Open one item for one action. The packet is rendered here, from the action."""
+        requirement = capability.approval or FALLBACK_REQUIREMENT
+        packet = EvidencePacket(
+            title=capability.summary,
+            capability=f"{capability.id}@{capability.version}",
+            risk_tier=capability.risk_tier,
+            arguments=dict(intent.arguments),
+            purpose=intent.purpose,
+            requested_by=intent.principal_id,
+            policy_rationale=decision.explanation,
+            resource=intent.resource,
+            subject=intent.subject,
+            destination=intent.destination,
+            amount_display=(
+                f"{intent.amount} {intent.currency}" if intent.amount is not None else None
+            ),
+            facts=tuple(f"{f.name}: {f.holds} ({f.source} {f.ref})" for f in decision.facts),
+            signals=tuple(f"{k}={v:.2f}" for k, v in sorted(decision.signals.items())),
+            rollback=capability.compensation_capability,
+            agent_note=agent_note,
+        )
         item = ApprovalItem(
             approval_id=new_approval_id(),
-            action_digest=action_digest,
-            run_id=run_id,
-            tenant=tenant,
-            queue=queue,
-            requested_at=moment,
-            expires_at=moment + self._window,
+            action_id=intent.action_id,
+            action_digest=intent.digest,
+            packet_digest=packet.digest,
+            run_id=intent.run_id,
+            tenant=intent.tenant,
+            requester_id=intent.principal_id,
+            requirement=replace(requirement, quorum=max(quorum, requirement.quorum)),
+            requested_at=now,
+            expires_at=expires_at or now + self._window,
             packet=packet,
-            required_approvals=required_approvals,
-            required_authority=required_authority,
+            after_the_fact=after_the_fact,
         )
-        self._by_approval[item.approval_id] = _Record(item=item)
-        self._by_digest[action_digest] = item.approval_id
+        self._store.save_approval(item)
         return item
 
-    def decide(
+    def vote(
         self,
         *,
         approval_id: str,
-        approver_id: str,
-        approver_authority: frozenset[str],
+        approver: Principal,
         outcome: DecisionOutcome,
+        packet_digest: str,
+        now: datetime,
         rationale: str = "",
-        now: datetime | None = None,
-    ) -> SignedDecision:
-        """Record one reviewer's decision on an item."""
-        moment = now or datetime.now(UTC)
-        record = self._require(approval_id)
-        item = record.item
+    ) -> Vote:
+        """Record one reviewer's decision.
 
-        if moment >= item.expires_at:
-            raise ContractViolation(
-                f"approval {approval_id} expired at {item.expires_at.isoformat()}"
-            )
-        if item.required_authority and not (item.required_authority & approver_authority):
-            raise ContractViolation(
-                f"{approver_id} lacks the authority this item requires: "
-                f"{sorted(item.required_authority)}"
-            )
-        if any(prior.approver_id == approver_id for prior in record.decisions):
-            # Dual control means two people, not one person twice.
-            raise ReplayDetected(f"{approver_id} has already decided approval {approval_id}")
+        ``packet_digest`` comes from the screen the reviewer looked at. If it is not
+        the packet on file, they were shown something else and the vote is refused.
+        """
+        item, votes, spent = self._store.approval(approval_id)
+        if outcome is DecisionOutcome.EXPIRED:
+            raise ContractViolation("a reviewer approves or denies; only time expires an item")
+        if spent or now >= item.expires_at:
+            raise ContractViolation(f"approval {approval_id} is closed")
+        if packet_digest != item.packet_digest:
+            raise ContractViolation("the reviewer was shown a different packet")
+        if approver.tenant != item.tenant or approver.kind is not PrincipalKind.HUMAN:
+            raise ContractViolation("only a person in the same tenant can decide this")
+        if approver.id == item.requester_id:
+            raise ContractViolation("the requester cannot decide their own action")
+        if approver.auth_strength < AuthStrength.MULTI_FACTOR:
+            raise ContractViolation("approving needs multi-factor authentication")
+        held = approver.roles & item.requirement.authority
+        if not held:
+            raise ContractViolation("the approver does not hold a required authority")
+        if any(prior.approver_id == approver.id for prior in votes):
+            raise ReplayDetected(f"{approver.id} has already decided {approval_id}")
 
-        decision = SignedDecision(
+        vote = Vote(
             approval_id=approval_id,
             action_digest=item.action_digest,
+            packet_digest=item.packet_digest,
             outcome=outcome,
-            approver_id=approver_id,
-            approver_authority=approver_authority,
-            decided_at=moment,
-            expires_at=moment + self._validity,
+            approver_id=approver.id,
+            approver_authority=held,
+            decided_at=now,
+            expires_at=min(now + self._validity, item.expires_at),
             rationale=rationale,
-            signature=digest(
-                {
-                    "approval_id": approval_id,
-                    "action_digest": item.action_digest,
-                    "outcome": outcome.value,
-                    "approver_id": approver_id,
-                    "decided_at": moment,
-                }
+        )
+        signature, key_id = self._signer.sign("vote", vote.signed_body())
+        vote = replace(vote, signature=signature, key_id=key_id)
+        self._store.add_vote(
+            vote,
+            EventDraft(
+                domain=EventDomain.HUMAN,
+                event_type=events.VOTE_CAST,
+                run_id=item.run_id,
+                tenant=item.tenant,
+                actor=approver.id,
+                action_id=item.action_id,
+                payload={"approval_id": approval_id, "outcome": outcome.value},
+                protected={"rationale": rationale, "authority": sorted(held)},
             ),
         )
-        record.decisions.append(decision)
-        return decision
+        return vote
 
-    def resolve(
-        self, action_digest: str, *, now: datetime | None = None
-    ) -> SignedDecision | None:
-        """Return a spendable approval for ``action_digest``, if there is one.
+    def tally(self, approval_id: str, *, now: datetime) -> Tally:
+        """Count the votes that are signed, unspent and still in date.
 
-        Returns ``None`` when the item is pending, short of its dual-control
-        quorum, or already spent. Returns an ``EXPIRED`` decision when the
-        window lapsed, so the caller records a denial rather than a silence.
+        One denial decides it. A reviewer who saw a problem is not outvoted.
         """
-        moment = now or datetime.now(UTC)
-        approval_id = self._by_digest.get(action_digest)
-        if approval_id is None:
-            return None
-        record = self._by_approval[approval_id]
-        item = record.item
-
-        denials = [d for d in record.decisions if d.outcome is DecisionOutcome.DENIED]
-        if denials:
-            return denials[0]
-        if record.spent:
-            return None
-        if moment >= item.expires_at:
-            return SignedDecision(
-                approval_id=approval_id,
-                action_digest=action_digest,
-                outcome=DecisionOutcome.EXPIRED,
-                approver_id="system",
-                approver_authority=frozenset(),
-                decided_at=item.expires_at,
-                expires_at=item.expires_at,
-                rationale="the review window lapsed without a decision",
-            )
-
-        approvals = [
-            d
-            for d in record.decisions
-            if d.outcome is DecisionOutcome.APPROVED and d.is_live(moment)
-        ]
-        if len(approvals) < item.required_approvals:
-            return None
-        # Return the last approval: its validity window is the binding one.
-        return approvals[-1]
-
-    def spend(self, action_digest: str) -> None:
-        """Mark an approval as consumed so it cannot be replayed.
-
-        Called by the transaction guard after the side effect succeeds.
-        """
-        approval_id = self._by_digest.get(action_digest)
-        if approval_id is None:
-            raise DigestMismatch(f"no approval item for digest {action_digest}")
-        self._by_approval[approval_id].spent = True
+        item, votes, spent = self._store.approval(approval_id)
+        for vote in votes:
+            if not self._signer.verify("vote", vote.signed_body(), vote.signature, vote.key_id):
+                raise SignatureInvalid(f"a vote on {approval_id} failed verification")
+            if (vote.action_digest, vote.packet_digest) != (item.action_digest, item.packet_digest):
+                raise SignatureInvalid(f"a vote on {approval_id} is for something else")
+        if any(vote.outcome is DecisionOutcome.DENIED for vote in votes):
+            return Tally(Standing.DENIED, item, votes)
+        if spent or now >= item.expires_at:
+            return Tally(Standing.EXPIRED, item, votes)
+        live = tuple(v for v in votes if now < v.expires_at)
+        if len({v.approver_id for v in live}) >= item.requirement.quorum:
+            return Tally(Standing.APPROVED, item, live)
+        return Tally(Standing.PENDING, item, live)
 
     def pending(self, *, queue: str | None = None) -> tuple[ApprovalItem, ...]:
-        """Items still awaiting a decision, for a queue dashboard."""
-        return tuple(
-            record.item
-            for record in self._by_approval.values()
-            if not record.spent
-            and len(record.decisions) < record.item.required_approvals
-            and (queue is None or record.item.queue == queue)
-        )
-
-    def item(self, approval_id: str) -> ApprovalItem:
-        """Fetch one item."""
-        return self._require(approval_id).item
-
-    def _require(self, approval_id: str) -> _Record:
-        try:
-            return self._by_approval[approval_id]
-        except KeyError:
-            raise ContractViolation(f"unknown approval {approval_id!r}") from None
-
-
-def build_packet(
-    *,
-    intent_summary: str,
-    capability: str,
-    risk_tier: RiskTier,
-    resource: str | None,
-    destination: str | None,
-    amount_display: str | None,
-    delegation_scope: dict[str, object],
-    risk_factors: tuple[str, ...],
-    policy_rationale: str,
-    sources: tuple[str, ...] = (),
-    alternatives: tuple[str, ...] = (),
-    rollback: str | None = None,
-    recommendation: str | None = None,
-) -> EvidencePacket:
-    """Assemble the packet a reviewer sees.
-
-    Everything here exists so the reviewer can disagree: the alternatives, the
-    rollback and the explicit risk factors are what turn "approve?" into a
-    decision rather than a confirmation.
-    """
-    return EvidencePacket(
-        intent_summary=intent_summary,
-        capability=capability,
-        risk_tier=risk_tier,
-        resource=resource,
-        destination=destination,
-        amount_display=amount_display,
-        delegation_scope=delegation_scope,
-        risk_factors=risk_factors,
-        policy_rationale=policy_rationale,
-        sources=sources,
-        alternatives=alternatives,
-        rollback=rollback,
-        recommendation=recommendation,
-    )
+        """Open items for a queue screen."""
+        return self._store.approvals(queue=queue)

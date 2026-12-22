@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import IntEnum, StrEnum
 
+from ..errors import PublicCode
 from .delegation import Constraints
 from .facts import Fact
 from .risk import RiskTier
@@ -83,23 +84,6 @@ class Obligation(StrEnum):
     """Write a disclosure entry indexed by the person the data is about."""
     RETAIN_AS_RECORD = "retain_as_record"
     """Keep the evidence under the retention class the policy named."""
-
-
-class PublicCode(StrEnum):
-    """All a caller or a model is told about a refusal.
-
-    A precise reason can itself be a leak: "denied, information barrier" tells the
-    asker a deal exists, and "denied, SAR" is an offence. The exact reason goes to
-    restricted evidence. A rule may opt in to disclosing its reason.
-    """
-
-    NOT_PERMITTED = "not_permitted"
-    NEEDS_APPROVAL = "needs_approval"
-    INVALID_REQUEST = "invalid_request"
-    LIMIT_REACHED = "limit_reached"
-    UNAVAILABLE = "unavailable"
-    DUPLICATE = "duplicate"
-    OUTCOME_UNKNOWN = "outcome_unknown"
 
 
 @dataclass(frozen=True, slots=True)

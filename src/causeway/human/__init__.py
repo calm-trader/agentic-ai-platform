@@ -1,15 +1,5 @@
-"""The human decision service: scarce, digest-bound, domain-routed."""
+"""Human decisions: who may approve, what they are shown, and how votes are counted."""
 
-from .decisions import (
-    DEFAULT_DECISION_VALIDITY,
-    DEFAULT_WINDOW,
-    HumanDecisionService,
-    build_packet,
-)
+from .decisions import HumanDecisionService, Standing, Tally
 
-__all__ = [
-    "DEFAULT_DECISION_VALIDITY",
-    "DEFAULT_WINDOW",
-    "HumanDecisionService",
-    "build_packet",
-]
+__all__ = ["HumanDecisionService", "Standing", "Tally"]

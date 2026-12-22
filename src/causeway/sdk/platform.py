@@ -1,110 +1,163 @@
-"""Wiring: one object that holds the platform's services.
+"""``Platform``: an ``AppSpec`` brought to life.
 
-The highest-leverage control a platform has is adoption. If the secure path is
-slower than bypassing it, teams will bypass it and be right to. So the paved
-road has to be the shortest road: ``Platform.local()`` returns a fully wired
-platform -- registry, policy, authority, evidence, approvals, judgment,
-retrieval, memory -- with no configuration, no credentials and no network.
-
-The same construction runs in production with different implementations behind
-the same protocols: a KMS-backed signer, a durable ledger, a real approval
-queue, a hosted judgment plane. The domain code does not change, because it was
-written against the contracts rather than against the reference implementations.
+``Platform.build`` is where a deployment either meets its profile or does not start.
+Everything it can check, it checks here: rules that name facts nobody can answer,
+labels the profile does not know, a laptop signing key in production. A problem found
+at start-up is a failed deploy. The same problem found later is an incident.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import timedelta
-from typing import TYPE_CHECKING
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Final
 
 from ..authority.issuer import DelegationIssuer
 from ..authority.signer import HmacSigner, Signer
-from ..authority.verifier import DelegationVerifier, NonceStore
-from ..contracts.delegation import Constraints
+from ..authority.verifier import DelegationVerifier
+from ..contracts.delegation import BreakGlass, Constraints
 from ..contracts.identity import Principal, WorkloadIdentity
 from ..contracts.judgment import SystemOne
-from ..evidence.ledger import EvidenceLedger, InMemoryEvidenceLedger
-from ..gateway.credentials import CredentialBroker, LocalCredentialBroker
-from ..gateway.idempotency import IdempotencyStore
+from ..contracts.store import Store
+from ..errors import ConfigurationError, ContractViolation, ProfileViolation
+from ..gateway.credentials import CredentialBroker
+from ..gateway.facts import FactDirectory
+from ..gateway.model_gateway import ModelGateway
 from ..gateway.transaction_guard import TransactionGuard
 from ..human.decisions import HumanDecisionService
 from ..ids import new_run_id
 from ..judgment import default_judge
-from ..knowledge.memory import MemoryStore
+from ..knowledge.memory import MemoryPlane
 from ..knowledge.retrieval import RetrievalGateway
 from ..policy.engine import PolicyEngine
-from ..policy.pack import PolicyPack
-from ..registry.capability import Capability, CapabilityRegistry
-from ..registry.models import ModelCatalog
+from ..policy.pack import compose
+from ..registry.capability import CapabilityRegistry
+from ..registry.models import ModelCard, ModelCatalog, ModelStatus
 from ..runtime.budgets import BudgetLedger, RunBudget
+from ..stores import MemoryStore
+from .app import AppSpec
 
 if TYPE_CHECKING:  # pragma: no cover
     from .run import AgentRun
 
-TOOL_GATEWAY_AUDIENCE = "tool-gateway"
+AUDIENCE: Final = "tool-gateway"
+
+SANDBOX: Final = "sandbox"
+PRODUCTION: Final = "production"
+
+OFFLINE_JUDGE_ID: Final = "offline-judge"
+"""The rule-based stand-in for a judgment model. It is not a model and sends nothing
+anywhere, which is why it may see any label. It is also not good enough for real use."""
 
 
 @dataclass(slots=True)
 class Platform:
-    """Every platform service, wired together."""
+    """Every service one application needs, wired once."""
 
+    spec: AppSpec
+    environment: str
+    store: Store
+    signer: Signer
     registry: CapabilityRegistry
     policy: PolicyEngine
-    ledger: EvidenceLedger
+    facts: FactDirectory
+    issuer: DelegationIssuer
+    verifier: DelegationVerifier
+    models: ModelGateway
     approvals: HumanDecisionService
     guard: TransactionGuard
-    judge: SystemOne
-    issuer: DelegationIssuer
-    delegation_verifier: DelegationVerifier
-    retrieval: RetrievalGateway = field(default_factory=RetrievalGateway)
-    memory: MemoryStore = field(default_factory=MemoryStore)
-    models: ModelCatalog = field(default_factory=ModelCatalog)
-    audience: str = TOOL_GATEWAY_AUDIENCE
+    retrieval: RetrievalGateway
+    memory: MemoryPlane
+    clock: Callable[[], datetime]
 
     @staticmethod
-    def local(
+    def build(
+        spec: AppSpec,
         *,
-        pack: PolicyPack,
-        capabilities: list[Capability] | None = None,
-        judge: SystemOne | None = None,
+        environment: str = SANDBOX,
+        store: Store | None = None,
         signer: Signer | None = None,
-        ledger: EvidenceLedger | None = None,
+        judge: SystemOne | None = None,
+        judge_model_id: str = OFFLINE_JUDGE_ID,
+        catalog: ModelCatalog | None = None,
         credentials: CredentialBroker | None = None,
-        models: ModelCatalog | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         delegation_lifetime: timedelta = timedelta(minutes=10),
     ) -> Platform:
-        """Build the local sandbox: in-memory everything, offline judgment.
+        """Wire the platform, or refuse with every reason at once.
 
-        This is what a developer gets from ``causeway init`` and what CI runs.
-        Its behaviour is identical to production on every control path; only
-        the backing stores differ.
+        The defaults run on a laptop with no network and no keys. In ``production``
+        those defaults are exactly what gets refused.
         """
+        if environment not in (SANDBOX, PRODUCTION):
+            raise ConfigurationError(f"environment must be {SANDBOX!r} or {PRODUCTION!r}")
+        profile = spec.profile
+        registry = CapabilityRegistry(spec.capabilities)
+        registry.freeze()
+        pack = compose(profile.guardrails, *spec.domain_packs)
+        pack.validate_against(registry)
+        directory = FactDirectory(spec.fact_providers)
+        models = catalog or offline_catalog(spec)
         active_signer = signer or HmacSigner()
-        registry = CapabilityRegistry(capabilities or [])
-        engine = PolicyEngine(pack)
-        evidence = ledger or InMemoryEvidenceLedger()
-        approvals = HumanDecisionService()
-        verifier = DelegationVerifier(active_signer, nonce_store=NonceStore())
-        return Platform(
-            registry=registry,
-            policy=engine,
-            ledger=evidence,
-            approvals=approvals,
-            guard=TransactionGuard(
-                registry=registry,
-                policy=engine,
-                delegation_verifier=verifier,
-                ledger=evidence,
-                approvals=approvals,
-                credentials=credentials or LocalCredentialBroker(),
-                idempotency=IdempotencyStore(),
-                audience=TOOL_GATEWAY_AUDIENCE,
-            ),
+        active_store = store or MemoryStore()
+
+        problems = _spec_problems(spec, registry, directory, pack_facts=pack.fact_names())
+        if environment == PRODUCTION:
+            problems += _production_problems(
+                spec, active_store, active_signer, models, judge_model_id
+            )
+        if problems:
+            raise ProfileViolation(
+                f"{spec.name} cannot start under {profile.id}:\n- " + "\n- ".join(problems)
+            )
+
+        policy = PolicyEngine(pack, labels=profile.labels, purposes=profile.purposes)
+        verifier = DelegationVerifier(active_signer)
+        gateway = ModelGateway(
+            models,
+            active_store,
+            profile.labels,
             judge=judge or default_judge(),
-            issuer=DelegationIssuer(active_signer, default_lifetime=delegation_lifetime),
-            delegation_verifier=verifier,
-            models=models or ModelCatalog(),
+            judge_model_id=judge_model_id,
+        )
+        approvals = HumanDecisionService(store=active_store, signer=active_signer)
+        agent_card = models.get(spec.agent_model) if spec.agent_model else None
+        guard = TransactionGuard(
+            registry=registry,
+            policy=policy,
+            verifier=verifier,
+            signer=active_signer,
+            store=active_store,
+            labels=profile.labels,
+            facts=directory,
+            models=gateway,
+            approvals=approvals,
+            credentials=credentials,
+            agent_clear_labels=agent_card.permitted_labels if agent_card else frozenset(),
+            audience=AUDIENCE,
+            clock=clock,
+        )
+        return Platform(
+            spec=spec,
+            environment=environment,
+            store=active_store,
+            signer=active_signer,
+            registry=registry,
+            policy=policy,
+            facts=directory,
+            issuer=DelegationIssuer(
+                active_signer,
+                purposes=profile.purposes,
+                default_lifetime=delegation_lifetime,
+            ),
+            verifier=verifier,
+            models=gateway,
+            approvals=approvals,
+            guard=guard,
+            retrieval=RetrievalGateway(spec.knowledge),
+            memory=MemoryPlane(),
+            clock=clock,
         )
 
     def begin(
@@ -112,47 +165,145 @@ class Platform:
         *,
         principal: Principal,
         workload: WorkloadIdentity,
-        capabilities: frozenset[str],
         purpose: str,
-        domain: str,
+        capabilities: frozenset[str] | None = None,
+        subject: str | None = None,
         constraints: Constraints | None = None,
         budget: RunBudget | None = None,
-        workflow_id: str | None = None,
-        workflow_version: str | None = None,
+        emergency: BreakGlass | None = None,
         run_id: str | None = None,
     ) -> AgentRun:
-        """Start a run: mint its root delegation and hand back the SDK handle.
+        """Start a run for one authenticated person.
 
-        The capabilities named here are the *ceiling* for the whole run,
-        including anything it spawns. A run cannot later decide it needs one
-        more capability; that decision belongs to whoever authorised the run.
+        ``capabilities`` is the ceiling for the run and everything it spawns.
+        ``subject`` ties the run to one patient, customer or claimant; leave it out
+        only when the work is about nobody in particular.
         """
-        unknown = sorted(capabilities - self.registry.ids())
+        ceiling = self.registry.ids() if capabilities is None else capabilities
+        unknown = sorted(ceiling - self.registry.ids())
         if unknown:
-            raise ValueError(f"run requests unregistered capabilities: {unknown}")
-
+            raise ConfigurationError(f"unregistered capabilities: {unknown}")
         identifier = run_id or new_run_id()
         delegation = self.issuer.root(
             principal=principal,
             workload=workload,
             run_id=identifier,
-            domain=domain,
-            capabilities=capabilities,
+            domain=self.spec.name,
+            capabilities=ceiling,
             purpose=purpose,
-            audience=self.audience,
+            audience=AUDIENCE,
             policy_version=self.policy.version,
             constraints=constraints,
-            workflow_id=workflow_id,
-            workflow_version=workflow_version,
+            subject=subject,
+            break_glass=emergency,
+            now=self.clock(),
         )
-        from .run import AgentRun  # imported here to keep the module graph acyclic
+        from .run import AgentRun
 
         return AgentRun(
             platform=self,
-            run_id=identifier,
-            principal=principal,
-            workload=workload,
             delegation=delegation,
             budget=BudgetLedger(budget or RunBudget()),
-            domain=domain,
         )
+
+    def rejoin(
+        self,
+        run_id: str,
+        *,
+        principal: Principal,
+        workload: WorkloadIdentity,
+        budget: RunBudget | None = None,
+    ) -> AgentRun:
+        """Get a handle on a stored run, with fresh authority, after a pause or restart.
+
+        The person must sign in again and must be the person who started it. The
+        purpose, subject and ceiling come from the store, not from the caller.
+        """
+        raw = self.store.load_run(run_id)
+        if raw is None:
+            raise ContractViolation(f"run {run_id} was never started")
+        owner = raw["owner"]
+        if (owner["principal_id"], owner["tenant"]) != (principal.id, principal.tenant):
+            raise ContractViolation("only the person who started a run can continue it")
+        return self.begin(
+            principal=principal,
+            workload=workload,
+            purpose=owner["purpose"],
+            capabilities=frozenset(owner["capabilities"]),
+            subject=owner["subject"],
+            budget=budget,
+            run_id=run_id,
+        )
+
+
+def offline_catalog(spec: AppSpec) -> ModelCatalog:
+    """A catalog holding only the offline judge, cleared for the profile's labels."""
+    return ModelCatalog(
+        [
+            ModelCard(
+                id=OFFLINE_JUDGE_ID,
+                version="1",
+                provider="causeway",
+                status=ModelStatus.VALIDATED,
+                permitted_labels=frozenset(spec.profile.labels.ids()),
+            )
+        ]
+    )
+
+
+def _spec_problems(
+    spec: AppSpec,
+    registry: CapabilityRegistry,
+    directory: FactDirectory,
+    *,
+    pack_facts: frozenset[str],
+) -> list[str]:
+    """Declarations that do not fit together, whatever the environment."""
+    problems = [
+        f"a rule needs fact {name!r} and no provider answers it"
+        for name in sorted(pack_facts - directory.names())
+    ]
+    known = frozenset(spec.profile.labels.ids())
+    for capability in registry.all():
+        used = capability.labels.union(
+            (out.label for out in capability.outputs if out.label),
+            *(argument.accepts_labels for argument in capability.arguments),
+        )
+        if used - known:
+            problems.append(f"{capability.id} uses unknown labels {sorted(used - known)}")
+        missing = {capability.compensation_capability, *capability.conflicts_with} - registry.ids()
+        if missing - {None}:
+            problems.append(
+                f"{capability.id} refers to unregistered {sorted(filter(None, missing))}"
+            )
+    for workflow in spec.workflows:
+        if workflow.capabilities - registry.ids():
+            problems.append(f"workflow {workflow.id} calls an unregistered capability")
+    if spec.use_case.impact not in spec.profile.impact_classes:
+        problems.append(
+            f"impact {spec.use_case.impact!r} is not one of {sorted(spec.profile.impact_classes)}"
+        )
+    return problems
+
+
+def _production_problems(
+    spec: AppSpec, store: Store, signer: Signer, models: ModelCatalog, judge_model_id: str
+) -> list[str]:
+    """What the profile asks of a real deployment."""
+    needs, problems = spec.profile.requirements, []
+    if needs.durable_store and not store.durable:
+        problems.append("the store does not survive a restart; use SqliteStore or your own")
+    if needs.asymmetric_signer and signer.shared_secret:
+        problems.append("the signing key is shared; use an asymmetric signer")
+    if needs.forbid_offline_judge and judge_model_id == OFFLINE_JUDGE_ID:
+        problems.append("the offline judge is a test stand-in; name a validated judge model")
+    for model_id in filter(None, (judge_model_id, spec.agent_model)):
+        card = models.get(model_id)
+        if needs.validated_models and card.status is not ModelStatus.VALIDATED:
+            problems.append(f"model {model_id} is not validated")
+        if model_id != OFFLINE_JUDGE_ID and needs.model_agreements - card.agreements:
+            missing = sorted(needs.model_agreements - card.agreements)
+            problems.append(f"model {model_id} has no {missing} agreement on file")
+    if spec.use_case.review_by < datetime.now(UTC).date():
+        problems.append(f"the use case was due for review by {spec.use_case.review_by}")
+    return problems

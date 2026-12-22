@@ -13,6 +13,25 @@ authorization uncertainty must fail closed:
 
 from __future__ import annotations
 
+from enum import StrEnum
+
+
+class PublicCode(StrEnum):
+    """All a caller or a model is told about a refusal.
+
+    A precise reason can itself be a leak: "denied, information barrier" tells the
+    asker a deal exists, and "denied, SAR" is an offence. The exact reason goes to
+    restricted evidence. A rule may opt in to disclosing its reason.
+    """
+
+    NOT_PERMITTED = "not_permitted"
+    NEEDS_APPROVAL = "needs_approval"
+    INVALID_REQUEST = "invalid_request"
+    LIMIT_REACHED = "limit_reached"
+    UNAVAILABLE = "unavailable"
+    DUPLICATE = "duplicate"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+
 
 class CausewayError(Exception):
     """Base class for every platform failure."""
@@ -82,7 +101,12 @@ class DigestMismatch(AuthorityError):
 
 
 class PolicyDenied(CausewayError):
-    """A policy decision point denied the action."""
+    """The action was refused.
+
+    The message is the public code and nothing more. ``reason_code`` is the exact
+    reason for operators and tests. An adapter must never pass it to a model or a
+    customer: the reason for a refusal can itself be protected information.
+    """
 
     reason_code = "policy_denied"
 
@@ -90,6 +114,9 @@ class PolicyDenied(CausewayError):
         super().__init__(message)
         if reason_code:
             self.reason_code = reason_code
+        self.public_code: PublicCode = PublicCode.NOT_PERMITTED
+        self.action_id: str | None = None
+        self.retryable = False
 
 
 class ApprovalRequired(CausewayError):
