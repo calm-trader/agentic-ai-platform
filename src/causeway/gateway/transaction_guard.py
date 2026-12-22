@@ -349,6 +349,7 @@ class TransactionGuard:
         Call once, before serving traffic, when no other process is running actions.
         """
         found = []
+        stopped = {"reason_code": "process_stopped"}
         for record in self._store.actions(status=ActionStatus.STARTED):
             found.append(
                 self._store.move_action(
@@ -356,7 +357,12 @@ class TransactionGuard:
                     expected=ActionStatus.STARTED,
                     to=ActionStatus.UNKNOWN,
                     events=[
-                        self._event(record.intent, events.ACTION_UNKNOWN, {"cause": "restart"}),
+                        self._event(
+                            record.intent,
+                            events.ACTION_UNKNOWN,
+                            {"cause": "restart"},
+                            protected=stopped,
+                        ),
                         *self._disclosure(record.intent, record.obligations, certain=False),
                     ],
                     reason_code="process_stopped",
@@ -373,6 +379,7 @@ class TransactionGuard:
                         record.intent,
                         events.POLICY_DENIED,
                         {"public_code": PublicCode.UNAVAILABLE.value, "retryable": True},
+                        protected=stopped,
                     )
                 ],
                 reason_code="process_stopped",
@@ -520,9 +527,7 @@ class TransactionGuard:
             # Another attempt at the same action moved it first. If that one got as far
             # as starting, "refused" would be a lie about it.
             if self._was_taken(attempt.action_id):
-                return OutcomeUnknown(
-                    PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id
-                )
+                return OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id)
         except Exception:
             # The refusal is not on file, and it is still a refusal: nothing ran here.
             code, disclosed, retryable = PublicCode.UNAVAILABLE, False, True
@@ -543,9 +548,7 @@ class TransactionGuard:
         if keep or attempt.status not in (ActionStatus.PROPOSED, ActionStatus.WAITING):
             self._store.append(event)
             return
-        outdated = (
-            attempt.status is ActionStatus.WAITING and exc.reason_code != "approval_denied"
-        )
+        outdated = attempt.status is ActionStatus.WAITING and exc.reason_code != "approval_denied"
         self._store.move_action(
             attempt.action_id,
             expected=attempt.status,
@@ -1406,4 +1409,3 @@ def _public_code(exc: CausewayError) -> PublicCode:
             return PublicCode.NOT_PERMITTED
         case _:
             return PublicCode.UNAVAILABLE
-
