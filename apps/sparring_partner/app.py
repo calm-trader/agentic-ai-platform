@@ -30,9 +30,12 @@ WORKLOAD: Final = WorkloadIdentity(
 
 
 def person(
-    name: str, *roles: str, strength: AuthStrength = AuthStrength.MULTI_FACTOR
+    name: str,
+    *roles: str,
+    strength: AuthStrength = AuthStrength.MULTI_FACTOR,
+    at: datetime | None = None,
 ) -> Principal:
-    """Someone at the invented company, just signed in."""
+    """Someone at the invented company, signed in at ``at`` or just now."""
     return Principal(
         id=name,
         kind=PrincipalKind.HUMAN,
@@ -40,7 +43,7 @@ def person(
         roles=frozenset(roles),
         entitlements=frozenset({"ml-standards-read"}),
         auth_strength=strength,
-        authenticated_at=datetime.now(UTC),
+        authenticated_at=at or datetime.now(UTC),
     )
 
 
@@ -53,9 +56,9 @@ COMMITTEE: Final = (
 )
 
 
-def release_manager() -> Principal:
+def release_manager(at: datetime | None = None) -> Principal:
     """Someone who has just signed in again to promote a model. That lasts five minutes."""
-    return person("rel-adeyemi", "model-risk-approver", strength=AuthStrength.STEP_UP)
+    return person("rel-adeyemi", "model-risk-approver", strength=AuthStrength.STEP_UP, at=at)
 
 
 SAMPLE_CASE: Final = Case(

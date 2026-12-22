@@ -160,7 +160,8 @@ def _record(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
     return StepOutcome.go(
         "report" if rating == "advisory" else "escalate",
         severity=rating,
-        case_id=receipt.output["case_id"],
+        # After a timeout and a reconcile we know that the case exists, and not its number.
+        case_id=receipt.output.get("case_id", receipt.evidence_ref),
     )
 
 
