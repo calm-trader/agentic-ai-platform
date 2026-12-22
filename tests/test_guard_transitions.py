@@ -164,9 +164,7 @@ def test_the_guard_makes_this_move(desk: Desk, move: tuple[S, S]) -> None:
 # -- after the end -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "story", [approve_and_run, reviewer_says_no, consent_goes_while_waiting]
-)
+@pytest.mark.parametrize("story", [approve_and_run, reviewer_says_no, consent_goes_while_waiting])
 def test_a_settled_action_does_not_run_again(desk: Desk, story: Callable[[Desk], Told]) -> None:
     story(desk)
     (record,) = desk.store.actions()
@@ -215,7 +213,7 @@ def test_a_system_that_is_down_during_reconcile_leaves_it_unknown(desk: Desk) ->
     """The caller must not see the other system's error, which may quote the record."""
     times_out(desk)
     (record,) = desk.store.actions()
-    desk.library.remembers = lambda there: raising(ConnectionError("M-1001 at 10.0.0.7"))()  # type: ignore[func-returns-value]
+    desk.library.remembers = lambda there: raising(ConnectionError("M-1001 at 10.0.0.7"))()
     with pytest.raises(OutcomeUnknown) as caught:
         desk.guard.reconcile(record.intent.action_id)
     assert "M-1001" not in str(caught.value) and caught.value.__cause__ is None
@@ -230,7 +228,7 @@ def test_an_effect_that_was_later_confirmed_keeps_its_reference(desk: Desk) -> N
 
 
 def test_an_action_that_never_ran_says_so_when_asked_again(desk: Desk) -> None:
-    """"Not permitted" would send people looking for a rule that does not exist."""
+    """ "Not permitted" would send people looking for a rule that does not exist."""
     handler_promises_nothing_ran(desk)
     (record,) = desk.store.actions()
     with pytest.raises(NotExecuted):

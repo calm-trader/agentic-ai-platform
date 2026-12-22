@@ -137,7 +137,7 @@ def test_an_interrupted_handler_leaves_the_truth_behind(desk: Desk) -> None:
 
 # -- the store ----------------------------------------------------------------------
 
-TROUBLE = {
+TROUBLE: dict[str, dict[str, Any]] = {
     "refused once": {"at": "fail_before", "stay_down": False},
     "refused and stays down": {"at": "fail_before", "stay_down": True},
     "saved but said no": {"at": "fail_after", "stay_down": False},
@@ -188,7 +188,7 @@ def test_the_store_fails_at_each_write(desk: Desk, what: str, turn: int, trouble
     prepare, act, _ = JOURNEYS[what]
     ready = prepare(desk)
     store, how = desk.store, TROUBLE[trouble]
-    setattr(store, how["at"], store.writes + turn)  # type: ignore[call-overload]
+    setattr(store, how["at"], store.writes + turn)
     store.stay_down = how["stay_down"]
 
     with pytest.raises(CausewayError) as caught:

@@ -169,7 +169,7 @@ def test_an_obligation_changes_what_happens(store: Any, obligation: Obligation) 
         asked = {"change": declare}
     else:
         asked = {"rules": (rule,)}
-    desk = Desk(store, profile=plain_profile(), agent_model="offline-judge", **asked)  # type: ignore[arg-type]
+    desk = Desk(store, profile=plain_profile(), agent_model="offline-judge", **asked)
     assert without != with_it
     assert story(desk) == with_it
 

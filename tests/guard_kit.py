@@ -538,7 +538,7 @@ class Desk:
 
 
 def assert_says_little(error: CausewayError) -> None:
-    """The caller learns a public code and no more: not from the text, the code or a chained error."""
+    """The caller learns a public code only: not from the text, the code or a chained error."""
     assert str(error) in {
         "not_permitted",
         "needs_approval",

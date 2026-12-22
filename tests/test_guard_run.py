@@ -166,7 +166,7 @@ def test_rejoining_does_not_revive_an_emergency(desk: Desk) -> None:
 
 def test_an_action_that_did_not_run_can_be_asked_for_again(desk: Desk) -> None:
     """``NotExecuted`` frees the key, so the run must not keep waiting for the old action."""
-    desk.library.before = lambda: (_ for _ in ()).throw(nothing_ran())  # type: ignore[assignment]
+    desk.library.before = lambda: (_ for _ in ()).throw(nothing_ran())
     _, pause = desk.approved()
     run = desk.run(run_id="run_two")
     with pytest.raises(NotExecuted):

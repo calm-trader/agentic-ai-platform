@@ -262,7 +262,7 @@ def test_an_amount_over_the_bound(desk: Desk) -> None:
         ("NaN", "validation_failed"),
     ):
         asked = {**REFUND, "amount": amount}
-        assert desk.refused(lambda a=asked: run.act("refund_deposit", a, key="k")) == reason
+        assert desk.refused(lambda a=asked: run.act("refund_deposit", a, key="k")) == reason  # type: ignore[misc]
     assert not desk.store.approvals()
 
 
@@ -335,7 +335,7 @@ def test_the_reviewer_and_the_handler_get_the_value_behind_a_token(desk: Desk) -
 def test_only_requested_and_declared_fields_reach_the_handler_and_the_caller(desk: Desk) -> None:
     receipt = desk.run().act("read_member", {**READ, "fields": ["tools_out"]})
     assert receipt.output == {"tools_out": 2}
-    assert desk.library.grants[-1].fields == {"tools_out"}
+    assert desk.library.grants[-1].fields == frozenset({"tools_out"})
 
 
 def test_a_rule_can_narrow_the_fields(store: Any) -> None:
@@ -347,7 +347,7 @@ def test_a_rule_can_narrow_the_fields(store: Any) -> None:
     )
     desk = Desk(store, rules=(rule,))
     assert set(desk.run().act("read_member", READ).output) == {"name", "tools_out"}
-    assert desk.library.grants[-1].fields == {"name", "tools_out"}
+    assert desk.library.grants[-1].fields == frozenset({"name", "tools_out"})
 
 
 def test_what_a_model_read_in_clear_cannot_leave(store: Any) -> None:
@@ -398,5 +398,3 @@ def test_an_emergency_is_reviewed_even_when_nobody_knows_how_it_ended(desk: Desk
     (item,) = desk.store.approvals()
     assert item.after_the_fact and item.expires_at == flood.review_by
     assert desk.status(item.action_id) is ActionStatus.UNKNOWN
-
-
