@@ -1,52 +1,62 @@
-"""Entitlement-aware retrieval.
+"""Retrieval that filters before it searches.
 
-The rule that matters here is one line long and is the difference between a
-retrieval layer and a data breach:
+A model that has been shown a document has been shown it. Telling it to ignore the
+document afterwards is a request, not access control. So the gateway first builds the
+set of chunks this run may see, from the run's signed envelope, and only then
+compares the query with their text. In 0.1 the order was the other way round, and
+another tenant's matching documents were counted in the answer.
 
-    Filter before retrieval, not after, and never by asking the model to
-    ignore what it should not have seen.
+Labelled chunks stay out unless the caller names the labels it was approved for. The
+normal way to read protected data is a registered capability, which the guard
+authorizes and records.
 
-A model that has been shown an unauthorized document has been shown it. Any
-instruction not to use it is a request, and requests to models are not access
-control. So the ACL check happens in the query, against the caller's real
-entitlements, before any chunk is loaded.
-
-Everything retrieved is untrusted input. A document is data, never policy --
-which is why retrieved content goes through the safety supervisor before it can
-influence a consequential action, and why nothing in this module can widen a
-delegation.
+Everything retrieved is untrusted input. A document is data, never policy.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from typing import Any
 
-from ..contracts.identity import DataClass, Principal
-from ..errors import ContractViolation
+from ..contracts.delegation import Delegation, SignedDelegation
+from ..contracts.identity import DataClass
+from ..contracts.labels import Fallback, LabelScheme
+from ..contracts.purpose import PurposeRegistry
+from ..errors import ConfigurationError, ContractViolation
+from ..protect.vault import TokenVault
+from .access import EnvelopeCheck, class_within, open_envelope
+
+SHARED = "*"
+"""The tenant of reference material every tenant may read."""
 
 
 @dataclass(frozen=True, slots=True)
 class Chunk:
-    """One retrievable unit, with the provenance that makes it citable.
-
-    Provenance is not decoration. A claim the platform will repeat has to be
-    traceable to a source, a version and a freshness date, or the groundedness
-    supervisor has nothing to check it against.
-    """
+    """One retrievable unit, with the provenance that makes it citable."""
 
     id: str
-    text: str
+    text: str = field(repr=False)
     source_id: str
     source_version: str
     owner: str
     classification: DataClass
     updated_at: datetime
     entitlements: frozenset[str] = field(default_factory=frozenset)
-    """Entitlements a caller must hold to see this chunk. Empty means every
-    authenticated caller in the tenant."""
-    tenant: str = "*"
+    """Entitlements a caller must hold, all of them. Empty means everyone in the
+    tenant. In 0.1 holding any one was enough."""
+    tenant: str = SHARED
     tags: frozenset[str] = field(default_factory=frozenset)
+    subject: str | None = None
+    """The one person the text is about, when it is about one."""
+    resource: str | None = None
+    """The account, claim, deal or case it belongs to."""
+    label: str | None = None
+    """The kind of protected data it holds."""
+    purposes: frozenset[str] = field(default_factory=frozenset)
+    """Purposes it may be used for, including any purpose beneath them. Empty means
+    any purpose, which is not allowed for a labelled chunk."""
 
     def citation(self) -> str:
         """A short, stable citation string for use in answers and evidence."""
@@ -55,15 +65,17 @@ class Chunk:
 
 @dataclass(frozen=True, slots=True)
 class RetrievalResult:
-    """What a query returned, and what it was not allowed to return."""
+    """What a query returned.
 
-    query: str
+    ``chunks`` holds text in clear, for trusted code. Give a model ``as_state``.
+    """
+
+    query: str = field(repr=False)
     chunks: tuple[Chunk, ...]
-    withheld: int
-    """How many matching chunks the caller was not entitled to see. Surfaced
-    rather than hidden: "there is material here you cannot see" is useful to a
-    user and to an auditor, and hiding it makes retrieval look complete when it
-    is not."""
+    withheld: int | None
+    """How many of the tenant's own chunks this run may not see, or ``None`` when the
+    deployment does not say. It does not depend on the query. If it did, asking about
+    one word at a time would reveal what the hidden documents contain."""
     purpose: str
     retrieved_at: datetime
 
@@ -72,13 +84,13 @@ class RetrievalResult:
         """Citations for everything returned."""
         return tuple(chunk.citation() for chunk in self.chunks)
 
-    def as_state(self) -> dict[str, object]:
-        """Render for a judgment call, keeping provenance attached.
+    def labelled_state(self) -> tuple[dict[str, Any], dict[str, frozenset[str]]]:
+        """State in clear, with the labels of each text, for ``ModelGateway``.
 
-        Sources travel with their text so that a groundedness question can be
-        answered against the same structure the answer was written from.
+        The gateway decides what the particular model may see. Use this when a model is
+        cleared for the data; use ``as_state`` for everything else.
         """
-        return {
+        state: dict[str, Any] = {
             "query": self.query,
             "sources": [
                 {
@@ -90,71 +102,173 @@ class RetrievalResult:
                 }
                 for chunk in self.chunks
             ],
-            "withheld_count": self.withheld,
         }
+        if self.withheld is not None:
+            state["withheld_count"] = self.withheld
+        labels = {
+            f"sources.{index}.text": frozenset({chunk.label})
+            for index, chunk in enumerate(self.chunks)
+            if chunk.label is not None
+        }
+        return state, labels
+
+    def as_state(self, vault: TokenVault | None = None) -> dict[str, Any]:
+        """The result as an uncleared model may see it, with provenance attached.
+
+        Labelled text becomes a token. Without a vault there is nothing to issue one,
+        so labelled text is left out.
+        """
+        state, labels = self.labelled_state()
+        if vault is not None:
+            return vault.protect_tree(state, labels)
+        for source, chunk in zip(state["sources"], self.chunks, strict=True):
+            if chunk.label is not None:
+                source["text"] = f"[{chunk.label.upper()} withheld]"
+        return state
 
 
 class RetrievalGateway:
-    """An in-memory, entitlement-filtered retrieval reference implementation.
+    """In-memory reference implementation.
 
-    Matching is deliberately simple -- the point of this module is the access
-    boundary, not the ranking function. A production deployment swaps the
-    matcher for hybrid search and keeps the filter exactly as it is.
+    Matching is deliberately simple: the point of this module is the boundary, not the
+    ranking. A deployment swaps the matcher for a real index and keeps the filter in
+    front of it, as part of the index query.
     """
 
-    def __init__(self, chunks: list[Chunk] | None = None) -> None:
-        self._chunks: list[Chunk] = list(chunks or [])
+    def __init__(
+        self,
+        chunks: Iterable[Chunk] | None = None,
+        *,
+        labels: LabelScheme | None = None,
+        purposes: PurposeRegistry | None = None,
+        check: EnvelopeCheck | None = None,
+        report_withheld: bool = True,
+    ) -> None:
+        """``report_withheld=False`` hides the count of chunks the run may not see.
+        Chunks whose label is withheld from models are never counted either way."""
+        self._labels = labels or LabelScheme()
+        self._purposes = purposes
+        self._check = check
+        self._report_withheld = report_withheld
+        self._chunks: list[Chunk] = []
+        for chunk in chunks or ():
+            self.ingest(chunk)
 
     def ingest(self, chunk: Chunk) -> None:
-        """Add a chunk from a trusted source registry."""
+        """Add a chunk from a trusted source.
+
+        A labelled or personal chunk must say whose it is. Refusing it here is better
+        than discovering at query time that nobody can tell who may read it.
+        """
+        problems: list[str] = []
+        if chunk.label is not None:
+            minimum = self._labels.get(chunk.label).min_class
+            if chunk.classification.rank < minimum.rank:
+                chunk = replace(chunk, classification=minimum)
+            if chunk.subject is None and chunk.resource is None:
+                problems.append("a labelled chunk needs a subject or a resource")
+            if not chunk.purposes:
+                problems.append("a labelled chunk needs the purposes it may be used for")
+        if chunk.tenant == SHARED and (chunk.label or chunk.subject or chunk.resource):
+            problems.append("only unlabelled reference material may be shared by all tenants")
+        if self._purposes is not None:
+            for purpose in chunk.purposes:
+                self._purposes.require(purpose)
+        if problems:
+            raise ConfigurationError(f"chunk {chunk.id!r}: " + "; ".join(problems))
         self._chunks.append(chunk)
 
     def query(
         self,
         text: str,
         *,
-        principal: Principal,
-        purpose: str,
-        max_classification: DataClass = DataClass.CONFIDENTIAL,
+        delegation: SignedDelegation,
+        allowed_labels: frozenset[str] = frozenset(),
         limit: int = 5,
         now: datetime | None = None,
     ) -> RetrievalResult:
-        """Retrieve chunks this principal is entitled to, for this purpose."""
-        if not purpose:
-            raise ContractViolation("retrieval requires a purpose-of-use")
-        moment = now or datetime.now(UTC)
-        terms = {word for word in text.lower().split() if len(word) > 3}
+        """Search the chunks this run may see.
 
-        matched: list[tuple[int, Chunk]] = []
+        Tenant, person, purpose, subject and scope come from ``delegation``, never from
+        the caller. ``allowed_labels`` adds labelled chunks, for a capability that was
+        authorized to read them; the default finds none.
+        """
+        if limit < 1:
+            raise ContractViolation("a query needs a limit of at least one")
+        for label in allowed_labels:
+            self._labels.get(label)
+        moment = now or datetime.now(UTC)
+        body = open_envelope(delegation, self._check, moment)
+        if self._purposes is not None:
+            self._purposes.require(body.purpose)
+
+        visible: list[Chunk] = []
         withheld = 0
         for chunk in self._chunks:
-            overlap = sum(1 for term in terms if term in chunk.text.lower())
-            if overlap == 0:
+            # Another tenant's chunk is not "withheld". It does not exist for this run.
+            if chunk.tenant not in (SHARED, body.tenant):
                 continue
-            # The entitlement check happens here, on the candidate set, before
-            # anything is returned to a caller or shown to a model.
-            if not self._entitled(chunk, principal, max_classification):
+            if self._permitted(chunk, body, allowed_labels):
+                visible.append(chunk)
+            elif self._countable(chunk):
                 withheld += 1
-                continue
-            matched.append((overlap, chunk))
 
-        matched.sort(key=lambda pair: (-pair[0], pair[1].id))
+        terms = {word for word in text.lower().split() if len(word) > 3}
+        scored = [
+            (sum(1 for term in terms if term in chunk.text.lower()), chunk) for chunk in visible
+        ]
+        matched = sorted(
+            (pair for pair in scored if pair[0]), key=lambda pair: (-pair[0], pair[1].id)
+        )
         return RetrievalResult(
             query=text,
             chunks=tuple(chunk for _, chunk in matched[:limit]),
-            withheld=withheld,
-            purpose=purpose,
+            withheld=withheld if self._report_withheld else None,
+            purpose=body.purpose,
             retrieved_at=moment,
         )
 
-    @staticmethod
-    def _entitled(
-        chunk: Chunk, principal: Principal, max_classification: DataClass
+    def _permitted(
+        self, chunk: Chunk, body: Delegation, allowed_labels: frozenset[str]
     ) -> bool:
-        """Whether ``principal`` may see ``chunk`` at this classification ceiling."""
-        order = list(DataClass)
-        if order.index(chunk.classification) > order.index(max_classification):
+        """Every condition must hold. None of them looks at the text or the query."""
+        if chunk.label is not None and chunk.label not in allowed_labels:
             return False
-        if chunk.tenant not in ("*", principal.tenant):
+        if not class_within(body, chunk.classification, default=self._ceiling(chunk)):
             return False
-        return not (chunk.entitlements and not (chunk.entitlements & principal.entitlements))
+        if not chunk.entitlements <= body.principal.entitlements:
+            return False
+        if chunk.purposes and not any(
+            self._covers(purpose, body.purpose) for purpose in chunk.purposes
+        ):
+            return False
+        # A run about nobody in particular gets nobody's records.
+        if chunk.subject is not None and chunk.subject != body.subject:
+            return False
+        resources = body.constraints.resources
+        if resources is None:
+            return True
+        if chunk.resource is None:
+            # Reference material belongs to no resource. A record without one is a gap.
+            return chunk.label is None and chunk.subject is None
+        return chunk.resource in resources
+
+    def _ceiling(self, chunk: Chunk) -> DataClass:
+        """The class an envelope that names none may reach.
+
+        An allowed label is a more exact statement than a class, so it lifts the cap.
+        """
+        return DataClass.REGULATED if chunk.label is not None else DataClass.CONFIDENTIAL
+
+    def _covers(self, permitted: str, wanted: str) -> bool:
+        if self._purposes is None:
+            return permitted == wanted
+        return self._purposes.may_narrow(permitted, wanted)
+
+    def _countable(self, chunk: Chunk) -> bool:
+        """Only this tenant's own chunks, and none whose existence is the secret."""
+        if chunk.tenant == SHARED:
+            return False
+        return (
+            chunk.label is None or self._labels.get(chunk.label).fallback is not Fallback.WITHHOLD
+        )
