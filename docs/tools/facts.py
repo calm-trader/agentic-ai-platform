@@ -20,7 +20,6 @@ from __future__ import annotations
 import contextlib
 import importlib
 import importlib.util
-import inspect
 import io
 import json
 import os
@@ -72,12 +71,6 @@ def table(head: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
     lines = [head, tuple("---" for _ in head), *rows]
     cells = ("| " + " | ".join(cell.replace("|", "\\|") for cell in line) + " |" for line in lines)
     return "\n\n" + "\n".join(cells) + "\n\n"
-
-
-def first_paragraph(text: str | None) -> str:
-    """The first paragraph of a docstring, on one line."""
-    lead = " ".join((text or "").strip().split("\n\n")[0].split())
-    return re.sub(r"\*(\w+)\*", r"\1", lead).replace("``", "`")
 
 
 # -- the code -------------------------------------------------------------------
@@ -203,7 +196,11 @@ _STATUS = {
 def _control_table(profile: str) -> str:
     rows = []
     for item in _controls(profile):
-        proof = [f"`{name}`" for name in [*(item.get("checks") or []), *(item.get("tests") or [])]]
+        shown: list[object] = []
+        for kind in ("checks", "tests"):
+            named = item.get(kind)
+            shown += named if isinstance(named, list) else []
+        proof = [f"`{name}`" for name in shown]
         rows.append(
             (
                 str(item["source"]),
