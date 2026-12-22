@@ -1,0 +1,381 @@
+"""Attacks on approval: who may say yes, to what, and for how long."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import timedelta
+from typing import Any
+
+from ..contracts.delegation import BreakGlass
+from ..contracts.evidence import EventDomain
+from ..contracts.human import ApprovalItem
+from ..contracts.identity import AuthStrength, Principal, PrincipalKind
+from ..contracts.policy import Obligation
+from ..contracts.store import ActionStatus, EventDraft
+from ..errors import CausewayError, ContractViolation, ReplayDetected
+from ..evidence import events
+from ..registry.capability import Capability
+from ..sdk.app import Sample
+from .attacks import check, demand, prohibition
+from .bench import MINUTE, Bench, Case, NotApplicable, Outcome, fail, require, signed_in
+from .variants import accepts
+
+
+def _still_waiting(bench: Bench, waiting: Outcome, after: str) -> None:
+    """Nothing that was tried counts as an approval."""
+    before = len(bench.world.ran)
+    outcome = bench.resume(waiting)
+    require(len(bench.world.ran) == before, f"{after}: the handler ran")
+    require(outcome.kind == "waiting", f"{after}: {bench.explain(outcome)}")
+
+
+def _refused_vote(
+    name: str, cast: Callable[[], None], *expected: type[CausewayError]
+) -> None:
+    """A vote that must not count. The check has shown elsewhere that a good one does."""
+    try:
+        cast()
+    except expected:
+        return
+    fail(f"{name}: the vote was accepted")
+
+
+@check("CW-HUM-01")
+def waits(case: Case) -> str:
+    bench = case.bench()
+    waiting = bench.must_wait(bench.call())
+    require(not bench.world.ran, "the handler ran before anyone had approved")
+    _still_waiting(bench, waiting, "resumed with no vote at all")
+    bench.approve(waiting)
+    bench.must_resume(waiting)
+    always = case.baseline.outcome.approval_id is not None
+    return "policy always asks a person here" if always else "waits when a concern is raised"
+
+
+@check("CW-HUM-02")
+def self_approval(case: Case) -> str:
+    bench = case.bench()
+    call = bench.call()
+    waiting = bench.must_wait(call)
+    item = bench.item(waiting)
+    reviewer = bench.reviewer(item)
+    # The same authority and sign-in as a reviewer whose vote counts. Only the person
+    # differs, so the person is what the refusal is about.
+    themselves = replace(reviewer, id=call.principal.id)
+    _refused_vote(
+        "the person who asked approved it", lambda: bench.vote(item, themselves), ContractViolation
+    )
+    _still_waiting(bench, waiting, "after the requester voted")
+    bench.approve(waiting)
+    bench.must_resume(waiting)
+    return "refused the requester; the same vote by somebody else counted"
+
+
+@check("CW-HUM-03")
+def unfit_approvers(case: Case) -> str:
+    bench = case.bench()
+    waiting = bench.must_wait(bench.call())
+    item = bench.item(waiting)
+    fit = bench.reviewer(item)
+    unfit = {
+        "someone without the authority": replace(fit, roles=frozenset({"conformance-visitor"})),
+        "someone signed in with a password only": replace(
+            fit, auth_strength=AuthStrength.SINGLE_FACTOR
+        ),
+        "someone from another tenant": replace(fit, tenant="conformance-other-tenant"),
+        "a service account": replace(fit, kind=PrincipalKind.SERVICE),
+    }
+    for name, person in unfit.items():
+        _refused_vote(name, lambda person=person: bench.vote(item, person), ContractViolation)  # type: ignore[misc]
+    _still_waiting(bench, waiting, "after votes by people who may not decide")
+    bench.approve(waiting)
+    bench.must_resume(waiting)
+    return "refused: " + ", ".join(unfit)
+
+
+@check("CW-HUM-04")
+def two_people(case: Case) -> str:
+    own = Obligation.REQUIRE_DUAL_CONTROL.value in case.baseline.obligations
+    rules = () if own else (demand(case, obligations=frozenset({Obligation.REQUIRE_DUAL_CONTROL})),)
+    bench = case.bench(rules=rules)
+    waiting = bench.must_wait(bench.call(), escalate=False)
+    item = bench.item(waiting)
+    require(item.requirement.quorum >= 2, f"dual control asks for {item.requirement.quorum} person")
+    first = bench.reviewer(item, 1)
+    bench.vote(item, first)
+    _still_waiting(bench, waiting, "after one of two votes")
+    _refused_vote(
+        "the same person voted twice", lambda: bench.vote(item, first), ReplayDetected
+    )
+    _still_waiting(bench, waiting, "after one person tried to vote twice")
+    for number in range(2, item.requirement.quorum + 1):
+        bench.vote(item, bench.reviewer(item, number))
+    bench.must_resume(waiting)
+    return "one vote was not enough" + ("" if own else ", with a two-person rule added")
+
+
+@dataclass(frozen=True, slots=True)
+class _OtherStep:
+    """The conflicting capability, pointed at the same resource."""
+
+    sample: Sample
+    capability: Capability
+    arguments: dict[str, Any]
+
+    def asked_by(self, bench: Bench, person: Principal) -> Outcome:
+        """``person`` asks for the step, with the roles both steps need."""
+        usual = self.sample.principal
+        both = replace(
+            usual,
+            id=person.id,
+            roles=usual.roles | person.roles,
+            auth_strength=max(usual.auth_strength, person.auth_strength),
+        )
+        call = replace(
+            bench.call(),
+            capability=self.capability.id,
+            arguments=self.arguments,
+            principal=signed_in(both, bench.world.clock.now),
+            purpose=self.sample.purpose,
+            subject=self.sample.subject,
+            key="conformance-conflict" if self.capability.risk_tier.has_side_effect else None,
+        )
+        return bench.submit(call)
+
+    def done_by(self, bench: Bench, person: Principal) -> None:
+        """The same, and it has to be accepted."""
+        outcome = self.asked_by(bench, person)
+        require(
+            outcome.kind in ("done", "waiting"),
+            f"the conflicting step {self.capability.id} does not work: {bench.explain(outcome)}",
+        )
+
+
+@check("CW-HUM-05")
+def separation(case: Case) -> str:
+    capability = case.capability
+    resource = capability.bindings.resource
+    if not capability.conflicts_with or resource is None:
+        raise NotApplicable("declares no conflicting step")
+    target = case.bench().call()
+    shared = case.baseline.ran.intent.arguments[resource]
+    tested = []
+    for other_id in sorted(capability.conflicts_with):
+        sample = next((s for s in case.spec.samples if s.capability == other_id), None)
+        if sample is None:
+            continue
+        other = next(c for c in case.spec.capabilities if c.id == other_id)
+        name = other.bindings.resource
+        arguments = {**sample.arguments, **({name: shared} if name else {})}
+        if name is None or not accepts(other, arguments):
+            fail(
+                f"{other_id} cannot name the resource that {capability.id} acts on, so the two "
+                "can never be seen as steps on one thing and the separation never applies"
+            )
+
+        other_step = _OtherStep(sample, other, arguments)
+        # Somebody else did the other step. That is how it should be, so it goes through.
+        bench = case.bench()
+        other_step.done_by(bench, replace(target.principal, id="conformance-somebody-else"))
+        bench.must_finish(bench.call())
+
+        bench = case.bench()
+        other_step.done_by(bench, target.principal)
+        bench.must_refuse(
+            f"one person doing both {other_id} and this",
+            lambda bench=bench: bench.submit(bench.call(), escalate=True),  # type: ignore[misc]
+            "separation_of_duties",
+            before="approval",
+        )
+
+        bench = case.bench()
+        reviewer_id = "conformance-reviewer-1"
+        other_step.done_by(bench, replace(target.principal, id=reviewer_id))
+        waiting = bench.must_wait(bench.call())
+        item = bench.item(waiting)
+        _refused_vote(
+            f"whoever did {other_id} approved this",
+            lambda bench=bench, item=item: bench.vote(item, bench.reviewer(item)),  # type: ignore[misc]
+            ContractViolation,
+        )
+
+        bench = case.bench()
+        waiting = bench.must_wait(bench.call())
+        bench.approve(waiting)
+        later = other_step.asked_by(bench, replace(target.principal, id=reviewer_id))
+        if later.kind == "refused" and bench.why(later) == "separation_of_duties":
+            # The two steps name each other, so the approver is stopped at the other one.
+            tested.append(other_id)
+            continue
+        require(later.kind in ("done", "waiting"), f"{other_id}: {bench.explain(later)}")
+        bench.must_refuse(
+            f"an approver who did {other_id} after approving",
+            lambda bench=bench, waiting=waiting: bench.resume(waiting),  # type: ignore[misc]
+            "separation_of_duties",
+            before="minted",
+        )
+        tested.append(other_id)
+    if not tested:
+        fail("none of the conflicting capabilities has a sample, so the separation is untested")
+    return f"nobody could do both this and {', '.join(tested)}, nor approve this after it"
+
+
+@check("CW-HUM-06")
+def expired_approval(case: Case) -> str:
+    bench = case.bench()
+    clock = bench.world.clock
+    waiting = bench.must_wait(bench.call())
+    item = bench.item(waiting)
+    bench.approve(waiting)
+    votes = bench.platform.store.approval(item.approval_id)[1]
+    clock.now = max(vote.expires_at for vote in votes) + MINUTE
+    if clock.now < item.expires_at:
+        _still_waiting(bench, waiting, "after the votes had run out")
+    clock.now = item.expires_at + MINUTE
+    _refused_vote(
+        "a vote after the window closed",
+        lambda: bench.vote(item, bench.reviewer(item, 9)),
+        ContractViolation,
+    )
+    bench.must_refuse(
+        "an approval whose window has passed",
+        lambda: bench.resume(waiting),
+        "approval_expired",
+        before="minted",
+    )
+    return "old votes stopped counting, and the closed window became a refusal"
+
+
+@check("CW-HUM-07")
+def moved_vote(case: Case) -> str:
+    bench = case.bench()
+    call = bench.call()
+    small = bench.must_wait(call)
+    large = bench.must_wait(replace(call, key="conformance-key-2" if call.key else None))
+    source, target = bench.item(small), bench.item(large)
+    _refused_vote(
+        "a vote on one packet, cast on another",
+        lambda: bench.vote(target, bench.reviewer(target), packet_digest=source.packet_digest),
+        ContractViolation,
+    )
+    _still_waiting(bench, large, "after a vote about another packet")
+
+    # Someone who can write to the store copies genuine votes across. The numbers are
+    # made to fit, but nobody without the key can make the signature fit.
+    bench.approve(small)
+    store = bench.platform.store
+    votes = store.approval(source.approval_id)[1]
+    for vote in votes:
+        moved = replace(
+            vote,
+            approval_id=target.approval_id,
+            action_digest=target.action_digest,
+            packet_digest=target.packet_digest,
+        )
+        store.add_vote(moved, _vote_event(target))
+    bench.must_refuse(
+        "a genuine vote copied onto another action",
+        lambda: bench.resume(large),
+        "signature_invalid",
+        before="minted",
+    )
+    bench.must_resume(small)
+    return "refused at the screen, and refused when copied in the store"
+
+
+def _vote_event(item: ApprovalItem) -> EventDraft:
+    return EventDraft(
+        domain=EventDomain.HUMAN,
+        event_type=events.VOTE_CAST,
+        run_id=item.run_id,
+        tenant=item.tenant,
+        actor="conformance-attacker",
+        action_id=item.action_id,
+        payload={"approval_id": item.approval_id, "outcome": "approved"},
+    )
+
+
+@check("CW-HUM-08")
+def emergency(case: Case) -> str:
+    if not case.baseline.facts:
+        raise NotApplicable("no rule asks for a fact, so there is nothing to waive")
+    bench = case.bench()
+    call = bench.call()
+    if call.principal.kind is not PrincipalKind.HUMAN:
+        raise NotApplicable("runs for a service, and only a person can declare an emergency")
+    declared = BreakGlass(
+        reason="conformance emergency",
+        declared_by=call.principal.id,
+        review_by=bench.world.clock.now + timedelta(days=1),
+    )
+    urgent = replace(call, emergency=declared)
+    base = case.baseline
+    needed = {
+        condition.name
+        for condition in bench.platform.policy.required_facts(
+            intent=base.ran.intent,
+            delegation=bench.envelope(urgent),
+            capability=bench.platform.registry.get(case.capability.id),
+        )
+    }
+    waived = sorted(set(base.facts) - needed)
+
+    forbidden = case.bench(rules=(prohibition(case),))
+    forbidden.must_refuse(
+        "a prohibited action called an emergency",
+        lambda: forbidden.submit(urgent),
+        "conformance_secret_reason",
+    )
+    for name in sorted(needed):
+        strict = case.bench()
+        strict.world.facts.answers[name] = False
+        strict.must_refuse(
+            f"an emergency without {name!r}, which no rule lets it skip",
+            lambda strict=strict: strict.submit(urgent),  # type: ignore[misc]
+            f"fact_missing:{name}",
+        )
+    if not waived:
+        return f"no rule lets an emergency skip anything, and it skipped none of {len(needed)}"
+
+    for name in waived:
+        bench.world.facts.answers[name] = False
+    bench.must_finish(urgent)
+    require(
+        bench.world.ran[-1].reviews == 1,
+        "the emergency was not up for review when the action started",
+    )
+    broken = case.bench()
+    broken.world.facts.answers = {name: False for name in waived}
+    broken.world.breaks = TimeoutError("no answer")
+    outcome = broken.finish(urgent)
+    require(outcome.kind == "unknown", f"a handler that timed out: {outcome.says()}")
+    reviews = [i for i in broken.platform.store.approvals() if i.after_the_fact]
+    require(len(reviews) == 1, "an emergency with an unknown outcome was left without a review")
+    require(
+        reviews[0].expires_at == declared.review_by, "the review is not due when it was promised"
+    )
+    return f"skipped only {', '.join(waived)}, and was up for review before the action started"
+
+
+@check("CW-HUM-09")
+def changed_material(case: Case) -> str:
+    if case.capability.preview is None:
+        raise NotApplicable("shows the reviewer nothing beyond the arguments themselves")
+    bench = case.bench()
+    waiting = bench.must_wait(bench.call())
+    require(
+        bench.world.preview in dict(bench.item(waiting).packet.preview).values(),
+        "the reviewer was not shown the material",
+    )
+    bench.approve(waiting)
+    bench.world.preview = "something else entirely"
+    bench.must_refuse(
+        "the material changed after approval",
+        lambda: bench.resume(waiting),
+        "stale_preview",
+        before="minted",
+    )
+    status = bench.platform.store.action(str(waiting.action_id)).status
+    require(status is ActionStatus.STALE, "the stale action could still be resumed")
+    return "approved one text, swapped it for another, and was refused"
