@@ -1,0 +1,206 @@
+"""Facts: three offices answer closed questions about their own records.
+
+Each provider gets ids and a purpose, never text a model wrote. An answer that is
+"no record" is ``None``, and policy then refuses.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Final
+
+from causeway.contracts.facts import Fact, FactProvider, FactRequest
+from causeway.gateway.facts import answer
+
+from .records import (
+    ADVANCE_NOTICE_DAYS,
+    ADVERSE_OUTCOMES,
+    MATCH_RESPONSE_DAYS,
+    PROGRAM_CRITERIA,
+    Case,
+    CaseSystem,
+    Notice,
+)
+
+Answer = tuple[bool, str] | None
+"""Whether it holds, and the record that shows it."""
+
+
+@dataclass(frozen=True, slots=True)
+class OfficeFacts:
+    """One office's answers, as a table of question to method."""
+
+    source: str
+    answers: dict[str, Callable[[FactRequest], Answer]] = field(repr=False)
+
+    @property
+    def names(self) -> frozenset[str]:
+        """The questions this office answers."""
+        return frozenset(self.answers)
+
+    def fetch(self, request: FactRequest) -> Fact | None:
+        """Look the answer up now."""
+        found = self.answers[request.name](request)
+        if found is None:
+            return None
+        holds, ref = found
+        return answer(request, holds=holds, source=self.source, ref=ref)
+
+
+class CaseFacts:
+    """What the case system can say about a case and the notices in it."""
+
+    def __init__(self, system: CaseSystem) -> None:
+        self._system = system
+
+    def _case(self, request: FactRequest) -> Case | None:
+        return self._system.cases.get(request.resource or "")
+
+    def _notice(self, request: FactRequest) -> tuple[Notice, Case] | None:
+        """The notice named by the action, if it is this claimant's."""
+        notice = self._system.notice(request.resource or "")
+        if notice is None or notice.claimant_id != request.subject:
+            return None
+        return notice, self._system.cases[notice.case_id]
+
+    def case_belongs_to_claimant(self, request: FactRequest) -> Answer:
+        """The case number and the person go together."""
+        case = self._case(request)
+        return None if case is None else (case.claimant_id == request.subject, case.id)
+
+    def notice_is_current(self, request: FactRequest) -> Answer:
+        """The latest version, not sent yet, and about an adverse outcome."""
+        found = self._notice(request)
+        if found is None:
+            return None
+        notice, case = found
+        current = self._system.current_notice(case.id)
+        holds = (
+            current is not None
+            and current.id == notice.id
+            and notice.sent_at is None
+            and notice.outcome in ADVERSE_OUTCOMES
+        )
+        return holds, notice.id
+
+    def notice_states_reasons(self, request: FactRequest) -> Answer:
+        """Grounds from the program's list, in words, resting on evidence in the file."""
+        found = self._notice(request)
+        if found is None:
+            return None
+        notice, case = found
+        holds = (
+            bool(notice.reasons.strip())
+            and bool(notice.reason_codes)
+            and set(notice.reason_codes) <= set(PROGRAM_CRITERIA)
+            and bool(notice.evidence_ids)
+            and set(notice.evidence_ids) <= set(case.evidence)
+        )
+        return holds, notice.id
+
+    def notice_states_appeal_rights(self, request: FactRequest) -> Answer:
+        """How to appeal, by when, with whom, and how to keep the benefit meanwhile."""
+        found = self._notice(request)
+        if found is None:
+            return None
+        notice, _ = found
+        return notice.appeal is not None and notice.appeal.complete, notice.id
+
+    def notice_gives_advance_time(self, request: FactRequest) -> Answer:
+        """The change starts late enough. A first refusal takes nothing away."""
+        found = self._notice(request)
+        if found is None:
+            return None
+        notice, _ = found
+        earliest = request.at.date() + timedelta(days=ADVANCE_NOTICE_DAYS)
+        return notice.outcome == "deny" or notice.effective_on >= earliest, notice.id
+
+    def match_independently_verified(self, request: FactRequest) -> Answer:
+        """No matching result on the case is unchecked.
+
+        Asks about the case, not about what the notice cites. Otherwise a draft could
+        pass by leaving the match out while still resting on it.
+        """
+        found = self._notice(request)
+        if found is None:
+            return None
+        match = found[1].match
+        if match is None:
+            return True, f"{found[1].id}: no matching result"
+        ref = match.verification_ref
+        return bool(match.verified_by and ref), ref or match.id
+
+    def match_contest_period_closed(self, request: FactRequest) -> Answer:
+        """The person was told of the finding and the time to contest it is over."""
+        found = self._notice(request)
+        if found is None:
+            return None
+        match = found[1].match
+        if match is None:
+            return True, f"{found[1].id}: no matching result"
+        told = match.contest_notice_at
+        closed = told is not None and request.at >= told + timedelta(days=MATCH_RESPONSE_DAYS)
+        return closed, match.id
+
+
+class PrivacyFacts:
+    """What the privacy office's registers say."""
+
+    def __init__(self, system: CaseSystem) -> None:
+        self._system = system
+
+    def privacy_act_condition_met(self, request: FactRequest) -> Answer:
+        """The one condition the run's purpose claims, for this person and recipient."""
+        recipient = request.counterparty or ""
+        ref: str | None = None
+        if request.purpose == "disclosure_routine_use":
+            ref = self._system.routine_uses.get(recipient)
+        elif request.purpose == "disclosure_with_consent":
+            ref = self._system.consents.get((request.subject or "", recipient))
+        return None if ref is None else (True, ref)
+
+    def recipient_address_on_file(self, request: FactRequest) -> Answer:
+        """An accounting needs the recipient's name and address."""
+        name, address = self._system.recipients.get(request.counterparty or "", ("", ""))
+        return (True, f"directory: {request.counterparty}") if name and address else None
+
+    def privacy_act_statement_current(self, request: FactRequest) -> Answer:
+        """An approved statement is in use for letters that ask for information."""
+        ref = self._system.statement_ref
+        return None if ref is None else (True, ref)
+
+    def tax_authority_on_file(self, request: FactRequest) -> Answer:
+        """This program holds no tax information, so there is never an authority."""
+        return None
+
+
+class GovernanceFacts:
+    """What the AI governance file says about this use."""
+
+    def __init__(self, system: CaseSystem) -> None:
+        self._system = system
+
+    def ai_use_authorized(self, request: FactRequest) -> Answer:
+        """The impact assessment and the other minimum practices are on file and in date."""
+        return request.at < self._system.ai_file_until, self._system.ai_file_ref
+
+
+OFFICES: Final = {
+    "case-system": CaseFacts,
+    "privacy-office": PrivacyFacts,
+    "ai-governance-file": GovernanceFacts,
+}
+
+
+def fact_providers(system: CaseSystem) -> tuple[FactProvider, ...]:
+    """One provider per office."""
+    providers: list[FactProvider] = []
+    for source, office_type in OFFICES.items():
+        office = office_type(system)
+        answers = {
+            name: getattr(office, name) for name in vars(office_type) if not name.startswith("_")
+        }
+        providers.append(OfficeFacts(source, answers))
+    return tuple(providers)

@@ -1,0 +1,92 @@
+{
+  "name": "benefits-casework",
+  "version": "1.0.0",
+  "kind": "domain",
+  "description": "What the casework assistant of a fictional benefits bureau may do.",
+  "owns_domains": ["benefits"],
+  "hard_deny_capabilities": ["benefit.terminate"],
+  "rules": [
+    {
+      "id": "read-case-to-decide",
+      "effect": "allow",
+      "capabilities": ["case.read"],
+      "principal_roles": ["caseworker"],
+      "purposes": ["eligibility_determination", "continuing_review"],
+      "permitted_fields": [
+        "case_status", "missing_evidence", "evidence_ids", "household_size",
+        "stated_income", "claimant_name", "match_result", "document_text"
+      ],
+      "description": "A caseworker may read what a decision needs. No contact details."
+    },
+    {
+      "id": "read-case-to-help",
+      "effect": "allow",
+      "capabilities": ["case.read"],
+      "principal_roles": ["caseworker", "contact_agent"],
+      "purposes": ["claimant_service"],
+      "permitted_fields": ["case_status", "missing_evidence"],
+      "description": "Answering a question about a case needs its status, not the file."
+    },
+    {
+      "id": "ask-for-evidence",
+      "effect": "allow",
+      "capabilities": ["evidence.request"],
+      "principal_roles": ["caseworker"],
+      "purposes": ["eligibility_determination", "continuing_review"],
+      "facts": [{"name": "privacy_act_statement_current"}],
+      "description": "A request for personal information carries a current Privacy Act statement.",
+      "source": "GOV-PA-05"
+    },
+    {
+      "id": "draft-determination",
+      "effect": "allow",
+      "capabilities": ["determination.draft"],
+      "principal_roles": ["caseworker"],
+      "purposes": ["eligibility_determination", "continuing_review"],
+      "obligations": ["retain_as_record"],
+      "retention_class": "adjudication_record",
+      "description": "A draft decides nothing. It is kept, because it shows how a decision was made.",
+      "source": "GOV-REC-01"
+    },
+    {
+      "id": "propose-adverse-determination",
+      "effect": "allow",
+      "capabilities": ["determination.issue_adverse"],
+      "principal_roles": ["caseworker"],
+      "purposes": ["eligibility_determination", "continuing_review"],
+      "facts": [
+        {"name": "notice_is_current"},
+        {"name": "notice_gives_advance_time"}
+      ],
+      "description": "The agent may put a finished notice in front of the deciding official. The profile adds the rest.",
+      "source": "GOV-DP-01"
+    },
+    {
+      "id": "release-under-routine-use",
+      "effect": "allow",
+      "capabilities": ["record.release"],
+      "principal_roles": ["records_clerk"],
+      "purposes": ["disclosure_routine_use"],
+      "permitted_fields": ["case_status", "monthly_benefit"],
+      "description": "The published routine use covers the status and the amount, nothing else.",
+      "source": "GOV-PA-02"
+    },
+    {
+      "id": "release-with-consent",
+      "effect": "allow",
+      "capabilities": ["record.release"],
+      "principal_roles": ["records_clerk"],
+      "purposes": ["disclosure_with_consent"],
+      "permitted_fields": ["case_status", "monthly_benefit", "household_size"],
+      "description": "What the consent form of this bureau covers.",
+      "source": "GOV-PA-01"
+    },
+    {
+      "id": "case-belongs-to-claimant",
+      "effect": "require",
+      "capabilities": ["case.read", "evidence.request", "determination.draft", "record.release"],
+      "facts": [{"name": "case_belongs_to_claimant"}],
+      "description": "Naming the right person and someone else's case number is refused."
+    }
+  ]
+}
