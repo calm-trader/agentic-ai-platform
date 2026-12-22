@@ -1,0 +1,303 @@
+"""What changed between two versions of a pack, and in which direction.
+
+A reviewer should not have to work out from two JSON files whether a change lets
+more through. ``diff`` labels every change:
+
+* **widening**: some action could now be allowed, or need less, than before;
+* **tightening**: some action could now be refused, or need more;
+* **neutral**: no decision changes.
+
+It is deliberately one-sided. When it cannot tell, it says widening. So "no
+widening" can be trusted, and "widening" means a person must look. The test suite
+checks the first half against thousands of generated packs and requests.
+
+``diff`` compares packs only. A change to labels, purposes, retention lengths or a
+capability's registration can also change a decision and is not shown here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Iterator
+from dataclasses import dataclass, fields
+from datetime import timedelta
+from enum import StrEnum
+from typing import Any
+
+from ..contracts.risk import RiskTier
+from .pack import FLOORS, PolicyPack, Rule, RuleEffect, Thresholds, rule_document
+
+
+class ChangeKind(StrEnum):
+    """Which way a change moves access."""
+
+    WIDENING = "widening"
+    TIGHTENING = "tightening"
+    NEUTRAL = "neutral"
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyChange:
+    """One difference between two packs."""
+
+    kind: ChangeKind
+    path: str
+    """Where, such as ``rules[wire-approval].facts``."""
+    before: Any
+    after: Any
+    why: str
+
+
+_W, _T, _N = ChangeKind.WIDENING, ChangeKind.TIGHTENING, ChangeKind.NEUTRAL
+
+_CONDITION_SETS = ("capabilities", "principal_roles", "purposes", "domains", "labels")
+_CONDITIONS = (*_CONDITION_SETS, "amount_over", "risk_tier_at_least")
+_TEXT = ("reason_code", "description", "source")
+
+Changes = Iterator[PolicyChange]
+
+
+def widens(changes: Collection[PolicyChange]) -> bool:
+    """Whether any change could let more through."""
+    return any(change.kind is _W for change in changes)
+
+
+def diff(old: PolicyPack, new: PolicyPack) -> tuple[PolicyChange, ...]:
+    """Every change from ``old`` to ``new``, widening ones first."""
+    found = [
+        *_identity(old, new),
+        *_postures(old, new),
+        *_thresholds(old.thresholds, new.thresholds),
+        *_rules(old, new),
+    ]
+    order = {_W: 0, _T: 1, _N: 2}
+    return tuple(sorted(found, key=lambda change: order[change.kind]))
+
+
+def _identity(old: PolicyPack, new: PolicyPack) -> Changes:
+    for name in ("name", "version", "description"):
+        before, after = getattr(old, name), getattr(new, name)
+        if before != after:
+            yield PolicyChange(_N, name, before, after, "identifies the pack, decides nothing")
+    if old.kind is not new.kind:
+        yield PolicyChange(
+            _W, "kind", old.kind, new.kind, "packs of different kinds cannot be compared"
+        )
+    yield from _members(
+        "owns_domains",
+        old.owns_domains,
+        new.owns_domains,
+        added=(_W, "the pack may now allow in this domain"),
+        removed=(_T, "this pack allows nothing in this domain any more"),
+    )
+    yield from _members(
+        "hard_deny_capabilities",
+        old.hard_deny_capabilities,
+        new.hard_deny_capabilities,
+        added=(_T, "now prohibited for agents"),
+        removed=(_W, "no longer prohibited for agents"),
+    )
+
+
+def _postures(old: PolicyPack, new: PolicyPack) -> Changes:
+    """Compare what each tier really carries, including what it inherits."""
+    for tier in RiskTier:
+        was, now = old.posture_for(tier), new.posture_for(tier)
+        path = f"tier_posture[{int(tier)}]"
+        yield from _members(
+            f"{path}.obligations",
+            was.obligations,
+            now.obligations,
+            added=(_T, f"{tier.label} now demands this"),
+            removed=(_W, f"{tier.label} no longer demands this"),
+        )
+        for name in ("min_auth_strength", "requires_attested_workload"):
+            before, after = getattr(was, name), getattr(now, name)
+            if before != after:
+                kind = _T if after > before else _W
+                yield PolicyChange(kind, f"{path}.{name}", before, after, f"for all {tier.label}")
+        if was.review_queue != now.review_queue:
+            yield PolicyChange(
+                _N,
+                f"{path}.review_queue",
+                was.review_queue,
+                now.review_queue,
+                "who is asked, not whether",
+            )
+
+
+def _thresholds(old: Thresholds | None, new: Thresholds | None) -> Changes:
+    if old is None or new is None:
+        return  # a domain pack has none, and a change of kind is reported already
+    for item in fields(Thresholds):
+        before, after = getattr(old, item.name), getattr(new, item.name)
+        if before != after:
+            stricter = (after > before) == (item.name in FLOORS)
+            yield PolicyChange(
+                _T if stricter else _W,
+                f"thresholds.{item.name}",
+                before,
+                after,
+                "stricter" if stricter else "looser",
+            )
+
+
+def _rules(old: PolicyPack, new: PolicyPack) -> Changes:
+    before = {rule.id: rule for rule in old.rules}
+    after = {rule.id: rule for rule in new.rules}
+    for rule_id in sorted(before.keys() | after.keys()):
+        was, now = before.get(rule_id), after.get(rule_id)
+        path = f"rules[{rule_id}]"
+        if was is None and now is not None:
+            yield _added(now, path)
+        elif was is not None and now is None:
+            yield _removed(was, path)
+        elif was is not None and now is not None and was != now:
+            yield from _changed(was, now, path)
+    if [i for i in before if i in after] != [i for i in after if i in before]:
+        yield PolicyChange(
+            _N, "rules", None, None, "the order changed; it only picks which denial is reported"
+        )
+
+
+def _added(rule: Rule, path: str) -> PolicyChange:
+    if rule.effect is RuleEffect.ALLOW:
+        return PolicyChange(_W, path, None, rule_document(rule), "a new permission")
+    return PolicyChange(_T, path, None, rule_document(rule), f"a new {rule.effect.value} rule")
+
+
+def _removed(rule: Rule, path: str) -> PolicyChange:
+    if rule.effect is not RuleEffect.ALLOW:
+        return PolicyChange(
+            _W, path, rule_document(rule), None, f"a {rule.effect.value} rule is gone"
+        )
+    if rule.has_demands:
+        return PolicyChange(
+            _W, path, rule_document(rule), None,
+            "its demands are gone too, and another rule may still allow the action",
+        )
+    return PolicyChange(_T, path, rule_document(rule), None, "a permission is gone")
+
+
+def _changed(old: Rule, new: Rule, path: str) -> Changes:
+    if old.effect is not new.effect:
+        same_reach = all(getattr(old, name) == getattr(new, name) for name in _CONDITIONS)
+        if new.effect is RuleEffect.DENY and same_reach:
+            yield PolicyChange(
+                _T, f"{path}.effect", old.effect, new.effect, "refuses what it used to govern"
+            )
+        else:
+            yield _removed(old, path)
+            yield _added(new, path)
+        return
+    for name in _CONDITIONS:
+        before, after = getattr(old, name), getattr(new, name)
+        if before != after:
+            grows, shrinks = _reach(name, before, after)
+            yield _reach_change(old, f"{path}.{name}", before, after, grows, shrinks)
+    yield from _demands(old, new, path)
+    if old.disclose_reason != new.disclose_reason:
+        yield PolicyChange(
+            _W if new.disclose_reason else _T,
+            f"{path}.disclose_reason",
+            old.disclose_reason,
+            new.disclose_reason,
+            "decides whether the caller learns why",
+        )
+    for name in _TEXT:
+        before, after = getattr(old, name), getattr(new, name)
+        if before != after:
+            yield PolicyChange(_N, f"{path}.{name}", before, after, "wording only")
+
+
+def _reach(name: str, before: Any, after: Any) -> tuple[bool, bool]:
+    """Whether a condition now matches more actions, and whether it now misses some."""
+    if name in _CONDITION_SETS:  # an empty set matches everything
+        grows = bool(before) and (not after or bool(after - before))
+        shrinks = bool(after) and (not before or bool(before - after))
+        return grows, shrinks
+    grows = before is not None and (after is None or after < before)
+    return grows, not grows
+
+
+def _reach_change(
+    rule: Rule, path: str, before: Any, after: Any, grows: bool, shrinks: bool
+) -> PolicyChange:
+    if rule.effect is RuleEffect.ALLOW:
+        if grows:
+            return PolicyChange(_W, path, before, after, "allows in more cases")
+        if rule.has_demands:
+            return PolicyChange(
+                _W, path, before, after,
+                "its demands reach fewer cases, and another rule may still allow those",
+            )
+        return PolicyChange(_T, path, before, after, "allows in fewer cases")
+    if shrinks:
+        return PolicyChange(_W, path, before, after, "applies in fewer cases")
+    return PolicyChange(_T, path, before, after, "applies in more cases")
+
+
+def _demands(old: Rule, new: Rule, path: str) -> Changes:
+    if old.min_auth_strength != new.min_auth_strength:
+        stricter = (new.min_auth_strength or 0) > (old.min_auth_strength or 0)
+        yield PolicyChange(
+            _T if stricter else _W,
+            f"{path}.min_auth_strength",
+            old.min_auth_strength,
+            new.min_auth_strength,
+            "a stronger login" if stricter else "a weaker login is enough",
+        )
+    yield from _members(
+        f"{path}.obligations", old.obligations, new.obligations,
+        added=(_T, "one more duty"), removed=(_W, "one duty fewer"),
+    )
+    yield from _members(
+        f"{path}.waivable_facts", old.waivable_facts, new.waivable_facts,
+        added=(_W, "an emergency may now skip it"),
+        removed=(_T, "an emergency may no longer skip it"),
+    )
+    was = {condition.name: condition.max_age for condition in old.facts}
+    now = {condition.name: condition.max_age for condition in new.facts}
+    yield from _members(
+        f"{path}.facts", frozenset(was), frozenset(now),
+        added=(_T, "one more fact must hold"), removed=(_W, "this fact is no longer checked"),
+    )
+    for name in sorted(was.keys() & now.keys()):
+        if was[name] != now[name]:
+            fresher = (now[name] or timedelta.max) < (was[name] or timedelta.max)
+            yield PolicyChange(
+                _T if fresher else _W,
+                f"{path}.facts[{name}].max_age",
+                was[name],
+                now[name],
+                "must be fresher" if fresher else "may be older",
+            )
+    fields_before, fields_after = old.permitted_fields, new.permitted_fields
+    if fields_before != fields_after:
+        fewer = fields_after is not None and (
+            fields_before is None or fields_after <= fields_before
+        )
+        yield PolicyChange(
+            _T if fewer else _W, f"{path}.permitted_fields", fields_before, fields_after,
+            "fewer output fields" if fewer else "output fields become visible",
+        )
+    if old.retention_class != new.retention_class:
+        added = old.retention_class is None
+        yield PolicyChange(
+            _T if added else _W, f"{path}.retention_class",
+            old.retention_class, new.retention_class,
+            "kept as a record" if added else "may be kept for less time",
+        )
+
+
+def _members(
+    path: str,
+    before: frozenset[Any],
+    after: frozenset[Any],
+    *,
+    added: tuple[ChangeKind, str],
+    removed: tuple[ChangeKind, str],
+) -> Changes:
+    for item in sorted(after - before):
+        yield PolicyChange(added[0], path, None, item, added[1])
+    for item in sorted(before - after):
+        yield PolicyChange(removed[0], path, item, None, removed[1])

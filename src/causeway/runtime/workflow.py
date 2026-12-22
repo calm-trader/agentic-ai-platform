@@ -176,8 +176,9 @@ class RunState:
 
     def as_json(self) -> dict[str, Any]:
         """Plain values for the store."""
-        return {name: getattr(self, name) for name in self.__slots__} | {
-            "status": self.status.value
+        return {
+            **{name: getattr(self, name) for name in self.__slots__},
+            "status": self.status.value,
         }
 
     @staticmethod
@@ -209,6 +210,7 @@ class WorkflowRunner:
         run.record(
             events.RUN_STARTED,
             {"workflow": self.workflow.id, "workflow_version": self.workflow.version},
+            by_principal=True,
         )
         return self._drive(run, state)
 
@@ -230,7 +232,7 @@ class WorkflowRunner:
         run.budget.resume()
         run.pending = state.pending
         state.status, state.error = RunStatus.RUNNING, None
-        run.record(events.RUN_RESUMED, {"workflow": self.workflow.id})
+        run.record(events.RUN_RESUMED, {"workflow": self.workflow.id}, by_principal=True)
         return self._drive(run, state)
 
     def cancel(self, run: AgentRun, *, reason: str) -> RunState:

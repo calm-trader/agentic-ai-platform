@@ -15,14 +15,20 @@ Two rules keep it meaningful:
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
 from ..canonical import digest
+from ..errors import ContractViolation
 from .risk import RiskTier
+
+
+def _salt() -> str:
+    return secrets.token_hex(16)
 
 
 class DecisionOutcome(StrEnum):
@@ -70,8 +76,14 @@ class EvidencePacket:
     facts: tuple[str, ...] = ()
     signals: tuple[str, ...] = ()
     rollback: str | None = None
+    preview: Mapping[str, str] = field(default_factory=dict)
+    """The thing being approved, read from its own system: the text of a letter, the
+    name behind an account number. If it reads differently when the action is about to
+    run, the approval is stale."""
     agent_note: str = ""
     """Written by the agent. Shown separately and marked as unverified."""
+    salt: str = field(default_factory=_salt)
+    """Random. The digest outlives the packet, and must not be guessable from it."""
 
     @property
     def digest(self) -> str:
@@ -94,6 +106,9 @@ class ApprovalItem:
     requested_at: datetime
     expires_at: datetime
     packet: EvidencePacket
+    excluded: frozenset[str] = frozenset()
+    """People who did a conflicting step, such as setting up the payee. They may not
+    decide this one, or two people could each do both halves."""
     after_the_fact: bool = False
     """True for a break-glass review: the action already ran and must be examined."""
 
@@ -113,9 +128,23 @@ class Vote:
     rationale: str = ""
     signature: str = ""
     key_id: str = ""
+    rationale_salt: str = field(default_factory=_salt)
+    rationale_digest: str = ""
+    """Set only when the rationale itself was disposed of, with its salt."""
+
+    def __post_init__(self) -> None:
+        # Otherwise text could be put beside a digest that belongs to other text.
+        if bool(self.rationale_salt) == bool(self.rationale_digest) or (
+            self.rationale and not self.rationale_salt
+        ):
+            raise ContractViolation("a vote has its rationale or the digest of it, not both")
 
     def signed_body(self) -> dict[str, Any]:
-        """The part the signature covers: everything except the signature."""
+        """The part the signature covers.
+
+        It covers a salted digest of the rationale, not the text, so the text can be
+        disposed of when its period ends and the vote still verifies.
+        """
         return {
             "approval_id": self.approval_id,
             "action_digest": self.action_digest,
@@ -125,5 +154,6 @@ class Vote:
             "approver_authority": self.approver_authority,
             "decided_at": self.decided_at,
             "expires_at": self.expires_at,
-            "rationale": self.rationale,
+            "rationale_digest": self.rationale_digest
+            or digest({"salt": self.rationale_salt, "rationale": self.rationale}),
         }

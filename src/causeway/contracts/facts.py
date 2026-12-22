@@ -41,6 +41,9 @@ class FactRequest:
     counterparty: str | None = None
     """Who receives it. Consent to tell a cardiologist is not consent to tell an employer."""
     resource: str | None = None
+    fields: frozenset[str] = frozenset()
+    """What is being asked for, from the argument's closed list of choices. An
+    authorization usually covers some sections and not others."""
     labels: frozenset[str] = frozenset()
 
     @property
@@ -56,6 +59,7 @@ class FactRequest:
                 "subject": self.subject,
                 "counterparty": self.counterparty,
                 "resource": self.resource,
+                "fields": self.fields,
                 "labels": self.labels,
             }
         )

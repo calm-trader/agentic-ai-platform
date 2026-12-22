@@ -17,10 +17,12 @@ from ..authority.issuer import DelegationIssuer
 from ..authority.signer import HmacSigner, Signer
 from ..authority.verifier import DelegationVerifier
 from ..contracts.delegation import BreakGlass, Constraints
+from ..contracts.evidence import EventDomain
 from ..contracts.identity import Principal, WorkloadIdentity
 from ..contracts.judgment import SystemOne
 from ..contracts.store import Store
 from ..errors import ConfigurationError, ContractViolation, ProfileViolation
+from ..evidence import events
 from ..gateway.credentials import CredentialBroker
 from ..gateway.facts import FactDirectory
 from ..gateway.model_gateway import ModelGateway
@@ -99,6 +101,7 @@ class Platform:
         pack.validate_against(registry)
         directory = FactDirectory(spec.fact_providers)
         models = catalog or offline_catalog(spec)
+        models.check(profile.labels)
         active_signer = signer or HmacSigner()
         active_store = store or MemoryStore()
 
@@ -112,7 +115,13 @@ class Platform:
                 f"{spec.name} cannot start under {profile.id}:\n- " + "\n- ".join(problems)
             )
 
-        policy = PolicyEngine(pack, labels=profile.labels, purposes=profile.purposes)
+        policy = PolicyEngine(
+            pack,
+            labels=profile.labels,
+            purposes=profile.purposes,
+            retention_days=profile.retention_days,
+        )
+        active_store.use_default_retention(profile.default_retention)
         verifier = DelegationVerifier(active_signer)
         gateway = ModelGateway(
             models,
@@ -134,7 +143,9 @@ class Platform:
             models=gateway,
             approvals=approvals,
             credentials=credentials,
-            agent_clear_labels=agent_card.permitted_labels if agent_card else frozenset(),
+            agent_clear_labels=(
+                models.cleared_labels(agent_card, profile.labels) if agent_card else frozenset()
+            ),
             audience=AUDIENCE,
             clock=clock,
         )
@@ -155,8 +166,10 @@ class Platform:
             models=gateway,
             approvals=approvals,
             guard=guard,
-            retrieval=RetrievalGateway(spec.knowledge),
-            memory=MemoryPlane(),
+            retrieval=RetrievalGateway(
+                spec.knowledge, labels=profile.labels, purposes=profile.purposes
+            ),
+            memory=MemoryPlane(store=active_store, labels=profile.labels),
             clock=clock,
         )
 
@@ -200,11 +213,24 @@ class Platform:
         )
         from .run import AgentRun
 
-        return AgentRun(
+        run = AgentRun(
             platform=self,
             delegation=delegation,
             budget=BudgetLedger(budget or RunBudget()),
         )
+        run.record(
+            events.DELEGATION_MINTED,
+            {
+                "delegation_id": delegation.body.delegation_id,
+                "purpose": purpose,
+                "capability_count": len(ceiling),
+                "break_glass": emergency is not None,
+            },
+            protected={"emergency": emergency.reason} if emergency else None,
+            domain=EventDomain.IDENTITY,
+            by_principal=True,
+        )
+        return run
 
     def rejoin(
         self,
@@ -234,6 +260,22 @@ class Platform:
             budget=budget,
             run_id=run_id,
         )
+
+    def why(self, action_id: str, *, reader: str, reason: str) -> str:
+        """The exact reason an action was refused, for an operator who may know it.
+
+        The read is recorded. Do not show the answer to the agent or the customer.
+        """
+        found = [
+            event
+            for event in self.store.events()
+            if event.action_id == action_id and event.protected_ref is not None
+        ]
+        for event in reversed(found):
+            detail = self.store.protected(str(event.protected_ref), reader=reader, reason=reason)
+            if "reason_code" in detail:
+                return str(detail["reason_code"])
+        raise ContractViolation(f"no recorded reason for {action_id}")
 
 
 def offline_catalog(spec: AppSpec) -> ModelCatalog:
@@ -301,6 +343,8 @@ def _production_problems(
         card = models.get(model_id)
         if needs.validated_models and card.status is not ModelStatus.VALIDATED:
             problems.append(f"model {model_id} is not validated")
+        if needs.model_residency and card.residency not in needs.model_residency:
+            problems.append(f"model {model_id} runs in {card.residency!r}, which is not allowed")
         if model_id != OFFLINE_JUDGE_ID and needs.model_agreements - card.agreements:
             missing = sorted(needs.model_agreements - card.agreements)
             problems.append(f"model {model_id} has no {missing} agreement on file")

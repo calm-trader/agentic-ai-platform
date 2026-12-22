@@ -10,13 +10,15 @@ Two behaviours here are platform requirements rather than adapter details:
 
 * A judgment plane that cannot answer raises ``JudgmentUnavailable``. It never
   returns a default, a zero or a "probably fine", because every caller in this
-  platform treats an unavailable judgment as a reason to fail closed.
+  platform treats an unavailable judgment as a reason to fail closed. A reply with
+  a missing field, an extra answer or a number out of range counts as no answer.
 * Every call is recorded with its model id, so evidence can answer which model
   version informed a decision months later.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from ..contracts.judgment import (
@@ -30,15 +32,36 @@ from ..contracts.judgment import (
     Usage,
 )
 from ..errors import ConfigurationError, JudgmentUnavailable
+from .validation import validate_answers
 
 DEFAULT_MODEL = "jev"
 
 
 def _get(source: Any, key: str, default: Any = None) -> Any:
     """Read ``key`` from an object or a mapping, whichever the SDK returned."""
-    if isinstance(source, dict):
+    if isinstance(source, Mapping):
         return source.get(key, default)
     return getattr(source, key, default)
+
+
+def _number(key: str, raw: Any, name: str) -> float:
+    """A required number. A missing confidence is a fault, not a confidence of zero."""
+    value = _get(raw, name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise JudgmentUnavailable(f"question {key!r}: a number is missing or malformed")
+    return float(value)
+
+
+def _distribution(key: str, raw: Any) -> dict[str, float]:
+    value = _get(raw, "probabilities")
+    if not isinstance(value, Mapping):
+        raise JudgmentUnavailable(f"question {key!r}: the probabilities are missing")
+    return {str(option): _number(key, value, option) for option in value}
+
+
+def _count(raw: Any, name: str) -> int:
+    value = _get(raw, name, 0)
+    return value if isinstance(value, int) and value > 0 else 0
 
 
 def _parse_answer(key: str, raw: Any) -> Answer:
@@ -46,33 +69,28 @@ def _parse_answer(key: str, raw: Any) -> Answer:
     kind = _get(raw, "type")
     match kind:
         case "noul":
-            return NoulAnswer(noul=float(_get(raw, "noul")))
+            return NoulAnswer(noul=_number(key, raw, "noul"))
         case "choice":
             return ChoiceAnswer(
                 choice=str(_get(raw, "choice")),
-                probabilities={
-                    str(k): float(v) for k, v in dict(_get(raw, "probabilities", {})).items()
-                },
-                confidence=float(_get(raw, "confidence", 0.0)),
+                probabilities=_distribution(key, raw),
+                confidence=_number(key, raw, "confidence"),
             )
         case "score":
             return ScoreAnswer(
-                score=float(_get(raw, "score")),
-                probabilities={
-                    str(k): float(v) for k, v in dict(_get(raw, "probabilities", {})).items()
-                },
-                legend={str(k): str(v) for k, v in dict(_get(raw, "legend", {})).items()},
-                confidence=float(_get(raw, "confidence", 0.0)),
+                score=_number(key, raw, "score"),
+                probabilities=_distribution(key, raw),
+                legend={str(k): str(v) for k, v in dict(_get(raw, "legend") or {}).items()},
+                confidence=_number(key, raw, "confidence"),
             )
-    raise JudgmentUnavailable(f"question {key!r} returned an unrecognised answer type {kind!r}")
+    raise JudgmentUnavailable(f"question {key!r} returned an unrecognised answer type")
 
 
 class HostedSystemOne:
     """Calls a hosted System One endpoint through the TypeSafe Python SDK.
 
-    Install with the ``systemone`` extra and set ``TYPESAFE_API_KEY``. Without
-    them the platform falls back to ``OfflineSystemOne``; see
-    ``causeway.judgment.default_judge``.
+    Install with the ``systemone`` extra and construct this explicitly. Nothing in
+    the platform chooses it because a key happens to be set.
     """
 
     def __init__(self, *, model: str = DEFAULT_MODEL, client: Any = None) -> None:
@@ -105,25 +123,33 @@ class HostedSystemOne:
         try:
             response = self._client.system_one(state=state, questions=wire)
         except Exception as exc:
-            raise JudgmentUnavailable(f"system one call failed: {exc}") from exc
+            # A provider's error text often quotes the request, so neither the text
+            # nor the chained exception may reach a log through this one.
+            raise JudgmentUnavailable(
+                f"the hosted judge call failed ({type(exc).__name__})"
+            ) from None
 
         raw_answers = _get(response, "answers")
         if not raw_answers:
             raise JudgmentUnavailable("system one returned no answers")
+        if isinstance(raw_answers, Mapping) and set(raw_answers) - set(questions):
+            raise JudgmentUnavailable("system one answered questions nobody asked")
 
         answers: dict[str, Answer] = {}
         for key in questions:
-            raw = raw_answers[key] if isinstance(raw_answers, dict) else _get(raw_answers, key)
+            raw = _get(raw_answers, key)
             if raw is None:
                 raise JudgmentUnavailable(f"system one did not answer question {key!r}")
             answers[key] = _parse_answer(key, raw)
 
         usage_raw = _get(response, "usage") or {}
-        return JudgmentResult(
+        result = JudgmentResult(
             model=str(_get(response, "model", self._model)),
             answers=answers,
             usage=Usage(
-                input_tokens=int(_get(usage_raw, "input_tokens", 0) or 0),
-                output_tokens=int(_get(usage_raw, "output_tokens", 0) or 0),
+                input_tokens=_count(usage_raw, "input_tokens"),
+                output_tokens=_count(usage_raw, "output_tokens"),
             ),
         )
+        validate_answers(questions, result)
+        return result
