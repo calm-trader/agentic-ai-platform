@@ -111,6 +111,8 @@ class ArgumentSpec:
                     isinstance(item, str) for item in value
                 ):
                     raise ValidationFailed(f"{self.name!r} must be a list of strings")
+                if self.choices and not {item.strip() for item in value} <= set(self.choices):
+                    raise ValidationFailed(f"{self.name!r} takes only {list(self.choices)}")
                 # Sorted and de-duplicated: membership is what the argument
                 # means, so two orderings are the same action.
                 return sorted({item.strip() for item in value})
@@ -155,6 +157,9 @@ class CapabilityResult:
 
     output: dict[str, Any] = field(default_factory=dict)
     external_ref: str | None = None
+    disclosed: tuple[str, ...] = ()
+    """What was sent to someone outside, by category, for the disclosure record. Leave it
+    empty and the record lists the output fields."""
 
     @property
     def output_digest(self) -> str:
@@ -242,8 +247,10 @@ class Capability:
                 problems.append(f"{name!r} carries the {role}, so it needs a pattern or choices")
             elif role == "amount" and spec.type is not ArgumentType.DECIMAL:
                 problems.append(f"{name!r} carries the amount, so it must be a decimal")
-            elif role == "fields" and spec.type is not ArgumentType.STRING_LIST:
-                problems.append(f"{name!r} carries the fields, so it must be a string list")
+            elif role == "fields" and not (
+                spec.type is ArgumentType.STRING_LIST and spec.choices
+            ):
+                problems.append(f"{name!r} carries the fields, so it must be a list with choices")
         bounds_amount = self.max_amount is not None or any(
             limit.max_amount is not None for limit in self.limits
         )

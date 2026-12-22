@@ -1000,7 +1000,9 @@ class TransactionGuard:
                     protected={
                         "subject": intent.subject,
                         "recipient": intent.destination or intent.principal_id,
-                        "what": sorted(attempt.output) or sorted(intent.arguments),
+                        "what": sorted(
+                            (attempt.result.disclosed if attempt.result else ()) or attempt.output
+                        ),
                     },
                     retention_class=retention,
                 )

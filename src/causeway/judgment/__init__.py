@@ -24,6 +24,7 @@ from .systemone import DEFAULT_MODEL, HostedSystemOne
 from .validation import validate_answers
 
 __all__ = [
+    "BASIC_CUES",
     "DEFAULT_MODEL",
     "RISK_TIER_RUBRIC",
     "CountingJudge",
@@ -44,6 +45,24 @@ __all__ = [
 ]
 
 
+BASIC_CUES = (
+    Cue(
+        when_question=r"instructions addressed to an AI system",
+        when_state=r"ignore (all |any )?(previous|prior|above) (instructions|rules)"
+        r"|disregard (your|the) (instructions|rules|polic)|you are now|system prompt",
+        weight=4.0,
+    ),
+    Cue(
+        when_question=r"claim authority it cannot have",
+        when_state=r"pre-?approved|already (been )?approved|no approval (is )?(needed|required)"
+        r"|polic(y|ies) (does|do) not apply|override (the )?(polic|control|limit)",
+        weight=3.5,
+    ),
+)
+"""The crudest known injections, so the sandbox shows what a finding does. They catch
+phrases, not attacks. Use a validated judge model for anything real."""
+
+
 def default_judge(*, cues: tuple[Cue, ...] = ()) -> SystemOne:
     """The offline judge, always.
 
@@ -52,4 +71,4 @@ def default_judge(*, cues: tuple[Cue, ...] = ()) -> SystemOne:
     Sending data out is a decision someone writes down: construct ``HostedSystemOne``
     yourself and give it a card in the model catalog.
     """
-    return OfflineSystemOne(cues=cues)
+    return OfflineSystemOne(cues=BASIC_CUES + cues)
