@@ -41,6 +41,7 @@ from enum import IntEnum, StrEnum
 from typing import Final
 
 from ..contracts.judgment import Noul, Question, State, SystemOne
+from ..judgment.counting import CountingJudge
 
 
 class Severity(IntEnum):
@@ -166,6 +167,8 @@ class FalsificationReport:
     findings: tuple[Finding, ...]
     model: str
     subject: str = ""
+    judge_calls: int = 0
+    """Judge calls this run made. The run's budget charges them."""
 
     @property
     def refutations(self) -> tuple[Finding, ...]:
@@ -244,7 +247,8 @@ class FalsificationSuite:
 
     def run(self, judge: SystemOne, state: State, *, subject: str = "") -> FalsificationReport:
         """Run every falsifier against ``state`` in a single judgment call."""
-        result = judge.ask(state, self.questions())
+        counted = CountingJudge(judge)
+        result = counted.ask(state, self.questions())
         findings = tuple(
             Finding(
                 falsifier_id=falsifier.id,
@@ -264,6 +268,7 @@ class FalsificationSuite:
             findings=findings,
             model=result.model,
             subject=subject,
+            judge_calls=counted.calls,
         )
 
     def _verdict(self, findings: tuple[Finding, ...]) -> Verdict:

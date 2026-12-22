@@ -1,4 +1,7 @@
-"""Verification: falsification suites and the supervisor board."""
+"""Verification: falsification suites and the board of model supervisors.
+
+Model supervisors are automated reviewers, not licensed supervisors of any kind.
+"""
 
 from .falsify import (
     SEVERITY_WEIGHT,
