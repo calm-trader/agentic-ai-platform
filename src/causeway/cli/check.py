@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Final
 from ..authority.ecdsa import EcdsaSigner
 from ..authority.signer import Signer
 from ..errors import CausewayError, EvidenceChainBroken, SignatureInvalid
-from ..evidence import Anchor, verify_anchor, verify_jsonl
+from ..evidence import Anchor, export_jsonl, verify_anchor, verify_jsonl
 from ..lint import LintReport, lint_app, lint_paths
 from ..policy import strict
 from ..policy.diff import ChangeKind
@@ -221,6 +221,48 @@ def _plain(changes: Iterable[PolicyChange]) -> list[dict[str, str]]:
 
 
 # -- evidence -------------------------------------------------------------------
+
+
+def evidence_export(args: argparse.Namespace) -> Outcome:
+    """Write the whole chain to a file that can be checked without the platform.
+
+    It holds open events only. Protected detail stays in the store, behind its reference.
+    """
+    if bool(args.app) == bool(args.store):
+        raise CannotRun("give --store, or an --app that returns its Platform, one of the two")
+    target = Path(args.out)
+    if target.exists():
+        raise CannotRun(f"{target} already exists, and evidence is not written over")
+    if not target.parent.is_dir():
+        raise CannotRun(f"there is no folder {target.parent}")
+    try:
+        if args.store:
+            if not Path(args.store).is_file():
+                raise CannotRun(f"there is no store at {args.store}")
+            with closing(SqliteStore(Path(args.store))) as store:
+                head = export_jsonl(store, target)
+        else:
+            platform = load_app(args.app).built
+            if platform is None:
+                raise CannotRun("this app returns no Platform, so it has no store to export")
+            head = export_jsonl(platform.store, target)
+    except EvidenceChainBroken as exc:
+        return Outcome(
+            1, f"BROKEN, and nothing was written: {exc}", {"ok": False, "problem": str(exc)}
+        )
+    text = (
+        f"wrote {head.sequence} events to {target}, ending in {head.event_hash}\n"
+        f"check it anywhere with: causeway evidence verify {target}\n"
+        "Give an anchor and its public key along with it, by another route. Without them the "
+        "file only shows that it agrees with itself."
+    )
+    data = {
+        "ok": True,
+        "file": str(target),
+        "events": head.sequence,
+        "head": head.event_hash,
+    }
+    return Outcome(0, text, data)
 
 
 def evidence_verify(args: argparse.Namespace) -> Outcome:

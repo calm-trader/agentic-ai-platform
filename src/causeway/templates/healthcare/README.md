@@ -19,7 +19,9 @@ causeway controls --app starter_app.app:build
 causeway serve-mcp --app starter_app.app:build --session starter_app/session.json
 ```
 
-`--app` imports and runs this code.
+`--app` imports and runs this code. `session.json` says who the MCP server acts for. If you add
+`"attested": true` to its workload, you vouch that the agent runs from a reviewed image. Nothing
+checks it, and policy believes it.
 
 ## Make it yours
 
