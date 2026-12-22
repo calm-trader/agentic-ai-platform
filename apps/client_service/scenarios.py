@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from typing import Any
 
+from causeway.authority.signer import Signer
 from causeway.contracts.action import ExecutionReceipt
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import AuthStrength, Principal, WorkloadIdentity
@@ -51,12 +52,17 @@ class Desk:
 
     clock: Clock = field(default_factory=Clock)
     store: Store | None = None
+    signer: Signer | None = None
+    existing: Bank | None = None
+    """A bank that is already running, for a restart of the platform only."""
     bank: Bank = field(init=False)
     platform: Platform = field(init=False)
 
     def __post_init__(self) -> None:
-        self.bank = sample_bank(self.clock)
-        self.platform = Platform.build(build(self.bank), store=self.store, clock=self.clock)
+        self.bank = self.existing or sample_bank(self.clock)
+        self.platform = Platform.build(
+            build(self.bank), store=self.store, signer=self.signer, clock=self.clock
+        )
 
     def staff(self, name: str, *roles: str) -> Principal:
         """Someone who has just signed in with a fresh step-up."""
@@ -94,6 +100,28 @@ class Desk:
             return waiting
         raise AssertionError(f"{capability} did not wait for a person")
 
+    def go(self, waiting: ApprovalRequired) -> ExecutionReceipt:
+        """Continue something people have decided on, in the run that asked."""
+        run_id = self.platform.store.action(waiting.action_id).intent.run_id
+        return self.platform.guard.resume(waiting.action_id, run_id=run_id)
+
+    def refused(self, attempt: Callable[[], object], *, because: str) -> PolicyDenied:
+        """Run something that must be refused, for exactly this reason.
+
+        The refusal itself holds only the public code. The exact reason is read from
+        restricted evidence, the way an operator would, and that read is recorded.
+        """
+        try:
+            attempt()
+        except PolicyDenied as refusal:
+            why = self.platform.why(
+                refusal.action_id or "", reader="emp-ops", reason="checking the story"
+            )
+            assert why == because, why
+            assert because not in f"{refusal} {refusal.reason_code}" or because == str(refusal)
+            return refusal
+        raise AssertionError("this should have been refused")
+
     # -- the two halves of a payment ------------------------------------------
 
     def set_up_payee(self, who: Principal, payee_id: str) -> None:
@@ -102,7 +130,7 @@ class Desk:
         key = f"{payee_id}:{self.clock().isoformat()}"
         waiting = self.propose(run, PAYEE, self.payee_arguments(payee_id), key)
         self.approve(waiting.approval_id, self.staff("petra", "payee-approver"))
-        self.platform.guard.resume(waiting.action_id)
+        self.go(waiting)
         self.bank.record_callback(payee_id, f"call:{payee_id}")
 
     def payee_arguments(self, payee_id: str) -> dict[str, Any]:
@@ -138,17 +166,7 @@ class Desk:
         """Ask, get both approvals, release."""
         waiting = self.propose_wire(who, payee_id, amount, key)
         self.approve(waiting.approval_id, *self.approvers())
-        return self.platform.guard.resume(waiting.action_id)
-
-
-def refused(attempt: Callable[[], object], *, because: str) -> PolicyDenied:
-    """Run something that must be refused, for exactly this internal reason."""
-    try:
-        attempt()
-    except PolicyDenied as refusal:
-        assert refusal.reason_code == because, refusal.reason_code
-        return refusal
-    raise AssertionError("this should have been refused")
+        return self.go(waiting)
 
 
 def say(text: str = "") -> None:
@@ -196,20 +214,20 @@ def split_payment() -> Desk:
     for payee in ("pye-mill", "pye-yard", "pye-dock"):
         desk.set_up_payee(pavel, payee)
     say("The cap is 50,000 a day for each payee and 75,000 a day for each customer.")
-    say("Someone splits a payment into pieces of 20,000. Two people approve every piece.")
+    say("Someone splits a payment into pieces of 20,000.")
     for number in (1, 2):
         desk.send_wire(wanda, "pye-mill", "20000", f"mill-{number}")
-    no = refused(
+    no = desk.refused(
         lambda: desk.send_wire(wanda, "pye-mill", "20000", "mill-3"), because="limit_reached"
     )
-    say(f"  Pieces 1 and 2 go out. Piece 3 to the same payee: {told(no)}")
+    say(f"  Pieces 1 and 2 are approved and go out. Piece 3 to the same payee: {told(no)}")
     desk.send_wire(wanda, "pye-yard", "20000", "yard-1")
-    no = refused(
+    no = desk.refused(
         lambda: desk.send_wire(wanda, "pye-dock", "20000", "dock-1"), because="limit_reached"
     )
     say(f"  A piece to a second payee goes out. One to a third payee: {told(no)}")
     assert sum(amount for _, _, amount in desk.bank.wires.values()) == 60000
-    say("  60,000 left the account. Approval does not buy headroom.")
+    say("  60,000 left the account. Nobody was even asked to approve what the limit would refuse.")
     return desk
 
 
@@ -219,7 +237,7 @@ def both_halves() -> Desk:
     both = desk.staff("pavel", "payee-operator", "wire-operator")
     desk.set_up_payee(both, "pye-mill")
     say("Pavel holds both roles. Pavel set up a payee and now asks to pay it.")
-    no = refused(
+    no = desk.refused(
         lambda: desk.propose_wire(both, "pye-mill", "20000", "own-payee"),
         because="separation_of_duties",
     )
@@ -230,13 +248,13 @@ def both_halves() -> Desk:
     ada, bo = desk.approvers()
     desk.approve(waiting.approval_id, ada)
     try:
-        desk.platform.guard.resume(waiting.action_id)
+        desk.go(waiting)
         raise AssertionError("one approval released a wire")
-    except ApprovalRequired:
-        assert not desk.bank.wires
+    except ApprovalRequired as still:
+        assert still.action_id == waiting.action_id and not desk.bank.wires
     say("  Wanda asks instead. After one approval nothing moves.")
     desk.approve(waiting.approval_id, bo)
-    desk.platform.guard.resume(waiting.action_id)
+    desk.go(waiting)
     assert len(desk.bank.wires) == 1
     say("  After the second person approves, the wire goes out once.")
     return desk
@@ -255,16 +273,16 @@ def race_for_the_last_of_the_limit() -> Desk:
     say("Wanda and Will each hold an approved wire of 30,000 to one payee. Both press go.")
     line = Barrier(2)
 
-    def go(action_id: str) -> str:
+    def press(item: ApprovalRequired) -> str:
         line.wait()
         try:
-            desk.platform.guard.resume(action_id)
+            desk.go(item)
         except PolicyDenied as refusal:
             return str(refusal)
         return "sent"
 
     with ThreadPoolExecutor(2) as pool:
-        results = sorted(pool.map(go, [item.action_id for item in waiting]))
+        results = sorted(pool.map(press, waiting))
     assert results == ["limit_reached", "sent"] and len(desk.bank.wires) == 1, results
     say("  One is sent. The other is told: \"limit_reached\". It does not matter who wins.")
     return desk
@@ -285,13 +303,13 @@ def payee_changed_after_approval() -> Desk:
         "change",
     )
     desk.approve(changed.approval_id, desk.staff("petra", "payee-approver"))
-    desk.platform.guard.resume(changed.action_id)
-    no = refused(
-        lambda: desk.platform.guard.resume(waiting.action_id),
-        because="fact_missing:payee_callback_done",
+    desk.go(changed)
+    no = desk.refused(
+        lambda: desk.go(waiting),
+        because="stale_preview",
     )
     assert not desk.bank.wires
-    say(f"  {told(no)}. Nobody has called the payee about the new details, so nothing moves.")
+    say(f"  {told(no)}. The approvers saw another payee record, so nothing moves.")
     return desk
 
 
@@ -317,7 +335,7 @@ def message_needs_a_principal() -> Desk:
     except CausewayError:
         assert not desk.bank.messages
     desk.approve(waiting.approval_id, desk.staff("rhea", "registered-principal"))
-    desk.platform.guard.resume(waiting.action_id)
+    desk.go(waiting)
     assert len(desk.bank.messages) == 1
     say("  Refused. Rhea, another principal, reads it and approves. It is sent.")
     return desk
@@ -332,7 +350,7 @@ def information_barrier() -> Desk:
     outsider = desk.run(desk.staff("noor", "deal-analyst"), "deal_execution")
     answers = {
         str(
-            refused(
+            desk.refused(
                 lambda issuer=issuer: outsider.act(  # type: ignore[misc]
                     RESEARCH, {"issuer_id": issuer, "fields": ["deal_note"]}
                 ),
@@ -358,7 +376,7 @@ def restricted_records() -> Desk:
     answers = set()
     for customer in ("cust-100", "cust-200"):
         run = desk.run(dora, "dispute_resolution", customer)
-        no = refused(
+        no = desk.refused(
             lambda run=run, customer=customer: run.act(  # type: ignore[misc]
                 RESTRICTED, {"customer_id": customer}, key="r"
             ),

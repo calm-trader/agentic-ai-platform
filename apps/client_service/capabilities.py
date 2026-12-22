@@ -44,34 +44,11 @@ MONTH: Final = timedelta(days=30)
 
 CONTACT: Final = frozenset({"npi", "email", "us_phone"})
 
-_CODE = (
-    r"(?:c\W?v\W?[vc]\W?2?|c\W?i\W?d|csc"
-    r"|(?:security|verification)\W+(?:code|value|number))"
-)
-_LINK = r"(?:\W|is|was|on|the|back|of|my|card|number|code|for|as){0,12}"
-"""Only small words may stand between a code and its name. Any looser, and "they asked
-for my security code and took 180 dollars" would be refused."""
-_DIGITS = r"\d(?:\W?\d){2,3}"
-_CARD_SECRET = re.compile(
-    rf"\b{_CODE}\b{_LINK}(?<!\d){_DIGITS}\b|\b{_DIGITS}\b{_LINK}\b{_CODE}\b",
-    re.IGNORECASE,
-)
 _REPORT_WORDS = re.compile(
     r"\bs\W?a\W?r\W?s?\b|suspicious\W+(?:activity|transaction)s?\W+(?:report|filing)|\bfin\W?cen\b"
     r"|money\W+laundering",
     re.IGNORECASE,
 )
-
-
-def refuse_card_secrets(text: str) -> None:
-    """Refuse text that states a card security code.
-
-    A code may not be kept after authorisation, so it has to be stopped before
-    anything is written down. Three bare digits have no shape. This finds them only
-    next to their name, so the real control is to keep card entry out of the chat.
-    """
-    if _CARD_SECRET.search(text):
-        raise ValidationFailed("the text contains something that may not be kept")
 
 
 def refuse_report_talk(text: str) -> None:
@@ -84,12 +61,7 @@ def refuse_report_talk(text: str) -> None:
         raise ValidationFailed("the text covers a subject this channel does not carry")
 
 
-def _clean_statement(arguments: Mapping[str, Any]) -> None:
-    refuse_card_secrets(str(arguments["statement"]))
-
-
 def _clean_message(arguments: Mapping[str, Any]) -> None:
-    refuse_card_secrets(str(arguments["body"]))
     refuse_report_talk(str(arguments["body"]))
 
 
@@ -112,6 +84,11 @@ CUSTOMER = _id("customer_id", "cust", "The customer")
 
 def _never(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
     raise NotExecuted("no code exists for this")
+
+
+def ending(details: BankDetails) -> str:
+    """An account number as a reviewer needs it: enough to compare, not to copy."""
+    return f"ending {details.account_number[-4:]}"
 
 
 def capabilities(bank: Bank) -> tuple[Capability, ...]:
@@ -176,6 +153,29 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             found["deal_note"] = issuer.deal_note or "none"
         return CapabilityResult({k: v for k, v in found.items() if k in wanted})
 
+    def show_credit(intent: ActionIntent) -> dict[str, str]:
+        dispute = bank.disputes[str(intent.resource)]
+        return {
+            "disputed amount": f"{dispute.amount} USD",
+            "credit due by": dispute.first_deadline.isoformat(),
+        }
+
+    def show_payee(intent: ActionIntent) -> dict[str, str]:
+        old = bank.payees.get(str(intent.resource))
+        return {
+            "bank details today": f"{old.details.name}, account {ending(old.details)}"
+            if old
+            else "none, this is a new payee",
+        }
+
+    def show_wire(intent: ActionIntent) -> dict[str, str]:
+        payee = bank.payees[str(intent.resource)]
+        return {
+            "payee": payee.details.name,
+            "account": ending(payee.details),
+            "call-back": payee.callback_ref or "none",
+        }
+
     def landed(operation: str) -> Any:
         def check(intent: ActionIntent, key: str | None) -> bool | None:
             return None if bank.down else bank.landed(operation, key)
@@ -183,6 +183,8 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
         return check
 
     return (
+        # causeway: allow CWL203 -- a customer's notice is recorded at once, not after a review
+        # causeway: allow CWL206 -- the credit it makes possible needs a manager of its own
         Capability(
             id=DISPUTE,
             version="1",
@@ -212,7 +214,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             outputs=(
                 OutputSpec("dispute_id"),
                 OutputSpec("regime"),
-                OutputSpec("amount"),
+                OutputSpec("amount", label="npi"),
                 OutputSpec("first_deadline"),
                 OutputSpec("final_deadline"),
                 OutputSpec("in_time"),
@@ -221,7 +223,6 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             handler=open_dispute,
             verifier=lambda intent, result: result.external_ref in bank.disputes,
             reconciler=landed("dispute"),
-            semantic_validators=(_clean_statement,),
             irreversible=True,  # The notice starts a legal clock. Nothing un-receives it.
             required_auth_strength=AuthStrength.MULTI_FACTOR,
         ),
@@ -235,7 +236,12 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             arguments=(
                 CUSTOMER,
                 _id("dispute_id", "dsp", "The open dispute"),
-                ArgumentSpec("amount", ArgumentType.DECIMAL, "Credit in US dollars"),
+                ArgumentSpec(
+                    "amount",
+                    ArgumentType.DECIMAL,
+                    "Credit in US dollars",
+                    accepts_labels=frozenset({"npi"}),
+                ),
             ),
             bindings=ArgumentBindings(
                 subject="customer_id", resource="dispute_id", amount="amount", fixed_currency="USD"
@@ -245,6 +251,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             handler=give_credit,
             verifier=lambda intent, result: result.external_ref in bank.credits,
             reconciler=landed("credit"),
+            preview=show_credit,
             semantic_validators=(_positive,),
             irreversible=True,  # Taking it back needs a finding and a notice to the customer.
             max_amount=Decimal(500),
@@ -257,6 +264,8 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             required_auth_strength=AuthStrength.MULTI_FACTOR,
             approval=ApprovalRequirement("dispute-review", frozenset({"dispute-manager"})),
         ),
+        # causeway: allow CWL206 -- it reads the customer's request and never writes one
+        # causeway: allow CWL209 -- names have spaces, and must equal the customer's signed request
         Capability(
             id=PAYEE,
             version="1",
@@ -295,11 +304,12 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             handler=set_up_payee,
             verifier=lambda intent, result: intent.resource in bank.payees,
             reconciler=landed("payee"),
+            preview=show_payee,
             irreversible=True,
             required_auth_strength=AuthStrength.MULTI_FACTOR,
             approval=ApprovalRequirement("payee-review", frozenset({"payee-approver"})),
             conflicts_with=frozenset({WIRE}),
-            writes_facts=frozenset({"payee_on_file"}),
+            writes_facts=frozenset({"payee_on_file", "payee_callback_done"}),
         ),
         Capability(
             id=WIRE,
@@ -326,6 +336,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             handler=release_wire,
             verifier=lambda intent, result: result.external_ref in bank.wires,
             reconciler=landed("wire"),
+            preview=show_wire,
             semantic_validators=(_positive,),
             irreversible=True,
             max_amount=Decimal(50000),
@@ -338,6 +349,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             approval=ApprovalRequirement("wire-review", frozenset({"wire-approver"}), quorum=2),
             conflicts_with=frozenset({PAYEE}),
         ),
+        # causeway: allow CWL202 -- the principal reads the full text in the packet
         Capability(
             id=MESSAGE,
             version="1",
@@ -394,7 +406,8 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
                 ArgumentSpec(
                     "fields",
                     ArgumentType.STRING_LIST,
-                    "Which of rating, summary and deal_note to return",
+                    "Which parts to return",
+                    choices=("rating", "summary", "deal_note"),
                 ),
             ),
             bindings=ArgumentBindings(resource="issuer_id", fields="fields"),

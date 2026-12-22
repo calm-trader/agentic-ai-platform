@@ -91,6 +91,9 @@
       "source": "bank-sar-confidentiality"
     }
   ],
+  "detectors": {
+    "card_code": "card_security_code"
+  },
   "purposes": [
     {
       "id": "customer_servicing",
@@ -193,6 +196,7 @@
       "source": "ofac-501-601"
     }
   ],
+  "default_retention": "finra_default_6y",
   "requirements": {
     "durable_store": true,
     "asymmetric_signer": true,

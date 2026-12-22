@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -16,14 +17,13 @@ from apps.client_service.capabilities import (
     MESSAGE,
     PAYEE,
     RESEARCH,
-    refuse_card_secrets,
     refuse_report_talk,
 )
 from apps.client_service.facts import add_business_days
-from apps.client_service.scenarios import SCENARIOS, Desk, main, refused
-from apps.client_service.workflow import start_dispute
-from causeway.stores import SqliteStore
+from apps.client_service.scenarios import SCENARIOS, Desk, main
+from apps.client_service.workflow import DISPUTE_JOURNEY, refuse_card_secrets, start_dispute
 
+from causeway.authority.signer import HmacSigner
 from causeway.contracts.identity import Principal, PrincipalKind
 from causeway.errors import (
     AttenuationViolation,
@@ -32,11 +32,13 @@ from causeway.errors import (
     PolicyDenied,
     ValidationFailed,
 )
-from causeway.runtime.workflow import RunStatus
-from causeway.sdk.platform import Platform
+from causeway.lint import lint_app, lint_paths
+from causeway.registry.models import ModelCard, ModelStatus
+from causeway.runtime.workflow import RunStatus, WorkflowRunner
+from causeway.sdk.platform import Platform, offline_catalog
+from causeway.stores import SqliteStore
 
 CUSTOMER = "cust-100"
-CORE_GAP = "core gap, reported to the lead: "
 
 
 def statement(**changes: Any) -> dict[str, Any]:
@@ -96,7 +98,7 @@ def test_a_payee_changed_and_called_again_still_stops_the_old_approval() -> None
     desk.clock.forward(minutes=1)
     ready_payee(desk)
     with pytest.raises(NotExecuted):
-        desk.platform.guard.resume(waiting.action_id)
+        desk.go(waiting)
     assert not desk.bank.wires
 
 
@@ -109,7 +111,7 @@ def test_bank_details_from_an_invoice_are_not_the_customers() -> None:
     waiting = desk.propose(run, PAYEE, forged, "forged")
     desk.approve(waiting.approval_id, desk.staff("petra", "payee-approver"))
     with pytest.raises(NotExecuted):
-        desk.platform.guard.resume(waiting.action_id)
+        desk.go(waiting)
     assert not desk.bank.payees
 
 
@@ -120,7 +122,7 @@ def test_changing_the_payee_after_asking_for_the_wire_is_the_same_conflict() -> 
     both = desk.staff("wanda", "wire-operator", "payee-operator")
     waiting = desk.propose_wire(both, "pye-mill", "20000", "w")
     desk.approve(waiting.approval_id, *desk.approvers())
-    refused(
+    desk.refused(
         lambda: desk.propose(
             desk.run(both, "payee_maintenance", CUSTOMER),
             PAYEE,
@@ -131,7 +133,15 @@ def test_changing_the_payee_after_asking_for_the_wire_is_the_same_conflict() -> 
     )
 
 
-@pytest.mark.xfail(strict=True, reason=CORE_GAP + "approvers are not checked for conflicts")
+def test_reviewers_see_the_payee_and_not_just_an_id() -> None:
+    desk = Desk()
+    ready_payee(desk)
+    waiting = desk.propose_wire(desk.staff("wanda", "wire-operator"), "pye-mill", "20000", "w")
+    shown = desk.platform.store.approval(waiting.approval_id)[0].packet
+    assert shown.preview["payee"] == "Fernhollow Paper Mill"
+    assert shown.preview["account"] == "ending 0111"
+
+
 def test_the_person_who_set_up_the_payee_cannot_approve_its_wire() -> None:
     desk = Desk()
     pavel = desk.staff("pavel", "payee-operator", "wire-approver")
@@ -139,7 +149,7 @@ def test_the_person_who_set_up_the_payee_cannot_approve_its_wire() -> None:
     waiting = desk.propose_wire(desk.staff("wanda", "wire-operator"), "pye-mill", "20000", "w")
     with pytest.raises((ContractViolation, PolicyDenied)):
         desk.approve(waiting.approval_id, pavel, desk.staff("ada", "wire-approver"))
-        desk.platform.guard.resume(waiting.action_id)
+        desk.go(waiting)
     assert not desk.bank.wires
 
 
@@ -157,7 +167,7 @@ def test_the_limit_counts_across_people_and_runs_and_frees_up_later() -> None:
     ready_payee(desk)
     for number, name in enumerate(("wanda", "will")):
         desk.send_wire(desk.staff(name, "wire-operator"), "pye-mill", "25000", f"{number}")
-    refused(
+    desk.refused(
         lambda: desk.send_wire(desk.staff("wes", "wire-operator"), "pye-mill", "0.01", "x"),
         because="limit_reached",
     )
@@ -173,11 +183,11 @@ def test_a_payment_hold_looks_like_any_other_refusal() -> None:
     ready_payee(desk)
     wanda = desk.staff("wanda", "wire-operator")
     desk.bank.payment_holds.add(CUSTOMER)
-    held = refused(
+    held = desk.refused(
         lambda: desk.propose_wire(wanda, "pye-mill", "100", "a"),
         because="fact_missing:payment_clear",
     )
-    unknown = refused(
+    unknown = desk.refused(
         lambda: desk.propose_wire(wanda, "pye-yard", "100", "b"),
         because="fact_missing:payee_callback_done",
     )
@@ -208,7 +218,7 @@ def credit(desk: Desk, dispute_id: str, amount: str) -> Any:
         f"credit:{dispute_id}:{amount}",
     )
     desk.approve(waiting.approval_id, desk.staff("max", "dispute-manager"))
-    return desk.platform.guard.resume(waiting.action_id)
+    return desk.go(waiting)
 
 
 def test_credits_add_up_for_one_customer() -> None:
@@ -216,7 +226,7 @@ def test_credits_add_up_for_one_customer() -> None:
     ids = [open_dispute(desk, f"txn-100{n}")["dispute_id"] for n in (1, 2, 3)]
     credit(desk, ids[0], "180")
     credit(desk, ids[1], "420")
-    refused(lambda: credit(desk, ids[2], "450"), because="limit_reached")
+    desk.refused(lambda: credit(desk, ids[2], "450"), because="limit_reached")
     assert sum(amount for _, amount in desk.bank.credits.values()) == Decimal(600)
 
 
@@ -226,7 +236,7 @@ def test_one_credit_for_each_dispute_and_never_more_than_was_disputed() -> None:
     with pytest.raises(NotExecuted):
         credit(desk, dispute_id, "180.01")
     credit(desk, dispute_id, "100")
-    refused(
+    desk.refused(
         lambda: credit(desk, dispute_id, "80"), because="fact_missing:provisional_credit_open"
     )
     assert [amount for _, amount in desk.bank.credits.values()] == [Decimal(100)]
@@ -237,7 +247,7 @@ def test_the_account_decides_which_rule_applies() -> None:
     card = open_dispute(desk, "txn-1004")
     assert card["regime"] == "reg_z"
     assert date.fromisoformat(card["final_deadline"]) == desk.clock().date() + timedelta(days=90)
-    refused(
+    desk.refused(
         lambda: credit(desk, card["dispute_id"], "95"),
         because="fact_missing:provisional_credit_open",
     )
@@ -256,7 +266,11 @@ def test_ten_business_days_skip_weekends_and_bank_holidays() -> None:
 
 def test_the_same_key_opens_one_dispute() -> None:
     desk = Desk()
-    assert open_dispute(desk, "txn-1001") == open_dispute(desk, "txn-1001")
+    run = dispute_run(desk)
+    first, second = (run.act(DISPUTE, statement(), key="k").output for _ in range(2))
+    assert first == second and first["dispute_id"]
+    # Another run learns that it happened, and nothing about what it returned.
+    assert dict(dispute_run(desk).act(DISPUTE, statement(), key="k").output) == {}
     assert len(desk.bank.disputes) == 1
 
 
@@ -268,7 +282,7 @@ def test_a_run_for_one_customer_cannot_touch_another() -> None:
             statement(customer_id="cust-200", transaction_id="txn-2001"),
             key="other",
         )
-    refused(
+    desk.refused(
         lambda: dispute_run(desk).act(DISPUTE, statement(transaction_id="txn-2001"), key="mix"),
         because="fact_missing:transaction_is_customers",
     )
@@ -297,18 +311,8 @@ SECRET = "7-3-9-1"
         statement(statement=f"C.V.V: {SECRET}"),
         statement(statement=f"security code on the back is {SECRET}"),
         statement(statement=f"{SECRET} is my CVC2"),
-        pytest.param(
-            statement(reason=f"cvv {SECRET}"),
-            marks=pytest.mark.xfail(
-                strict=True, reason=CORE_GAP + "a refused choice is copied into evidence"
-            ),
-        ),
-        pytest.param(
-            statement(**{f"cvv{SECRET}": "x"}),
-            marks=pytest.mark.xfail(
-                strict=True, reason=CORE_GAP + "an unknown argument name is copied into evidence"
-            ),
-        ),
+        statement(reason=f"cvv {SECRET}"),
+        statement(**{f"cvv{SECRET}": "x"}),
     ],
 )
 def test_a_card_code_reaches_no_disk(arguments: dict[str, Any], tmp_path: Path) -> None:
@@ -321,13 +325,12 @@ def test_a_card_code_reaches_no_disk(arguments: dict[str, Any], tmp_path: Path) 
     assert b"larkfield" in stored and SECRET.encode() not in stored
 
 
-@pytest.mark.xfail(strict=True, reason=CORE_GAP + "nothing checks the agent's note")
 def test_a_card_code_in_the_agents_note_reaches_no_disk(tmp_path: Path) -> None:
+    """The note is masked, not refused: it is only a comment beside the action."""
     desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
-    with pytest.raises(PolicyDenied):
-        dispute_run(desk).act(DISPUTE, statement(), key="k", note=f"cvv {SECRET}")
+    dispute_run(desk).act(DISPUTE, statement(), key="k", note=f"cvv {SECRET}")
     stored = b"".join(path.read_bytes() for path in tmp_path.iterdir())
-    assert SECRET.encode() not in stored
+    assert b"cvv" in stored and SECRET.encode() not in stored
 
 
 def test_a_card_number_in_the_statement_is_refused() -> None:
@@ -380,12 +383,12 @@ def test_the_twenty_sixth_copy_in_thirty_days_is_refused() -> None:
     def send(number: int) -> None:
         waiting = desk.propose(adviser_run(desk), MESSAGE, message(), f"m{number}")
         desk.approve(waiting.approval_id, desk.staff("rhea", "registered-principal"))
-        desk.platform.guard.resume(waiting.action_id)
+        desk.go(waiting)
 
     for number in range(25):
         send(number)
         desk.clock.forward(hours=1)
-    refused(lambda: send(25), because="limit_reached")
+    desk.refused(lambda: send(25), because="limit_reached")
     assert len(desk.bank.messages) == 25
 
 
@@ -425,7 +428,7 @@ def test_an_insider_doing_outside_work_is_outside() -> None:
     desk = Desk()
     ines = desk.staff("ines", "deal-analyst")
     run = desk.run(ines, "investment_research")
-    refused(
+    desk.refused(
         lambda: run.act(RESEARCH, {"issuer_id": "iss-alder", "fields": ["deal_note"]}),
         because="barrier_purpose",
     )
@@ -437,12 +440,22 @@ def test_an_insider_doing_outside_work_is_outside() -> None:
 def test_an_agent_that_read_the_deal_note_cannot_write_to_a_customer() -> None:
     """The model could retell the note in words no pattern finds."""
     desk = Desk()
-    guard = desk.platform.guard
-    guard._agent_clear_labels = frozenset({"mnpi"})
+    spec = replace(build(desk.bank), agent_model="deal-reader")
+    catalog = offline_catalog(spec)
+    catalog.register(
+        ModelCard(
+            id="deal-reader",
+            version="1",
+            provider="in-house",
+            status=ModelStatus.VALIDATED,
+            permitted_labels=frozenset({"mnpi"}),
+        )
+    )
+    desk.platform = Platform.build(spec, catalog=catalog, clock=desk.clock)
     run = desk.run(desk.staff("ines", "deal-analyst", "adviser"), "deal_execution")
     note = run.act(RESEARCH, {"issuer_id": "iss-alder", "fields": ["deal_note"]}).output
     assert "Lantern" in note["deal_note"]
-    refused(
+    desk.refused(
         lambda: run.act(MESSAGE, message(body="Big news soon."), key="m"),
         because="egress_run_label_refused",
     )
@@ -450,15 +463,13 @@ def test_an_agent_that_read_the_deal_note_cannot_write_to_a_customer() -> None:
 
 
 def test_removal_from_the_insider_list_works_at_once() -> None:
-    from dataclasses import replace
-
     desk = Desk()
     run = desk.run(desk.staff("ines", "deal-analyst"), "deal_execution")
     ask = {"issuer_id": "iss-alder", "fields": ["deal_note"]}
     run.act(RESEARCH, ask)
     issuer = desk.bank.issuers["iss-alder"]
     desk.bank.issuers["iss-alder"] = replace(issuer, insiders=frozenset())
-    refused(lambda: run.act(RESEARCH, ask), because="fact_missing:inside_information_barrier")
+    desk.refused(lambda: run.act(RESEARCH, ask), because="fact_missing:inside_information_barrier")
 
 
 # -- the journey and the platform ----------------------------------------------
@@ -475,6 +486,33 @@ def test_a_credit_card_dispute_skips_the_credit() -> None:
     )
     assert state.status is RunStatus.WAITING and state.current_step == "tell"
     assert not desk.bank.credits
+
+
+def test_the_journey_survives_a_restart_while_it_waits(tmp_path: Path) -> None:
+    signer = HmacSigner()
+    before = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=signer)
+    dora = before.staff("dora", "dispute-agent")
+    run = before.run(dora, "dispute_resolution", CUSTOMER)
+    state = start_dispute(
+        run,
+        customer_id=CUSTOMER,
+        transaction_id="txn-1001",
+        reason="unauthorised",
+        statement="Not me.",
+    )
+    assert "180" not in str(state.data)  # the agent holds a token, not the amount
+    after = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=signer, existing=before.bank)
+    after.platform.guard.recover()
+    for name, role in (("max", "dispute-manager"), ("rhea", "registered-principal")):
+        assert state.status is RunStatus.WAITING, state.error
+        after.approve(state.pending_approval_id or "", after.staff(name, role))
+        again = after.platform.rejoin(
+            run.run_id, principal=dora, workload=run.delegation.body.workload
+        )
+        state = WorkflowRunner(DISPUTE_JOURNEY).resume(again)
+    assert state.status is RunStatus.COMPLETED, state.error
+    assert [amount for _, amount in after.bank.credits.values()] == [Decimal(180)]
+    assert len(after.bank.messages) == 1
 
 
 def test_a_card_code_stops_the_journey_before_it_starts() -> None:
@@ -500,3 +538,9 @@ def test_production_refuses_the_laptop_defaults() -> None:
         assert word in str(caught.value)
 
 
+
+
+def test_the_linter_finds_nothing_that_is_not_waived_with_a_reason() -> None:
+    here = [Path(__file__).parents[1] / "apps" / "client_service"]
+    assert not lint_paths(here).findings
+    assert not lint_app(build(), source_paths=here, today=date(2026, 12, 22)).findings

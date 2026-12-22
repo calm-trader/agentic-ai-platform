@@ -2,7 +2,8 @@
 
 It stops twice for a person. A dispute manager looks at the credit, and a registered
 principal reads the exact message. The dates come from the bank's records, so a model
-never works out a legal deadline.
+never works out a legal deadline. The disputed amount travels as a token, so the agent
+proposes the right credit without ever seeing the number.
 """
 
 from __future__ import annotations
@@ -10,9 +11,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from causeway.errors import ValidationFailed
+from causeway.protect.detect import Detector, detect
 from causeway.runtime.workflow import RunState, Step, StepOutcome, Workflow, WorkflowRunner
 
-from .capabilities import CREDIT, DISPUTE, MESSAGE, refuse_card_secrets
+from .capabilities import CREDIT, DISPUTE, MESSAGE
 from .facts import REG_E
 
 if TYPE_CHECKING:
@@ -66,10 +69,10 @@ def _tell(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
 
 def message_text(state: Mapping[str, Any]) -> str:
     """The message, from fixed text and values the bank's records returned."""
-    lines = [f"We have opened dispute {state['dispute_id']} for {state['amount']} US dollars."]
+    lines = [f"We have opened dispute {state['dispute_id']}."]
     if state["credit_id"]:
         lines.append(
-            "We have credited this amount to your account while we look into it. "
+            "We have credited the disputed amount to your account while we look into it. "
             "You can use it in the meantime."
         )
     lines.append(f"We will finish by {state['final_deadline']} and write to you with the result.")
@@ -110,6 +113,12 @@ DISPUTE_JOURNEY = Workflow(
         Step("done", _done, "End", terminal=True),
     ),
 )
+
+
+def refuse_card_secrets(text: str) -> None:
+    """Refuse text that states a card security code, which may never be kept."""
+    if any(hit.detector is Detector.CARD_CODE for hit in detect(text)):
+        raise ValidationFailed("the text contains something that may not be kept")
 
 
 def start_dispute(

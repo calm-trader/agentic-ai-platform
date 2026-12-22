@@ -149,7 +149,7 @@
       "status_date": "2026-12-22",
       "url": "https://www.pcisecuritystandards.org/faqs/1492/",
       "coverage": "supported",
-      "mechanism": "The security code label can never be stored, so a labelled code is refused before an action is recorded. Card numbers are found by shape in free text and refused where they are not accepted.",
+      "mechanism": "The security code label can never be stored, so an action that carries one is refused before it is recorded. A code is found when it stands next to its name, a card number by its shape.",
       "checks": [
         "CW-DATA-03",
         "CW-EV-03"
