@@ -157,6 +157,11 @@ class ModelCatalog:
         for card in cards or []:
             self.register(card)
 
+    def require_agreements(self, by_label: Mapping[str, frozenset[str]]) -> None:
+        """Add a profile's demands to those already set. They only accumulate."""
+        for label_id, needed in by_label.items():
+            self._required[label_id] = self._required.get(label_id, frozenset()) | needed
+
     def register(self, card: ModelCard) -> None:
         """Add an approved model version to the catalog."""
         if card.id in self._cards:

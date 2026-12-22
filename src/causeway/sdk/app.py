@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..contracts.facts import FactProvider
 from ..contracts.identity import Principal
+from ..contracts.purpose import Purpose
 from ..knowledge.retrieval import Chunk
 from ..policy.pack import PolicyPack
 from ..registry.capability import Capability
@@ -68,6 +69,8 @@ class AppSpec:
     fact_providers: tuple[FactProvider, ...] = ()
     workflows: tuple[Workflow, ...] = ()
     knowledge: tuple[Chunk, ...] = ()
+    purposes: tuple[Purpose, ...] = ()
+    """Narrower purposes of your own. Each needs a parent the profile declares."""
     samples: tuple[Sample, ...] = ()
     """One per capability that policy can allow. Conformance fails if one is missing."""
     agent_model: str | None = None
