@@ -339,8 +339,10 @@ class Broker(LocalCredentialBroker):
 
     down = False
     minted = 0
+    when_asked: Callable[[], object] = staticmethod(lambda: None)
 
     def mint(self, **asked: Any) -> CredentialGrant:
+        self.when_asked()
         if self.down:
             raise ConnectionError("the broker does not answer")
         self.minted += 1
@@ -536,7 +538,7 @@ class Desk:
 
 
 def assert_says_little(error: CausewayError) -> None:
-    """The caller learns a public code: not from the text, the code or a chained error."""
+    """The caller learns a public code and no more: not from the text, the code or a chained error."""
     assert str(error) in {
         "not_permitted",
         "needs_approval",
@@ -544,6 +546,7 @@ def assert_says_little(error: CausewayError) -> None:
         "limit_reached",
         "unavailable",
         "outcome_unknown",
+        "this action is still in progress",
     }, str(error)
     assert error.__cause__ is None
     assert error.__context__ is None or error.__suppress_context__

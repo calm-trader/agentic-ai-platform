@@ -49,6 +49,7 @@ from ..errors import (
     OutcomeUnknown,
     PolicyDenied,
     ReplayDetected,
+    StoreUnavailable,
     ValidationFailed,
 )
 from ..evidence import events
@@ -105,6 +106,18 @@ approval. The handler does not get it until the start is on record."""
 TIGHTENING_ADVICE: Final = frozenset({"board_concern", "board_confidence", "anomaly"})
 """Signals a caller may add. Each can only make a decision stricter, so a caller who
 lies about one gains nothing. The guardrail signals are never taken from a caller."""
+
+
+_FINAL_ANSWERS: Final[Mapping[str, tuple[type[CausewayError], ...]]] = {
+    "answer_repeat": (ApprovalRequired, OutcomeUnknown, NotExecuted, PolicyDenied),
+    "require_approval": (ApprovalRequired,),
+    "recheck_approval": (ApprovalRequired,),
+    "run_handler": (OutcomeUnknown, NotExecuted),
+    "record_outcome": (OutcomeUnknown,),
+}
+"""What each step may tell the caller as it stands, because the guard itself wrote it.
+The same error from anywhere else came out of an application's code, such as a
+validator, and is handled like any failure."""
 
 
 @dataclass(slots=True)
@@ -420,9 +433,9 @@ class TransactionGuard:
         for name in steps:
             try:
                 getattr(self, "_" + name)(attempt)
-            except (ApprovalRequired, OutcomeUnknown, NotExecuted):
-                raise
             except CausewayError as exc:
+                if isinstance(exc, _FINAL_ANSWERS.get(name, ())):
+                    raise
                 # "from None" because a cause would carry the exact reason to the caller.
                 raise self._stop(attempt, exc) from None
             except Exception as exc:
@@ -439,30 +452,44 @@ class TransactionGuard:
         """Before the effect, a failure is a refusal. After it, the outcome is unknown."""
         if attempt.status is not ActionStatus.STARTED:
             return self._refuse(attempt, exc)
-        self._store.move_action(
-            attempt.action_id,
-            expected=ActionStatus.STARTED,
-            to=ActionStatus.UNKNOWN,
-            events=[
-                self._event(
-                    attempt.act,
-                    events.ACTION_UNKNOWN,
-                    {"cause": "platform_error"},
-                    protected={"reason_code": exc.reason_code, "detail": str(exc)},
-                ),
-                *self._disclosure(attempt.act, attempt.first_obligations, certain=False),
-            ],
-            reason_code=exc.reason_code,
-        )
+        self._leave_unknown(attempt, "platform_error", exc.reason_code, {"detail": str(exc)})
         return OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id)
 
-    def _refuse(self, attempt: Attempt, exc: CausewayError) -> PolicyDenied:
+    def _leave_unknown(
+        self, attempt: Attempt, cause: str, reason_code: str, protected: Mapping[str, Any]
+    ) -> None:
+        """Mark a started action unknown, if the store lets us.
+
+        If it does not, the record still says "started", which nobody may retry, and
+        ``recover`` turns it into unknown. The caller hears the same either way.
+        """
+        try:
+            self._store.move_action(
+                attempt.action_id,
+                expected=ActionStatus.STARTED,
+                to=ActionStatus.UNKNOWN,
+                events=[
+                    self._event(
+                        attempt.act,
+                        events.ACTION_UNKNOWN,
+                        {"cause": cause},
+                        protected={"reason_code": reason_code, **protected},
+                    ),
+                    *self._disclosure(attempt.act, attempt.first_obligations, certain=False),
+                ],
+                reason_code=reason_code,
+            )
+        except Exception:
+            return
+
+    def _refuse(self, attempt: Attempt, exc: CausewayError) -> CausewayError:
         """Close the action, record the exact reason, and tell the caller very little."""
         code = _public_code(exc)
         disclosed = isinstance(exc, PolicyDenied) and exc.disclosed
         waiting = attempt.status is ActionStatus.WAITING
         retryable = isinstance(
-            exc, FactUnavailable | JudgmentUnavailable | CredentialUnavailable
+            exc,
+            FactUnavailable | JudgmentUnavailable | CredentialUnavailable | StoreUnavailable,
         ) or (waiting and isinstance(exc, LimitReached))
         body = attempt.delegation.body
         protected = {
@@ -487,23 +514,18 @@ class TransactionGuard:
             payload={"public_code": code.value, "retryable": retryable},
             protected=protected,
         )
-        if waiting and retryable:
-            # The approval is still good. Only the world, or the headroom, was not there.
-            self._store.append(event)
-        elif attempt.status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
-            self._store.move_action(
-                attempt.action_id,
-                expected=attempt.status,
-                to=(
-                    ActionStatus.STALE
-                    if waiting and exc.reason_code != "approval_denied"
-                    else ActionStatus.DENIED
-                ),
-                events=[event],
-                reason_code=exc.reason_code,
-            )
-        else:
-            self._store.append(event)
+        try:
+            self._close(attempt, exc, event, keep=waiting and retryable)
+        except ContractViolation:
+            # Another attempt at the same action moved it first. If that one got as far
+            # as starting, "refused" would be a lie about it.
+            if self._was_taken(attempt.action_id):
+                return OutcomeUnknown(
+                    PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id
+                )
+        except Exception:
+            # The refusal is not on file, and it is still a refusal: nothing ran here.
+            code, disclosed, retryable = PublicCode.UNAVAILABLE, False, True
         refusal = PolicyDenied(
             str(exc) if disclosed else code.value,
             reason_code=exc.reason_code if disclosed else code.value,
@@ -512,6 +534,33 @@ class TransactionGuard:
         refusal.public_code = code
         refusal.retryable = retryable
         return refusal
+
+    def _close(
+        self, attempt: Attempt, exc: CausewayError, event: EventDraft, *, keep: bool
+    ) -> None:
+        """Write a refusal down. ``keep`` leaves an approval standing: only the world, or
+        the headroom, was not there."""
+        if keep or attempt.status not in (ActionStatus.PROPOSED, ActionStatus.WAITING):
+            self._store.append(event)
+            return
+        outdated = (
+            attempt.status is ActionStatus.WAITING and exc.reason_code != "approval_denied"
+        )
+        self._store.move_action(
+            attempt.action_id,
+            expected=attempt.status,
+            to=ActionStatus.STALE if outdated else ActionStatus.DENIED,
+            events=[event],
+            reason_code=exc.reason_code,
+        )
+
+    def _was_taken(self, action_id: str) -> bool:
+        """Whether an action got past the point of no return, as far as anyone can tell."""
+        try:
+            status = self._store.action(action_id).status
+        except Exception:
+            return True
+        return status not in (ActionStatus.DENIED, ActionStatus.STALE)
 
     # -- entry steps ----------------------------------------------------------
 
@@ -959,20 +1008,11 @@ class TransactionGuard:
         except NotExecuted as exc:
             self._did_not_run(attempt, exc)
         except BaseException as exc:
-            self._store.move_action(
-                attempt.action_id,
-                expected=ActionStatus.STARTED,
-                to=ActionStatus.UNKNOWN,
-                events=[
-                    self._event(
-                        attempt.act,
-                        events.ACTION_UNKNOWN,
-                        {"cause": "handler_error"},
-                        protected={"error": type(exc).__name__, "detail": str(exc)},
-                    ),
-                    *self._disclosure(attempt.act, attempt.first_obligations, certain=False),
-                ],
-                reason_code="handler_error",
+            self._leave_unknown(
+                attempt,
+                "handler_error",
+                "handler_error",
+                {"error": type(exc).__name__, "detail": str(exc)},
             )
             if not isinstance(exc, Exception):
                 raise
