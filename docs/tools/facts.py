@@ -16,6 +16,7 @@ Nobody types a count by hand, so nobody can forget to change one.
 from __future__ import annotations
 
 import contextlib
+import importlib
 import importlib.util
 import inspect
 import io
@@ -239,8 +240,30 @@ def _control_count(profile: str) -> str:
     return str(len(_controls(profile)))
 
 
+def _label_table(profile: str) -> str:
+    from causeway.profiles import load_profile
+
+    sees = {"token": "a token", "withhold": "`[withheld]`"}
+    rows = [
+        (
+            f"`{label.id}`",
+            label.title,
+            sees[label.fallback.value] if label.storable else "nothing: refused everywhere",
+        )
+        for label in load_profile(profile).labels.all()
+    ]
+    return table(("Label", "What it is", "What an uncleared model sees"), rows)
+
+
+def _graph(app: str) -> str:
+    module = importlib.import_module(f"apps.{app}.app")
+    (workflow, *_) = module.build().workflows
+    return f"\n\n```mermaid\n{workflow.as_mermaid().strip()}\n```\n\n"
+
+
 for _profile in ("healthcare", "financial", "government"):
     fact(f"controls.{_profile}.table")(partial(_control_table, _profile))
+    fact(f"labels.{_profile}.table")(partial(_label_table, _profile))
     fact(f"controls.{_profile}.count")(partial(_control_count, _profile))
 
 
@@ -261,6 +284,7 @@ def _scenes(app: str) -> str:
 
 
 for _app in ("patient_access", "client_service", "benefits_casework"):
+    fact(f"graph.{_app}")(partial(_graph, _app))
     fact(f"scenes.{_app}")(partial(_scenes, _app))
 
 

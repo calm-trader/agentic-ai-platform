@@ -32,23 +32,23 @@ is "supported", because most of what a regulator asks for is done by people.
 ## Get the list for your application
 
 ```console run
-$ causeway controls --app apps.benefits_casework.app:build | cut -c1-110 | sed -n 1,16p
+$ causeway controls --app apps.benefits_casework.app:build | cut -c1-56 | sed -n 1,16p
 US federal civilian agency, version 2026.12
 
-control      coverage      status               checks                                                        
---------------------------------------------------------------------------------------------------------------
-GOV-AI-01    supported     in_force             CW-FACT-01, CW-FACT-04                                        
-GOV-AI-02    supported     in_force             CW-EV-01, CW-OPS-01                                           
-GOV-AI-03    enforced      in_force             CW-HUM-01, CW-HUM-02, CW-HUM-03, CW-HUM-06, CW-HUM-07, CW-OPS-
-GOV-AI-04    supported     in_force             CW-FACT-01                                                    
-GOV-AI-05    organisation  in_force             -                                                             
-GOV-AI-06    supported     in_force             -                                                             
-GOV-PA-01    enforced      in_force             CW-FACT-01, CW-FACT-04, CW-POL-06, CW-HUM-01                  
-GOV-PA-02    supported     in_force             CW-POL-06, CW-FACT-01                                         
-GOV-PA-03    supported     in_force             CW-EV-04, CW-FACT-01                                          
-GOV-PA-04    supported     in_force             CW-FACT-01, CW-FACT-04, CW-DATA-03                            
-GOV-PA-05    supported     in_force             CW-FACT-01                                                    
-GOV-DP-01    supported     in_force             CW-FACT-01, CW-FACT-04, CW-HUM-01, CW-POL-01                  
+control      coverage      status               checks  
+--------------------------------------------------------
+GOV-AI-01    supported     in_force             CW-FACT-
+GOV-AI-02    supported     in_force             CW-EV-01
+GOV-AI-03    enforced      in_force             CW-HUM-0
+GOV-AI-04    supported     in_force             CW-FACT-
+GOV-AI-05    organisation  in_force             -       
+GOV-AI-06    supported     in_force             -       
+GOV-PA-01    enforced      in_force             CW-FACT-
+GOV-PA-02    supported     in_force             CW-POL-0
+GOV-PA-03    supported     in_force             CW-EV-04
+GOV-PA-04    supported     in_force             CW-FACT-
+GOV-PA-05    supported     in_force             CW-FACT-
+GOV-DP-01    supported     in_force             CW-FACT-
 ```
 
 The full output ends with "what your organisation still has to do", one line for each source. That

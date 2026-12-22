@@ -31,7 +31,6 @@ from causeway.verify import FalsificationSuite, Falsifier, Severity
 
 RELEASE_LETTER = FalsificationSuite(
     id="release_letter",
-    version="1",
     description="Ways a letter to a patient can go wrong",
     falsifiers=(
         Falsifier(
@@ -53,9 +52,11 @@ print(report.verdict, "after", len(report.findings), "question")
 ```
 
 ```text output
+survived after 1 question
 ```
 
-The offline judge knows a few phrases, so this only shows how it fits together. Test the questions
+Inside an application use `run.falsify(suite, state)`. It goes through the model gateway, counts
+against the budget and leaves an event. The offline judge knows a few phrases, so this only shows how it fits together. Test the questions
 with your own model and with letters you have already judged.
 
 | Field | How to fill it |
@@ -83,7 +84,7 @@ A board in this framework is a group of **model supervisors**. They criticise. T
 ## Make it grow
 
 After every incident ask: which question would have caught this? `extend` gives you a new suite with
-that question added. Raise the version. After a year, the suite is a list of what really went wrong
+that question added. After a year, the suite is a list of what really went wrong
 and not of what someone imagined.
 
 The best sign of a healthy suite is the date of its last addition, and the reason.
