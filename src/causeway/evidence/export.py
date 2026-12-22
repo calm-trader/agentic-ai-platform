@@ -17,23 +17,47 @@ from typing import Any, Final
 
 from ..authority.signer import Signer
 from ..canonical import canonical_json
-from ..contracts.evidence import EvidenceEvent
-from ..contracts.store import ChainHead, Store
-from ..errors import EvidenceChainBroken, SignatureInvalid
+from ..contracts.evidence import EventDomain, EvidenceEvent
+from ..contracts.store import ChainHead, EventDraft, Store
+from ..errors import ContractViolation, EvidenceChainBroken, SignatureInvalid
+from . import events as names
 from .anchor import Anchor, check_contains
 from .chain import EMPTY, check_link, event_from_json
 
 FORMAT: Final = "causeway-evidence/1"
 
 
-def export_jsonl(store: Store, path: str | Path) -> ChainHead:
+def export_jsonl(
+    store: Store, path: str | Path, *, reader: str = "", reason: str = ""
+) -> ChainHead:
     """Write the whole chain to ``path``, readable by its owner only.
 
     Always the whole chain: a file with one run's events could not be checked,
     because its links would point at events that are not in it. The file appears
     under its name only when it is complete.
+
+    With ``reader`` and ``reason``, taking the copy is itself recorded, and the copy
+    includes that record.
     """
     store.verify()
+    if bool(reader.strip()) != bool(reason.strip()):
+        raise ContractViolation("recording an export needs both a reader and a reason")
+    if reader.strip():
+        store.append(
+            EventDraft(
+                domain=EventDomain.HUMAN,
+                event_type=names.EVIDENCE_EXPORTED,
+                run_id=names.PLATFORM,
+                tenant=names.PLATFORM,
+                actor=reader,
+                payload={
+                    "format": FORMAT,
+                    "event_count": store.head().sequence,
+                    "include_protected": False,
+                },
+                protected={"reason": reason},
+            )
+        )
     events = store.events()
     head = ChainHead(events[-1].sequence, events[-1].event_hash) if events else EMPTY
     target = Path(path)

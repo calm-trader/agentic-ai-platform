@@ -8,13 +8,19 @@ write the store closes that gap, up to the moment it was taken.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, Final
 
 from ..authority.signer import Signer
+from ..canonical import canonical_json
 from ..contracts.store import ChainHead, Store
 from ..errors import EvidenceChainBroken, SignatureInvalid
+from ..policy import strict
+
+FORMAT: Final = "causeway-anchor/1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +63,33 @@ def anchor(store: Store, signer: Signer, *, now: datetime | None = None) -> Anch
         key_id=key_id,
         algorithm=signer.algorithm,
     )
+
+
+def write_anchor(held: Anchor, path: str | Path) -> None:
+    """Write ``held`` as one line of JSON. Never over an anchor that is already there.
+
+    Keep it where nobody who can write the store can reach it.
+    """
+    with Path(path).open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(canonical_json({"format": FORMAT, **asdict(held)}) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def read_anchor(path: str | Path) -> Anchor:
+    """Read an anchor file. It proves nothing until ``verify_anchor`` checks it."""
+    source = Path(path)
+    with strict.StrictObject(strict.read_json(source), source.name) as obj:
+        if obj.need("format", strict.text) != FORMAT:
+            raise ValueError(f"{source.name} is not a Causeway anchor")
+        return Anchor(
+            sequence=obj.need("sequence", strict.integer(0)),
+            event_hash=obj.need("event_hash", strict.optional(strict.text)),
+            taken_at=datetime.fromisoformat(obj.need("taken_at", strict.text)),
+            signature=obj.need("signature", strict.text),
+            key_id=obj.need("key_id", strict.text),
+            algorithm=obj.need("algorithm", strict.text),
+        )
 
 
 def verify_anchor(store: Store, held: Anchor, signer: Signer) -> None:
