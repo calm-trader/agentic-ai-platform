@@ -9,14 +9,21 @@ import sys
 from collections.abc import Callable, Collection, Iterable
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from ..authority.ecdsa import EcdsaSigner
 from ..authority.signer import Signer
 from ..errors import CausewayError, EvidenceChainBroken, SignatureInvalid
-from ..evidence import Anchor, export_jsonl, verify_anchor, verify_jsonl
+from ..evidence import (
+    Anchor,
+    anchor,
+    export_jsonl,
+    read_anchor,
+    verify_anchor,
+    verify_jsonl,
+    write_anchor,
+)
 from ..lint import LintReport, lint_app, lint_paths
 from ..policy import strict
 from ..policy.diff import ChangeKind
@@ -230,6 +237,8 @@ def evidence_export(args: argparse.Namespace) -> Outcome:
     """
     if bool(args.app) == bool(args.store):
         raise CannotRun("give --store, or an --app that returns its Platform, one of the two")
+    if not args.by.strip() or not args.reason.strip():
+        raise CannotRun("say who takes the copy and why: it goes on the record")
     target = Path(args.out)
     if target.exists():
         raise CannotRun(f"{target} already exists, and evidence is not written over")
@@ -240,12 +249,12 @@ def evidence_export(args: argparse.Namespace) -> Outcome:
             if not Path(args.store).is_file():
                 raise CannotRun(f"there is no store at {args.store}")
             with closing(SqliteStore(Path(args.store))) as store:
-                head = export_jsonl(store, target)
+                head = export_jsonl(store, target, reader=args.by, reason=args.reason)
         else:
             platform = load_app(args.app).built
             if platform is None:
                 raise CannotRun("this app returns no Platform, so it has no store to export")
-            head = export_jsonl(platform.store, target)
+            head = export_jsonl(platform.store, target, reader=args.by, reason=args.reason)
     except EvidenceChainBroken as exc:
         return Outcome(
             1, f"BROKEN, and nothing was written: {exc}", {"ok": False, "problem": str(exc)}
@@ -263,6 +272,41 @@ def evidence_export(args: argparse.Namespace) -> Outcome:
         "head": head.event_hash,
     }
     return Outcome(0, text, data)
+
+
+def evidence_anchor(args: argparse.Namespace) -> Outcome:
+    """Sign where the chain ends now, with the app's own key, and write that to a file."""
+    platform = load_app(args.app).built
+    if platform is None:
+        raise CannotRun("this app returns no Platform, so it has no store or key of its own")
+    signer = platform.signer
+    if args.public_key and not isinstance(signer, EcdsaSigner):
+        raise CannotRun(
+            "this app signs with a shared secret, so there is no public key to give away. "
+            "Use EcdsaSigner if somebody outside must be able to check"
+        )
+    for path in filter(None, (args.out, args.public_key)):
+        if Path(path).exists():
+            raise CannotRun(f"{path} already exists, and it is not written over")
+    try:
+        held = anchor(platform.store, signer)
+    except EvidenceChainBroken as exc:
+        return Outcome(
+            1, f"BROKEN, and nothing was written: {exc}", {"ok": False, "problem": str(exc)}
+        )
+    try:
+        write_anchor(held, args.out)
+        if args.public_key and isinstance(signer, EcdsaSigner):
+            with Path(args.public_key).open("xb") as handle:
+                handle.write(signer.public_key(held.key_id))
+    except OSError as exc:
+        raise CannotRun(f"{exc.filename} cannot be written: {exc.strerror}") from exc
+    text = (
+        f"anchored the chain at event {held.sequence} in {args.out}\n"
+        "Keep it where nobody who can write the store can reach it. "
+        "Events after it are not covered until the next anchor."
+    )
+    return Outcome(0, text, {"ok": True, "file": args.out, "anchored_at": held.sequence})
 
 
 def evidence_verify(args: argparse.Namespace) -> Outcome:
@@ -308,15 +352,7 @@ def _verify(args: argparse.Namespace, target: Target | None) -> Outcome:
 
 def _read_anchor(path: Path) -> Anchor:
     try:
-        with strict.StrictObject(strict.read_json(path), path.name) as obj:
-            return Anchor(
-                sequence=obj.need("sequence", strict.integer(0)),
-                event_hash=obj.need("event_hash", strict.optional(strict.text)),
-                taken_at=datetime.fromisoformat(obj.need("taken_at", strict.text)),
-                signature=obj.need("signature", strict.text),
-                key_id=obj.need("key_id", strict.text),
-                algorithm=obj.need("algorithm", strict.text),
-            )
+        return read_anchor(path)
     except (OSError, ValueError) as exc:
         raise CannotRun(f"{path} is not a readable anchor: {exc}") from exc
 
