@@ -1,0 +1,26 @@
+{
+  "name": "starter-app",
+  "version": "1",
+  "kind": "domain",
+  "description": "What the visit assistant may do. The healthcare guardrails apply on top.",
+  "owns_domains": ["patient_access"],
+  "rules": [
+    {
+      "id": "team-reads-visits",
+      "effect": "allow",
+      "capabilities": ["visit.read"],
+      "principal_roles": ["nurse"],
+      "purposes": ["treatment.care_coordination"],
+      "description": "A nurse who treats the patient looks up the next visit."
+    },
+    {
+      "id": "team-writes-to-patient",
+      "effect": "allow",
+      "capabilities": ["patient.send_message"],
+      "principal_roles": ["nurse"],
+      "purposes": ["treatment.care_coordination"],
+      "facts": [{"name": "patient.accepts_channel", "max_age_seconds": 300}],
+      "description": "A message goes only where the patient said they want it. The guardrails add that a person approves it."
+    }
+  ]
+}

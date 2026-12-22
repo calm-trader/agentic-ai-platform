@@ -1,0 +1,11 @@
+{
+  "principal": {
+    "id": "caseworker-1",
+    "tenant": "example-agency",
+    "roles": ["caseworker"],
+    "auth_strength": "step_up"
+  },
+  "workload": {"service": "starter-app", "version": "1", "environment": "laptop"},
+  "purpose": "claimant_service",
+  "subject": "CL-1001"
+}

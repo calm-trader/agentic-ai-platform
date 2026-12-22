@@ -1,0 +1,70 @@
+"""The promises this app makes, each one tried. Run with ``pytest starter_app``."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from causeway.adapters.tools import dispatch, resume
+from causeway.contracts.human import DecisionOutcome
+from causeway.contracts.identity import WorkloadIdentity
+from causeway.sdk.platform import Platform
+from causeway.sdk.run import AgentRun
+
+from .app import build, staff
+from .facts import Bank
+
+FEE = {"fee_id": "FEE-1001", "customer_id": "CUS-1001"}
+
+
+def start(bank: Bank, customer: str = "CUS-1001") -> AgentRun:
+    """A run for one service agent, about one customer."""
+    return Platform.build(build(bank)).begin(
+        principal=staff("agent-1", "service_agent"),
+        workload=WorkloadIdentity("starter-app", "1", "test"),
+        purpose="customer_servicing",
+        subject=customer,
+    )
+
+
+def approve(run: AgentRun) -> None:
+    """A second person looks at the waiting refund and agrees."""
+    approvals = run.platform.approvals
+    (item,) = approvals.pending()
+    approvals.vote(
+        approval_id=item.approval_id,
+        approver=staff("approver-1", "fee_refund_approver"),
+        outcome=DecisionOutcome.APPROVED,
+        packet_digest=item.packet_digest,
+        now=datetime.now(UTC),
+    )
+
+
+def test_the_agent_sees_tokens_and_not_the_customer() -> None:
+    result = dispatch(start(Bank()), "fee_read", FEE, "call-1")
+    assert result["status"] == "done"
+    assert "Robin" not in str(result) and result["output"]["name"].startswith("[NPI:")
+
+
+def test_a_refund_waits_for_a_person_and_happens_once() -> None:
+    bank = Bank()
+    run = start(bank)
+    asked = FEE | {"amount": "25"}
+    waiting = dispatch(run, "fee_refund", asked, "call-1")
+    assert waiting["status"] == "needs_approval" and not bank.refunds
+    approve(run)
+    assert resume(run, waiting["action_id"])["status"] == "done"
+    assert dispatch(run, "fee_refund", asked, "call-1")["code"] == "duplicate"
+    assert list(bank.refunds.values()) == [Decimal("25")]
+
+
+def test_a_fee_the_policy_does_not_cover_is_refused() -> None:
+    bank = Bank()
+    asked = {"fee_id": "FEE-1002", "customer_id": "CUS-1002", "amount": "25"}
+    result = dispatch(start(bank, "CUS-1002"), "fee_refund", asked, "call-1")
+    assert result["status"] == "refused" and not bank.refunds
+
+
+def test_a_run_about_one_customer_cannot_reach_another() -> None:
+    other = {"fee_id": "FEE-1002", "customer_id": "CUS-1002"}
+    assert dispatch(start(Bank()), "fee_read", other, "call-1")["status"] == "refused"
