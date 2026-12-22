@@ -76,14 +76,7 @@ class ArgumentSpec:
             case ArgumentType.STRING:
                 if not isinstance(value, str):
                     raise ValidationFailed(f"{self.name!r} must be a string")
-                text = value.strip()
-                if self.max_length is not None and len(text) > self.max_length:
-                    raise ValidationFailed(
-                        f"{self.name!r} exceeds its {self.max_length}-character limit"
-                    )
-                if self.pattern is not None and re.fullmatch(self.pattern, text) is None:
-                    raise ValidationFailed(f"{self.name!r} does not have the expected form")
-                return text
+                return self._text(value)
             case ArgumentType.INTEGER:
                 if isinstance(value, bool) or not isinstance(value, int):
                     raise ValidationFailed(f"{self.name!r} must be an integer")
@@ -111,12 +104,22 @@ class ArgumentSpec:
                     isinstance(item, str) for item in value
                 ):
                     raise ValidationFailed(f"{self.name!r} must be a list of strings")
-                if self.choices and not {item.strip() for item in value} <= set(self.choices):
+                items = {self._text(item) for item in value}
+                if self.choices and not items <= set(self.choices):
                     raise ValidationFailed(f"{self.name!r} takes only {list(self.choices)}")
                 # Sorted and de-duplicated: membership is what the argument
                 # means, so two orderings are the same action.
-                return sorted({item.strip() for item in value})
+                return sorted(items)
         raise ConfigurationError(f"unhandled argument type {self.type!r}")
+
+    def _text(self, value: str) -> str:
+        """Trim one string and hold it to its length and pattern."""
+        text = value.strip()
+        if self.max_length is not None and len(text) > self.max_length:
+            raise ValidationFailed(f"{self.name!r} exceeds its {self.max_length}-character limit")
+        if self.pattern is not None and re.fullmatch(self.pattern, text) is None:
+            raise ValidationFailed(f"{self.name!r} does not have the expected form")
+        return text
 
 
 @dataclass(frozen=True, slots=True)
