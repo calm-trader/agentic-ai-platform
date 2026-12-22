@@ -1,0 +1,220 @@
+{
+  "id": "financial",
+  "title": "United States banking and investments",
+  "version": "2026.12.0",
+  "effective_from": "2026-12-22",
+  "labels": [
+    {
+      "id": "npi",
+      "title": "Nonpublic personal information about a customer",
+      "min_class": "restricted",
+      "fallback": "token",
+      "source": "glba-reg-p"
+    },
+    {
+      "id": "ssn",
+      "title": "Social security number",
+      "min_class": "regulated",
+      "fallback": "token",
+      "source": "sec-reg-sp"
+    },
+    {
+      "id": "account_number",
+      "title": "Account number",
+      "min_class": "regulated",
+      "fallback": "token",
+      "source": "glba-reg-p"
+    },
+    {
+      "id": "aba_routing",
+      "title": "Bank routing number",
+      "min_class": "internal",
+      "fallback": "token",
+      "source": "glba-reg-p"
+    },
+    {
+      "id": "email",
+      "title": "Email address of a customer",
+      "min_class": "restricted",
+      "fallback": "token",
+      "source": "glba-reg-p"
+    },
+    {
+      "id": "us_phone",
+      "title": "Phone number of a customer",
+      "min_class": "restricted",
+      "fallback": "token",
+      "source": "glba-reg-p"
+    },
+    {
+      "id": "consumer_report",
+      "title": "Credit bureau data",
+      "min_class": "restricted",
+      "fallback": "token",
+      "source": "reg-b-adverse-action"
+    },
+    {
+      "id": "pan",
+      "title": "Payment card number",
+      "min_class": "regulated",
+      "fallback": "token",
+      "source": "pci-dss-3"
+    },
+    {
+      "id": "card_security_code",
+      "title": "Card security code, full track or PIN data",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "source": "pci-dss-3",
+      "storable": false
+    },
+    {
+      "id": "credential",
+      "title": "Password, PIN, one-time code or key",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "source": "pci-ai-principles",
+      "storable": false
+    },
+    {
+      "id": "mnpi",
+      "title": "Material nonpublic information",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "source": "exchange-act-15g"
+    },
+    {
+      "id": "restricted_record",
+      "title": "Record of the financial crime team",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "source": "bank-sar-confidentiality"
+    }
+  ],
+  "purposes": [
+    {
+      "id": "customer_servicing",
+      "title": "Serve an existing customer",
+      "basis": "Servicing exceptions, 12 CFR 1016.14 and 1016.15"
+    },
+    {
+      "id": "dispute_resolution",
+      "title": "Handle a disputed transaction",
+      "parent": "customer_servicing",
+      "basis": "12 CFR 1005.11 and 12 CFR 1026.13"
+    },
+    {
+      "id": "client_communication",
+      "title": "Write to a customer",
+      "parent": "customer_servicing"
+    },
+    {
+      "id": "payment_operations",
+      "title": "Run customer payments"
+    },
+    {
+      "id": "payee_maintenance",
+      "title": "Set up or change a payee",
+      "parent": "payment_operations"
+    },
+    {
+      "id": "payment_release",
+      "title": "Release a payment",
+      "parent": "payment_operations"
+    },
+    {
+      "id": "investment_research",
+      "title": "Use published research"
+    },
+    {
+      "id": "deal_execution",
+      "title": "Work inside one deal team",
+      "basis": "Inside an information barrier. Nothing narrows into or out of it"
+    },
+    {
+      "id": "credit_decision",
+      "title": "Decide on credit",
+      "basis": "12 CFR part 1002"
+    },
+    {
+      "id": "fraud_prevention",
+      "title": "Screen for fraud"
+    },
+    {
+      "id": "financial_crime",
+      "title": "Work of the financial crime team",
+      "basis": "Isolated. Nothing narrows into or out of it"
+    },
+    {
+      "id": "marketing",
+      "title": "Promote products",
+      "basis": "Isolated. Servicing data does not become marketing data"
+    },
+    {
+      "id": "audit_and_exam",
+      "title": "Internal audit or a regulator's examination"
+    }
+  ],
+  "retention": [
+    {
+      "id": "consumer_dispute_2y",
+      "title": "Regulation E and Z evidence, two years",
+      "days": 731,
+      "source": "reg-e-disputes"
+    },
+    {
+      "id": "bd_communications_3y",
+      "title": "Broker-dealer communications, three years, the first two easy to reach",
+      "days": 1096,
+      "source": "sec-17a-4"
+    },
+    {
+      "id": "bsa_5y",
+      "title": "Bank Secrecy Act funds transfer records, five years",
+      "days": 1827,
+      "source": "bsa-funds-transfer-records"
+    },
+    {
+      "id": "finra_default_6y",
+      "title": "FINRA records with no other stated period, six years",
+      "days": 2192,
+      "source": "finra-4511"
+    },
+    {
+      "id": "adviser_5y",
+      "title": "Adviser records, five years from the end of the fiscal year, kept six to cover it",
+      "days": 2192,
+      "source": "advisers-204-2"
+    },
+    {
+      "id": "sanctions_10y",
+      "title": "Sanctions related transactions, ten years",
+      "days": 3653,
+      "source": "ofac-501-601"
+    }
+  ],
+  "requirements": {
+    "durable_store": true,
+    "asymmetric_signer": true,
+    "validated_models": true,
+    "model_agreements": [
+      "no_training_on_customer_data",
+      "vendor_risk_review"
+    ],
+    "model_residency": [],
+    "forbid_offline_judge": true
+  },
+  "impact_classes": [
+    "customer_money",
+    "customer_information",
+    "internal_support"
+  ],
+  "notes": [
+    "Engineering aid, not legal advice. Which rules apply depends on your charter, registrations and regulator.",
+    "SR 11-7 and OCC Bulletin 2011-12 were replaced on 17 April 2026 by SR 26-2 and OCC Bulletin 2026-13. The new guidance is non-binding and puts generative and agentic AI out of its scope. This profile borrows the ideas of an inventory and of independent challenge. It does not claim that the guidance requires them for agents.",
+    "In this framework a model supervisor is a model that criticises a proposal. It is not a supervisor or a principal under FINRA rules and cannot approve anything.",
+    "The evidence chain makes changes visible. On its own it meets neither electronic record option of 17 CFR 240.17a-4(f).",
+    "The label restricted_record has a neutral name on purpose, because a placeholder shows the label name to a model.",
+    "FINRA's 2027 oversight report lists keeping AI away from trading, payment and account modification systems as an effective practice. A broker-dealer should start with those capabilities left out."
+  ]
+}
