@@ -17,7 +17,9 @@ check afterwards that it actually happened.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import inspect
+import re
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
@@ -26,7 +28,9 @@ from typing import Any
 from ..canonical import digest
 from ..contracts.action import ActionIntent, CredentialGrant
 from ..contracts.delegation import Constraints
-from ..contracts.identity import AuthStrength, DataClass
+from ..contracts.human import ApprovalRequirement
+from ..contracts.identity import AuthStrength
+from ..contracts.limits import Limit, LimitScope
 from ..contracts.risk import RiskTier
 from ..errors import CapabilityNotRegistered, ConfigurationError, ValidationFailed
 
@@ -52,7 +56,13 @@ class ArgumentSpec:
     required: bool = True
     choices: tuple[str, ...] = field(default_factory=tuple)
     max_length: int | None = None
-    data_class: DataClass = DataClass.INTERNAL
+    pattern: str | None = None
+    """Full-match regular expression. Required on any argument that is bound to a
+    subject, resource or destination, so prose cannot travel in an identifier."""
+    accepts_labels: frozenset[str] = frozenset()
+    """Labels of protected data that may appear here. Anything else is refused."""
+    free_text: bool = False
+    """True for prose a model writes. Detectors run over it as a backstop."""
 
     def normalise(self, value: Any) -> Any:
         """Coerce ``value`` into its canonical form, or refuse it.
@@ -71,6 +81,8 @@ class ArgumentSpec:
                     raise ValidationFailed(
                         f"{self.name!r} exceeds its {self.max_length}-character limit"
                     )
+                if self.pattern is not None and re.fullmatch(self.pattern, text) is None:
+                    raise ValidationFailed(f"{self.name!r} does not have the expected form")
                 return text
             case ArgumentType.INTEGER:
                 if isinstance(value, bool) or not isinstance(value, int):
@@ -108,6 +120,33 @@ class ArgumentSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class OutputSpec:
+    """One field a capability may return. Undeclared fields are dropped."""
+
+    name: str
+    label: str | None = None
+    """The data label the value carries, or ``None`` for unprotected data."""
+
+
+@dataclass(frozen=True, slots=True)
+class ArgumentBindings:
+    """Which arguments carry the values policy reasons about.
+
+    The guard reads amount, destination, resource and subject from here and from
+    nowhere else, so what policy checks is always what the handler gets.
+    """
+
+    resource: str | None = None
+    subject: str | None = None
+    destination: str | None = None
+    amount: str | None = None
+    currency: str | None = None
+    fixed_currency: str | None = None
+    fields: str | None = None
+    """A string-list argument naming the output fields the caller wants."""
+
+
+@dataclass(frozen=True, slots=True)
 class CapabilityResult:
     """What a capability handler returns.
 
@@ -137,49 +176,108 @@ SemanticValidator = Callable[[Mapping[str, Any]], None]
 """A domain check that a schema cannot express. Raises ``ValidationFailed``."""
 
 
+Reconciler = Callable[[ActionIntent, str | None], bool | None]
+"""Asks the downstream system whether an unknown action landed, by intent and
+idempotency key. ``None`` means it still cannot tell."""
+
+
 @dataclass(frozen=True, slots=True)
 class Capability:
-    """A narrow, typed business capability the platform is willing to execute."""
+    """A narrow, typed business capability the platform is willing to execute.
+
+    Registration is where mistakes are cheapest, so everything that can be checked
+    here is, and a capability that fails never becomes callable.
+    """
 
     id: str
     version: str
     owner: str
+    domain: str
+    """The business domain that owns it. Rules match this, not what a run claims."""
     summary: str
+    """What a reviewer sees as the title. Written here, never by the agent."""
     risk_tier: RiskTier
     arguments: tuple[ArgumentSpec, ...]
     handler: Handler
+    bindings: ArgumentBindings = field(default_factory=ArgumentBindings)
+    outputs: tuple[OutputSpec, ...] = ()
+    labels: frozenset[str] = frozenset()
+    """Protected data this capability always touches, whatever the arguments."""
 
-    idempotent: bool = True
     irreversible: bool = False
     compensation_capability: str | None = None
+    verifier: Verifier | None = None
+    reconciler: Reconciler | None = None
+    semantic_validators: tuple[SemanticValidator, ...] = ()
 
-    data_classes: frozenset[DataClass] = field(
-        default_factory=lambda: frozenset({DataClass.INTERNAL})
-    )
     destinations: frozenset[str] | None = None
-    """Allowed egress destinations. ``None`` means the capability does not leave
-    the platform boundary at all."""
+    """Allowed destinations. ``None`` means data does not leave the platform."""
     max_amount: Decimal | None = None
     currencies: frozenset[str] | None = None
+    limits: tuple[Limit, ...] = ()
 
     required_auth_strength: AuthStrength = AuthStrength.SINGLE_FACTOR
     requires_attested_workload: bool = False
-    approval_queue: str = "platform-review"
-    verifier: Verifier | None = None
-    semantic_validators: tuple[SemanticValidator, ...] = field(default_factory=tuple)
-    rate_limit_per_minute: int | None = None
-    kill_switch: bool = False
-    """Set true to disable the capability fleet-wide without a deployment."""
+    approval: ApprovalRequirement | None = None
+    """Who approves when policy asks for a person. Required from R3 upward."""
+    conflicts_with: frozenset[str] = frozenset()
+    """Capabilities the same person may not also have performed on this resource."""
+    writes_facts: frozenset[str] = frozenset()
+    """Facts this capability can change in the system of record. Declaring any
+    forces a human approval, or an agent could create the fact it later relies on."""
 
     def __post_init__(self) -> None:
+        specs = {spec.name: spec for spec in self.arguments}
+        problems: list[str] = []
+        if len(specs) != len(self.arguments):
+            problems.append("argument names repeat")
+        for role in ("resource", "subject", "destination", "amount", "currency", "fields"):
+            name = getattr(self.bindings, role)
+            if name is None:
+                continue
+            spec = specs.get(name)
+            if spec is None:
+                problems.append(f"{role} is bound to unknown argument {name!r}")
+            elif role in ("resource", "subject", "destination") and not (
+                spec.pattern or spec.type is ArgumentType.ENUM
+            ):
+                problems.append(f"{name!r} carries the {role}, so it needs a pattern or choices")
+            elif role == "amount" and spec.type is not ArgumentType.DECIMAL:
+                problems.append(f"{name!r} carries the amount, so it must be a decimal")
+            elif role == "fields" and spec.type is not ArgumentType.STRING_LIST:
+                problems.append(f"{name!r} carries the fields, so it must be a string list")
+        bounds_amount = self.max_amount is not None or any(
+            limit.max_amount is not None for limit in self.limits
+        )
+        if bounds_amount and self.bindings.amount is None:
+            problems.append("an amount is bounded but no argument is bound to it")
+        if self.bindings.amount and not (self.bindings.currency or self.bindings.fixed_currency):
+            problems.append("an amount needs a currency argument or a fixed currency")
+        if self.destinations is not None and self.bindings.destination is None:
+            problems.append("destinations are bounded but no argument is bound to them")
+        for limit in self.limits:
+            if limit.scope in (LimitScope.SUBJECT, LimitScope.RESOURCE) and (
+                getattr(self.bindings, limit.scope.value) is None
+            ):
+                problems.append(f"a {limit.scope.value} limit needs a {limit.scope.value} binding")
+        if self.conflicts_with and self.bindings.resource is None:
+            problems.append("separation of duties needs a resource binding")
+        if self.risk_tier.has_side_effect and self.risk_tier is not RiskTier.R5_PROHIBITED:
+            if self.verifier is None:
+                problems.append("a side effect needs a verifier")
+            if not self.irreversible and self.compensation_capability is None:
+                problems.append("declare a compensation, or say irreversible=True")
+        if RiskTier.R3_CUSTOMER_IMPACT <= self.risk_tier < RiskTier.R5_PROHIBITED and (
+            self.approval is None or not self.approval.authority
+        ):
+            problems.append("R3 and above must name who can approve")
         if self.irreversible and self.compensation_capability:
-            raise ConfigurationError(
-                f"{self.id}: an irreversible capability cannot declare a compensation"
-            )
-        if self.risk_tier >= RiskTier.R3_CUSTOMER_IMPACT and self.idempotent is False:
-            # Not a hard error -- some actions genuinely are not idempotent --
-            # but it must be deliberate, so it is declared, not defaulted.
-            pass
+            problems.append("an irreversible capability cannot declare a compensation")
+        for callback in (self.handler, self.verifier, self.reconciler):
+            if inspect.iscoroutinefunction(callback):
+                problems.append("async callbacks are not supported; a coroutine is always truthy")
+        if problems:
+            raise ConfigurationError(f"capability {self.id!r}: " + "; ".join(problems))
 
     @property
     def registry_key(self) -> str:
@@ -198,7 +296,6 @@ class Capability:
             max_amount=self.max_amount,
             currencies=self.currencies,
             destinations=self.destinations,
-            data_classes=frozenset(dc.value for dc in self.data_classes),
             max_risk_tier=self.risk_tier,
         )
 
@@ -230,19 +327,35 @@ class Capability:
 class CapabilityRegistry:
     """The control-plane registry of capabilities the platform will execute."""
 
-    def __init__(self, capabilities: list[Capability] | None = None) -> None:
+    def __init__(self, capabilities: Iterable[Capability] = ()) -> None:
         self._by_id: dict[str, Capability] = {}
-        for capability in capabilities or []:
+        self._frozen = False
+        for capability in capabilities:
             self.register(capability)
 
     def register(self, capability: Capability) -> None:
         """Add a capability, refusing to silently replace an existing one."""
+        if self._frozen:
+            raise ConfigurationError("the registry is frozen once a platform is built")
         if capability.id in self._by_id:
             raise ConfigurationError(
                 f"capability {capability.id!r} is already registered; "
                 "register a new version explicitly rather than shadowing it"
             )
         self._by_id[capability.id] = capability
+
+    def freeze(self) -> None:
+        """Stop further registration, after checking that references resolve."""
+        for capability in self._by_id.values():
+            named = capability.conflicts_with | (
+                {capability.compensation_capability}
+                if capability.compensation_capability
+                else frozenset()
+            )
+            missing = sorted(named - set(self._by_id))
+            if missing:
+                raise ConfigurationError(f"{capability.id!r} refers to unregistered {missing}")
+        self._frozen = True
 
     def get(self, capability_id: str) -> Capability:
         """Look up a capability, or refuse the action outright."""

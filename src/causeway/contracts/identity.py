@@ -11,6 +11,7 @@ travel inside a signed envelope.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import IntEnum, StrEnum
 
 
@@ -50,6 +51,11 @@ class DataClass(StrEnum):
     RESTRICTED = "restricted"  # e.g. customer PII, account data
     REGULATED = "regulated"  # e.g. cardholder data, health, material non-public
 
+    @property
+    def rank(self) -> int:
+        """Position on the sensitivity scale. The only place the order is defined."""
+        return list(DataClass).index(self)
+
 
 @dataclass(frozen=True, slots=True)
 class Principal:
@@ -68,6 +74,9 @@ class Principal:
     auth_strength: AuthStrength = AuthStrength.UNAUTHENTICATED
     session_id: str | None = None
     session_risk: float = 0.0  # 0 = normal, 1 = maximally anomalous session
+    authenticated_at: datetime | None = None
+    """When the session last proved who it is. Step-up means *recently, for this*;
+    a strong credential used this morning is not a step-up this afternoon."""
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.session_risk <= 1.0:

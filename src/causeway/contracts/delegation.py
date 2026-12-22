@@ -26,6 +26,7 @@ from decimal import Decimal
 from ..canonical import digest
 from ..errors import AttenuationViolation, ContractViolation
 from .identity import Principal, WorkloadIdentity
+from .purpose import PurposeRegistry
 from .risk import RiskTier
 
 # A constraint dimension set to None means "this envelope places no bound on
@@ -117,6 +118,24 @@ class Constraints:
 
 
 @dataclass(frozen=True, slots=True)
+class BreakGlass:
+    """A declared emergency.
+
+    Set only when a person starts a run, never by narrowing and never by a model.
+    It can skip facts a rule names as waivable. It cannot skip a deny rule, and it
+    always opens a review afterwards.
+    """
+
+    reason: str
+    declared_by: str
+    review_by: datetime
+
+    def __post_init__(self) -> None:
+        if not self.reason.strip():
+            raise ContractViolation("an emergency must state its reason")
+
+
+@dataclass(frozen=True, slots=True)
 class Delegation:
     """The signed body of a delegation envelope.
 
@@ -145,6 +164,10 @@ class Delegation:
     depth: int = 0
     idempotency_key: str | None = None
     labels: frozenset[str] = field(default_factory=frozenset)
+    subject: str | None = None
+    """The one patient, customer or claimant this run is about, when it is about one.
+    An action that names anyone else is refused."""
+    break_glass: BreakGlass | None = None
 
     def __post_init__(self) -> None:
         if self.expires_at <= self.issued_at:
@@ -155,6 +178,8 @@ class Delegation:
             raise ContractViolation("a delegation with no capabilities grants nothing; refuse it")
         if not self.purpose:
             raise ContractViolation("purpose-of-use is mandatory")
+        if self.break_glass and self.break_glass.declared_by != self.principal.id:
+            raise ContractViolation("an emergency must be declared by the run's own principal")
 
     @property
     def body_digest(self) -> str:
@@ -172,20 +197,20 @@ class Delegation:
         capabilities: frozenset[str] | None = None,
         constraints: Constraints | None = None,
         purpose: str | None = None,
-        audience: str | None = None,
+        purposes: PurposeRegistry | None = None,
+        subject: str | None = None,
         expires_at: datetime | None = None,
         delegation_id: str,
         nonce: str,
         now: datetime | None = None,
-        workload: WorkloadIdentity | None = None,
         idempotency_key: str | None = None,
     ) -> Delegation:
         """Derive a narrower child delegation.
 
-        This is the only supported way to produce a child envelope, and it
-        refuses every widening: extra capabilities, looser constraints, a later
-        expiry, or a different principal. A subagent therefore inherits a
-        strict subset of its parent's authority by construction.
+        Refuses every widening: extra capabilities, looser constraints, a later
+        expiry, a purpose that is not underneath the parent's, or a different
+        subject. Audience and workload cannot be changed at all; 0.1 allowed both,
+        and let a child take any purpose it liked.
         """
         moment = now or datetime.now(UTC)
 
@@ -202,6 +227,17 @@ class Delegation:
                 "child delegation constraints are broader than the parent's"
             )
 
+        child_purpose = self.purpose if purpose is None else purpose
+        if child_purpose != self.purpose and (
+            purposes is None or not purposes.may_narrow(self.purpose, child_purpose)
+        ):
+            raise AttenuationViolation(
+                f"purpose {child_purpose!r} is not a narrowing of {self.purpose!r}"
+            )
+        child_subject = self.subject if subject is None else subject
+        if self.subject is not None and child_subject != self.subject:
+            raise AttenuationViolation("child delegation names a different subject")
+
         child_expiry = self.expires_at if expires_at is None else expires_at
         if child_expiry > self.expires_at:
             raise AttenuationViolation("child delegation outlives its parent")
@@ -213,14 +249,13 @@ class Delegation:
             delegation_id=delegation_id,
             capabilities=child_capabilities,
             constraints=child_constraints,
-            purpose=purpose or self.purpose,
-            audience=audience or self.audience,
+            purpose=child_purpose,
+            subject=child_subject,
             nonce=nonce,
             issued_at=moment,
             expires_at=child_expiry,
             parent_hash=self.body_digest,
             depth=self.depth + 1,
-            workload=workload or self.workload,
             idempotency_key=idempotency_key,
         )
 

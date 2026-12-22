@@ -95,16 +95,61 @@ class PolicyDenied(CausewayError):
 class ApprovalRequired(CausewayError):
     """The action needs a human decision that has not been made yet.
 
-    This is not a failure; it is the workflow's cue to checkpoint and pause.
-    It is an exception so that it cannot be mistaken for a receipt.
+    Not a failure: it is the workflow's cue to checkpoint and pause. Resume with
+    the ``action_id`` alone. The guard stored the action, so there is nothing for
+    the caller to restate, or to change.
     """
 
     reason_code = "approval_required"
 
-    def __init__(self, message: str, *, approval_id: str, action_digest: str) -> None:
+    def __init__(self, message: str, *, action_id: str, approval_id: str) -> None:
         super().__init__(message)
+        self.action_id = action_id
         self.approval_id = approval_id
-        self.action_digest = action_digest
+
+
+class NotExecuted(CausewayError):
+    """Raised by a handler to promise that nothing happened downstream.
+
+    The only failure that frees an idempotency key. Any other exception leaves the
+    outcome unknown, because a timeout says nothing about whether the effect landed.
+    """
+
+    reason_code = "not_executed"
+
+
+class OutcomeUnknown(CausewayError):
+    """The attempt broke off and the effect may have landed. Reconcile, do not retry."""
+
+    reason_code = "outcome_unknown"
+
+    def __init__(self, message: str, *, action_id: str) -> None:
+        super().__init__(message)
+        self.action_id = action_id
+
+
+class FactUnavailable(CausewayError):
+    """A system of record could not be reached. Denied for now, and retryable."""
+
+    reason_code = "fact_unavailable"
+
+
+class LimitReached(CausewayError):
+    """A cumulative limit has no headroom left for this action."""
+
+    reason_code = "limit_reached"
+
+
+class ProfileViolation(ConfigurationError):
+    """The deployment does not meet what its industry profile requires to start."""
+
+    reason_code = "profile_violation"
+
+
+class StoreUnavailable(CausewayError):
+    """The store failed. Nothing may execute without it."""
+
+    reason_code = "store_unavailable"
 
 
 class BudgetExhausted(CausewayError):

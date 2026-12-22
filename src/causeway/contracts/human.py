@@ -15,11 +15,13 @@ Two rules keep it meaningful:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from ..canonical import digest
 from .risk import RiskTier
 
 
@@ -33,54 +35,76 @@ class DecisionOutcome(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class EvidencePacket:
-    """What a reviewer is shown, so the decision is informed rather than nominal.
+class ApprovalRequirement:
+    """Who has to say yes. Comes from the capability and policy, never the caller."""
 
-    Deliberately includes ``alternatives`` and ``rollback``: a reviewer who can
-    only say yes or no to a single option, with no stated way back, is being
-    asked to rubber-stamp.
+    queue: str
+    """A domain queue, such as payments or privacy. Never a generic "AI review"."""
+    authority: frozenset[str] = frozenset()
+    """The approver must hold one of these. Empty is refused at registration for R4."""
+    quorum: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class EvidencePacket:
+    """What a reviewer sees.
+
+    Everything above ``agent_note`` is rendered by the guard from the action that
+    will run. In 0.1 the caller wrote the summary, and a 950,000 wire could be put
+    in front of an approver as "Routine $50 goodwill refund".
     """
 
-    intent_summary: str
+    title: str
+    """The capability's registered summary."""
     capability: str
     risk_tier: RiskTier
-    resource: str | None
-    destination: str | None
-    amount_display: str | None
-    delegation_scope: dict[str, Any]
-    risk_factors: tuple[str, ...]
+    arguments: Mapping[str, Any]
+    """The real arguments, for a reviewer cleared to see them."""
+    purpose: str
+    requested_by: str
     policy_rationale: str
-    sources: tuple[str, ...] = field(default_factory=tuple)
-    alternatives: tuple[str, ...] = field(default_factory=tuple)
+    resource: str | None = None
+    subject: str | None = None
+    destination: str | None = None
+    amount_display: str | None = None
+    facts: tuple[str, ...] = ()
+    signals: tuple[str, ...] = ()
     rollback: str | None = None
-    recommendation: str | None = None
+    agent_note: str = ""
+    """Written by the agent. Shown separately and marked as unverified."""
+
+    @property
+    def digest(self) -> str:
+        """Identity of what was shown, so a vote can prove what it was about."""
+        return digest(self)
 
 
 @dataclass(frozen=True, slots=True)
 class ApprovalItem:
-    """One pending decision, bound to exactly one action digest."""
+    """One pending decision, bound to exactly one action."""
 
     approval_id: str
+    action_id: str
     action_digest: str
+    packet_digest: str
     run_id: str
     tenant: str
-    queue: str
-    """A domain queue -- payments, servicing, fraud, privacy -- never a generic
-    "AI review" queue, which is where review quality goes to die."""
+    requester_id: str
+    requirement: ApprovalRequirement
     requested_at: datetime
     expires_at: datetime
     packet: EvidencePacket
-    required_approvals: int = 1
-    """Two or more expresses dual control."""
-    required_authority: frozenset[str] = field(default_factory=frozenset)
+    after_the_fact: bool = False
+    """True for a break-glass review: the action already ran and must be examined."""
 
 
 @dataclass(frozen=True, slots=True)
-class SignedDecision:
-    """A reviewer's decision, bound to the digest and to the reviewer."""
+class Vote:
+    """One reviewer's signed decision on one item."""
 
     approval_id: str
     action_digest: str
+    packet_digest: str
     outcome: DecisionOutcome
     approver_id: str
     approver_authority: frozenset[str]
@@ -88,7 +112,18 @@ class SignedDecision:
     expires_at: datetime
     rationale: str = ""
     signature: str = ""
+    key_id: str = ""
 
-    def is_live(self, now: datetime) -> bool:
-        """Whether the decision may still be spent."""
-        return self.outcome is DecisionOutcome.APPROVED and now < self.expires_at
+    def signed_body(self) -> dict[str, Any]:
+        """The part the signature covers: everything except the signature."""
+        return {
+            "approval_id": self.approval_id,
+            "action_digest": self.action_digest,
+            "packet_digest": self.packet_digest,
+            "outcome": self.outcome,
+            "approver_id": self.approver_id,
+            "approver_authority": self.approver_authority,
+            "decided_at": self.decided_at,
+            "expires_at": self.expires_at,
+            "rationale": self.rationale,
+        }

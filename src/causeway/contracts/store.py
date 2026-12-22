@@ -1,0 +1,287 @@
+"""One store, because one decision must commit once.
+
+Starting an action touches five things: the action's own state, the delegation's
+nonce, the approval, the idempotency key and the cumulative limits. If those lived
+in five stores, a crash in the middle would leave them disagreeing, and two
+processes could spend one approval twice. So there is one protocol, and
+``begin_action`` changes all of it in one transaction or none of it.
+
+It also writes ``tool.action_started`` in that same transaction, *before* the
+handler runs. If the process dies during the effect, the reopened store shows an
+action that started and never finished, which is the truth.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Any, Protocol, runtime_checkable
+
+from .action import ActionIntent, ExecutionReceipt
+from .delegation import SignedDelegation
+from .evidence import EventDomain, EvidenceEvent
+from .human import ApprovalItem, Vote
+from .limits import LimitCheck
+
+
+class ActionStatus(StrEnum):
+    """The life of one action."""
+
+    PROPOSED = "proposed"
+    WAITING = "waiting"
+    """A person has to decide."""
+    STARTED = "started"
+    """The handler may be running. Found in this state after a crash means unknown."""
+    SUCCEEDED = "succeeded"
+    UNVERIFIED = "unverified"
+    UNKNOWN = "unknown"
+    DENIED = "denied"
+    NOT_EXECUTED = "not_executed"
+    STALE = "stale"
+    """Approved, but the world changed before it ran: a fact, a rule or a version."""
+
+
+TRANSITIONS: Mapping[ActionStatus, frozenset[ActionStatus]] = {
+    ActionStatus.PROPOSED: frozenset(
+        {ActionStatus.WAITING, ActionStatus.STARTED, ActionStatus.DENIED}
+    ),
+    ActionStatus.WAITING: frozenset(
+        {ActionStatus.STARTED, ActionStatus.DENIED, ActionStatus.STALE}
+    ),
+    ActionStatus.STARTED: frozenset(
+        {
+            ActionStatus.SUCCEEDED,
+            ActionStatus.UNVERIFIED,
+            ActionStatus.UNKNOWN,
+            ActionStatus.NOT_EXECUTED,
+        }
+    ),
+    ActionStatus.UNVERIFIED: frozenset({ActionStatus.SUCCEEDED, ActionStatus.NOT_EXECUTED}),
+    ActionStatus.UNKNOWN: frozenset({ActionStatus.SUCCEEDED, ActionStatus.NOT_EXECUTED}),
+    ActionStatus.SUCCEEDED: frozenset(),
+    ActionStatus.DENIED: frozenset(),
+    ActionStatus.NOT_EXECUTED: frozenset(),
+    ActionStatus.STALE: frozenset(),
+}
+"""Every legal move. The store refuses any other."""
+
+HOLDS_KEY = frozenset(
+    {
+        ActionStatus.PROPOSED,
+        ActionStatus.WAITING,
+        ActionStatus.STARTED,
+        ActionStatus.SUCCEEDED,
+        ActionStatus.UNVERIFIED,
+        ActionStatus.UNKNOWN,
+    }
+)
+"""States that keep an idempotency key taken. Only a certain non-effect frees it."""
+
+COUNTS_TOWARD_LIMITS = frozenset(
+    {
+        ActionStatus.STARTED,
+        ActionStatus.SUCCEEDED,
+        ActionStatus.UNVERIFIED,
+        ActionStatus.UNKNOWN,
+    }
+)
+"""States a limit adds up. An unknown outcome counts: assume the money moved."""
+
+
+@dataclass(frozen=True, slots=True)
+class EventDraft:
+    """An evidence event before the store gives it a place in the chain."""
+
+    domain: EventDomain
+    event_type: str
+    run_id: str
+    tenant: str
+    actor: str
+    payload: Mapping[str, Any] = field(default_factory=dict)
+    """Open facts. Only the keys allow-listed for this event type are accepted."""
+    protected: Mapping[str, Any] | None = None
+    """Restricted detail. Stored apart from the chain, reachable by reference."""
+    action_id: str | None = None
+    subject_ref: str | None = None
+    """Keyed reference to the person the event is about, for "who saw my data?"."""
+    retention_class: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ActionRecord:
+    """Everything needed to resume, replay or reconcile one action."""
+
+    intent: ActionIntent
+    delegation: SignedDelegation
+    status: ActionStatus
+    created_at: datetime
+    updated_at: datetime
+    signals: Mapping[str, float] = field(default_factory=dict)
+    policy_version: str = ""
+    decision_id: str = ""
+    obligations: frozenset[str] = frozenset()
+    """What the first decision required. A later one that requires more is stale."""
+    approval_id: str | None = None
+    agent_note: str = ""
+    receipt: ExecutionReceipt | None = None
+    reason_code: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ChainHead:
+    """Where the evidence chain ends right now."""
+
+    sequence: int
+    event_hash: str | None
+
+
+@runtime_checkable
+class Store(Protocol):
+    """Durable state for the guard, approvals, evidence and runs."""
+
+    @property
+    def durable(self) -> bool:
+        """Whether state survives a restart. A production profile requires it."""
+        ...
+
+    # -- actions --------------------------------------------------------------
+
+    def create_action(self, record: ActionRecord, events: Sequence[EventDraft]) -> None:
+        """Store a new action and spend its delegation's nonce, atomically.
+
+        Raises ``ReplayDetected`` if the nonce was used, so one narrowed envelope
+        can only ever propose one action. Raises ``ContractViolation`` if the
+        idempotency key is held by another live action.
+        """
+        ...
+
+    def action(self, action_id: str) -> ActionRecord:
+        """Fetch one action, raising ``ContractViolation`` if it does not exist."""
+        ...
+
+    def action_by_key(self, *, tenant: str, capability: str, key: str) -> ActionRecord | None:
+        """The action currently holding an idempotency key, if any."""
+        ...
+
+    def actions(
+        self,
+        *,
+        status: ActionStatus | None = None,
+        tenant: str | None = None,
+        resource: str | None = None,
+    ) -> tuple[ActionRecord, ...]:
+        """Actions, oldest first. Used for recovery and separation of duties."""
+        ...
+
+    def move_action(
+        self,
+        action_id: str,
+        *,
+        expected: ActionStatus,
+        to: ActionStatus,
+        events: Sequence[EventDraft] = (),
+        **changes: Any,
+    ) -> ActionRecord:
+        """Compare-and-set one legal transition, with its events."""
+        ...
+
+    def begin_action(
+        self,
+        action_id: str,
+        *,
+        expected: ActionStatus,
+        approval_id: str | None,
+        limits: Sequence[LimitCheck],
+        now: datetime,
+        event: EventDraft,
+        **changes: Any,
+    ) -> ActionRecord:
+        """The commit point. In one transaction: check the status and every limit,
+        spend the approval, move to ``STARTED`` and append ``event``.
+
+        Raises ``LimitReached`` or ``ReplayDetected`` and changes nothing if any
+        part fails.
+        """
+        ...
+
+    # -- approvals ------------------------------------------------------------
+
+    def save_approval(self, item: ApprovalItem) -> None:
+        """Open one approval item."""
+        ...
+
+    def approval(self, approval_id: str) -> tuple[ApprovalItem, tuple[Vote, ...], bool]:
+        """An item, every vote cast on it, and whether it has been spent."""
+        ...
+
+    def add_vote(self, vote: Vote, event: EventDraft) -> None:
+        """Record one vote and its event. One vote per person per item."""
+        ...
+
+    def approvals(self, *, queue: str | None = None) -> tuple[ApprovalItem, ...]:
+        """Unspent items, oldest first."""
+        ...
+
+    # -- evidence -------------------------------------------------------------
+
+    def append(self, event: EventDraft) -> EvidenceEvent:
+        """Append one event to the chain."""
+        ...
+
+    def events(
+        self, *, run_id: str | None = None, subject_ref: str | None = None
+    ) -> tuple[EvidenceEvent, ...]:
+        """Read events in chain order."""
+        ...
+
+    def head(self) -> ChainHead:
+        """The current end of the chain."""
+        ...
+
+    def verify(self) -> None:
+        """Recompute the chain, raising ``EvidenceChainBroken`` if it does not hold."""
+        ...
+
+    def protected(self, ref: str, *, reader: str, reason: str) -> Mapping[str, Any]:
+        """Read restricted detail. The read is itself recorded."""
+        ...
+
+    def dispose(self, *, before: datetime, retention_class: str, authority: str) -> int:
+        """Remove protected detail whose period ended, skipping anything on hold.
+        The chain links stay, so disposal is visible and the chain still verifies."""
+        ...
+
+    def set_hold(self, *, run_id: str, hold_id: str, active: bool, authority: str) -> None:
+        """Place or lift a legal hold on a run's protected detail."""
+        ...
+
+    # -- runs and switches ----------------------------------------------------
+
+    def save_run(self, run_id: str, state: Mapping[str, Any]) -> None:
+        """Checkpoint a workflow run as canonical JSON."""
+        ...
+
+    def load_run(self, run_id: str) -> Mapping[str, Any] | None:
+        """Load the last checkpoint."""
+        ...
+
+    def add_run_labels(self, run_id: str, labels: frozenset[str]) -> frozenset[str]:
+        """Add labels this run has seen in clear, and return all of them. Only grows."""
+        ...
+
+    def set_switch(self, scope: str, *, off: bool, by: str, reason: str) -> None:
+        """Turn off ``all``, ``tenant:x``, ``domain:x``, ``capability:x`` or ``model:x``."""
+        ...
+
+    def switched_off(self, scopes: Sequence[str]) -> str | None:
+        """The first of ``scopes`` that is switched off, if any."""
+        ...
+
+    def spend(
+        self, checks: Sequence[LimitCheck], *, now: datetime
+    ) -> Mapping[str, tuple[Decimal, int]]:
+        """Current totals for each check's key, for simulation and dashboards."""
+        ...
