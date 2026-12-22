@@ -11,7 +11,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Final
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, Final
 
 from ..authority.issuer import DelegationIssuer
 from ..authority.signer import HmacSigner, Signer
@@ -20,6 +21,7 @@ from ..contracts.delegation import BreakGlass, Constraints
 from ..contracts.evidence import EventDomain
 from ..contracts.identity import Principal, WorkloadIdentity
 from ..contracts.judgment import SystemOne
+from ..contracts.risk import RiskTier
 from ..contracts.store import Store
 from ..errors import ConfigurationError, ContractViolation, ProfileViolation
 from ..evidence import events
@@ -105,7 +107,7 @@ class Platform:
         models.require_agreements(profile.requirements.agreements_by_label)
         models.check(profile.labels)
         active_signer = signer or HmacSigner()
-        active_store = store or MemoryStore()
+        active_store = store or MemoryStore(clock=clock)
 
         problems = _spec_problems(spec, registry, directory, pack_facts=pack.fact_names())
         if environment == PRODUCTION:
@@ -243,7 +245,8 @@ class Platform:
         """Get a handle on a stored run, with fresh authority, after a pause or restart.
 
         The person must sign in again and must be the person who started it. The
-        purpose, subject and ceiling come from the store, not from the caller.
+        purpose, subject, ceiling and constraints come from the store, not from the
+        caller. A declared emergency does not come back: it has to be declared again.
         """
         raw = self.store.load_run(run_id)
         if raw is None:
@@ -257,6 +260,7 @@ class Platform:
             purpose=owner["purpose"],
             capabilities=frozenset(owner["capabilities"]),
             subject=owner["subject"],
+            constraints=_stored_constraints(owner["constraints"]),
             budget=budget,
             run_id=run_id,
         )
@@ -276,6 +280,24 @@ class Platform:
             if "reason_code" in detail:
                 return str(detail["reason_code"])
         raise ContractViolation(f"no recorded reason for {action_id}")
+
+
+def _stored_constraints(raw: Mapping[str, Any]) -> Constraints:
+    """Rebuild what ``AgentRun.identity`` wrote. A missing entry is an error, because
+    reading it as "no bound" would widen the run."""
+
+    def allowed(name: str) -> frozenset[str] | None:
+        return None if raw[name] is None else frozenset(raw[name])
+
+    amount, tier = raw["max_amount"], raw["max_risk_tier"]
+    return Constraints(
+        max_amount=None if amount is None else Decimal(amount),
+        currencies=allowed("currencies"),
+        destinations=allowed("destinations"),
+        resources=allowed("resources"),
+        data_classes=allowed("data_classes"),
+        max_risk_tier=None if tier is None else RiskTier(tier),
+    )
 
 
 def offline_catalog(spec: AppSpec) -> ModelCatalog:
