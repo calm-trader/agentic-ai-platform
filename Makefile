@@ -1,4 +1,4 @@
-.PHONY: help install test lint typecheck demo docs check
+.PHONY: help install test lint typecheck demo holes docs check
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -10,13 +10,16 @@ test:  ## Run the invariant and capability test suites
 	python -m pytest -q
 
 lint:  ## Lint
-	python -m ruff check src tests capabilities examples
+	python -m ruff check src tests apps tools
 
 typecheck:  ## Type-check the platform source
 	python -m mypy
 
 demo:  ## Run the sparring partner golden path end to end against the offline judge
-	python examples/run_sparring_partner.py
+	PYTHONPATH=src python -m apps.sparring_partner.scenarios
+
+holes:  ## Run the eleven September attacks against 0.1 and this tree
+	PYTHONPATH=src python -m tools.holes
 
 check: lint typecheck test  ## Everything CI runs
 
