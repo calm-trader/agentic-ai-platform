@@ -1,0 +1,27 @@
+{
+  "name": "starter-app",
+  "version": "1",
+  "kind": "domain",
+  "description": "What the customer care agent may do. Anything not allowed here is refused.",
+  "owns_domains": ["customer_care"],
+  "rules": [
+    {
+      "id": "care-reads-orders",
+      "effect": "allow",
+      "capabilities": ["order.read"],
+      "principal_roles": ["care_agent"],
+      "purposes": ["customer_service"],
+      "description": "Customer care looks at the order a customer asks about."
+    },
+    {
+      "id": "care-refunds-returns",
+      "effect": "allow",
+      "capabilities": ["refund.issue"],
+      "principal_roles": ["care_agent"],
+      "purposes": ["customer_service"],
+      "facts": [{"name": "order.in_return_window", "max_age_seconds": 300}],
+      "obligations": ["require_human_approval"],
+      "description": "A refund needs an order that can still be returned, and a person who agrees."
+    }
+  ]
+}

@@ -1,0 +1,404 @@
+"""Each command, on its good answer, on a finding, and when it cannot run."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import asdict, replace
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from causeway.adapters.tools import dispatch
+from causeway.authority.ecdsa import EcdsaSigner
+from causeway.authority.signer import HmacSigner
+from causeway.canonical import canonical_json
+from causeway.cli import main
+from causeway.cli.check import _prove, _run_tests
+from causeway.contracts.human import DecisionOutcome
+from causeway.contracts.identity import WorkloadIdentity
+from causeway.evidence import anchor, export_jsonl
+from causeway.profiles import Control, ControlStatus, Coverage
+from causeway.sdk.app import AppSpec
+from causeway.sdk.platform import Platform
+from causeway.stores import MemoryStore, SqliteStore
+from causeway.templates import available_templates
+from causeway.templates.general.app import build, staff
+
+APP = "causeway.templates.general.app:build"
+Run = Callable[..., tuple[int, Any]]
+
+
+@pytest.fixture
+def run(capsys: pytest.CaptureFixture[str]) -> Run:
+    """Run a command with ``--json`` and return its exit code and document."""
+
+    def go(*arguments: str) -> tuple[int, Any]:
+        code = main([*arguments, "--json"])
+        return code, json.loads(capsys.readouterr().out)
+
+    return go
+
+
+# -- the app option -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "causeway.templates.general.app",
+        ":build",
+        "no_such_module:build",
+        "causeway.templates.general.app:missing",
+        "causeway.templates.general.app:staff",
+        "causeway.templates.general.facts:Shop",
+        "sys:exit",
+    ],
+)
+def test_an_app_that_does_not_load_is_not_a_finding(run: Run, reference: str) -> None:
+    code, document = run("capabilities", "--app", reference)
+    assert code == 2 and document["ok"] is False
+
+
+def test_help_says_that_app_runs_code(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as leaving:
+        main(["capabilities", "--help"])
+    assert leaving.value.code == 0
+    assert "imports and runs that code" in " ".join(capsys.readouterr().out.split())
+
+
+def test_what_an_app_prints_does_not_break_the_json(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "noisy_app.py").write_text(
+        "print('hello')\nfrom causeway.templates.general.app import build\n"
+    )
+    code, document = run("capabilities", "--app", "noisy_app:build")
+    assert code == 0 and document["app"] == "starter-app"
+
+
+def test_text_from_an_app_cannot_drive_the_terminal(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sly_app.py").write_text(
+        "from dataclasses import replace\n"
+        "from causeway.templates.general.app import build as b\n"
+        "def build():\n"
+        "    a = b(); c, d = a.capabilities\n"
+        "    return replace(a, capabilities=(replace(c, summary='x\\x1b[2Jy'), d))\n"
+    )
+    assert main(["capabilities", "--app", "sly_app:build"]) == 0
+    assert "\x1b" not in capsys.readouterr().out
+
+
+# -- looking --------------------------------------------------------------------
+
+
+def test_capabilities_lists_the_tool_a_model_gets(run: Run) -> None:
+    code, document = run("capabilities", "--app", APP)
+    assert code == 0
+    (read, refund) = document["capabilities"]
+    assert (read["risk_tier"], refund["risk_tier"]) == (1, 3)
+    assert refund["approved_by"] == ["refund_approver"] and refund["undo"] == "no"
+    assert refund["tool"]["name"] == "refund_issue"
+
+
+def test_graph_draws_workflows_and_says_when_there_are_none(run: Run) -> None:
+    code, document = run("graph", "--app", "apps.client_service.app:build")
+    assert code == 0 and all(g.startswith("flowchart TD") for g in document["workflows"].values())
+    assert run("graph", "--app", APP)[0] == 2
+
+
+def test_simulate_answers_and_changes_nothing(run: Run) -> None:
+    ask = ("policy", "simulate", "--app", APP, "refund.issue")
+    code, document = run(*ask, "--all-facts")
+    assert (code, document["effect"]) == (0, "review")
+    assert "require_human_approval" in document["obligations"]
+    code, document = run(*ask)
+    assert code == 1 and "fact" in document["reason_code"]
+    assert run(*ask, "--all-facts", "--fact", "order.in_return_window=false")[0] == 1
+    assert run(*ask, "--all-facts", "--role", "visitor")[0] == 1
+    assert run(*ask, "--all-facts", "--auth", "single_factor")[0] == 1
+    signals = ("--signal", "injection_probability=0.99", "--signal", "egress_probability=0")
+    assert run(*ask, "--all-facts", *signals)[0] == 1
+    too_much = json.dumps({"order_id": "ORD-1001", "customer_id": "CUS-1001", "amount": "9999"})
+    assert run(*ask, "--all-facts", "--arguments", too_much)[0] == 1
+    code, document = run(*ask, "--arguments", '{"order_id": 1}')
+    assert (code, document["reason_code"]) == (1, "validation_failed")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        ["no.such"],
+        ["refund.issue", "--arguments", "[1]"],
+        ["refund.issue", "--arguments", "{"],
+        ["refund.issue", "--fact", "x"],
+        ["refund.issue", "--fact", "x=maybe"],
+        ["refund.issue", "--signal", "x=high"],
+        ["refund.issue", "--purpose", "world_domination"],
+    ],
+)
+def test_a_question_that_makes_no_sense_is_not_a_denial(run: Run, bad: list[str]) -> None:
+    assert run("policy", "simulate", "--app", APP, *bad)[0] == 2
+
+
+# -- lint, conformance, controls ------------------------------------------------
+
+
+def test_lint(run: Run, tmp_path: Path) -> None:
+    assert run("lint", "--app", APP)[0] == 0
+    bad = tmp_path / "tool.py"
+    bad.write_text("import requests\nrequests.post('https://example.com')\n")
+    code, document = run("lint", str(bad))
+    assert code == 1 and document["findings"][0]["rule"] == "CWL101"
+    assert run("lint")[0] == 2
+
+
+def test_the_control_table_says_what_is_left_to_the_organisation(
+    run: Run, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, document = run("controls", "--app", "causeway.templates.financial.app:build")
+    assert code == 0
+    assert {c["coverage"] for c in document["controls"]} == {
+        "enforced",
+        "supported",
+        "organisation",
+    }
+    assert all(c["you_must"] for c in document["controls"])
+    main(["controls", "--app", "causeway.templates.financial.app:build"])
+    text = capsys.readouterr().out
+    assert "What your organisation still has to do" in text and "legal advice" in text
+
+
+def with_control(*checks: str) -> AppSpec:
+    """An app whose profile claims one enforced control, proved by ``checks``."""
+    app = build()
+    claim = Control(
+        id="claim",
+        source="A rule",
+        title="A claim",
+        requirement="Something",
+        status=ControlStatus.GUIDANCE,
+        status_date=date(2026, 1, 1),
+        url="https://example.com",
+        coverage=Coverage.ENFORCED,
+        you_must="Do the rest",
+        mechanism="Code",
+        checks=checks,
+    )
+    return replace(app, profile=replace(app.profile, controls=(*app.profile.controls, claim)))
+
+
+def test_an_enforced_claim_without_a_proof_that_runs_is_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text(
+        "import pytest\n"
+        "def test_good(): pass\n"
+        "def test_bad(): assert 0\n"
+        "@pytest.mark.parametrize('n', [1, 2])\ndef test_one_of_two(n): assert n == 1\n"
+        "@pytest.mark.skip\ndef test_skipped(): pass\n"
+    )
+    said = {
+        "tests/test_x.py::test_good": "pass",
+        "tests/test_x.py::test_bad": "FAIL",
+        "tests/test_x.py::test_one_of_two": "FAIL",
+        "tests/test_x.py::test_skipped": "FAIL",
+        "tests/test_gone.py::test_good": "FAIL",
+        "--collect-only": "FAIL",
+        "tests/../../x.py::test_good": "FAIL",
+        "we looked at it": "FAIL",
+    }
+    for check, expected in said.items():
+        assert _prove(with_control(check))["claim"].startswith(expected), check
+
+
+def test_a_control_cannot_smuggle_an_option_into_pytest() -> None:
+    assert _run_tests(["--co", "-pno:x"]) == dict.fromkeys(
+        ["--co", "-pno:x"], "is not a check this can run"
+    )
+
+
+# -- policy diff ----------------------------------------------------------------
+
+
+def pack(folder: Path, name: str, roles: list[str]) -> str:
+    source = Path(sys.modules[build.__module__].__file__ or "").with_name("policy.json")
+    document = json.loads(source.read_text())
+    document["rules"][0]["principal_roles"] = roles
+    (folder / name).write_text(json.dumps(document))
+    return str(folder / name)
+
+
+def test_policy_diff_exits_1_only_when_more_gets_through(run: Run, tmp_path: Path) -> None:
+    narrow = pack(tmp_path, "narrow.json", ["care_agent"])
+    wide = pack(tmp_path, "wide.json", ["care_agent", "intern"])
+    code, document = run("policy", "diff", narrow, wide)
+    assert code == 1 and document["changes"][0]["kind"] == "widening"
+    assert run("policy", "diff", wide, narrow)[0] == 0
+    assert run("policy", "diff", wide, wide)[0] == 0
+    assert run("policy", "diff", narrow, str(tmp_path / "gone.json"))[0] == 2
+    (tmp_path / "typo.json").write_text('{"kind": "domain", "ruels": []}')
+    assert run("policy", "diff", narrow, str(tmp_path / "typo.json"))[0] == 2
+
+
+# -- evidence -------------------------------------------------------------------
+
+
+def acted(store: Any, signer: Any) -> Platform:
+    platform = Platform.build(build(), store=store, signer=signer)
+    work = platform.begin(
+        principal=staff("agent-1", "care_agent"),
+        workload=WorkloadIdentity("test", "1", "test"),
+        purpose="customer_service",
+        subject="CUS-1001",
+    )
+    order = {"order_id": "ORD-1001", "customer_id": "CUS-1001"}
+    assert dispatch(work, "order_read", order, "c1")["status"] == "done"
+    return platform
+
+
+def test_evidence_verify(run: Run, tmp_path: Path) -> None:
+    private, public = EcdsaSigner.generate()
+    signer = EcdsaSigner(active_key_id="k", private_key=private, tag_key=b"t" * 32)
+    platform = acted(MemoryStore(), signer)
+    held = anchor(platform.store, signer)
+    (tmp_path / "anchor.json").write_text(canonical_json(asdict(held)))
+    (tmp_path / "key.pem").write_bytes(public)
+    exported = tmp_path / "chain.jsonl"
+    export_jsonl(platform.store, exported)
+    verify = ("evidence", "verify", str(exported))
+    anchored = ("--anchor", str(tmp_path / "anchor.json"))
+    key = ("--public-key", str(tmp_path / "key.pem"))
+    assert run(*verify)[0] == 0
+    code, document = run(*verify, *anchored, *key)
+    assert code == 0 and document["anchored_at"] == held.sequence
+    assert run(*verify, *anchored)[0] == 2  # no key to check it with
+    assert run(*verify, *anchored, "--app", APP)[0] == 2  # an app without its own key
+
+    lines = exported.read_text().splitlines(keepends=True)
+    exported.write_text("".join(lines).replace("customer_service", "customer_servile", 1))
+    assert run(*verify)[0] == 1
+    shorter = tmp_path / "other.jsonl"
+    export_jsonl(MemoryStore(), shorter)  # consistent, and not the history that was anchored
+    assert run("evidence", "verify", str(shorter))[0] == 0
+    assert run("evidence", "verify", str(shorter), *anchored, *key)[0] == 1
+
+
+def test_evidence_verify_does_not_create_what_it_should_check(run: Run, tmp_path: Path) -> None:
+    missing = tmp_path / "typo.db"
+    assert run("evidence", "verify", "--store", str(missing))[0] == 2
+    assert not missing.exists()
+    assert run("evidence", "verify", str(tmp_path / "typo.jsonl"))[0] == 2
+    assert run("evidence", "verify")[0] == 2
+    path = tmp_path / "store.db"
+    store = SqliteStore(path)
+    acted(store, HmacSigner())
+    store.close()
+    assert run("evidence", "verify", "--store", str(path))[0] == 0
+
+
+# -- reconcile ------------------------------------------------------------------
+
+
+def test_reconcile_asks_the_other_system(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refund timed out in a process that is gone. The bank knows; the store does not."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "slow_shop.py").write_text(
+        "import pathlib\n"
+        "from dataclasses import replace\n"
+        "from causeway.templates.general.app import build as starter\n"
+        "def refund(intent, grant):\n    raise TimeoutError\n"
+        "def landed(intent, key):\n"
+        "    return {'yes': True, 'no': False}.get(pathlib.Path('bank.txt').read_text())\n"
+        "def build():\n"
+        "    app = starter(); read, act = app.capabilities\n"
+        "    return replace(app, capabilities="
+        "(read, replace(act, handler=refund, reconciler=landed)))\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    import slow_shop  # type: ignore[import-not-found]
+
+    from causeway.errors import ApprovalRequired, OutcomeUnknown
+
+    path = tmp_path / "store.db"
+    store = SqliteStore(path)
+    platform = Platform.build(slow_shop.build(), store=store)
+    work = platform.begin(
+        principal=staff("agent-1", "care_agent"),
+        workload=WorkloadIdentity("test", "1", "test"),
+        purpose="customer_service",
+        subject="CUS-1001",
+    )
+    asked = {"order_id": "ORD-1001", "customer_id": "CUS-1001", "amount": "25"}
+    with pytest.raises(ApprovalRequired) as pause:
+        work.act("refund.issue", asked, key="k")
+    (item,) = platform.approvals.pending()
+    platform.approvals.vote(
+        approval_id=item.approval_id,
+        approver=staff("approver-1", "refund_approver"),
+        outcome=DecisionOutcome.APPROVED,
+        packet_digest=item.packet_digest,
+        now=platform.clock(),
+    )
+    with pytest.raises(OutcomeUnknown):
+        platform.guard.resume(pause.value.action_id, run_id=pause.value.run_id)
+    store.close()
+
+    ask = ("reconcile", "--app", "slow_shop:build", "--store", str(path))
+    code, document = run(*ask)  # the reconciler itself fails: there is no bank.txt
+    assert code == 1 and document["actions"][0]["result"].startswith("still unknown")
+    (tmp_path / "bank.txt").write_text("cannot say")
+    assert run(*ask)[0] == 1
+    assert run(*ask, "act_other")[0] == 2
+    (tmp_path / "bank.txt").write_text("yes")
+    code, document = run(*ask, pause.value.action_id)
+    assert code == 0 and document["actions"][0]["result"] == "happened"
+    assert run(*ask) == (0, {"ok": True, "actions": []})
+
+
+def test_reconcile_needs_a_store_that_exists(run: Run, tmp_path: Path) -> None:
+    assert run("reconcile", "--app", APP)[0] == 2
+    missing = tmp_path / "typo.db"
+    assert run("reconcile", "--app", APP, "--store", str(missing))[0] == 2
+    assert not missing.exists()
+
+
+# -- demo and serve-mcp ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("profile", available_templates())
+def test_demo(run: Run, profile: str) -> None:
+    code, document = run("demo", "--profile", profile)
+    assert code == 0
+    assert [s["result"]["status"] for s in document["story"]] == [
+        "done",
+        "needs_approval",
+        "done",
+        "done",
+        "refused",
+    ]
+
+
+def test_serve_mcp_without_a_session_does_not_start(tmp_path: Path) -> None:
+    gone = str(tmp_path / "gone.json")
+    done = subprocess.run(
+        [sys.executable, "-m", "causeway.cli", "serve-mcp", "--app", APP, "--session", gone],
+        capture_output=True,
+        env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[1] / "src")},
+        check=False,
+    )
+    assert done.returncode == 2 and done.stdout == b"" and b"gone.json" in done.stderr
+
