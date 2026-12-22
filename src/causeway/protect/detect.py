@@ -3,11 +3,12 @@
 The control is the label a system of record puts on a value, and the token that
 follows it. These patterns only catch the case where someone pasted a number into
 prose. They cover United States social security numbers, payment card numbers, ABA
-routing numbers, email addresses and United States phone numbers.
+routing numbers, email addresses and United States phone numbers. They also cover a
+card security code when it stands next to its name, since three digits alone say nothing.
 
 What they do not find: names, addresses, dates, record numbers, anything spelled
 out ("four one one one"), split over two arguments, or encoded. A clean result
-means these five shapes are absent. It does not mean the text is free of personal
+means these shapes are absent. It does not mean the text is free of personal
 or health information.
 """
 
@@ -35,6 +36,8 @@ class Detector(StrEnum):
     ABA_ROUTING = "aba_routing"
     EMAIL = "email"
     US_PHONE = "us_phone"
+    CARD_CODE = "card_code"
+    """May never be kept, so finding it late is finding it too late."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +88,20 @@ _TEN = re.compile(r"(?<![\w-])(?:\+?1)?[2-9]\d{9}(?![\w-])")
 _SSN_CONTEXT = re.compile(r"\bssn\b|social.?security|\btax.?(?:payer.?)?id")
 _ABA_CONTEXT = re.compile(r"\baba\b|routing|\brtn\b|transit")
 _PHONE_CONTEXT = re.compile(r"phone|mobile|\bcell\b|\btel\b|\bfax\b|\bcall\b|\btext\b")
+
+
+_CODE_NAME = (
+    r"\b(?:c\W?v\W?[vc]\W?2?|c\W?i\W?d|csc"
+    r"|(?:security|verification)\W+(?:code|value|number))\b"
+)
+_CODE_LINK = r"(?:\W|is|was|on|the|back|of|my|card|number|code|for|as){0,12}"
+"""Only small words may stand between a code and its name. Any looser, and "they asked
+for my security code and took 180 dollars" would match."""
+_CODE_DIGITS = r"(?<!\d)(\d(?:\W?\d){2,3})\b"
+_CARD_CODE = (
+    re.compile(_CODE_NAME + _CODE_LINK + _CODE_DIGITS),
+    re.compile(r"\b" + _CODE_DIGITS + _CODE_LINK + _CODE_NAME),
+)
 
 
 def _is_ssn(area: str, group: str, serial: str) -> bool:
@@ -168,6 +185,10 @@ def detect(text: str, *, context: str = "") -> tuple[Detection, ...]:
     if _PHONE_CONTEXT.search(hints):
         for match in _TEN.finditer(folded):
             add(Detector.US_PHONE, match)
+    for pattern in _CARD_CODE:
+        for match in pattern.finditer(folded):
+            start, end = match.span(1)
+            found.append(Detection(Detector.CARD_CODE, origin[start], origin[end - 1] + 1))
     return tuple(sorted(found, key=lambda hit: (hit.start, hit.end)))
 
 
