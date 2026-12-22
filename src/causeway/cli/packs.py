@@ -8,8 +8,9 @@ a capability registered with a higher ceiling. Review those in the code.
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import chain
 from pathlib import Path
 
 from ..errors import CausewayError
@@ -44,12 +45,15 @@ def _read(place: str) -> PolicyPack:
     return load_pack(strict.parse_json(text, place))
 
 
-def compare_with(ref: str, folder: Path, spec: AppSpec) -> Comparison:
-    """Compare every pack under ``folder`` with itself at ``ref``, matched by name."""
-    folder = folder if folder.is_dir() else folder.parent
+def compare_with(ref: str, folders: Sequence[Path], spec: AppSpec) -> Comparison:
+    """Compare every pack under ``folders`` with itself at ``ref``, matched by name."""
+    places = {(folder if folder.is_dir() else folder.parent).resolve() for folder in folders}
+    # A folder inside another one was asked for twice.
+    roots = sorted(p for p in places if not any(up in places for up in p.parents))
     result = Comparison()
-    now = dict(_index(_on_disk(folder), result, "now"))
-    then = dict(_index(_in_git(folder, _commit(folder, ref)), result, f"at {ref}"))
+    now = dict(_index(chain.from_iterable(map(_on_disk, roots)), result, "now"))
+    old = chain.from_iterable(_in_git(root, _commit(root, ref)) for root in roots)
+    then = dict(_index(old, result, f"at {ref}"))
     _account_for(spec, now, result)
     for name in sorted(now.keys() | then.keys()):
         for change in _changes(then.get(name), now.get(name)):
@@ -93,7 +97,7 @@ def _account_for(spec: AppSpec, now: dict[str, PolicyPack], result: Comparison) 
 
 
 def _index(
-    found: Iterator[tuple[str, str]], result: Comparison, when: str
+    found: Iterable[tuple[str, str]], result: Comparison, when: str
 ) -> Iterator[tuple[str, PolicyPack]]:
     seen: dict[str, str] = {}
     for path, text in found:

@@ -341,8 +341,8 @@ def gate(args: argparse.Namespace) -> Outcome:
         return _failed(_prove(target.spec, reports[0] if reports else None))
 
     def run_policy() -> list[str]:
-        folder = Path(args.source[0]) if args.source else target.folder
-        found = compare_with(args.against, folder, target.spec)
+        folders = [Path(place) for place in args.source] or [target.folder]
+        found = compare_with(args.against, folders, target.spec)
         if args.accept_widening:
             accepted.extend(found.widening)
             return found.problems
