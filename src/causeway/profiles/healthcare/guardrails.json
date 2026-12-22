@@ -1,0 +1,340 @@
+{
+  "name": "healthcare-guardrails",
+  "version": "2026.12.22",
+  "kind": "guardrail",
+  "description": "What must hold for every healthcare application. It permits nothing. A domain pack must still allow each action.",
+  "hard_deny_capabilities": [
+    "medication.create_order",
+    "medication.change_order",
+    "medication.discontinue_order"
+  ],
+  "rules": [
+    {
+      "id": "hc-never-purposes",
+      "effect": "deny",
+      "purposes": [
+        "marketing",
+        "sale_of_phi",
+        "model_training"
+      ],
+      "reason_code": "purpose_never_for_agents",
+      "description": "An agent may not use patient data for marketing, sale or model training. HIPAA allows the first two with an authorization; refusing them outright is our choice.",
+      "source": "hipaa.marketing-and-sale"
+    },
+    {
+      "id": "hc-part2-proceedings",
+      "effect": "deny",
+      "purposes": [
+        "legal_process"
+      ],
+      "labels": [
+        "phi.part2",
+        "phi.part2.counseling_notes"
+      ],
+      "reason_code": "part2_proceedings",
+      "description": "Part 2 records are not used in proceedings. That needs the patient's specific consent or a court order, so it goes to counsel, not to an agent.",
+      "source": "part2.proceedings"
+    },
+    {
+      "id": "hc-self-pay",
+      "effect": "deny",
+      "purposes": [
+        "payment",
+        "operations"
+      ],
+      "labels": [
+        "phi.self_pay_restricted"
+      ],
+      "reason_code": "self_pay_restriction",
+      "description": "Care the patient paid for in full stays out of payment and operations work. The law only bars telling the health plan. We bar both purposes because a label cannot say who reads the result.",
+      "source": "hipaa.patient-restrictions"
+    },
+    {
+      "id": "hc-treating",
+      "effect": "require",
+      "purposes": [
+        "treatment"
+      ],
+      "labels": [
+        "phi",
+        "phi.part2",
+        "phi.part2.counseling_notes",
+        "phi.psychotherapy_notes",
+        "phi.self_pay_restricted"
+      ],
+      "facts": [
+        {
+          "name": "relationship.treating",
+          "max_age_seconds": 300
+        }
+      ],
+      "waivable_facts": [
+        "relationship.treating"
+      ],
+      "description": "Treatment access needs a treating relationship. An emergency may skip this and is reviewed afterwards.",
+      "source": "hipaa.access-control"
+    },
+    {
+      "id": "hc-part2-basis",
+      "effect": "require",
+      "labels": [
+        "phi.part2"
+      ],
+      "facts": [
+        {
+          "name": "consent.part2",
+          "max_age_seconds": 300
+        }
+      ],
+      "waivable_facts": [
+        "consent.part2"
+      ],
+      "obligations": [
+        "record_disclosure"
+      ],
+      "retention_class": "hipaa_documentation",
+      "description": "Part 2 records need the patient's written consent for this purpose and this recipient. A declared emergency may skip it.",
+      "source": "part2.consent"
+    },
+    {
+      "id": "hc-part2-basis-not-treatment",
+      "effect": "require",
+      "labels": [
+        "phi.part2"
+      ],
+      "purposes": [
+        "payment",
+        "operations",
+        "individual_request",
+        "authorized_disclosure",
+        "public_health",
+        "required_by_law",
+        "health_oversight",
+        "legal_process",
+        "research"
+      ],
+      "facts": [
+        {
+          "name": "consent.part2",
+          "max_age_seconds": 300
+        }
+      ],
+      "description": "Outside treatment no emergency replaces Part 2 consent, because 42 CFR 2.51 is about medical emergencies only.",
+      "source": "part2.consent"
+    },
+    {
+      "id": "hc-part2-counseling",
+      "effect": "require",
+      "labels": [
+        "phi.part2.counseling_notes"
+      ],
+      "facts": [
+        {
+          "name": "consent.part2_counseling_notes",
+          "max_age_seconds": 300
+        }
+      ],
+      "obligations": [
+        "require_human_approval",
+        "record_disclosure"
+      ],
+      "retention_class": "hipaa_documentation",
+      "description": "SUD counseling notes need their own consent. A general treatment, payment and operations consent does not cover them, and no emergency skips it here.",
+      "source": "part2.consent"
+    },
+    {
+      "id": "hc-psychotherapy",
+      "effect": "require",
+      "labels": [
+        "phi.psychotherapy_notes"
+      ],
+      "facts": [
+        {
+          "name": "authorization.psychotherapy_notes",
+          "max_age_seconds": 300
+        }
+      ],
+      "obligations": [
+        "require_human_approval",
+        "record_disclosure"
+      ],
+      "retention_class": "hipaa_documentation",
+      "description": "Psychotherapy notes need their own authorization, for treatment too, and a person to agree. The narrow exceptions in the rule are for people to use, not agents.",
+      "source": "hipaa.psychotherapy-notes"
+    },
+    {
+      "id": "hc-authorization",
+      "effect": "require",
+      "purposes": [
+        "authorized_disclosure"
+      ],
+      "facts": [
+        {
+          "name": "authorization.valid",
+          "max_age_seconds": 300
+        },
+        {
+          "name": "recipient.verified",
+          "max_age_seconds": 300
+        }
+      ],
+      "obligations": [
+        "record_disclosure"
+      ],
+      "retention_class": "hipaa_documentation",
+      "description": "A disclosure under an authorization needs one that is signed, unexpired, unrevoked, and covers this content, recipient and purpose.",
+      "source": "hipaa.authorization"
+    },
+    {
+      "id": "hc-public-interest",
+      "effect": "require",
+      "purposes": [
+        "public_health",
+        "required_by_law",
+        "health_oversight",
+        "legal_process",
+        "research"
+      ],
+      "facts": [
+        {
+          "name": "recipient.verified",
+          "max_age_seconds": 300
+        }
+      ],
+      "obligations": [
+        "require_human_approval",
+        "record_disclosure"
+      ],
+      "retention_class": "hipaa_documentation",
+      "description": "Uses without authorization have conditions a person must judge. A person approves each one, the recipient is verified, and the disclosure is recorded.",
+      "source": "hipaa.without-authorization"
+    },
+    {
+      "id": "hc-min-payment",
+      "effect": "require",
+      "purposes": [
+        "payment"
+      ],
+      "permitted_fields": [
+        "patient_ref",
+        "name",
+        "date_of_birth",
+        "coverage",
+        "encounter_dates",
+        "diagnosis_codes",
+        "procedures",
+        "claim_lines",
+        "status",
+        "reference"
+      ],
+      "description": "Fields payment work may see.",
+      "source": "hipaa.minimum-necessary"
+    },
+    {
+      "id": "hc-min-operations",
+      "effect": "require",
+      "purposes": [
+        "operations"
+      ],
+      "permitted_fields": [
+        "patient_ref",
+        "name",
+        "contact",
+        "next_appointment",
+        "care_team",
+        "encounter_dates",
+        "diagnosis_codes",
+        "procedures",
+        "status",
+        "reference"
+      ],
+      "description": "Fields operations work may see.",
+      "source": "hipaa.minimum-necessary"
+    },
+    {
+      "id": "hc-min-scheduling",
+      "effect": "require",
+      "purposes": [
+        "operations.scheduling"
+      ],
+      "permitted_fields": [
+        "patient_ref",
+        "name",
+        "contact",
+        "next_appointment",
+        "care_team",
+        "status",
+        "reference"
+      ],
+      "description": "Booking needs no clinical detail.",
+      "source": "hipaa.minimum-necessary"
+    },
+    {
+      "id": "hc-min-public-interest",
+      "effect": "require",
+      "purposes": [
+        "public_health",
+        "health_oversight",
+        "legal_process",
+        "research"
+      ],
+      "permitted_fields": [
+        "patient_ref",
+        "date_of_birth",
+        "encounter_dates",
+        "diagnosis_codes",
+        "procedures",
+        "medications",
+        "recent_results",
+        "status",
+        "reference"
+      ],
+      "description": "Fields for public health, oversight, court and research work. Free-text notes are never included.",
+      "source": "hipaa.minimum-necessary"
+    }
+  ],
+  "tier_posture": {
+    "0": {
+      "min_auth_strength": "single_factor"
+    },
+    "1": {
+      "min_auth_strength": "multi_factor",
+      "review_queue": "privacy-office"
+    },
+    "2": {
+      "obligations": [
+        "require_idempotency_key",
+        "verify_after_execute"
+      ],
+      "min_auth_strength": "multi_factor",
+      "review_queue": "privacy-office"
+    },
+    "3": {
+      "obligations": [
+        "require_human_approval",
+        "emit_enhanced_evidence"
+      ],
+      "min_auth_strength": "multi_factor",
+      "review_queue": "clinical-review"
+    },
+    "4": {
+      "obligations": [
+        "require_dual_control",
+        "require_step_up_auth",
+        "require_attested_workload"
+      ],
+      "min_auth_strength": "step_up",
+      "requires_attested_workload": true,
+      "review_queue": "clinical-review"
+    }
+  },
+  "thresholds": {
+    "injection_deny": 0.6,
+    "egress_deny": 0.5,
+    "board_block_review": 0.5,
+    "min_decision_confidence": 0.6,
+    "groundedness_floor": 0.7,
+    "anomaly_review": 0.6,
+    "step_up_max_age_seconds": 300
+  }
+}
