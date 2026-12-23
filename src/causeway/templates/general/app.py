@@ -44,9 +44,11 @@ def build(shop: Shop | None = None) -> AppSpec:
         capabilities=capabilities(shop),
         domain_packs=(load_pack(Path(__file__).with_name("policy.json")),),
         fact_providers=(ShopFacts(shop),),
+        # Every role your sign-in gives. The linter finds a rule that names another one.
+        roles=frozenset({"care_agent", "refund_approver"}),
         # One call of each that works. The conformance suite starts here and attacks.
         samples=(
-            Sample("order.read", order, agent, "customer_service", "CUS-1001"),
-            Sample("refund.issue", order | {"amount": "25"}, agent, "customer_service", "CUS-1001"),
+            Sample("order.read", order, agent, "customer_service"),
+            Sample("refund.issue", order | {"amount": "25"}, agent, "customer_service"),
         ),
     )

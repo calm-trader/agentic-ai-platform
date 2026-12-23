@@ -39,17 +39,20 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
         return CapabilityResult({"name": fee.name, "email": fee.email, "paid": fee.paid})
 
     def refund_fee(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        fee = bank.fee(intent.resource, intent.subject)
-        key, amount = intent.idempotency_key, intent.amount
-        if fee is None or key is None or amount is None or amount > fee.paid:
+        key, fee_id, amount = intent.idempotency_key, intent.resource, intent.amount
+        if key is None or fee_id is None or amount is None:
+            raise NotExecuted("part of the request is missing")
+        if bank.fee(fee_id, intent.subject) is None:
+            raise NotExecuted("this customer has no such fee")
+        if not bank.refund(key, fee_id, amount):
             # NotExecuted is a promise that nothing happened. Any other error means
             # "it may have", and somebody has to look.
-            raise NotExecuted("nothing was refunded")
-        bank.refunds[key] = amount
+            raise NotExecuted("nothing was refunded: that is more than is left of the fee")
         return CapabilityResult({"status": "refunded"}, external_ref=f"refund/{key}")
 
     def refund_landed(intent: ActionIntent, result: CapabilityResult) -> bool:
-        return bank.refunds.get(intent.idempotency_key or "") == intent.amount
+        done = bank.refunds.get(intent.idempotency_key or "")
+        return done is not None and (done.fee_id, done.amount) == (intent.resource, intent.amount)
 
     def did_it_land(intent: ActionIntent, key: str | None) -> bool | None:
         return (key or "") in bank.refunds
