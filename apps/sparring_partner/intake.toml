@@ -29,7 +29,7 @@ tier = 2
 why_this_tier = "An internal ticket. A new case puts it back."
 subject = "nobody"
 labels = []
-facts = []
+facts = ["case_is_yours"]
 approved_by = ["model-risk-approver"]
 asked_when = "only when the supervisor models are worried or the action looks unusual"
 undo = "open_model_review_case"
@@ -66,6 +66,10 @@ labels = []
 facts = []
 approved_by = []
 undo = "never runs"
+
+[[must_never]]
+outcome = "An engineer closes a case that somebody else opened"
+stopped_by = "fact:case_is_yours"
 
 [[must_never]]
 outcome = "The agent destroys the records of an experiment"

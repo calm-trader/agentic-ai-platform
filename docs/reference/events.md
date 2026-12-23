@@ -23,7 +23,7 @@ into the protected part.
 | `hold.set` | `hold_id` |
 | `human.approval_requested` | `action_digest`, `after_the_fact`, `approval_id`, `capability`, `expires_at`, `packet_digest`, `queue`, `quorum`, `risk_tier` |
 | `human.emergency_review_opened` | `action_digest`, `after_the_fact`, `approval_id`, `capability`, `expires_at`, `packet_digest`, `queue`, `quorum`, `review_by`, `risk_tier` |
-| `human.vote_cast` | `action_digest`, `after_the_fact`, `approval_id`, `auth_strength`, `capability`, `expires_at`, `key_id`, `outcome`, `packet_digest`, `queue`, `quorum`, `risk_tier` |
+| `human.vote_cast` | `action_digest`, `after_the_fact`, `approval_id`, `auth_strength`, `capability`, `expires_at`, `key_id`, `late`, `outcome`, `packet_digest`, `queue`, `quorum`, `risk_tier` |
 | `judgment.answered` | `capability`, `clear_label_count`, `cost_usd`, `input_tokens`, `latency_ms`, `model_id`, `model_version`, `offline`, `output_tokens`, `provider`, `purpose`, `question_count`, `question_set`, `question_set_version`, `role`, `tokenised_count`, `validation_state`, `withheld_count` |
 | `judgment.board_deliberated` | `case_id`, `disagreement`, `members`, `model_id`, `outcome`, `veto` |
 | `judgment.falsification` | `model_id`, `refuted`, `suite`, `suite_version`, `test_count`, `verdict` |

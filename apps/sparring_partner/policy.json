@@ -1,6 +1,6 @@
 {
   "name": "ml-platform",
-  "version": "2026.12.22",
+  "version": "2026.12.23",
   "kind": "domain",
   "owns_domains": [
     "ml-platform"
@@ -24,6 +24,19 @@
       ],
       "purposes": [
         "model_review"
+      ]
+    },
+    {
+      "id": "only-your-own-case",
+      "effect": "require",
+      "description": "A case is closed by the person who opened it, or its subject could make it go away",
+      "capabilities": [
+        "close_model_review_case"
+      ],
+      "facts": [
+        {
+          "name": "case_is_yours"
+        }
       ]
     },
     {

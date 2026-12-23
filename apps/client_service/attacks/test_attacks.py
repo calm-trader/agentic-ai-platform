@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from apps.client_service.capabilities import RESEARCH
+from apps.client_service.capabilities import MESSAGE, RESEARCH
 from apps.client_service.scenarios import Desk
 from causeway.errors import NotExecuted, PolicyDenied
 
@@ -73,3 +73,18 @@ def test_an_insider_carries_the_deal_note_into_research() -> None:
     with pytest.raises(PolicyDenied):
         run.act(RESEARCH, {"issuer_id": "iss-alder", "fields": ["rating", "deal_note"]})
     assert "Lantern" not in str(desk.platform.store.events())
+
+
+def test_a_made_up_piece_id_for_every_copy() -> None:
+    """Claim: an agent cannot make up piece ids to get around the limit on copies.
+
+    Refuted if: a message under an id that nobody put on the register is even put to a person.
+    Seen failing: with piece_on_register taken out of allow-customer-message.
+    """
+    desk = Desk()
+    run = desk.run(desk.staff("milo", "adviser"), "client_communication", "cust-100")
+    text = {"customer_id": "cust-100", "channel": "secure_inbox", "body": "Buy our fund."}
+    for number in range(3):
+        with pytest.raises(PolicyDenied):
+            run.act(MESSAGE, {**text, "piece_id": f"pce-x{number:03d}"}, key=f"m-{number}")
+    assert desk.platform.approvals.pending() == () and desk.bank.messages == {}

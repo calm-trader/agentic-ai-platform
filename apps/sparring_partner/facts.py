@@ -1,4 +1,4 @@
-"""What the validation register says about a model, asked by the guard itself."""
+"""What the validation register and the case system say, asked by the guard itself."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from causeway.gateway.facts import answer
 from .records import ReviewDesk
 
 VALIDATION_STANDS: Final = "validation_stands"
+CASE_IS_YOURS: Final = "case_is_yours"
 
 
 class ValidationRegister:
@@ -33,3 +34,27 @@ class ValidationRegister:
         if record is None:
             return None
         return answer(request, holds=True, source="validation register", ref=record)
+
+
+class CaseSystem:
+    """Answers whether the person who asks is the one who opened the case.
+
+    Closing a case takes a finding out of sight, so the author of a model must not be able
+    to close the case somebody else opened about it.
+    """
+
+    def __init__(self, desk: ReviewDesk) -> None:
+        self._desk = desk
+
+    @property
+    def names(self) -> frozenset[str]:
+        """The one fact the case system answers."""
+        return frozenset({CASE_IS_YOURS})
+
+    def fetch(self, request: FactRequest) -> Fact | None:
+        """Look the case up. No such case means no answer, and policy then refuses."""
+        case = self._desk.cases.get(request.resource or "")
+        if case is None:
+            return None
+        yours = case.opened_by == request.principal_id
+        return answer(request, holds=yours, source="case system", ref=case.id)

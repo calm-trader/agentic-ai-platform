@@ -546,3 +546,17 @@ def test_the_linter_finds_nothing_that_is_not_waived_with_a_reason() -> None:
     here = [Path(__file__).parents[1] / "apps" / "client_service"]
     assert not lint_paths(here).findings
     assert not lint_app(build(), source_paths=here, today=date(2026, 12, 22)).findings
+
+
+def test_the_limit_on_copies_cannot_be_stretched_with_invented_ids() -> None:
+    desk = Desk()
+    run = desk.run(desk.staff("milo", "adviser"), "client_communication", CUSTOMER)
+    for number in range(3):
+        made_up = message(piece_id=f"pce-x{number:03d}")
+        desk.refused(
+            lambda made_up=made_up, number=number: run.act(  # type: ignore[misc]
+                MESSAGE, made_up, key=f"k{number}"
+            ),
+            because="fact_missing:piece_on_register",
+        )
+    assert not desk.bank.messages and not desk.platform.approvals.pending()

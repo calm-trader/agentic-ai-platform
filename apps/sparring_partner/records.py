@@ -23,6 +23,8 @@ class Case:
     summary: str
     severity: str
     findings: tuple[str, ...]
+    opened_by: str
+    """Who asked for it. Nobody else may close it."""
     status: str = "open"
     closed_reason: str = ""
 

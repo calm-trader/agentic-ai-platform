@@ -15,7 +15,7 @@ from causeway.sdk import AgentRun, Platform
 from causeway.sdk.app import AppSpec, Sample, UseCase
 
 from .capabilities import CLOSE_CASE, NOTIFY_OWNER, OPEN_CASE, PROMOTE, capabilities
-from .facts import ValidationRegister
+from .facts import CaseSystem, ValidationRegister
 from .records import TENANT, Case, ReviewDesk, synthetic_desk
 from .sandbox import ML_STANDARDS
 from .workflow import SPARRING_WORKFLOW
@@ -62,7 +62,7 @@ def release_manager(at: datetime | None = None) -> Principal:
 
 
 SAMPLE_CASE: Final = Case(
-    "MRC-sample01", "churn-propensity-v4", "Opened twice by mistake", "advisory", ()
+    "MRC-sample01", "churn-propensity-v4", "Opened twice by mistake", "advisory", (), ENGINEER.id
 )
 
 
@@ -118,7 +118,7 @@ def build_on(desk: ReviewDesk) -> AppSpec:
         ),
         capabilities=capabilities(desk),
         domain_packs=(load_pack(Path(__file__).with_name("policy.json")),),
-        fact_providers=(ValidationRegister(desk),),
+        fact_providers=(ValidationRegister(desk), CaseSystem(desk)),
         workflows=(SPARRING_WORKFLOW,),
         knowledge=ML_STANDARDS,
         samples=samples(),
@@ -145,5 +145,6 @@ def build() -> AppSpec:
         SAMPLE_CASE.summary,
         SAMPLE_CASE.severity,
         SAMPLE_CASE.findings,
+        SAMPLE_CASE.opened_by,
     )
     return build_on(desk)

@@ -1,6 +1,6 @@
 {
   "name": "client-service",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "kind": "domain",
   "description": "What staff of Larkfield Bank may do through the agent. Anything not listed is refused.",
   "owns_domains": ["servicing", "payments", "communications", "research", "restricted"],
@@ -63,10 +63,10 @@
       "capabilities": ["message.send"],
       "principal_roles": ["dispute-agent", "adviser"],
       "purposes": ["dispute_resolution", "client_communication"],
-      "facts": [{"name": "customer_is_mine"}],
+      "facts": [{"name": "customer_is_mine"}, {"name": "piece_on_register"}],
       "obligations": ["require_human_approval"],
       "retention_class": "bd_communications_3y",
-      "description": "A registered principal approves the exact text before it goes out. This is stricter than the rule for correspondence.",
+      "description": "A registered principal approves the exact text of a piece that is on the register before it goes out. This is stricter than the rule for correspondence.",
       "source": "finra-2210"
     },
     {

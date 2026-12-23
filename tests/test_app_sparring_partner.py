@@ -21,6 +21,7 @@ from apps.sparring_partner.app import (
     begin_session,
     build,
     build_on,
+    person,
     release_manager,
     samples,
 )
@@ -238,3 +239,15 @@ def test_a_notice_that_timed_out_is_not_sent_again(office: Office) -> None:
             run.act(NOTIFY_OWNER, NOTICE, key="k-1")
     assert len(office.desk.notices) == 1
     assert office.platform.guard.reconcile(pause.action_id).verified is True
+
+
+def test_only_the_person_who_opened_a_case_closes_it(office: Office) -> None:
+    opened = office.run(ENGINEER, "model_review").act(OPEN_CASE, CASE, key="k-1")
+    asked = {"case_id": opened.output["case_id"], "reason": "Opened in error."}
+    author = office.run(person("author-of-the-model", "ml-engineer"), "model_review")
+    assert office.refused(lambda: author.act(CLOSE_CASE, asked, key="k-2")) == (
+        "fact_missing:case_is_yours"
+    )
+    assert office.desk.cases[asked["case_id"]].status == "open"
+    office.run(ENGINEER, "model_review").act(CLOSE_CASE, asked, key="k-3")
+    assert office.desk.cases[asked["case_id"]].status == "closed"
