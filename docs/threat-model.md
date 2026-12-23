@@ -102,7 +102,8 @@ The guard does not tell an agent that a guess is right. Eight limits remain:
    state, a right guess there marks the run and a wrong one does not. A later refusal shows which.
 7. **An output without a label is judged by its words.** When a handler repeats an argument in such an
    output, the guard leaves what the agent typed as typed, and puts each token it sent back as that token,
-   also for a short value and for a number in another spelling. But it cannot see where a text came from:
+   also for a short value and for a number in another spelling. A value that comes back cut short, or a
+   number with the other sign, gets a token of its own. But the guard cannot see where a text came from:
    - If a record holds exactly what the agent typed as a whole argument, and the field has no label, that
      part comes back in clear, where another guess would have left a token.
    - If something else in the same output is equal to a value sent as a token, it becomes that token too.

@@ -543,7 +543,10 @@ class AgentRun:
         self._check_switches("retrieve")
         vault = self.platform.guard.vault(self.run_id)
         # For the record. A card code in it may not be kept there either.
-        asked = vault.view({"query": query}, {}, written=is_query, to_agent=False).data["query"]
+        shown = vault.view(
+            {"query": query}, {}, written=is_query, to_agent=False, fields={"query"}
+        )
+        asked = shown.data["query"]
         if matched := vault.take_silent_matches():
             self.platform.store.append(
                 events.hidden_value_written(self.platform.signer, self.delegation.body, matched)
@@ -569,6 +572,17 @@ class AgentRun:
             now=self.platform.clock(),
             reader=self.platform.models.card(agent_model) if agent_model else None,
         )
+        # First of all: a search that is refused hands out nothing, so it marks nothing.
+        try:
+            self.budget.charge_retrieval(len(result.chunks))
+        except BudgetExhausted as spent:
+            self.record(
+                events.RETRIEVAL_PERFORMED,
+                {"returned": 0},
+                protected={"query": asked, "reason_code": spent.reason_code},
+                domain=EventDomain.RETRIEVAL,
+            )
+            raise
         # Before the text is handed out. From here on it may be in anything the agent
         # writes, so the vault has to know it and the run has to carry the labels.
         shown = vault.view(*result.labelled_state(), clear=allowed_labels, written=is_query)
@@ -577,7 +591,6 @@ class AgentRun:
             vault.note_shown(chunk.text)
             if chunk.label is None:
                 vault.note_class(chunk.classification)
-        self.budget.charge_retrieval(len(result.chunks))
         self.record(
             events.RETRIEVAL_PERFORMED,
             {"returned": len(result.chunks), "withheld": result.withheld},
