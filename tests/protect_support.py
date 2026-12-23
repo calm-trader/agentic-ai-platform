@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 from causeway.canonical import canonical_json
@@ -74,13 +75,14 @@ class FakeStore:
     off: set[str] = field(default_factory=set)
     broken: bool = False
 
-    def append(self, event: EventDraft) -> None:
+    def append(self, event: EventDraft) -> SimpleNamespace:
         if self.broken:
             raise RuntimeError("the store is down")
         for key, value in event.payload.items():
             assert not isinstance(value, Mapping), key
             assert not (isinstance(value, str) and " " in value), key
         self.drafts.append(event)
+        return SimpleNamespace(sequence=len(self.drafts))
 
     def add_run_labels(self, run_id: str, labels: frozenset[str]) -> frozenset[str]:
         self.run_labels[run_id] = self.run_labels.get(run_id, frozenset()) | labels

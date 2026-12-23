@@ -90,7 +90,8 @@ its own demands, and the chain on its own meets neither of its two options.
 | Whether the record is whole, without the platform | [Three files and one command](../guides/hand-evidence-to-an-auditor.md) |
 
 The functions are in [`causeway.evidence`](../../src/causeway/evidence/__init__.py). Those that read a run or a
-person check the whole chain first. If a run was not about one person, `history_for` cannot know whose data a
+person check the whole chain first. For each call to a model `history_for` names the model, its version and
+its provider, and says `shown_to_model` only if the model answered. If a run was not about one person, `history_for` cannot know whose data a
 later model call held, and says `may_have_been_shown_to_model`.
 
 A look at protected detail is an event too, if it goes through these calls. Code that holds the store can call

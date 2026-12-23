@@ -28,7 +28,10 @@ _ACTION_STATUS: Final = {
     names.ACTION_NOT_EXECUTED: "not_executed",
     names.ACTION_STALE: "stale",
     names.POLICY_DENIED: "denied",
+    names.ACTION_DUPLICATE: "duplicate",
 }
+"""A ``duplicate`` is the same request again. It did nothing itself: its
+``original_action_id`` names the action that may have."""
 _MAY_HAVE_HAPPENED: Final = frozenset({"started", "succeeded", "unverified", "unknown"})
 
 
@@ -245,6 +248,10 @@ class HistoryEntry:
     action_id: str | None = None
     protected_ref: str | None = None
     """Where the detail is, such as who received a disclosure."""
+    model_id: str | None = None
+    """Which model was sent the data, for a call to a model."""
+    model_version: str | None = None
+    provider: str | None = None
 
 
 _HISTORY: Final = {
@@ -253,7 +260,7 @@ _HISTORY: Final = {
     names.ACTION_UNVERIFIED: "accessed",
     names.RETRIEVAL_PERFORMED: "accessed",
     names.MEMORY_READ: "accessed",
-    names.MODEL_CALLED: "shown_to_model",
+    names.MODEL_CALLED: "may_have_been_shown_to_model",
     names.APPROVAL_REQUESTED: "may_have_accessed",
     names.PACKET_OPENED: "opened_for_review",
     names.VOTE_CAST: "reviewed",
@@ -284,7 +291,9 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
     ``subject_ref`` comes from ``events.subject_ref``. An action that started and never
     reported back is listed as ``may_have_accessed``. A proposal or a denial is not
     listed, because nobody received anything. A disclosure recorded as uncertain says
-    so until the action is reconciled. Reviewers are listed when their vote is
+    so until the action is reconciled, and one release is listed once, at the time it was
+    first recorded. A call to a model is ``shown_to_model`` once the model answered. Without
+    an answer it may have arrived or not. Reviewers are listed when their vote is
     on an action about this person. A search or a note that gave nothing back is left out.
 
     Everything comes from the chain ``verify`` has just checked. The table of actions is
@@ -333,6 +342,16 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
         if e.event_type in _SETTLES
         or (e.event_type == names.ACTION_RECONCILED and not e.payload.get("landed"))
     }
+    answered = {
+        e.payload.get("call_sequence") for e in chain if e.event_type == names.MODEL_ANSWERED
+    }
+    released = [e for e in events if e.event_type == names.DISCLOSURE_RECORDED]
+    confirmed = {
+        e.action_id
+        for e in released
+        if e.action_id is not None and e.payload.get("certain") is not False
+    }
+    told: set[str] = set()
     entries = []
     for event in events:
         kind = _HISTORY.get(event.event_type)
@@ -344,7 +363,14 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
             continue
         if event.subject_ref is None:
             kind = _NOBODY_NAMED.get(event.event_type, kind)
-        if event.payload.get("certain") is False:
+        elif event.event_type == names.MODEL_CALLED and event.sequence in answered:
+            kind = "shown_to_model"
+        if event.event_type == names.DISCLOSURE_RECORDED and event.action_id is not None:
+            # Reconciling writes a second record of the same release.
+            if event.action_id in told:
+                continue
+            told.add(event.action_id)
+        if event.payload.get("certain") is False and event.action_id not in confirmed:
             landed = reconciled.get(event.action_id)
             if landed is False:
                 continue
@@ -367,6 +393,9 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
                 purpose=event.payload.get("purpose"),
                 action_id=event.action_id,
                 protected_ref=event.protected_ref,
+                model_id=event.payload.get("model_id"),
+                model_version=event.payload.get("model_version"),
+                provider=event.payload.get("provider"),
             )
         )
     return tuple(entries)

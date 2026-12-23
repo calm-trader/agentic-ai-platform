@@ -28,7 +28,7 @@ from typing import Any, Final, Protocol, runtime_checkable
 
 from ..authority.signer import Signer
 from ..canonical import canonical_json
-from ..contracts.evidence import EventDomain
+from ..contracts.evidence import EventDomain, EvidenceEvent
 from ..contracts.identity import DataClass
 from ..contracts.judgment import (
     Choice,
@@ -101,6 +101,7 @@ class _Outbound:
     data: Any
     unlabelled: Any = None
     facts: dict[str, Any] = field(default_factory=dict)
+    """Open facts about the payload. ``call_sequence`` joins an answer to its call."""
 
 
 _BASELINE: Final = DataClass.INTERNAL
@@ -350,13 +351,17 @@ class ModelGateway:
         self._append(
             run,
             MODEL_REFUSED,
-            {"model_id": outbound.card.id, "public_code": PublicCode.UNAVAILABLE.value},
+            {
+                "model_id": outbound.card.id,
+                "call_sequence": outbound.facts["call_sequence"],
+                "public_code": PublicCode.UNAVAILABLE.value,
+            },
             {"reason_code": "no_usable_answer", "detail": fault},
         )
 
     def _record_call(self, run: RunContext, outbound: _Outbound, sent: Mapping[str, Any]) -> None:
         card = outbound.card
-        self._append(
+        called = self._append(
             run,
             MODEL_CALLED,
             {
@@ -368,6 +373,7 @@ class ModelGateway:
             },
             {"sent": sent},
         )
+        outbound.facts["call_sequence"] = called.sequence
 
     def _record_answer(
         self,
@@ -382,6 +388,7 @@ class ModelGateway:
             MODEL_ANSWERED,
             {
                 "model_id": outbound.card.id,
+                "call_sequence": outbound.facts["call_sequence"],
                 "input_tokens": int(input_tokens),
                 "output_tokens": int(output_tokens),
             },
@@ -394,8 +401,8 @@ class ModelGateway:
         event_type: str,
         payload: Mapping[str, Any],
         protected: Mapping[str, Any],
-    ) -> None:
-        self._store.append(
+    ) -> EvidenceEvent:
+        return self._store.append(
             EventDraft(
                 domain=EventDomain.MODEL,
                 event_type=event_type,

@@ -169,6 +169,7 @@ _MODEL = frozenset(
         "question_set",
         "question_set_version",
         "question_count",
+        "call_sequence",
         "input_tokens",
         "output_tokens",
         "latency_ms",
