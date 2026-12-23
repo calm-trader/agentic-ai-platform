@@ -183,6 +183,8 @@ def meaning(intake: dict[str, Any], profile: Profile) -> Iterator[Finding]:
         capabilities=(),
         domain_packs=(),
         fact_providers=(),
+        extra_outbound={},
+        roles=frozenset(),
     )
     for item in lint_app(owner_only).findings:  # type: ignore[arg-type]
         yield Finding(item.rule, "use_case", item.message, item.fix)

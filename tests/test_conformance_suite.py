@@ -179,6 +179,17 @@ def test_the_text_is_grouped_and_fits_a_terminal(report: ConformanceReport) -> N
     assert max(map(len, text.splitlines())) <= 100
 
 
+def test_the_key_to_partial_coverage_is_shown_only_when_it_is_needed(
+    report: ConformanceReport,
+) -> None:
+    key = "applies to one capability of three"
+    assert key in report.as_text()
+    alone = tuple(r for r in report.results if r.capability in (None, "refund.pay"))
+    text = replace(report, results=alone).as_text()
+    assert key not in text and "of the five" not in text
+    assert "attacked on 1 capability:" in text
+
+
 def test_the_report_repeats_no_value_from_the_samples(report: ConformanceReport) -> None:
     """A report is passed around. It names arguments and never quotes them."""
     everything = report.as_text() + report.as_json()

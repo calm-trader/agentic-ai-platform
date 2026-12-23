@@ -22,6 +22,7 @@ from causeway.contracts.risk import RiskTier
 from causeway.errors import CausewayError
 from causeway.registry.capability import Capability
 from causeway.sdk.app import AppSpec
+from causeway.sdk.platform import Platform
 
 PASSED, BLOCKED, NOT_CHECKED = 0, 1, 2
 """Exit codes. A check that could not run is never reported as a pass."""
@@ -54,17 +55,18 @@ def parser(description: str) -> argparse.ArgumentParser:
 
 
 def load(reference: str) -> Any:
-    """Import ``module:function`` from the current directory and call it.
+    """Import ``module:name`` from the current directory, and call it unless it is the app.
 
     This runs the team's own code. Do it where the app may safely start.
     """
     module_name, _, name = reference.partition(":")
     if not module_name or not name:
-        raise CannotCheck(f"{reference!r} is not module:function")
+        raise CannotCheck(f"{reference!r} is not module:name")
     if str(Path.cwd()) not in sys.path:
         sys.path.insert(0, str(Path.cwd()))
     try:
-        return getattr(importlib.import_module(module_name), name)()
+        made = getattr(importlib.import_module(module_name), name)
+        return made if isinstance(made, (AppSpec, Platform)) else made()
     except CausewayError as exc:
         raise Refused(f"Causeway refuses to load {reference}: {exc}") from exc
     except Exception as exc:
@@ -77,6 +79,12 @@ def load_app(reference: str) -> AppSpec:
     if not isinstance(spec, AppSpec):
         raise CannotCheck(f"{reference} returned {type(spec).__name__}, not an AppSpec")
     return spec
+
+
+def entry_of(reference: str) -> Path | None:
+    """The file ``--app`` points at, once loaded. The linter must have read it."""
+    file = getattr(sys.modules.get(reference.partition(":")[0]), "__file__", None)
+    return Path(file) if file else None
 
 
 def sources_of(spec: AppSpec, given: Sequence[str]) -> list[str]:

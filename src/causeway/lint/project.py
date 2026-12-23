@@ -18,11 +18,11 @@ from __future__ import annotations
 
 import ast
 import builtins
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .catalogue import DYNAMIC, OUTBOUND, PLATFORM_NAMES, SHADOWABLE, rule_for
+from .catalogue import DYNAMIC, OUTBOUND, OUTBOUND_RULES, PLATFORM_NAMES, SHADOWABLE, rule_for
 
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
 Values = frozenset[str]
@@ -148,10 +148,25 @@ class Scope:
         return None
 
 
+def imported_from(module: Module, node: ast.ImportFrom) -> str:
+    """The absolute name in ``from X import``, with the dots worked out."""
+    if not node.level:
+        return node.module or ""
+    package = list(module.package)
+    drop = node.level - (1 if module.is_package else 0)
+    package = package[: len(package) - drop] if drop else package
+    return ".".join([*package, *([node.module] if node.module else [])])
+
+
 class Project:
     """All the files of one run."""
 
-    def __init__(self, extra_outbound: dict[str, str] | None = None) -> None:
+    def __init__(self, extra_outbound: Mapping[str, str] | None = None) -> None:
+        for name, rule in (extra_outbound or {}).items():
+            if rule not in OUTBOUND_RULES or not name:
+                raise ValueError(
+                    f"extra_outbound[{name!r}] is {rule!r}, not one of {', '.join(OUTBOUND_RULES)}"
+                )
         self.modules: list[Module] = []
         self.functions: dict[str, Function] = {}
         self.classes: dict[str, Class] = {}
@@ -655,12 +670,7 @@ class _Reader:
             self._visit(child)
 
     def _import_from(self, node: ast.ImportFrom) -> None:
-        name = node.module or ""
-        if node.level:
-            package = list(self._module.package)
-            drop = node.level - (1 if self._module.is_package else 0)
-            package = package[: len(package) - drop] if drop else package
-            name = ".".join([*package, *([node.module] if node.module else [])])
+        name = imported_from(self._module, node)
         for alias in node.names:
             if alias.name == "*":
                 self._module.stars.append(name)

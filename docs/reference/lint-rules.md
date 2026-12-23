@@ -4,7 +4,7 @@
 
 `causeway lint --app your_app.app:build` reads your source code and your declarations. It looks for
 two things: ways around the guard, and declarations too weak to mean anything. There are
-<!-- fact:lint.count -->38<!-- /fact --> rules.
+<!-- fact:lint.count -->41<!-- /fact --> rules.
 
 <!-- fact:lint.table -->
 
@@ -14,6 +14,7 @@ two things: ways around the guard, and declarations too weak to mean anything. T
 | `CWL002` | error | waiver without a reason |
 | `CWL003` | warning | waiver that does nothing |
 | `CWL004` | warning | code this checker cannot read |
+| `CWL005` | error | app code that was not read |
 | `CWL101` | error | network use outside a handler |
 | `CWL102` | error | subprocess use outside a handler |
 | `CWL103` | error | raw socket use outside a handler |
@@ -48,6 +49,8 @@ two things: ways around the guard, and declarations too weak to mean anything. T
 | `CWL212` | warning | requester role can also approve |
 | `CWL213` | warning | capability no rule allows |
 | `CWL214` | error | read that must have an idempotency key |
+| `CWL215` | error | read that can change something |
+| `CWL216` | error | rule for a role nobody has |
 
 <!-- /fact -->
 
@@ -59,6 +62,48 @@ client.post(url)  # causeway: allow CWL101 -- posts to the build server, no cust
 
 A waiver without a reason is itself an error, and the report counts waivers.
 
-What it cannot do: it reads code, it does not run it. Code that hides on purpose can hide from
-it. The linter finds mistakes and shortcuts. It does not stop an attacker who can write code. See
+## What it reads
+
+It reads every Python file in the folder of the module `--app` names, or in the paths you give.
+Name more folders as paths of `causeway lint`, or with `--source` of `causeway gate`.
+
+- `CWL005` fails the run when part of the app was left out: a callback, the file of the factory, or
+  a module that a read file imports from its own top-level package.
+- A folder called `build`, `dist`, `venv` or `node_modules` is read when it has an `__init__.py`.
+  Otherwise it is skipped, and so is a hidden folder. If a skipped folder holds Python, the report
+  says so, and `causeway gate` says so beside its verdict.
+
+## What only your team knows
+
+Set two fields of `AppSpec`. `causeway gate` prints a note while either is empty.
+
+```python
+AppSpec(
+    ...,
+    extra_outbound={"acme_core_client": "CWL101"},  # your in-house client, by import name
+    roles=frozenset({"care_agent", "refund_approver"}),  # every role your sign-in gives
+)
+```
+
+A client in `extra_outbound` is then treated like `requests`: outside a handler it is an error, and
+a call that is not plainly a read makes a read capability fail with `CWL215`. A role that is not in
+`roles` fails with `CWL216` in a deny or require rule, because that rule would stop nobody.
+
+## What it cannot see
+
+It reads code, it does not run it. Even with a clean report, a handler declared as a read can still:
+
+- call a client library that is in neither list, or a client object whose type is not written down,
+  under a verb the linter does not know, such as `core.refund(...)`;
+- change your own system in memory, in a file, or through an ORM object's `save()`;
+- send a `GET` that changes something on the other side, or run a `SELECT` that calls a function
+  with an effect;
+- take money under a name that does not sound like money, take it as text, or take no amount at all
+  and pay the whole sum.
+
+`CWL215` looks at handlers. It does not look at verifiers, reconcilers, previews or fact providers.
+It also reports a search that is sent as a `POST`. Say that in a waiver.
+
+A deny list of names is a net for mistakes and shortcuts. It does not stop someone who writes code
+to get past it. Credentials that only the guard holds, network rules and separate processes do. See
 the [threat model](../threat-model.md).

@@ -1,7 +1,7 @@
 """Every rule in one table, and the library names the source rules look for.
 
 The library lists are deny lists. A client library that is not listed is not seen,
-so a team adds its own through ``extra_outbound`` when it calls the linter.
+so a team names its own in ``AppSpec.extra_outbound``.
 """
 
 from __future__ import annotations
@@ -38,6 +38,11 @@ RULES: dict[str, RuleInfo] = {
     "CWL003": RuleInfo("waiver that does nothing", W, "Remove it, or correct the rule id."),
     "CWL004": RuleInfo(
         "code this checker cannot read", W, "Review it by hand, or move the code to a .py file."
+    ),
+    "CWL005": RuleInfo(
+        "app code that was not read",
+        E,
+        "Read that folder too: a PATH for `causeway lint`, --source for `causeway gate`.",
     ),
     "CWL101": RuleInfo("network use outside a handler", E, _MOVE),
     "CWL102": RuleInfo("subprocess use outside a handler", E, _MOVE),
@@ -139,6 +144,15 @@ RULES: dict[str, RuleInfo] = {
         E,
         "Ask only writes for a key. A read never has one, so it would always be refused.",
     ),
+    "CWL215": RuleInfo(
+        "read that can change something",
+        E,
+        "Declare what it does: R2 or higher, with a verifier. If it only looks something up, "
+        "say so in a waiver.",
+    ),
+    "CWL216": RuleInfo(
+        "rule for a role nobody has", E, "Correct the role, or add it to AppSpec.roles."
+    ),
 }
 
 
@@ -207,6 +221,9 @@ OUTBOUND: dict[str, str] = {
     ),
 }
 """Library prefix to rule. The longest matching prefix wins."""
+
+OUTBOUND_RULES = tuple(sorted(set(OUTBOUND.values())))
+"""What ``extra_outbound`` may map a name to. All of them fail the build."""
 
 DYNAMIC: dict[str, str] = {
     **_table(

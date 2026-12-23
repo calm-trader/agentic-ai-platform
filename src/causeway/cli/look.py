@@ -11,7 +11,11 @@ from ..adapters.tools import export_tools, plain
 from ..contracts.identity import AuthStrength, Principal, PrincipalKind
 from ..contracts.policy import Effect
 from ..errors import CausewayError
+from ..ids import new_run_id
+from ..lint.declarations import closest
+from ..policy.engine import SIGNAL_RANGES
 from ..registry.capability import Capability
+from ..sdk.platform import AUDIENCE
 from .loading import CannotRun, Outcome, cli_workload, load_app, table
 
 
@@ -99,16 +103,32 @@ def simulate(args: argparse.Namespace) -> Outcome:
         raise CannotRun(str(exc)) from exc
     if not isinstance(arguments, dict):
         raise CannotRun("--arguments must be a JSON object")
+    known = {
+        "fact": platform.facts.names() | platform.policy.pack.fact_names(),
+        "signal": frozenset(SIGNAL_RANGES),
+    }
+    for kind, given in (("fact", facts), ("signal", signals)):
+        for name in sorted(set(given) - known[kind]):
+            # Assuming something about a name nobody reads would answer another question.
+            raise CannotRun(
+                f"no provider or rule knows a {kind} {name!r}{closest(name, known[kind])}"
+            )
     if args.all_facts:
         facts = dict.fromkeys(platform.facts.names(), True) | facts
     data: dict[str, Any] = {"capability": args.capability, "purpose": purpose}
     try:
-        run = platform.begin(
+        # Not ``platform.begin``: that records a run, and a question must leave no trace.
+        delegation = platform.issuer.root(
             principal=_principal(args, sample.principal if sample else None),
             workload=cli_workload(attested=args.attested),
-            purpose=purpose,
+            run_id=new_run_id(),
+            domain=target.spec.name,
             capabilities=frozenset({args.capability}),
+            purpose=purpose,
+            audience=AUDIENCE,
+            policy_version=platform.policy.version,
             subject=args.subject or (sample.subject if sample else None),
+            now=platform.clock(),
         )
     except CausewayError as exc:
         raise CannotRun(f"no run can start like this: {exc}") from exc
@@ -116,7 +136,7 @@ def simulate(args: argparse.Namespace) -> Outcome:
         decision = platform.guard.simulate(
             capability_id=args.capability,
             arguments=arguments,
-            delegation=run.delegation,
+            delegation=delegation,
             signals=signals or None,
             facts=facts,
         )

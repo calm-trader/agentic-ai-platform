@@ -65,6 +65,38 @@ def test_an_app_that_does_not_load_is_not_a_finding(run: Run, reference: str) ->
     assert code == 2 and document["ok"] is False
 
 
+@pytest.mark.parametrize("name", ["made", "live", "make_app", "make_live"])
+def test_app_may_be_the_value_or_a_function(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.syspath_prepend(tmp_path)
+    (tmp_path / f"by_{name}.py").write_text(
+        "from causeway.templates.general.app import build\n"
+        "from causeway.sdk.platform import Platform\n"
+        "made = build()\nlive = Platform.build(made)\n"
+        "def make_app(): return made\ndef make_live(): return live\n"
+    )
+    assert run("capabilities", "--app", f"by_{name}:{name}")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [("staff", "no arguments"), ("PURPOSES", "is a tuple"), ("gone", "nothing called 'gone'")],
+)
+def test_anything_else_is_explained(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    said: str,
+) -> None:
+    monkeypatch.syspath_prepend(tmp_path)
+    (tmp_path / "odd_app.py").write_text("PURPOSES = ()\ndef staff(person): ...\n")
+    assert main(["capabilities", "--app", f"odd_app:{name}"]) == 2
+    shown = capsys.readouterr()
+    assert said in shown.err + shown.out
+
+
 def test_help_says_that_app_runs_code(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as leaving:
         main(["capabilities", "--help"])
@@ -114,6 +146,51 @@ def test_graph_draws_workflows_and_says_when_there_are_none(run: Run) -> None:
     code, document = run("graph", "--app", "apps.client_service.app:build")
     assert code == 0 and all(g.startswith("flowchart TD") for g in document["workflows"].values())
     assert run("graph", "--app", APP)[0] == 2
+
+
+@pytest.mark.parametrize(
+    ("option", "said"),
+    [
+        (("--fact", "order.in_retrun_window=false"), "did you mean 'order.in_return_window'"),
+        (("--fact", "zzz=true"), "no provider or rule knows a fact 'zzz'"),
+        (("--signal", "injection_probabilty=0.9"), "did you mean 'injection_probability'"),
+    ],
+)
+def test_simulate_refuses_a_name_nobody_knows(
+    capsys: pytest.CaptureFixture[str], option: tuple[str, str], said: str
+) -> None:
+    """Dropped in silence, the misspelled `false` above left the answer at "review"."""
+    ask = ["policy", "simulate", "--app", APP, "refund.issue", "--all-facts", *option]
+    assert main(ask) == 2
+    shown = capsys.readouterr()
+    assert said in shown.err + shown.out
+
+
+def test_simulate_writes_nothing_to_a_live_store(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(tmp_path)
+    path = tmp_path / "live.db"
+    SqliteStore(path).close()
+    (tmp_path / "live_app.py").write_text(
+        "from causeway.templates.general.app import build\n"
+        "from causeway.sdk.platform import Platform\n"
+        "from causeway.stores import SqliteStore\n"
+        f"live = Platform.build(build(), store=SqliteStore({str(path)!r}))\n"
+    )
+    ask = ("policy", "simulate", "--app", "live_app:live", "refund.issue")
+    assert run("capabilities", "--app", "live_app:live")[0] == 0  # opened, before the count
+    before = _rows(path)
+    assert run(*ask, "--all-facts")[0] == 0
+    assert run(*ask)[0] == 1
+    assert run(*ask, "--subject", "CUS-1002")[0] == 1
+    assert _rows(path) == before
+
+
+def _rows(path: Path) -> dict[str, list[Any]]:
+    with sqlite3.connect(path) as db:
+        names = [n for (n,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        return {name: db.execute(f"SELECT * FROM {name}").fetchall() for name in names}
 
 
 def test_simulate_answers_and_changes_nothing(run: Run) -> None:

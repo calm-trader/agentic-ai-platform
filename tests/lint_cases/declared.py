@@ -118,6 +118,9 @@ class App:
     requesters: frozenset[str] = frozenset({"claims_officer"})
     allowed: frozenset[str] | None = None
 
+    roles: frozenset[str] = frozenset()
+    deny_role: str | None = None
+
     key_for: Mapping[str, Any] | None = None
     """What an added rule reaches when it demands an idempotency key."""
 
@@ -131,6 +134,9 @@ class App:
                 principal_roles=self.requesters,
             )
         ]
+        if self.deny_role is not None:
+            who = frozenset({self.deny_role})
+            rules.append(Rule("no-trainees", RuleEffect.DENY, principal_roles=who))
         if self.key_for is not None:
             key = frozenset({Obligation.REQUIRE_IDEMPOTENCY_KEY})
             rules.append(Rule("key", RuleEffect.REQUIRE, obligations=key, **self.key_for))
@@ -149,7 +155,11 @@ class App:
                 ),
             ),
             fact_providers=(ConsentRecords(),),
+            roles=self.roles,
         )
+
+
+STAFF = frozenset({"claims_officer", "claims_supervisor", "trainee"})
 
 
 def CLEAN() -> Any:
@@ -228,6 +238,17 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
             max_amount=None,
             limits=(),
         ),
+        "money in a read": lambda: App(
+            capabilities=[
+                replace(
+                    READ,
+                    arguments=(
+                        *READ.arguments,
+                        ArgumentSpec("refund_amount", ArgumentType.DECIMAL, "how much"),
+                    ),
+                )
+            ]
+        ),
     },
     "CWL209": {
         "anything": lambda: _claim_pattern(r".+"),
@@ -250,5 +271,8 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
         "rule for the whole domain": lambda: App(key_for={"domains": frozenset({"claims"})}),
         "rule by label": lambda: App(key_for={"labels": frozenset({"claim_file"})}),
         "rule that names it": lambda: App(key_for={"capabilities": frozenset({READ.id})}),
+    },
+    "CWL216": {
+        "misspelled in a deny rule": lambda: App(roles=STAFF, deny_role="trainees"),
     },
 }

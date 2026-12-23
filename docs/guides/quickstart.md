@@ -200,8 +200,8 @@ middle, the record says "started", and somebody can ask the shop what happened.
 
 ```console run
 $ pytest -q refund_helper
-....                                                                                         [100%]
-4 passed in 0.23s
+.....                                                                                        [100%]
+5 passed in 0.37s
 $ causeway lint --app refund_helper.app:build
 5 files read, 0 errors, 0 warnings, 0 waivers
 $ causeway conformance --app refund_helper.app:build | sed -n 1,4p

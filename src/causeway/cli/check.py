@@ -8,7 +8,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Collection, Iterable
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -55,8 +55,29 @@ def lint(args: argparse.Namespace) -> Outcome:
 
 def _lint(target: Target | None, paths: Iterable[str]) -> LintReport:
     read = [Path(path) for path in paths] or ([target.folder] if target else [])
-    report = lint_paths(read)
-    return report.merge(lint_app(target.spec, source_paths=read)) if target else report
+    if target is None:
+        return lint_paths(read)
+    try:
+        report = lint_paths(read, extra_outbound=target.spec.extra_outbound)
+        declared = lint_app(target.spec, source_paths=read, entry=target.file)
+    except ValueError as exc:
+        raise CannotRun(str(exc)) from exc
+    return report.merge(declared)
+
+
+def _lint_limits(report: LintReport, spec: AppSpec) -> list[str]:
+    """What the person reading a verdict should know the linter did not look at."""
+    notes = [f"NOT READ {f.path}: {f.message}" for f in report.findings if f.rule == "CWL004"]
+    named = ", ".join(f"{name} ({rule})" for name, rule in sorted(spec.extra_outbound.items()))
+    notes.append(
+        f"in-house clients it looks for, from AppSpec.extra_outbound: {named}"
+        if named
+        else "AppSpec.extra_outbound is empty: calls through an in-house client are not seen"
+    )
+    if not spec.roles:
+        notes.append("AppSpec.roles is empty: a misspelled role in a rule is not seen")
+    notes += [f"waived {w.rule} at {w.path}:{w.line}: {w.reason}" for w in report.waivers]
+    return notes
 
 
 # -- conformance ----------------------------------------------------------------
@@ -383,6 +404,8 @@ class Part:
     state: str
     """``pass``, ``fail``, ``skipped`` or ``could not run``."""
     reasons: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+    """What it did not look at, or took on someone's word. Shown even when it passes."""
 
 
 def gate(args: argparse.Namespace) -> Outcome:
@@ -401,6 +424,7 @@ def gate(args: argparse.Namespace) -> Outcome:
 
     def run_lint() -> list[str]:
         report = _lint(target, args.source)
+        limits.extend(_lint_limits(report, target.spec))
         return [
             f"{f.rule} {f.path}:{f.line}: {f.message}"
             for f in report.findings
@@ -431,6 +455,7 @@ def gate(args: argparse.Namespace) -> Outcome:
         return [] if outcome.code == 0 else [outcome.text]
 
     accepted: list[str] = []
+    limits: list[str] = []
     work: dict[str, Callable[[], list[str]]] = {
         "lint": run_lint,
         "conformance": run_conform,
@@ -442,15 +467,19 @@ def gate(args: argparse.Namespace) -> Outcome:
         Part(name, "skipped", ("left out with --skip",)) if name in skip else _part(name, check)
         for name, check in work.items()
     ]
+    parts = [replace(p, notes=tuple(limits)) if p.name == "lint" else p for p in parts]
     states = {part.state for part in parts}
     code = 2 if "could not run" in states else 1 if "fail" in states else 0
     verdict = "PASS" if code == 0 else "FAIL"
     lines = [f"{verdict} {target.spec.name}, profile {target.spec.profile.id}"]
+    if missed := sum(note.startswith("NOT READ") for note in limits):
+        lines[0] += f" (lint left {missed} unread, listed below)"
     for part in parts:
         lines.append(f"  {part.state:14}{part.name}")
         lines += [f"      {reason}" for reason in part.reasons[:20]]
         if len(part.reasons) > 20:
             lines.append(f"      and {len(part.reasons) - 20} more")
+        lines += [f"      note: {note}" for note in part.notes]
     if accepted:
         lines.append(f"  policy widening accepted, because: {args.accept_widening}")
         lines += [f"      {item}" for item in accepted]
@@ -458,7 +487,15 @@ def gate(args: argparse.Namespace) -> Outcome:
         "ok": code == 0,
         "app": target.spec.name,
         "profile": f"{target.spec.profile.id}@{target.spec.profile.version}",
-        "parts": [{"name": p.name, "state": p.state, "reasons": list(p.reasons)} for p in parts],
+        "parts": [
+            {
+                "name": p.name,
+                "state": p.state,
+                "reasons": list(p.reasons),
+                "notes": list(p.notes),
+            }
+            for p in parts
+        ],
         "accepted_widening": {"because": args.accept_widening, "changes": accepted},
     }
     return Outcome(code, "\n".join(lines), data)

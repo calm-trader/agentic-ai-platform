@@ -1,4 +1,4 @@
-"""The declaration rules, CWL201 to CWL214, over a built ``AppSpec``.
+"""The declaration rules, CWL201 to CWL216, over a built ``AppSpec``.
 
 These read what the team declared. Registration already refuses what is wrong in
 every deployment. The rules here catch what is legal but weak.
@@ -7,11 +7,12 @@ every deployment. The rules here catch what is legal but weak.
 from __future__ import annotations
 
 import ast
+import difflib
 import functools
 import inspect
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -21,10 +22,10 @@ from ..contracts.risk import RiskTier
 from ..policy.reads import reads_asked_for_a_key
 from ..registry.capability import ArgumentSpec, ArgumentType, Capability
 from .catalogue import finding
+from .coverage import find_python_files, functions_behind, unread
 from .project import Project
 from .report import Finding, LintReport, Severity, Waiver, sort_findings
-from .roles import argument, is_causeway
-from .source import find_python_files
+from .roles import Roles, argument, is_causeway
 from .waivers import WaiverSheet
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -99,14 +100,21 @@ def current_day() -> date:
 
 
 def lint_app(
-    spec: AppSpec, *, source_paths: Iterable[str | Path] = (), today: date | None = None
+    spec: AppSpec,
+    *,
+    source_paths: Iterable[str | Path] = (),
+    today: date | None = None,
+    entry: Path | None = None,
 ) -> LintReport:
     """Check every declaration in ``spec``.
 
     With ``source_paths``, findings point at the ``Capability(...)`` call and a waiver
-    written there applies. Without it they name the app and capability instead.
+    written there applies. Without it they name the app and capability instead. With it
+    the run also checks that nothing of the app was left out: every callback, everything
+    the read files import from their own package, and ``entry``, the file of the factory.
     """
-    places = _Places(spec.name, source_paths)
+    source_paths = list(source_paths)
+    places = _Places(spec.name, source_paths, spec.extra_outbound)
     found: list[Finding] = list(places.problems)
     for capability in spec.capabilities:
         path, line = places.of(capability)
@@ -115,7 +123,11 @@ def lint_app(
                 finding(rule, path, line, f"{capability.id}: {message}", severity=severity)
             )
         found.extend(_undeclared_outputs(capability, places))
+        found.extend(_changing_read(capability, places))
+    if source_paths:
+        found.extend(unread(spec, places.project, places, entry))
     where = f"app:{spec.name}"
+    found.extend(_unknown_roles(spec, where))
     owner = spec.use_case.owner
     if _is_alias(owner):
         found.append(finding("CWL210", where, 0, f"{owner!r} does not name who answers for this"))
@@ -265,7 +277,7 @@ def _amounts(capability: Capability) -> list[_Problem]:
             if a.type in (ArgumentType.DECIMAL, ArgumentType.INTEGER)
             and set(_words(a.name)) & _MONEY
         ]
-        if loose and capability.risk_tier.has_side_effect:
+        if loose:  # in a read as well: a payment declared as a read takes one
             return [("CWL208", f"{loose[0]!r} looks like money but is not bound", None)]
         return []
     totals = any(
@@ -336,6 +348,45 @@ def accepts_prose(pattern: str, max_length: int | None = None) -> str | None:
     return None
 
 
+def _unknown_roles(spec: AppSpec, where: str) -> Iterator[Finding]:
+    """CWL216. Silent when the app lists no roles, because then nothing is known.
+
+    A deny or require rule for a role nobody has is a hole. An allow rule or an approver
+    like that only refuses too much, so it is a warning.
+    """
+    if not spec.roles:
+        return
+    for pack in spec.domain_packs:
+        for rule in pack.rules:
+            effect = _effect(rule)
+            for role in sorted(rule.principal_roles - spec.roles):
+                yield finding(
+                    "CWL216",
+                    where,
+                    0,
+                    f"{'allow' if effect == 'allow' else effect.upper()} rule {rule.id!r} is for "
+                    f"{role!r}, which AppSpec.roles does not list{closest(role, spec.roles)}",
+                    severity=Severity.WARNING if effect == "allow" else None,
+                )
+    for capability in spec.capabilities:
+        needed = capability.approval.authority if capability.approval else frozenset()
+        for role in sorted(needed - spec.roles):
+            yield finding(
+                "CWL216",
+                where,
+                0,
+                f"approver {role!r} of {capability.id} is not in AppSpec.roles"
+                f"{closest(role, spec.roles)}",
+                severity=Severity.WARNING,
+            )
+
+
+def closest(name: str, known: Iterable[str]) -> str:
+    """``; did you mean 'x'?`` when one of ``known`` is near."""
+    near = difflib.get_close_matches(name, sorted(known), n=1)
+    return f"; did you mean {near[0]!r}?" if near else ""
+
+
 def _is_alias(owner: str) -> bool:
     text = owner.strip()
     words = _words(text)
@@ -385,14 +436,17 @@ class _Places:
 
     app: str
     source_paths: Iterable[str | Path]
+    extra_outbound: Mapping[str, str] = field(default_factory=dict)
     problems: list[Finding] = field(default_factory=list)
+    project: Project = field(init=False)
+    _roles: Roles | None = None
     _lines: dict[str, tuple[str, int]] = field(default_factory=dict)
     _sheets: dict[str, WaiverSheet] = field(default_factory=dict)
     _full: set[str] = field(default_factory=set)
     _trees: dict[str, ast.Module | None] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        project = Project()
+        project = self.project = Project(self.extra_outbound)
         for root in self.source_paths:
             for file in find_python_files(Path(root), self.problems):
                 shown = file.as_posix()
@@ -416,6 +470,13 @@ class _Places:
                 if text is not None:
                     self._lines.setdefault(text, (function.module.path, node.lineno))
         self.problems = [p for p in self.problems if p.rule != "CWL004"]
+
+    @property
+    def roles(self) -> Roles:
+        """Who calls whom. Worked out once, and only when a read has to be checked."""
+        if self._roles is None:
+            self._roles = Roles(self.project)
+        return self._roles
 
     def of(self, capability: Capability) -> tuple[str, int]:
         return self._lines.get(capability.id, (f"app:{self.app}/{capability.id}", 0))
@@ -463,6 +524,24 @@ class _Places:
             kept.extend(left)
             waivers.extend(w for w in given if w.rule.startswith("CWL2"))
         return LintReport(sort_findings(kept), tuple(waivers), tuple(sorted(self._sheets)))
+
+
+def _changing_read(capability: Capability, places: _Places) -> Iterator[Finding]:
+    """CWL215. A read skips the key, the approval, the limit and the verifier."""
+    if capability.risk_tier.has_side_effect:
+        return
+    change = places.roles.changes(functions_behind(capability, places.project))
+    if change is not None:
+        function, call, name = change
+        path, line = places.of(capability)
+        yield finding(
+            "CWL215",
+            path,
+            line,
+            f"{capability.id}: it is declared {capability.risk_tier.label}, and "
+            f"{function.name}() calls {name.lstrip('?').replace('()', '')} "
+            f"at {function.module.path}:{call.lineno}",
+        )
 
 
 def _undeclared_outputs(capability: Capability, places: _Places) -> list[Finding]:

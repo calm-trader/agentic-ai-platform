@@ -25,7 +25,8 @@ EVERY_FAULT = [
 
 
 def test_every_declaration_rule_has_a_planted_fault() -> None:
-    assert set(FAULTS) == {r for r in RULES if r.startswith("CWL2")}
+    by_source = {"CWL215"}  # it needs the handler's file: tests/test_lint_coverage.py
+    assert set(FAULTS) | by_source == {r for r in RULES if r.startswith("CWL2")}
 
 
 def test_the_clean_app_is_silent() -> None:
@@ -125,8 +126,8 @@ def test_a_waiver_at_the_declaration_applies(tmp_path: Path) -> None:
         "PAY = Capability(id='pay_claim')\n"
     )
     fault = App([READ, replace(PAY, reconciler=None)]).spec()
-    report = lint_app(fault, source_paths=[source], today=TODAY)
+    report = lint_app(fault, source_paths=[source, HERE], today=TODAY)
     assert report.ok and report.findings == ()
     assert [(w.rule, w.used) for w in report.waivers] == [("CWL207", True)]
-    fixed = lint_app(CLEAN(), source_paths=[source], today=TODAY)
+    fixed = lint_app(CLEAN(), source_paths=[source, HERE], today=TODAY)
     assert [f.rule for f in fixed.findings] == ["CWL003"]

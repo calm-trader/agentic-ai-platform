@@ -31,6 +31,7 @@ from _support import (
     Finding,
     Refused,
     conformance,
+    entry_of,
     finish,
     load,
     load_app,
@@ -102,7 +103,7 @@ def main() -> int:
     stops: list[Finding] = []
     asked: list[Condition] = []
     for part in (
-        linted(spec),
+        linted(spec, entry_of(args.app)),
         stages(spec, release, args.results),
         wired(spec, args.production, release),
     ):
@@ -138,10 +139,12 @@ def main() -> int:
 # -- the parts of the evidence -------------------------------------------------
 
 
-def linted(spec: AppSpec) -> Iterator[Finding | Condition]:
+def linted(spec: AppSpec, entry: Path | None) -> Iterator[Finding | Condition]:
     """The linter. Errors stop the release. Someone answers for each waiver."""
     sources = sources_of(spec, ())
-    result = lint_paths(sources).merge(lint_app(spec, source_paths=sources))
+    result = lint_paths(sources, extra_outbound=spec.extra_outbound).merge(
+        lint_app(spec, source_paths=sources, entry=entry)
+    )
     for item in result.findings:
         if item.severity is Severity.ERROR:
             yield Finding(item.rule, f"{item.path}:{item.line}", item.message, item.fix)

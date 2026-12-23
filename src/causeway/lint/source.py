@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .catalogue import AUTHORITY_TYPES, DYNAMIC, finding, rule_for
+from .coverage import find_python_files
 from .flow import exits, handles, wraps
 from .project import Function, Module, Project, Values
 from .report import Finding, LintReport, Waiver, sort_findings
@@ -21,10 +22,6 @@ from .roles import (
 )
 from .waivers import WaiverSheet
 
-_SKIP_FOLDERS = frozenset(
-    {"__pycache__", "node_modules", "site-packages", "venv", ".venv", "build", "dist"}
-)
-_OPAQUE_FILES = (".ipynb", ".pyx", ".so", ".pyd", ".dll", ".pyz")
 _SECRET = re.compile(
     r"KEY|TOKEN|SECRET|PASS(WORD|WD|PHRASE)?|PWD|CRED|PRIVATE|AUTH|CERT|DSN|_PAT$|"
     r"(DATABASE|DB|REDIS|MONGO|BROKER|POSTGRES\w*)_?(URL|URI)|CONN\w*STR|CONNECTION",
@@ -78,7 +75,7 @@ _COPIES = frozenset(
 
 
 def lint_paths(
-    paths: Iterable[str | Path], *, extra_outbound: dict[str, str] | None = None
+    paths: Iterable[str | Path], *, extra_outbound: Mapping[str, str] | None = None
 ) -> LintReport:
     """Read every Python file under ``paths`` and report routes around the guard.
 
@@ -123,24 +120,6 @@ def lint_paths(
         waivers=tuple(waivers),
         files_read=tuple(sorted(sheets)),
     )
-
-
-def find_python_files(root: Path, found: list[Finding]) -> list[Path]:
-    """Python files below ``root``. Notes in ``found`` what it had to leave unread."""
-    if root.is_file():
-        return [root]
-    files: list[Path] = []
-    for item in sorted(root.rglob("*")):
-        parts = item.relative_to(root).parts
-        if any(p in _SKIP_FOLDERS or p.startswith(".") for p in parts[:-1]):
-            continue
-        if item.suffix in (".py", ".pyw") and item.is_file():
-            files.append(item)
-        elif item.suffix in _OPAQUE_FILES:
-            found.append(finding("CWL004", item.as_posix(), 0, "this file was not checked"))
-        elif item.is_symlink() and item.is_dir():
-            found.append(finding("CWL004", item.as_posix(), 0, "this linked folder was not read"))
-    return files
 
 
 class _Checker:
