@@ -184,6 +184,9 @@ class ActionRecord:
     released: frozenset[str] | None = None
     """The fields the rules allowed it to give out, set when it starts, and what went out
     once that is known. ``None`` on a record from before this was kept."""
+    read_labels: frozenset[str] = frozenset()
+    """What a model of the run had read in clear when it asked for this. Its rules look at
+    that also after a wait. What the run reads later cannot be in what it wrote before."""
     clear_labels: frozenset[str] | None = None
     """Labels of what the stored answer holds in clear. The agent's model may be another
     one when the answer is asked for again. ``None`` means unknown."""

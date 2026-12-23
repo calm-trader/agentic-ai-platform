@@ -91,7 +91,8 @@ This takes away the *confirmation*, not the guess. Know what it leaves open:
 - A capability, fact or rule whose *result* depends on the hidden value confirms it. A lookup by
   birth date is such a capability.
 - Values are matched exactly. A value that was shown and is then said in other words is not
-  recognised. Then only the mark below controls where it goes.
+  recognised. After a restart, or in a second process, the exact words are not recognised either.
+  Then only the mark below controls what happens to it.
 - A run and every run it starts count as one reader. What one was shown, all were shown.
 - The time an answer takes is not covered.
 
@@ -103,6 +104,11 @@ provider that keeps your data or trains on it is never cleared.
 Then the run is marked: it has seen this label in clear. From that moment it can only send to places that
 accept the label. The mark never comes off. A model that has read a diagnosis can repeat it in words that no
 pattern will find, so the control is on where the text may go.
+
+Rules look at the mark too. When such a run changes something and gives a text with it, a `deny` or
+`require` rule for the label applies, also when nothing in the text is recognised. The check whether an
+*argument* accepts a label does not look at the mark. It would stop nearly every write of the run. So if a
+label must never get into some record, write a rule for it.
 
 ## Patterns are a backstop
 

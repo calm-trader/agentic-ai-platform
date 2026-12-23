@@ -20,6 +20,7 @@ from causeway.contracts.delegation import BreakGlass, Constraints
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import AuthStrength
 from causeway.contracts.policy import Obligation
+from causeway.contracts.risk import RiskTier
 from causeway.contracts.store import ActionStatus
 from causeway.errors import (
     AttenuationViolation,
@@ -34,7 +35,7 @@ from causeway.errors import (
 )
 from causeway.evidence import events
 from causeway.human.decisions import overdue_reviews
-from causeway.policy.pack import Rule, RuleEffect
+from causeway.policy.pack import Rule, RuleEffect, RuleQuery
 from causeway.registry.capability import CapabilityResult
 from causeway.runtime.budgets import RunBudget
 from causeway.runtime.workflow import RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
@@ -425,3 +426,77 @@ def test_a_workflow_and_a_cancel_at_once_leave_one_end(
         assert [e.payload["status"] for e in ends] == [stored]
         assert said[0].status in (RunStatus.COMPLETED, RunStatus.CANCELLED)
         assert said[0].status.value == stored
+
+
+# -- E5: rules look at what the run has read --------------------------------------------
+
+
+PERSONAL = frozenset({"personal"})
+SAID = LEND | {"remark": "Wants it for the attic, and moved house last week."}
+
+
+def label_rule(effect: RuleEffect, **more: Any) -> Rule:
+    return Rule("told-again", effect, labels=PERSONAL, **more)
+
+
+def test_a_rule_on_a_label_sees_what_the_run_read_in_clear(
+    open_store: OpenStore, tmp_path: Path
+) -> None:
+    rules = (label_rule(RuleEffect.DENY, reason_code="told_again"),)
+    first = Desk(open_store(tmp_path / "s.db"), rules=rules)
+    run = first.run()
+    first.store.add_run_labels(run.run_id, PERSONAL)
+    # In any process: the mark is in the store, and the words are in nobody's memory.
+    for desk in (first, Desk(open_store(tmp_path / "s.db"), rules=rules)):
+        again = desk.run(run_id=run.run_id)
+        assert desk.refused(lambda again=again: again.act("lend_tool", SAID, key="a")) == (
+            "told_again"
+        )
+        told = desk.guard.simulate(
+            capability_id="lend_tool",
+            arguments=SAID,
+            delegation=desk.envelope(again, "lend_tool"),
+        )
+        assert told.reason_code == "told_again"
+    # Without a text of its own there is nothing it could say again.
+    assert again.act("lend_tool", LEND, key="b").verified
+    assert again.act("take_back", SELL, key="c").verified
+    # Another run has not read it.
+    assert first.run().act("lend_tool", SAID, key="d").verified
+
+
+def test_a_demand_on_a_label_sees_it_too_and_later_reads_change_nothing(store: Any) -> None:
+    asks = label_rule(
+        RuleEffect.REQUIRE, obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL})
+    )
+    never = Rule("no-secrets", RuleEffect.DENY, labels=frozenset({"secret"}))
+    desk = Desk(store, rules=(asks, never))
+    run = desk.run()
+    desk.store.add_run_labels(run.run_id, PERSONAL)
+    _, pause = desk.approved("lend_tool", SAID, run=run)
+    # Read after the text was written, so it cannot be in it.
+    desk.store.add_run_labels(run.run_id, frozenset({"secret"}))
+    assert desk.resume(pause).verified
+    later = desk.run(run_id=run.run_id)
+    why = desk.refused(lambda: later.act("lend_tool", SAID, key="new"))
+    assert why == "denied_by_rule:no-secrets"
+
+
+def test_what_the_run_read_never_makes_an_allow_rule_match() -> None:
+    allow = label_rule(RuleEffect.ALLOW, capabilities=frozenset({"lend_tool"}))
+    asked: dict[str, Any] = {
+        "capability": "lend_tool",
+        "domain": "lending",
+        "roles": frozenset({"clerk"}),
+        "purpose": "lending",
+        "purpose_line": frozenset({"lending"}),
+        "amount": None,
+        "risk_tier": RiskTier.R2_REVERSIBLE_WRITE,
+    }
+    for labels, retold, matches in (
+        (frozenset(), PERSONAL, False),
+        (PERSONAL, frozenset(), True),
+        (PERSONAL, PERSONAL, True),
+        (PERSONAL, frozenset({"secret"}), False),
+    ):
+        assert allow.matches(RuleQuery(labels=labels, retold=retold, **asked)) is matches

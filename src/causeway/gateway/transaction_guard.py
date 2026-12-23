@@ -169,6 +169,8 @@ class Attempt:
     arguments: dict[str, Any] = field(default_factory=dict, repr=False)
     argument_labels: dict[str, frozenset[str]] = field(default_factory=dict)
     written: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    read: frozenset[str] = frozenset()
+    """Every label a model of the run had read in clear when this was asked for."""
     request_tag: str = ""
     intent: ActionIntent | None = None
     status: ActionStatus | None = None
@@ -346,6 +348,7 @@ class TransactionGuard:
             action_id=record.intent.action_id,
             arguments=dict(record.intent.arguments),
             written=record.written,
+            read=record.read_labels,
             request_tag=record.request_tag,
             intent=record.intent,
             status=record.status,
@@ -384,12 +387,19 @@ class TransactionGuard:
             if name != "check_switches":
                 getattr(self, "_" + name)(attempt)
         early = self._policy.precheck(
-            intent=attempt.act, delegation=delegation, capability=attempt.cap, authority_at=now
+            intent=attempt.act,
+            delegation=delegation,
+            capability=attempt.cap,
+            read=attempt.read,
+            authority_at=now,
         )
         if early is not None:
             return early
         needed = self._policy.required_facts(
-            intent=attempt.act, delegation=delegation, capability=attempt.cap
+            intent=attempt.act,
+            delegation=delegation,
+            capability=attempt.cap,
+            read=attempt.read,
         )
         assumed, fields = facts or {}, self._releases(attempt)
         found = {
@@ -406,6 +416,7 @@ class TransactionGuard:
             intent=attempt.act,
             delegation=delegation,
             capability=attempt.cap,
+            read=attempt.read,
             facts=found,
             signals=signals,
             now=now,
@@ -764,7 +775,10 @@ class TransactionGuard:
             return None
         try:
             return self._policy.retention_class(
-                intent=attempt.intent, delegation=attempt.delegation, capability=attempt.capability
+                intent=attempt.intent,
+                delegation=attempt.delegation,
+                capability=attempt.capability,
+                read=attempt.read,
             )
         except Exception:
             return None  # a rule with a bug refuses the action where it decides, not here
@@ -969,9 +983,10 @@ class TransactionGuard:
             .view({"note": attempt.agent_note}, {}, to_agent=False)
             .data["note"]
         )
+        # First, so that a refusal here is kept as long as the rules for this data say.
+        attempt.read = self._store.add_run_labels(intent.run_id, frozenset())
         check_arguments(attempt.cap, intent.arguments, attempt.argument_labels, self._labels)
-        seen = self._store.add_run_labels(intent.run_id, frozenset())
-        check_egress(attempt.cap, intent.destination, attempt.argument_labels, seen)
+        check_egress(attempt.cap, intent.destination, attempt.argument_labels, attempt.read)
 
     def _require_key(self, attempt: Attempt) -> None:
         """A side effect without a key could not be told apart from its own retry."""
@@ -1036,6 +1051,7 @@ class TransactionGuard:
             intent=attempt.act,
             delegation=attempt.delegation,
             capability=attempt.cap,
+            read=attempt.read,
             authority_at=attempt.authority_at or attempt.now,
         )
         return None if early is None else _denied(early)
@@ -1104,6 +1120,7 @@ class TransactionGuard:
                 agent_note=attempt.agent_note,
                 request_tag=attempt.request_tag,
                 written=attempt.written,
+                read_labels=attempt.read,
                 retention_class=self._kept_for(attempt),
                 resource_tag=(
                     self._signer.tag(
@@ -1138,6 +1155,7 @@ class TransactionGuard:
             intent=attempt.act,
             delegation=attempt.delegation,
             capability=attempt.cap,
+            read=attempt.read,
             authority_at=attempt.authority_at or attempt.now,
         )
         if early is not None:
@@ -1147,7 +1165,10 @@ class TransactionGuard:
     def _gather_facts(self, attempt: Attempt) -> None:
         """Ask the systems of record what the matching rules need to know."""
         needed = self._policy.required_facts(
-            intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
         )
         attempt.facts = self._facts.gather(
             needed, attempt.act, fields=self._releases(attempt), now=attempt.now
@@ -1156,7 +1177,10 @@ class TransactionGuard:
     def _releases(self, attempt: Attempt) -> frozenset[str]:
         """Every field this action may give out, also when the caller named none."""
         return self._policy.released_fields(
-            intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
         )
 
     def _decide_without_model(self, attempt: Attempt) -> None:
@@ -1409,7 +1433,10 @@ class TransactionGuard:
         """When the first fact this decision used stops being fresh enough."""
         ends = []
         needed = self._policy.required_facts(
-            intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
         )
         for condition in needed:
             fact = attempt.facts.get(condition.name)
@@ -1636,6 +1663,7 @@ class TransactionGuard:
             intent=attempt.act,
             delegation=attempt.delegation,
             capability=attempt.cap,
+            read=attempt.read,
             facts=attempt.facts,
             signals=signals,
             now=attempt.now,

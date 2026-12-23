@@ -14,6 +14,8 @@ And if a model has read a diagnosis, it can say it again in words that no search
   puts the value back before any rule, limit or approver looks.
 - If a model does see a label in clear, the **run** is marked. From then on it can only send to places that
   accept that label. The mark never comes off.
+- Rules for the label also apply to what a marked run writes, if it writes a text. The check of a single
+  argument does not look at the mark, because that would stop nearly every write of a cleared run.
 
 So the control is on where text may go, and not on what is in it.
 
