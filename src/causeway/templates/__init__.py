@@ -29,7 +29,8 @@ _FILES = (
     "test_app.py",
 )
 
-_REVIEW_BY = "date(2027, 12, 1)"
+_REVIEW_BY, _AGREED_BY = "date(2027, 12, 1)", "review_by = 2027-12-01"
+"""The date in the app, and the same date on its intake page. They must stay the same."""
 
 
 def _as_source(day: date) -> str:
@@ -63,9 +64,9 @@ def write_template(profile: str, name: str, parent: Path) -> tuple[Path, ...]:
     for file in _FILES:
         text = source.joinpath(file).read_text(encoding="utf-8")
         text = text.replace("starter_app", name).replace("starter-app", name.replace("_", "-"))
-        if file == "app.py":
-            # The first review is due a year from the day the app is made.
-            text = text.replace(_REVIEW_BY, _as_source(review_by))
+        # The first review is due a year from the day the app is made.
+        text = text.replace(_REVIEW_BY, _as_source(review_by))
+        text = text.replace(_AGREED_BY, f"review_by = {review_by.isoformat()}")
         (folder / file).write_text(text, encoding="utf-8")
         written.append(folder / file)
     return tuple(written)
