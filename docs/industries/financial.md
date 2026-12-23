@@ -121,7 +121,7 @@ organisation must do, with a link to the source.
 | SR 26-2; OCC Bulletin 2026-13 (17 April 2026) | guidance | organisation | none |
 | FINRA 2027 Annual Regulatory Oversight Report, AI section (December 2026) | guidance | supported | `CW-REG-01`, `CW-HUM-01`, `CW-OPS-01`, `CW-OPS-02`, `CW-EV-01` |
 | FINRA Regulatory Notice 24-09 (27 June 2024) | guidance | organisation | none |
-| 12 CFR part 30, appendix B, III.C.1 (OCC; the other bank agencies have parallel versions) | in force | enforced | `CW-HUM-02`, `CW-HUM-04`, `CW-HUM-05`, `CW-ID-08` |
+| 12 CFR part 30, appendix B, III.C.1 (OCC; the other bank agencies have parallel versions) | in force | supported | `CW-HUM-02`, `CW-HUM-04`, `CW-HUM-05`, `CW-ID-08` |
 | 15 USC 6802; 12 CFR 1016.11 and 1016.12 (Regulation P) | in force | supported | `CW-POL-06`, `CW-DATA-04`, `CW-DATA-05`, `CW-DATA-06` |
 | 17 CFR 248.30 (Regulation S-P, as amended in 2024) | in force | supported | `CW-EV-03`, `CW-DATA-06`, `CW-DATA-07` |
 | 23 NYCRR 500.6, 500.7 and 500.12 | in force | supported | `CW-HUM-03`, `CW-POL-05`, `CW-EV-02` |
