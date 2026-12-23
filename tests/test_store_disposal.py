@@ -200,7 +200,7 @@ def test_nothing_about_the_person_is_left(store: AnyStore) -> None:
             receipt_for(item), output={"x": CANARY}, external_ref=CANARY, notes=(CANARY,)
         ),
     )
-    store.save_run("run-1", {"state": CANARY})
+    store.save_run("run-1", {"status": "completed", "state": CANARY})
     intent, effect = item.intent, item.intent.effect_digest
     assert CANARY in dump(store) and "5521.77" in dump(store)
 
@@ -264,7 +264,7 @@ def test_every_settled_action_is_disposed_of(store: AnyStore, status: ActionStat
 @pytest.mark.parametrize("status", LIVE)
 def test_an_open_action_is_never_touched(store: AnyStore, status: ActionStatus) -> None:
     add(store, status)
-    store.save_run("run-1", {"x": 1})
+    store.save_run("run-1", {"status": "completed", "x": 1})
     before = dump(store)
     assert dispose(store) == 0
     assert dump(store) == before
@@ -332,7 +332,7 @@ def test_a_denial_before_an_action_exists_follows_its_own_class(store: AnyStore)
 def test_a_hold_stops_everything_about_the_run(store: AnyStore, scope: dict[str, str]) -> None:
     add(store, ActionStatus.SUCCEEDED)
     store.append(draft(events.MODEL_CALLED, protected={"prompt": CANARY}))  # names nobody
-    store.save_run("run-1", {"x": CANARY})
+    store.save_run("run-1", {"status": "completed", "x": CANARY})
     store.set_hold(hold_id="h", active=True, authority="counsel", **scope)
     before = dump(store)
     assert dispose(store) == 0
@@ -462,8 +462,8 @@ def test_a_failed_disposal_removes_nothing(
 def test_a_run_waits_for_its_last_action(store: AnyStore) -> None:
     add(store, ActionStatus.SUCCEEDED)
     waiting = add(store, ActionStatus.WAITING)
-    store.save_run("run-1", {"x": 1})
-    store.save_run("run-idle", {"x": 1})  # never acted: only the default class applies
+    store.save_run("run-1", {"status": "completed", "x": 1})
+    store.save_run("run-idle", {"status": "completed", "x": 1})  # never acted: only the default class applies
     dispose(store)
     assert store.load_run("run-1") == {"x": 1}
     assert store.load_run("run-idle") is None
@@ -504,3 +504,14 @@ def test_the_text_is_gone_from_the_files_too(tmp_path: Path) -> None:
         assert any(CANARY.encode() in f.read_bytes() for f in tmp_path.iterdir())
         dispose(store, before=NOW + timedelta(days=36500))
         assert not any(CANARY.encode() in f.read_bytes() for f in tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("status", ["running", "waiting", "blocked"])
+def test_a_run_that_can_go_on_keeps_its_state(store: AnyStore, status: str) -> None:
+    state = {"status": status, "data": {"case": CANARY}}
+    store.save_run("run-1", state)
+    dispose(store)
+    assert store.load_run("run-1") == state
+    store.save_run("run-1", {**state, "status": "cancelled"})
+    assert dispose(store) == 1
+    assert store.load_run("run-1") is None

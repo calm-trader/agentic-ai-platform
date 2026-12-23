@@ -910,11 +910,14 @@ class SqlStore:
     def _drop_runs(
         self, db: sqlite3.Connection, cutoff: str, retention_class: str
     ) -> list[tuple[str, str]]:
-        """Checkpoints, once every action of the run is gone. A run that never acted
-        has only the default class to go by."""
+        """The state of ended runs, once every action of the run is gone. One that has not
+        ended can still go on, and would then have lost its place, its budget and its owner.
+        A run that never acted has only the default class to go by."""
+        ended = ", ".join(f"'{status}'" for status in sorted(ENDED_RUNS))
         rows = db.execute(
             "SELECT coalesce((SELECT tenant FROM events e WHERE e.run_id = r.run_id LIMIT 1), ?),"
             " r.run_id FROM runs r WHERE r.saved_at < ?"
+            f" AND json_extract(r.state, '$.status') IN ({ended})"
             " AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.run_id = r.run_id AND redacted = 0)"
             " AND CASE WHEN EXISTS (SELECT 1 FROM actions a WHERE a.run_id = r.run_id)"
             "  THEN EXISTS (SELECT 1 FROM actions a WHERE a.run_id = r.run_id"
