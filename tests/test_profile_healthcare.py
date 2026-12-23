@@ -30,6 +30,7 @@ from causeway.registry.capability import (
     CapabilityResult,
     OutputSpec,
 )
+from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
 from causeway.sdk import Platform
 
 FOLDER = Path(profiles.__file__).parent / "healthcare"
@@ -272,6 +273,19 @@ def test_production_refuses_the_laptop_defaults() -> None:
         Platform.build(build_on(synthetic_records()), environment="production")
     for word in ("store", "signing key", "offline judge"):
         assert word in str(caught.value)
+
+
+def test_production_refuses_a_model_without_the_agreements_also_for_tokens_only() -> None:
+    """The guide once said that such a model starts and only ever gets tokens."""
+    card = ModelCard("our-judge", "1", "vendor", status=ModelStatus.VALIDATED, residency="us")
+    spec = replace(build_on(synthetic_records()), agent_model="our-judge")
+    with pytest.raises(ProfileViolation, match=r"our-judge has no \['baa', 'no_training'\]"):
+        Platform.build(
+            spec,
+            catalog=ModelCatalog([card]),
+            judge_model_id="our-judge",
+            environment="production",
+        )
 
 
 def test_the_privacy_officer_role_is_not_a_clinical_role() -> None:
