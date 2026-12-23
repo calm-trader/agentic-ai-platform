@@ -108,9 +108,10 @@ Path("cut.jsonl").write_text("\n".join([repaired, *kept]) + "\n")
 
 ```console run
 $ causeway evidence verify cut.jsonl
-BROKEN cut.jsonl: the first line says more than an export says
+intact: 3 events, ending in sha256:99731d8b1687e6fba52ba4c511cb5118f6552cbca24b50137a77bad9e34e4d65
+No anchor was given. This shows the events agree with each other, not that none were cut off or that the whole chain was not rebuilt.
 $ causeway evidence verify cut.jsonl --anchor anchor.json --public-key public.pem
-BROKEN cut.jsonl: the first line says more than an export says
+BROKEN cut.jsonl: the chain ends before event 5, which an anchor proves existed
 ```
 
 Without the anchor nobody would notice. That is why there is one.

@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,13 +28,14 @@ from _support import (
     reaches,
     release_id,
     run,
+    sources_of,
 )
 
-from causeway.lint import lint_app
+from causeway.lint import Waiver, lint_app
 from causeway.policy import RuleEffect
 from causeway.policy.pack import Rule
 from causeway.profiles import Profile, available_profiles, load_profile
-from causeway.registry.capability import Capability
+from causeway.registry.capability import ArgumentSpec, ArgumentType, Capability
 from causeway.sdk.app import AppSpec
 
 USE_CASE = {
@@ -60,6 +62,15 @@ CAPABILITY = {
 SOMETIMES = {"asked_when": str}
 """Only for an approver who is not always asked, such as one who looks after an emergency."""
 NEVER: dict[str, type] = {"outcome": str, "stopped_by": str}
+EXCEPTION: dict[str, type] = {
+    "capability": str,
+    "version": str,
+    "rule": str,
+    "acknowledged_by": str,
+}
+IRREVERSIBLE = "CWL203"
+"""The lint rule for a write that cannot be undone and is below tier 3. No other rule can be
+excepted here."""
 
 UNFINISHED = re.compile(r"\b(tbd|todo|tbc|to be (decided|confirmed)|fixme|xxx)\b|^[\s?.-]*$", re.I)
 CHANGES_NOTHING, NO_UNDO, NEVER_RUNS = "changes nothing", "cannot be undone", "never runs"
@@ -76,18 +87,29 @@ def main() -> int:
 
     intake = read(args.intake)
     release = None
+    excepted: list[dict[str, str]] = []
     findings = list(shape(intake))
     if not findings:  # the rest reads these fields, so they have to be there first
         profile = profile_of(intake["use_case"]["profile"], args.profile)
-        findings += meaning(intake, profile)
-        if args.app:
-            spec = load_app(args.app)
+        spec = load_app(args.app) if args.app else None
+        excepted, refused = exceptions(intake, spec)
+        findings += refused
+        findings += meaning(intake, profile, {item["capability"] for item in excepted})
+        findings += [acknowledged(item) for item in excepted]
+        if spec is not None:
             release = release_id(spec)
             findings += against(intake, spec)
     notes = [f"intake: {args.intake}"]
     if not args.app:
         notes.append("compared with code: no. Run again with --app once there is an AppSpec.")
-    return finish("Design intake", findings, as_json=args.json, notes=notes, release=release)
+    return finish(
+        "Design intake",
+        findings,
+        as_json=args.json,
+        notes=notes,
+        data={"exceptions": excepted},
+        release=release,
+    )
 
 
 def read(path: Path) -> dict[str, Any]:
@@ -112,7 +134,7 @@ def profile_of(name: str, folder: Path | None) -> Profile:
 
 def shape(intake: dict[str, Any]) -> Iterator[Finding]:
     """Every field is there, has the right type, and says something."""
-    for extra in sorted(set(intake) - {"use_case", "capabilities", "must_never"}):
+    for extra in sorted(set(intake) - {"use_case", "capabilities", "must_never", "exceptions"}):
         yield gap(extra, "is not part of an intake")
     use_case = intake.get("use_case")
     if isinstance(use_case, dict):
@@ -125,6 +147,8 @@ def shape(intake: dict[str, Any]) -> Iterator[Finding]:
         ("capabilities", CAPABILITY, "List what the agent may do."),
         ("must_never", NEVER, "Ask the owner what would be in the newspaper."),
     ]
+    if "exceptions" in intake:
+        tables.append(("exceptions", EXCEPTION, "Take the table out."))
     for name, wanted, why in tables:
         entries = intake.get(name)
         if not isinstance(entries, list) or not entries:
@@ -166,8 +190,10 @@ def gap(where: str, problem: str, fix: str = "Ask the team, and write down the a
 # -- do the answers fit together? ---------------------------------------------
 
 
-def meaning(intake: dict[str, Any], profile: Profile) -> Iterator[Finding]:
-    """Checks on the answers that need no code."""
+def meaning(
+    intake: dict[str, Any], profile: Profile, excepted: Collection[str] = ()
+) -> Iterator[Finding]:
+    """Checks on the answers. ``excepted`` may be irreversible below tier 3."""
     use_case = intake["use_case"]
     if use_case["impact"] not in profile.impact_classes:
         yield Finding(
@@ -189,13 +215,13 @@ def meaning(intake: dict[str, Any], profile: Profile) -> Iterator[Finding]:
     known = profile.labels.ids()
     capabilities = {entry["id"]: entry for entry in intake["capabilities"]}
     for name, entry in capabilities.items():
-        yield from one_capability(name, entry, known, set(capabilities))
+        yield from one_capability(name, entry, known, set(capabilities), name in excepted)
     for entry in intake["must_never"]:
         yield from one_never(entry, capabilities)
 
 
 def one_capability(
-    name: str, entry: dict[str, Any], known: frozenset[str], ids: set[str]
+    name: str, entry: dict[str, Any], known: frozenset[str], ids: set[str], excepted: bool
 ) -> Iterator[Finding]:
     """Tier, undo and approvers have to agree with each other."""
     where, tier, undo = f"capabilities[{name}]", entry["tier"], entry["undo"]
@@ -211,7 +237,7 @@ def one_capability(
             f"Below 2: {CHANGES_NOTHING!r}. From 2: the capability that reverses it, or "
             f"{NO_UNDO!r}. At 5: {NEVER_RUNS!r}.",
         )
-    if undo == NO_UNDO and tier < 3:
+    if undo == NO_UNDO and tier < 3 and not excepted:
         yield Finding("INTAKE-TIER", where, "it cannot be undone and is below 3", "Use 3 or more.")
     if 3 <= tier <= 4 and not entry["approved_by"]:
         yield Finding(
@@ -260,6 +286,102 @@ def one_never(entry: dict[str, Any], capabilities: dict[str, Any]) -> Iterator[F
         yield Finding("INTAKE-NEVER", where, f"{name} is not tier 5", "Make it tier 5.")
     elif kind == "fact" and not any(name in c["facts"] for c in capabilities.values()):
         yield Finding("INTAKE-NEVER", where, f"no capability needs {name!r}", "Add the fact.")
+
+
+# -- exceptions an owner acknowledged -------------------------------------------
+
+
+def exceptions(
+    intake: dict[str, Any], spec: AppSpec | None
+) -> tuple[list[dict[str, str]], list[Finding]]:
+    """Writes that may stay below tier 3 although nobody can undo them.
+
+    The tier says how much harm a write can do. Whether it can be undone is another question,
+    and a letter that takes nothing away is not a wire. So the waiver that lint already reads
+    in the code counts here too, once the owner acknowledges it for one version.
+    """
+    accepted, refused = [], []
+    built = {c.id: c for c in spec.capabilities} if spec else {}
+    for entry in intake.get("exceptions", ()):
+        name = entry["capability"]
+        waiver = waiver_for(built[name], spec) if spec and name in built else None
+        wrong = not_excepted(entry, intake["use_case"]["owner"], built.get(name), waiver)
+        if wrong or waiver is None:
+            refused.append(
+                Finding(
+                    "INTAKE-EXCEPTION",
+                    f"exceptions[{name}]",
+                    wrong,
+                    "Raise the tier, or change the capability until an exception fits.",
+                )
+            )
+            continue
+        accepted.append(
+            {
+                "capability": name,
+                "version": entry["version"],
+                "acknowledged_by": entry["acknowledged_by"],
+                "reason": waiver.reason,
+                "waiver": f"{Path(waiver.path).name}:{waiver.line}",
+            }
+        )
+    return accepted, refused
+
+
+def not_excepted(
+    entry: dict[str, Any], owner: str, capability: Capability | None, waiver: Waiver | None
+) -> str:
+    """Why this exception does not count, or an empty string."""
+    if capability is None:
+        return "no code was given that has this capability, and the reason for a waiver is there"
+    if entry["rule"] != IRREVERSIBLE:
+        return f"{entry['rule']} cannot be excepted here, only {IRREVERSIBLE}"
+    if entry["version"] != capability.version:
+        return (
+            f"it is for version {entry['version']} and the code is {capability.version}. "
+            "A new version needs a new exception"
+        )
+    if entry["acknowledged_by"] != owner:
+        return f"it is not acknowledged by the owner, {owner}"
+    if not capability.irreversible or not 2 <= capability.risk_tier < 3:
+        return "there is nothing to except: it can be undone, or its tier already fits"
+    if capability.bindings.amount or any(
+        a.type is ArgumentType.DECIMAL for a in capability.arguments
+    ):
+        return "it carries an amount. Money that cannot come back is tier 3 or more"
+    prose = [a.name for a in capability.arguments if a.free_text or is_open(a)]
+    if prose:
+        return (
+            f"it carries free text in {', '.join(prose)}, so nobody knows beforehand what it says"
+        )
+    if waiver is None:
+        return f"the code has no waiver for {IRREVERSIBLE} with a reason at this capability"
+    return ""
+
+
+def is_open(argument: ArgumentSpec) -> bool:
+    """Text with no pattern and no list of choices can say anything, whatever it is called."""
+    text = argument.type in (ArgumentType.STRING, ArgumentType.STRING_LIST)
+    return text and not argument.pattern and not argument.choices
+
+
+def waiver_for(capability: Capability, spec: AppSpec) -> Waiver | None:
+    """The waiver that lint honours for this one capability. Nobody else judges it."""
+    alone = replace(spec, capabilities=(capability,))
+    report = lint_app(alone, source_paths=sources_of(spec, ()))
+    return next((w for w in report.waivers if w.used and w.rule == IRREVERSIBLE), None)
+
+
+def acknowledged(item: dict[str, str]) -> Finding:
+    """An exception is never silent."""
+    return Finding(
+        "INTAKE-ACKNOWLEDGED",
+        f"capabilities[{item['capability']}]",
+        f"version {item['version']} cannot be undone and is below tier 3. Acknowledged by a "
+        f"named owner, {item['acknowledged_by']}: {item['reason']}",
+        "Read the reason again. It counts for this version only, and no key signs it.",
+        blocks=False,
+    )
 
 
 # -- does the code still say the same? ----------------------------------------

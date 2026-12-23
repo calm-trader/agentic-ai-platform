@@ -33,8 +33,12 @@ PYTHONPATH=src python -m pytest tests/test_app_client_service.py
 `intake.toml` is the page an owner would agree to, `policy_cases.json` is who gets a yes and who
 gets a no, and `attacks/` tries to break the promises. The skills in `skills/` check all three.
 
-The intake check blocks here on `dispute.open`: it cannot be undone, and it is below tier 3. That
-is deliberate, because a customer's notice must be recorded at once. An owner has to accept it.
+`dispute.open` cannot be undone, and it is below tier 3 on purpose, because a customer's notice must
+be recorded at once. The intake lists that as an exception, acknowledged by the (invented) owner for
+version 2 only.
+
+The design intake skill found that version 1 took the customer's statement as free text and nothing
+used it. It was taken out, and the bank's own dispute form holds the customer's words.
 
 The stories include a payment split into pieces, one person trying both halves of a wire, two approved wires racing for the last of a limit, and bank details changed after approval.
 
@@ -46,5 +50,5 @@ The stories include a payment split into pieces, one person trying both halves o
 - A hold or a missing call-back gives the same answer, so a refusal does not hint at a suspicious activity report. The exact reason is in restricted evidence. Control who reads it.
 - A bare three digit card code has no shape. It is found next to its name only. Keep card entry out of the chat.
 - Messages are counted by `piece_id`. Near copies under different ids are not counted together. The principal who reads every message is the control for that.
-- Deadlines cover the ordinary case: 10 business days and 45 days, or 30 and 90. The longer Regulation E periods for new accounts and certain transfers are not modelled. For Regulation Z, two billing cycles can end before day 90.
+- Deadlines cover the ordinary case: 10 business days and 45 days, or 30 and 90. The longer Regulation E periods for new accounts and certain transfers are not modelled. For Regulation Z, two billing cycles can end before day 90. Provisional credit here stops at 500. Regulation E asks for the full amount of the alleged error, so larger ones need another path.
 - Nothing here screens for sanctions. Screen every party in your own system and add the result as a fact.

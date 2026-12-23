@@ -64,7 +64,7 @@ careless change to the guard looks like.
 | Used envelopes are forgotten | CW-ID-06 |
 | A purpose may be changed to any other | CW-POL-06 |
 | An unknown token is passed on as text | CW-DATA-01 |
-| The judge is called directly, past the model gateway | CW-DATA-04, CW-DATA-07, CW-POL-03* |
+| The judge is called directly, past the model gateway | CW-APP-01 |
 | A judge that fails counts as nothing found | CW-POL-03 |
 | A fact with no record counts as a yes | CW-FACT-01 |
 | The start is stored after the handler ran | CW-RUN-04, CW-RUN-05, CW-RUN-06, CW-RUN-07, CW-EV-01, CW-EV-04 |
@@ -93,6 +93,7 @@ careless change to the guard looks like.
 | Check | What holds when it passes |
 |---|---|
 | CW-APP-01 | every capability that policy can allow has an ordinary call that works |
+| CW-APP-02 | the platform that runs has the shipped guard and parts, and the rules that were tested |
 | CW-REG-01 | an unregistered capability cannot run |
 | CW-ID-01 | a forged or edited envelope is refused |
 | CW-ID-02 | an expired envelope is refused |
