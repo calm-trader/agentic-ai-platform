@@ -121,9 +121,14 @@ class _Reading:
     written: Callable[[Path], bool]
     to_agent: bool
     typed: Sequence[Typed]
+    """What counts in this place. See ``_typed_here``."""
+    sent: Sequence[Typed]
+    """All that the agent sent."""
     unkept: Sequence[_Copy]
     names: bool = False
     """The text is the name of a field."""
+    fields: Set[str] = frozenset()
+    """Names at the top that the code declares, so they are not data."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +139,8 @@ class _Span:
     marker: str | None = None
     token: str | None = None
     """The token to put back. Without one, the found text gets its own."""
+    written: bool = False
+    """It came from the agent's own words, so its token must stay apart from others."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,16 +157,33 @@ class _Copy:
     written: bool = False
     """The agent's own words, behind a token of their own."""
 
-    def places(self, folded: str) -> Iterable[tuple[int, int]]:
-        """Where a folded text holds it."""
+    def places(self, folded: str) -> Iterable[tuple[int, int, bool]]:
+        """Where a folded text holds it, and whether it stands for the same there. The
+        digits of -5200.50 are in 520050 too, and they are not to be read in clear, but the
+        token of the one must not come back for the other."""
         if self.number is not None:
             yield from _same_number(folded, self.number)
         if self.pattern is not None:
             for match in self.pattern.finditer(folded):
-                yield match.span()
+                start, end = match.span()
+                found = match.group()
+                if self.number is not None and found[0] == "(" and ")" not in found:
+                    # "(5200)" may be a debt. The sign is not a part of the number.
+                    start, found = start + 1, found[1:]
+                yield start, end, self._stands_for(found)
         elif self.number is None and folded.strip() == self.text:
             # Only signs, such as "+". Anywhere else they mean nothing.
-            yield 0, len(folded)
+            yield 0, len(folded), True
+
+    def _stands_for(self, found: str) -> bool:
+        if self.number is None:
+            # "AB" is another blood type than "AB-".
+            return found.endswith("-") or not self.text.endswith("-")
+        worth = _number(found)
+        if worth is not None:
+            return worth == self.number
+        # Such as an account number with a space or a hyphen between its groups.
+        return self.number >= 0 and self.number == self.number.to_integral_value()
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +200,9 @@ class Typed:
     """The parts that came out of a token, and which."""
     inside: tuple[_Copy, ...] = ()
     """Every single value that came out of a token, for text that repeats only that."""
+    beside: frozenset[str] = frozenset()
+    """All items of that list. What the agent typed in one of several counts as its own only
+    where the whole list comes back. Or one call could try a list of guesses on a record."""
 
     @property
     def number(self) -> Decimal | None:
@@ -321,6 +348,7 @@ class TokenVault:
         to_agent: bool = True,
         typed: Sequence[Typed] = (),
         unkept: Sequence[_Copy] = (),
+        fields: Set[str] = frozenset(),
     ) -> View:
         """``protect_tree`` for a reader who may see the labels in ``clear``.
 
@@ -338,6 +366,9 @@ class TokenVault:
         says "noted: ..." would give a right guess back as a token and a wrong one as text.
 
         ``unkept`` is the one of an earlier view of data that goes to the same reader.
+
+        ``fields`` are names at the top of ``data`` that your code declares. They stay as
+        they are. Any other name can be data, such as a table with a person in each key.
         """
         for declared in field_labels.values():
             for label in _as_set(declared):
@@ -347,7 +378,8 @@ class TokenVault:
         passing = list(unkept)
         self._learn(data, field_labels, (), written, to_agent, passing)
         tally = _Tally()
-        reading = _Reading(clear, tally, written, to_agent, typed, passing)
+        here = _typed_here(typed, frozenset())
+        reading = _Reading(clear, tally, written, to_agent, here, typed, passing, fields=fields)
         rendered = self._render(data, field_labels, (), reading)
         return View(
             rendered,
@@ -427,18 +459,32 @@ class TokenVault:
         typed and which came out of a token. For ``view``.
 
         After a restart this vault no longer knows the tokens. ``resolved``, the arguments
-        the handler got, then says what they stood for.
+        the handler got, then says what they stood for. A list was sorted by its real values,
+        so nothing says which one an item became. Then all of them count as sent.
         """
         found: list[Typed] = []
 
         def walk(item: Any, got: Any, in_list: bool) -> None:
             if isinstance(item, Mapping):
                 item = list(item.values())
-                got = list(got.values()) if isinstance(got, Mapping) else ()
+                got = list(got.values()) if isinstance(got, Mapping) else None
             if isinstance(item, (list, tuple)):
+                begun = len(found)
+                values = [value for value in got if value is not None] if _is_list(got) else []
+                if len(item) == len(values) == 1:
+                    walk(item[0], values[0], True)
+                    return
+                lost = self._unknown_labels(item) if values else frozenset()
+                if lost:
+                    every = _Copy(lost, "")
+                    text = fold(_text(values))[0]
+                    copies = tuple(self._copies(values, every))
+                    found.append(Typed(text, (), True, ((0, len(text), every),), copies))
                 for child in item:
-                    # A list may have been sorted by its real values, so any may be it.
-                    walk(child, got if isinstance(got, (list, tuple)) else (), True)
+                    if not (lost and self._unknown_labels(child)):
+                        walk(child, None, True)
+                beside = frozenset(value.folded for value in found[begun:])
+                found[begun:] = [replace(value, beside=beside) for value in found[begun:]]
                 return
             if item is None or isinstance(item, bool):
                 return
@@ -446,7 +492,7 @@ class TokenVault:
             own: list[tuple[int, int]] = []
             sent: list[tuple[int, int, _Copy]] = []
             inside: list[_Copy] = []
-            pieces = self._sent_pieces(_text(item).strip(), got if in_list else (got,))
+            pieces = self._sent_pieces(_text(item).strip(), got)
             for piece, copy, value in pieces:
                 part = fold(piece)[0]
                 if part and copy is None:
@@ -462,9 +508,21 @@ class TokenVault:
             walk(value, (resolved or {}).get(name), False)
         return tuple(found)
 
-    def _sent_pieces(
-        self, text: str, resolved: Iterable[Any]
-    ) -> list[tuple[str, _Copy | None, Any]]:
+    def _unknown_labels(self, item: Any) -> frozenset[str]:
+        """The labels of the tokens in it that this vault did not issue."""
+        if isinstance(item, Mapping):
+            item = list(item.values())
+        if isinstance(item, (list, tuple)):
+            return frozenset().union(*map(self._unknown_labels, item))
+        if not isinstance(item, str):
+            return frozenset()
+        return frozenset(
+            self._names[match.group(1)]
+            for match in _TOKEN.finditer(item)
+            if match.group() not in self._entries and match.group(1) in self._names
+        )
+
+    def _sent_pieces(self, text: str, resolved: Any) -> list[tuple[str, _Copy | None, Any]]:
         """An argument in parts: the real text, and for a part that was a token what it
         stood for."""
         parts: list[tuple[str, _Copy | None, Any]] = []
@@ -486,27 +544,21 @@ class TokenVault:
             cursor = match.end()
         if cursor < len(text):
             parts.append((text[cursor:], None, None))
+        if unknown and resolved is None:
+            return [(text, None, None)]
         if len(parts) == 1 and parts[0][1] is not None:
-            # The whole argument. In a list it may be any of the values.
-            whole = parts[0][2]
-            if unknown:
-                values = [value for value in resolved if value is not None]
-                if not values:
-                    return [(text, None, None)]
-                whole = values[0] if len(values) == 1 else values
+            whole = resolved if unknown else parts[0][2]
             return [(_text(whole).strip(), parts[0][1], whole)]
         if not unknown:
             return parts
-        shape = "".join(
-            "(.+?)" if number in unknown else re.escape(part)
-            for number, (part, _, _) in enumerate(parts)
-        )
-        for value in resolved:
-            fits = re.fullmatch(shape, value, re.DOTALL) if isinstance(value, str) else None
-            if fits:
-                for number, part in zip(unknown, fits.groups(), strict=True):
-                    parts[number] = (part, parts[number][1], part)
-                break
+        real = _text(resolved)
+        split = _split(real, [None if n in unknown else p[0] for n, p in enumerate(parts)])
+        if split is None:
+            # It does not say what the agent wrote, so nothing in it counts as typed.
+            labels = frozenset().union(*(part[1].labels for part in parts if part[1]))
+            return [(real, _Copy(labels, ""), real)]
+        for number in unknown:
+            parts[number] = (split[number], parts[number][1], split[number])
         return parts
 
     def _copies(self, value: Any, origin: _Copy) -> list[_Copy]:
@@ -524,8 +576,15 @@ class TokenVault:
             return []
         number = _number(text)
         plain = number is not None and len(_digits(text)) < 6
+        pattern: re.Pattern[str] | None
         worded = any(char.isalnum() for char in text) and not plain
-        pattern = _recognise(text).pattern if worded else None
+        if worded and len(text) < MIN_KNOWN_LENGTH and text.isalnum():
+            # "HIV2" holds it, and "about" does not hold "AB".
+            before = r"(?<!\d)" if text[0].isdigit() else r"(?<![^\W\d_])"
+            after = r"(?!\d)" if text[-1].isdigit() else r"(?![^\W\d_])"
+            pattern = re.compile(before + re.escape(text) + after)
+        else:
+            pattern = _recognise(text).pattern if worded else None
         return [replace(origin, text=text, number=number, pattern=pattern)]
 
     # -- internals ------------------------------------------------------------
@@ -700,12 +759,20 @@ class TokenVault:
             # by chance the same, and without it the answer would be of no use.
             names = replace(reading, typed=(), names=True)
             for key, child in data.items():
-                rendered[scrub(str(key), "", names)] = self._render(
+                declared = not path and key in reading.fields
+                rendered[str(key) if declared else scrub(str(key), "", names)] = self._render(
                     child, field_labels, (*path, str(key)), reading
                 )
             return rendered
         if isinstance(data, (list, tuple, Set)):
             items = sorted(data, key=canonical_json) if isinstance(data, Set) else data
+            if any(len(value.beside) > 1 for value in reading.sent):
+                held = frozenset(
+                    fold(_text(item).strip())[0]
+                    for item in items
+                    if not isinstance(item, (Mapping, list, tuple, Set))
+                )
+                reading = replace(reading, typed=_typed_here(reading.sent, held))
             return [
                 self._render(child, field_labels, (*path, index), reading)
                 for index, child in enumerate(items)
@@ -783,7 +850,7 @@ class TokenVault:
                     tally.tokenised += 1
                 elif span.labels - clear:
                     found = piece[span.start : span.end]
-                    theirs = by_agent or typed.hold(span.start, span.end)
+                    theirs = by_agent or span.written or typed.hold(span.start, span.end)
                     token = self.protect_all(
                         found, span.labels, written=theirs and not self._was_shown(found)
                     )
@@ -851,10 +918,10 @@ class TokenVault:
 
         def look(copies: Sequence[_Copy], taken: _Places) -> None:
             for copy in copies:
-                for start, end in copy.places(folded):
+                for start, end, same in copy.places(folded):
                     first, last = origin[start], origin[end - 1] + 1
                     if not own.hold(first, last) and not taken.touch(first, last):
-                        spans.append(_Span(first, last, copy.labels, token=copy.token))
+                        spans.append(_put_back(first, last, copy, same=same))
 
         look([*reading.unkept, *(copy for copy in sent if not copy.written)], _Places())
         taken = _Places((span.start, span.end) for span in [*known, *spans])
@@ -960,10 +1027,11 @@ def _repeated(
             folded, at, at + upto, letters=not long
         ):
             for start, end, copy in value.sent:
-                end = min(end, upto)
+                # The first four digits must not turn into the whole account number.
+                cut, end = end > upto, min(end, upto)
                 if start < end:
                     first, last = origin[at + start], origin[at + end - 1] + 1
-                    back.append(_Span(first, last, copy.labels, token=copy.token))
+                    back.append(_put_back(first, last, copy, same=not cut))
 
     for value in typed:
         if value.in_list:
@@ -977,18 +1045,66 @@ def _repeated(
         if len(begin) >= MIN_KNOWN_LENGTH and value.folded.startswith(begin):
             add(lead, value, len(begin))
         number = value.number
-        for start, end in _same_number(folded, number) if number is not None else ():
+        for start, end, same in _same_number(folded, number) if number is not None else ():
             first, last = origin[start], origin[end - 1] + 1
-            back += [_Span(first, last, copy.labels, token=copy.token) for *_, copy in value.sent]
+            back += [_put_back(first, last, copy, same=same) for *_, copy in value.sent]
             if value.own and (short or len(value.folded) >= MIN_KNOWN_LENGTH):
                 own.append((first, last))
     # Two arguments may be the same, or one may hold the other. The longest is the place.
-    back.sort(key=lambda span: (span.start, -span.end))
+    # 5200.5 is the beginning of 5200.50 and also the same number. Then it is the number.
+    back.sort(key=lambda span: (span.start, -span.end, span.token is None))
     kept: list[_Span] = []
     for span in back:
         if not kept or span.start >= kept[-1].end:
             kept.append(span)
     return own, kept
+
+
+def _is_list(value: Any) -> bool:
+    return isinstance(value, (list, tuple))
+
+
+def _typed_here(sent: Sequence[Typed], held: frozenset[str]) -> tuple[Typed, ...]:
+    """What the agent sent, as it counts in a list with the items ``held``, or in none."""
+    return tuple(
+        replace(value, own=()) if len(value.beside) > 1 and not value.beside <= held else value
+        for value in sent
+    )
+
+
+def _split(text: str, parts: Sequence[str | None]) -> list[str] | None:
+    """``text`` cut at the known parts, from left to right. ``None`` stands for a part that
+    is not known. Each has at least one character. Takes time in step with the text."""
+    found: list[str] = []
+    at = 0
+    for number, part in enumerate(parts):
+        if part is not None:
+            if not text.startswith(part, at):
+                return None
+            found.append(part)
+            at += len(part)
+            continue
+        if number + 1 == len(parts):
+            end = len(text)
+        elif (after := parts[number + 1]) is None:
+            end = at + 1
+        elif number + 2 == len(parts):
+            end = len(text) - len(after)
+        else:
+            end = text.find(after, at + 1)
+        if end <= at:
+            return None
+        found.append(text[at:end])
+        at = end
+    return found if at == len(text) else None
+
+
+def _put_back(start: int, end: int, copy: _Copy, *, same: bool) -> _Span:
+    """A place where a value that was sent comes back. Its token stands there only for the
+    ``same`` value. What is left of it gets a token of its own."""
+    return _Span(
+        start, end, copy.labels, token=copy.token if same else None, written=copy.written
+    )
 
 
 def _stands_alone(folded: str, start: int, end: int, *, letters: bool = True) -> bool:
@@ -1024,17 +1140,15 @@ def _number(text: str) -> Decimal | None:
     return number if number.is_finite() else None
 
 
-def _same_number(folded: str, number: Decimal) -> Iterable[tuple[int, int]]:
-    """Where a folded text has this number, in any spelling. The minus is part of it."""
+def _same_number(folded: str, number: Decimal) -> Iterable[tuple[int, int, bool]]:
+    """Where a folded text has this number, in any spelling, and whether the sign is the
+    same. The minus is part of a negative number. In front of another it stays as text."""
     for match in _NUMBER.finditer(folded):
         if Decimal(match.group().replace(",", "")) == abs(number):
+            # Also in "87mg" and "CVV917". That hides a "T87" as well.
             start, end = match.span()
-            # "5200.5EUR" is the amount. "T187" is a reference, whatever 187 is.
-            if end - start < MIN_KNOWN_LENGTH and not _stands_alone(folded, start, end):
-                continue
-            if number < 0 and start and folded[start - 1] in "-\u2212":
-                start -= 1
-            yield start, end
+            negative = number < 0 and start > 0 and folded[start - 1] in "-\u2212"
+            yield start - negative, end, negative or number >= 0
 
 
 class _Places:
@@ -1141,6 +1255,7 @@ def _merge(spans: list[_Span]) -> list[_Span]:
                     ),
                     None,
                 ),
+                last.written or span.written,
             )
         merged.append(span)
     return merged

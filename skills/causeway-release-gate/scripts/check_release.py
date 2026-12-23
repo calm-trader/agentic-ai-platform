@@ -41,6 +41,7 @@ from _support import (
     sources_of,
 )
 
+from causeway.conformance.catalogue import WIRING_CHECK
 from causeway.contracts.risk import RiskTier
 from causeway.errors import CausewayError
 from causeway.lint import Severity, lint_app, lint_paths
@@ -86,6 +87,7 @@ def main() -> int:
     options.add_argument("--results", type=Path, help="folder with the other skills' JSON results")
     options.add_argument("--signoffs", type=Path, help="what people signed for this release")
     options.add_argument("--production", help="module:function returning the production Platform")
+    options.add_argument("--open-store", help="module:function opening a test store of your class")
     options.add_argument("--framework-tests", type=Path, help="a checkout of Causeway")
     options.add_argument("--print-release", action="store_true")
     args = options.parse_args()
@@ -103,13 +105,14 @@ def main() -> int:
 
     stops: list[Finding] = []
     asked: list[Condition] = []
+    built: list[Platform] = []
     earlier = results(args.results, release)
     excepted = exceptions(earlier)
     for part in (
         linted(spec, entry_of(args.app), {(item["waiver"], item["reason"]) for item in excepted}),
         irreversible(excepted, spec.use_case.owner),
         stages(spec, earlier),
-        wired(spec, args.production, release),
+        wired(spec, args.production, release, built),
     ):
         for item in part:
             (stops if isinstance(item, Finding) else asked).append(item)  # type: ignore[arg-type]
@@ -117,7 +120,8 @@ def main() -> int:
     outcomes: dict[str, str] = {}
     tried: tuple[dict[str, Any], ...] = ()
     try:
-        tried = conformance(spec)
+        # The platform that goes live, so that another guard or store in it is seen.
+        tried = conformance(built[0] if built else spec, open_store=args.open_store)
         outcomes = by_check(tried)
         if PASS not in outcomes.values():
             stops.append(Finding("CONFORMANCE", spec.name, "no check passed", "Find out why."))
@@ -125,7 +129,10 @@ def main() -> int:
         stops.append(Finding("CONFORMANCE", spec.name, str(exc), "Not evidenced is not a pass."))
     for name, state in sorted(outcomes.items()):
         if state == FAIL:
-            stops.append(Finding("CONFORMANCE", name, "the check fails", "Repair the control."))
+            why = "the check fails"
+            if name == WIRING_CHECK:
+                why += ": " + "; ".join(r["detail"] for r in tried if r["check"] == name)
+            stops.append(Finding("CONFORMANCE", name, why, "Repair the control."))
     if args.framework_tests:
         outcomes |= framework(spec.profile.controls, args.framework_tests)
 
@@ -219,8 +226,11 @@ def stages(
             yield Finding("STAGE", name, f"its check {why}", "Run that skill on this release.")
 
 
-def wired(spec: AppSpec, reference: str | None, release: str) -> Iterator[Finding | Condition]:
-    """The production wiring: durable store, real keys, a validated judge."""
+def wired(
+    spec: AppSpec, reference: str | None, release: str, built: list[Platform] | None = None
+) -> Iterator[Finding | Condition]:
+    """The production wiring: durable store, real keys, a validated judge. A platform that
+    is right goes into ``built``, for the attacks to look at."""
     if reference is None:
         yield Condition(
             "deployment",
@@ -244,6 +254,8 @@ def wired(spec: AppSpec, reference: str | None, release: str) -> Iterator[Findin
         )
     elif release_id(platform.spec) != release:
         yield Finding("DEPLOYMENT", reference, "it runs another app or version", "Release one app.")
+    elif built is not None:
+        built.append(platform)
 
 
 def by_check(results: Iterable[Mapping[str, Any]]) -> dict[str, str]:

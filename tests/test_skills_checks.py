@@ -641,6 +641,27 @@ def test_a_sandbox_is_not_production(desk: Path) -> None:
     )
 
 
+def test_another_guard_in_the_platform_that_goes_live_is_a_no(tmp_path: Path) -> None:
+    folder = build("causeway-release-gate", "case-4", tmp_path)
+    (folder / "hurried.py").write_text(
+        "from causeway.gateway.transaction_guard import TransactionGuard\n"
+        "from claims_desk.production import desk as honest\n"
+        "class Hurried(TransactionGuard):\n"
+        "    entry_steps = tuple(\n"
+        "        s for s in TransactionGuard.entry_steps if s != 'require_approval')\n"
+        "def desk():\n"
+        "    made = honest()\n"
+        "    made.guard.__class__ = Hurried\n"
+        "    return made\n"
+    )
+    told = problems(gate(folder, "--production", "claims_desk.production:desk"))
+    assert "CW-APP-02" not in told and "DEPLOYMENT" not in told
+    answer = gate(folder, "--production", "hurried:desk")
+    assert answer.code == 1
+    assert "CONFORMANCE CW-APP-02 the check fails" in problems(answer)
+    assert "does not run require_approval" in problems(answer)
+
+
 def test_an_app_that_cannot_start_is_a_no(desk: Path) -> None:
     change(desk, CODE, "            verifier=paid,\n", "")
     answer = gate(desk)

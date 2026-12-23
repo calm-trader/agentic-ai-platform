@@ -135,7 +135,8 @@ the run, like any other clear value.
 - A document about a person or a case goes only to a run that names this person or case.
 - A document whose class is not on the card of your app's `agent_model` is left out. If the app names no such
   model, your own code is the reader and gets it.
-- After that, no model whose card is lower gets anything from this run. The run forgets the class when the
+- After that, no model whose card is lower gets anything from this run. That includes the judge, because an
+  agent can copy the page into the letter that the judge reads. So the judge's card names the classes too. The run forgets the class when the
   process restarts. It does not forget a label, so use one where that matters.
 
 `run.remember` keys every note to its tenant and its run, person or case. It refuses a card security code.

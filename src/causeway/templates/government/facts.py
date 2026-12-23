@@ -7,7 +7,7 @@ client for your own system and keep ``AgencyFacts``: policy believes only what i
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 from causeway.contracts.facts import Fact, FactRequest
 from causeway.gateway.facts import answer
@@ -51,7 +51,9 @@ class Agency:
         }
     )
     ai_uses: dict[str, AiUse] = field(
-        default_factory=lambda: {"AI-001": AiUse(approved_until=date(2027, 11, 30))}
+        default_factory=lambda: {
+            "AI-001": AiUse(approved_until=datetime.now(UTC).date() + timedelta(days=90))
+        }
     )
     """Invented: nobody has approved this use. It ends soon, so that you notice. Read your
     agency's own inventory here before the app touches a real case."""

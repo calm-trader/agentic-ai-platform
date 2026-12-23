@@ -4,7 +4,7 @@
 
 `causeway lint --app your_app.app:build` reads your source code and your declarations. It looks for
 two things: ways around the guard, and declarations too weak to mean anything. There are
-<!-- fact:lint.count -->45<!-- /fact --> rules.
+<!-- fact:lint.count -->46<!-- /fact --> rules.
 
 <!-- fact:lint.table -->
 
@@ -55,6 +55,7 @@ two things: ways around the guard, and declarations too weak to mean anything. T
 | `CWL217` | warning | threshold that changes nothing |
 | `CWL218` | warning | money paid with no person and no running total |
 | `CWL219` | error | limit that starts again too soon |
+| `CWL220` | warning | takes something away with no notice asked for |
 
 <!-- /fact -->
 
@@ -113,6 +114,11 @@ that calls something and then returns `True` is allowed too, because that call m
 nothing up over a day. As a second limit, beside a longer one, it is fine. It is an error for money and a
 warning for a count. One hour is our choice. An hourly limit can still be used 24 times a day, and no rule
 can say what is too much for your business.
+
+`CWL220` works under a profile that asks for a notice, such as `government`. It reports an action that is R3 or
+cannot be undone, whose name says that it takes something away (suspend, deny, reduce, recover), and that a rule
+allows for a purpose with no notice. It reads only the name and the first word of the summary. An action with
+another name is not reported.
 
 ## What it cannot see
 

@@ -173,6 +173,12 @@ RULES: dict[str, RuleInfo] = {
         E,
         "Give one limit a window of an hour or more. A shorter one can stand beside it.",
     ),
+    "CWL220": RuleInfo(
+        "takes something away with no notice asked for",
+        W,
+        "If it takes a benefit away, make it R3 and allow it only for a purpose for which the "
+        "profile asks for a notice. If it does not, give it a name that says what it does.",
+    ),
 }
 
 

@@ -957,7 +957,7 @@ class TransactionGuard:
         intent = attempt.act
         attempt.agent_note = (
             self.vault(intent.run_id)
-            .view({"note": attempt.agent_note}, {}, to_agent=False)
+            .view({"note": attempt.agent_note}, {}, to_agent=False, fields={"note"})
             .data["note"]
         )
         check_arguments(attempt.cap, intent.arguments, attempt.argument_labels, self._labels)
@@ -1496,7 +1496,7 @@ class TransactionGuard:
             clear = frozenset()
         vault = self._output_vault(attempt.act.run_id)
         sent = vault.typed_in(attempt.written, attempt.act.arguments)
-        shown = vault.view(released, by_field, clear=clear, typed=sent)
+        shown = vault.view(released, by_field, clear=clear, typed=sent, fields=released.keys())
         attempt.output, attempt.clear_labels = shown.data, shown.clear
         if shown.clear:
             self._store.add_run_labels(attempt.act.run_id, shown.clear)

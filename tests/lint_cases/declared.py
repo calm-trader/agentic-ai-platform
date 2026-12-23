@@ -17,6 +17,7 @@ from causeway.contracts.facts import Fact, FactRequest
 from causeway.contracts.human import ApprovalRequirement
 from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.policy import Obligation
+from causeway.contracts.purpose import Purpose
 from causeway.contracts.risk import RiskTier
 from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect
 from causeway.profiles import load_profile
@@ -164,6 +165,30 @@ class App:
             ),
             fact_providers=(ConsentRecords(),),
             roles=self.roles,
+        )
+
+
+@dataclass
+class Agency(App):
+    """An agency that can stop a payment."""
+
+    purpose: str | None = None
+
+    def __init__(self, purpose: str | None, **changes: Any) -> None:
+        stop = {"id": "payment.suspend", "summary": "Suspend one payment", **changes}
+        super().__init__(capabilities=[READ, replace(PAY, **stop)])
+        self.purpose = purpose
+
+    def spec(self) -> AppSpec:
+        made = super().spec()
+        (pack,) = made.domain_packs
+        purposes = frozenset({self.purpose} if self.purpose else ())
+        rules = tuple(replace(rule, purposes=purposes) for rule in pack.rules)
+        return replace(
+            made,
+            profile=load_profile("government"),
+            domain_packs=(replace(pack, rules=rules),),
+            purposes=(Purpose("yearly_check", "Yearly check", "continuing_review"),),
         )
 
 
@@ -318,6 +343,10 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
                 Limit(LimitScope.SUBJECT, timedelta(days=30), max_count=3),
             ),
         ),
+    },
+    "CWL220": {
+        "a payment stopped as service to the claimant": lambda: Agency("claimant_service"),
+        "for any purpose": lambda: Agency(None),
     },
     "CWL216": {
         "misspelled in a deny rule": lambda: App(roles=STAFF, deny_role="trainees"),

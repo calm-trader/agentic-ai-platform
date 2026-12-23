@@ -63,6 +63,9 @@ _NAME: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _PYTHON_ONLY: Final = re.compile(r"\(\?(?![:=!])|\\[AZ]|[*+?}]\+")
 """Pattern syntax that JSON Schema's dialect lacks or reads differently."""
 
+_TOKEN: Final = {"type": "string", "pattern": r"^\[[A-Za-z0-9_.\-]+:[a-p]{10,64}\]$"}
+"""A token on its own, for an argument that is otherwise not a text."""
+
 ToolResult = dict[str, Any]
 """What a model gets back. ``status`` is ``done``, ``needs_approval`` or ``refused``."""
 
@@ -199,8 +202,12 @@ def _argument(spec: ArgumentSpec) -> dict[str, Any]:
                 schema["pattern"] = r"^-?[0-9]+(\.[0-9]+)?$"
         case ArgumentType.STRING_LIST:
             schema = {"type": "array", "items": _text_schema(spec, text, tokens=tokens)}
+            if tokens and "enum" in schema["items"]:
+                schema["items"] = {"anyOf": [schema["items"], _TOKEN]}
         case _:
             schema = _text_schema(spec, text, tokens=tokens)
+    if tokens and (schema["type"] != "string" or "enum" in schema):
+        schema = {"anyOf": [schema, _TOKEN]}
     return {**schema, "description": " ".join(text)}
 
 

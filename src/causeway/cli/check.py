@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from ..authority.ecdsa import EcdsaSigner
+from ..authority.issuer import DEFAULT_LIFETIME
 from ..authority.signer import Signer
 from ..errors import CausewayError, EvidenceChainBroken, SignatureInvalid
 from ..evidence import (
@@ -205,6 +206,9 @@ def _prove(
     ours = {check for check in named if check.startswith("CW-")}
     if ours:
         report = report or _conform(app, ours, opener)
+    elif report is None and any(claim.facts for claim in claims):
+        # Only the ordinary calls, for the facts they ask for. The gate has them already.
+        report = _conform(app, ())
     found = _run_tests(named - ours)
     proof = {}
     for claim in claims:
@@ -494,7 +498,14 @@ def _platform_notes(target: Target) -> list[str]:
     where += f"{built.signer.algorithm} signatures"
     if built.environment != PRODUCTION:
         where += ": what the profile asks of production was not checked"
-    return [where]
+    notes = [where]
+    lifetime = built.issuer._default_lifetime
+    if lifetime > DEFAULT_LIFETIME:
+        notes.append(
+            f"its signed envelopes last {lifetime}, and the attacks ran with {DEFAULT_LIFETIME}: "
+            "a copied one is good for as long, and so is a role that was taken away"
+        )
+    return notes
 
 
 def gate(args: argparse.Namespace) -> Outcome:
@@ -523,12 +534,20 @@ def gate(args: argparse.Namespace) -> Outcome:
         ]
 
     def run_conform() -> list[str]:
+        from ..conformance.report import NOT_TESTED as UNTRIED
+
         # The platform itself when there is one, so that a guard put into it is seen.
         reports.append(_conform(target.built or target.spec, None, args.open_store))
         seen = {r.check_id for r in reports[0].results if r.status == "pass"}
         idle = sorted({r.check_id for r in reports[0].results if r.status != "fail"} - seen)
         if idle:
             notes["conformance"].append(f"had nothing to try in this app: {', '.join(idle)}")
+        # A check that held on one capability says nothing about another.
+        notes["conformance"] += [
+            f"{r.check_id} {r.capability}: {r.detail}"
+            for r in reports[0].results
+            if r.status == "not_applicable" and r.detail.startswith(UNTRIED) and r.capability
+        ]
         return [
             f"{r.check_id} {r.capability or 'app'}: {r.detail or r.title}"
             for r in reports[0].failures

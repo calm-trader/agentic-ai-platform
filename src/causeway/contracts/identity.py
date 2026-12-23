@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
 from typing import Final
 
@@ -85,6 +85,10 @@ class Principal:
     def __post_init__(self) -> None:
         if not 0.0 <= self.session_risk <= 1.0:
             raise ValueError("session_risk must be within [0, 1]")
+        proved = self.authenticated_at
+        if proved is not None and proved.tzinfo is not None:
+            # In local time, fifteen minutes can be an hour more when the clocks change.
+            object.__setattr__(self, "authenticated_at", proved.astimezone(UTC))
 
 
 _INVISIBLE: Final = frozenset(

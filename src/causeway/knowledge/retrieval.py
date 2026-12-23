@@ -90,9 +90,11 @@ class RetrievalResult:
 
         The gateway decides what the particular model may see. Use this when a model is
         cleared for the data; use ``as_state`` for everything else.
+
+        The query is not in it. It is the agent's own words, and the gateway would read it as
+        text from a record: a right guess in it would come back as a token.
         """
         state: dict[str, Any] = {
-            "query": self.query,
             "sources": [
                 {
                     "citation": chunk.citation(),
@@ -120,7 +122,8 @@ class RetrievalResult:
         so labelled text is left out. The query is the agent's own words, so a value in it
         that the agent was never shown stays as it is. A token would confirm the guess.
         """
-        state, labels = self.labelled_state()
+        found, labels = self.labelled_state()
+        state = {"query": self.query, **found}
         if vault is not None:
             shown: dict[str, Any] = vault.view(state, labels, written=is_query).data
             return shown
@@ -131,7 +134,7 @@ class RetrievalResult:
 
 
 def is_query(path: Path) -> bool:
-    """Which part of ``labelled_state`` the agent wrote. For ``TokenVault.view``."""
+    """Which part of ``as_state`` the agent wrote. For ``TokenVault.view``."""
     return path == ("query",)
 
 

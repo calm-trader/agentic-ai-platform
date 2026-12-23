@@ -17,6 +17,7 @@ from tests.lint_cases.declared import (
     PAY,
     READ,
     TODAY,
+    Agency,
     App,
     pay_and_tell,
     small_payments,
@@ -179,3 +180,16 @@ def test_a_waiver_at_the_declaration_applies(tmp_path: Path) -> None:
     assert [(w.rule, w.used) for w in report.waivers] == [("CWL207", True)]
     fixed = lint_app(CLEAN(), source_paths=[source, HERE], today=TODAY)
     assert [f.rule for f in fixed.findings] == ["CWL003"]
+
+
+@pytest.mark.parametrize(
+    "app",
+    [
+        Agency("eligibility_determination"),
+        Agency("yearly_check"),
+        Agency("claimant_service", id="claimant.send_letter", summary="Send a letter"),
+    ],
+    ids=["a purpose with a notice", "a narrower one", "takes nothing away"],
+)
+def test_an_action_with_a_notice_or_with_no_need_of_one_is_fine(app: App) -> None:
+    assert "CWL220" not in {f.rule for f in lint_app(app.spec(), today=TODAY).findings}

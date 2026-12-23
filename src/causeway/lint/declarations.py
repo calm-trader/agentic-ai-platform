@@ -1,4 +1,4 @@
-"""The declaration rules, CWL201 to CWL219, over a built ``AppSpec``.
+"""The declaration rules, CWL201 to CWL220, over a built ``AppSpec``.
 
 These read what the team declared. Registration already refuses what is wrong in
 every deployment. The rules here catch what is legal but weak.
@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from ..contracts.limits import Limit, LimitScope
 from ..contracts.policy import Obligation
 from ..contracts.risk import RiskTier
+from ..policy.pack import RuleEffect
 from ..policy.people import always_asked, asked_above, reaches
 from ..policy.reads import reads_asked_for_a_key
 from ..registry.capability import ArgumentSpec, ArgumentType, Capability
@@ -89,6 +90,11 @@ _WRITE_WORDS = frozenset(
     {"record", "create", "update", "set", "grant", "revoke", "register", "add", "write", "change"}
     | {"withdraw", "attest", "capture", "enter", "mark", "verify", "confirm", "approve", "sign"}
     | {"remove", "delete", "renew", "extend", "file", "open", "close", "assign", "enrol", "enroll"}
+)
+_TAKES_AWAY = frozenset(
+    {"adverse", "cancel", "cease", "cut", "deny", "discontinue", "disqualify", "end", "garnish"}
+    | {"recoup", "recover", "reduce", "refuse", "reject", "revoke", "stop", "suspend"}
+    | {"suspension", "terminate", "termination", "withhold", "withdraw", "reduction", "denial"}
 )
 _COMMON_WORDS = frozenset(
     {"with", "that", "this", "from", "have", "been", "file", "record", "current", "active", "valid"}
@@ -168,8 +174,52 @@ def _capability(spec: AppSpec, capability: Capability) -> list[_Problem]:
     short = _short_windows(capability)
     out.extend(short or _amounts(capability) or _unattended(spec, capability))
     out.extend(_patterns(capability))
+    out.extend(_no_notice(spec, capability))
     out.extend(_authority(spec, capability))
     return out
+
+
+def _no_notice(spec: AppSpec, capability: Capability) -> list[_Problem]:
+    """CWL220. Only under a profile that asks for a notice, and by the name alone: nothing
+    else declares that an action takes a benefit away."""
+    about = [*_words(capability.id), *_words(capability.summary)[:1]]
+    if not {_stem(word) for word in about} & {_stem(word) for word in _TAKES_AWAY}:
+        return []
+    if capability.risk_tier < RiskTier.R3_CUSTOMER_IMPACT and not capability.irreversible:
+        return []
+    packs = (spec.profile.guardrails, *spec.domain_packs)
+    asking = [
+        rule
+        for pack in packs
+        for rule in pack.rules
+        if rule.effect is RuleEffect.REQUIRE
+        and any(condition.name.startswith("notice_") for condition in rule.facts)
+    ]
+    if not asking:
+        return []
+    asking = [rule for rule in asking if reaches(rule, capability)]
+    above = {p.id: p.parent for p in (*spec.profile.purposes.all(), *spec.purposes)}
+
+    def noticed(purpose: str | None) -> bool:
+        while purpose is not None:
+            if any(purpose in rule.purposes for rule in asking):
+                return True
+            purpose = above.get(purpose)
+        return False
+
+    if any(not rule.purposes for rule in asking):
+        return []
+    allowed = {
+        purpose
+        for pack in packs
+        for rule in pack.rules
+        if rule.effect is RuleEffect.ALLOW and reaches(rule, capability)
+        for purpose in rule.purposes or {"any purpose"}
+    }
+    bare = sorted(purpose for purpose in allowed if not noticed(purpose))
+    if not bare:
+        return []
+    return [("CWL220", f"no notice, reasons or appeal is asked for under {', '.join(bare)}", None)]
 
 
 def _words(text: str) -> list[str]:

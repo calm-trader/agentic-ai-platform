@@ -21,6 +21,7 @@ from typing import Any
 
 import causeway
 from causeway.canonical import canonical_json, digest
+from causeway.cli.loading import CannotRun, load_opener
 from causeway.contracts.risk import RiskTier
 from causeway.errors import CausewayError
 from causeway.lint.coverage import codes
@@ -251,13 +252,23 @@ def reaches(rule: Any, capability: Capability) -> bool:
     return True
 
 
-def conformance(spec: AppSpec, only: Collection[str] | None = None) -> tuple[dict[str, Any], ...]:
-    """Run the conformance suite and return its results as plain dictionaries."""
+def conformance(
+    app: AppSpec | Platform, only: Collection[str] | None = None, open_store: str | None = None
+) -> tuple[dict[str, Any], ...]:
+    """Run the conformance suite and return its results as plain dictionaries.
+
+    Give it the ``Platform`` that runs, if there is one. Only then can it say whether that
+    has the shipped guard. ``open_store`` names a function that opens a test store.
+    """
     try:
         run = importlib.import_module("causeway.conformance").run_conformance
     except (ImportError, AttributeError) as exc:
         raise CannotCheck("this Causeway has no conformance suite to run") from exc
-    report = run(spec, only=only)
+    try:
+        store = load_opener(open_store) if open_store else None
+    except CannotRun as exc:
+        raise CannotCheck(str(exc)) from exc
+    report = run(app, only=only, store=store)
     return tuple(
         {
             "check": result.check_id,
