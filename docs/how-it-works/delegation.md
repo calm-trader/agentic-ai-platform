@@ -68,8 +68,9 @@ more than those. A wish for more is refused, and the refusal is in the record as
 ## One run, one person
 
 `subject` ties a run to one patient, customer or claimant. An action about someone else is refused with
-`subject_mismatch`. A write that names nobody is refused with `subject_missing`. Only a plain read that
-returns nothing protected may leave the person out.
+`subject_mismatch`. A write that names nobody is refused with `subject_missing`. Only a plain read
+that has no protected output may leave the person out. It does not help to leave that output out of
+`fields`, because a count of the hits already says something about people.
 
 ## The wait is longer than the envelope
 
