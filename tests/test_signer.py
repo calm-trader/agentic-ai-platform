@@ -36,7 +36,8 @@ def test_a_signature_holds_only_for_what_was_signed(signer: Signer) -> None:
     body = {"amount": Decimal("1.0"), "to": "é"}
     signature, key_id = signer.sign("vote", body)
     assert key_id == signer.active_key_id == "k1"
-    assert signer.verify("vote", {"to": "e\u0301", "amount": Decimal("1.0")}, signature, key_id)
+    assert signer.verify("vote", {"to": "é", "amount": Decimal("1.0")}, signature, key_id)
+    assert not signer.verify("vote", {**body, "to": "e\u0301"}, signature, key_id)
     assert not signer.verify("vote", {**body, "amount": Decimal("9.0")}, signature, key_id)
     assert not signer.verify("vote", body, signature, "k2")
     for garbage in ("", "zz", "é", signature[:-2], signature + "00"):

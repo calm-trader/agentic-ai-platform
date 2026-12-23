@@ -127,7 +127,6 @@ class HmacSigner:
                 self._keys[active_key_id], b"causeway/1/tag-key", hashlib.sha256
             ).digest()
         self._tag_key = check_key("tag_key", tag_key)
-        self._weak = is_weak(tag_key) or any(is_weak(key) for key in self._keys.values())
 
     @property
     def algorithm(self) -> str:
@@ -152,13 +151,22 @@ class HmacSigner:
     @property
     def weak_key(self) -> bool:
         """Whether a key is plainly not random. A platform in production refuses that."""
-        return self._weak
+        return any(is_weak(key) for key in (self._tag_key, *self._keys.values()))
 
     def add_key(self, key_id: str, secret: bytes) -> None:
-        """Add a key for verification without signing with it."""
+        """Add a key for verification without signing with it.
+
+        A platform looks at ``weak_key`` only when it starts. So a signer whose keys are
+        good takes no weak one later.
+        """
         if key_id in self._keys:
             raise ConfigurationError(f"key {key_id!r} exists; a new key needs a new id")
-        self._keys[key_id] = check_key(f"key {key_id!r}", secret)
+        check_key(f"key {key_id!r}", secret)
+        if is_weak(secret) and not self.weak_key:
+            raise ConfigurationError(
+                f"key {key_id!r} is not random; make one with secrets.token_bytes(32)"
+            )
+        self._keys[key_id] = secret
 
     def rotate_to(self, key_id: str) -> None:
         """Sign with ``key_id`` from now on. Older signatures still verify."""
