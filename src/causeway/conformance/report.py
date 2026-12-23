@@ -16,8 +16,9 @@ if TYPE_CHECKING:
 Status = Literal["pass", "fail", "not_applicable"]
 
 NOT_TESTED: Final = "not tested: "
-"""Starts the detail of a check that could not run because the ordinary call fails. It
-counts as a failure, because an untested control is not a working one."""
+"""Starts the detail of a check that could not run. It counts as a failure when the ordinary
+call fails, because an untested control is not a working one. When the sample only gives the
+check nothing to try, it is ``not_applicable``, and the report names it."""
 
 _WIDTH = 96
 
@@ -167,6 +168,10 @@ class ConformanceReport:
         if status == "not_applicable":
             for detail, _ in _grouped(results):
                 yield from _wrap(detail, " " * 17)
+        elif status == "pass":
+            for r in results:
+                if r.status == "not_applicable" and r.detail.startswith(NOT_TESTED):
+                    yield from _wrap(f"{r.capability}: {r.detail}", " " * 17)
 
     def _reach(self, check: Check) -> str:
         """``  [1 of 3]`` when a control applies to some of the capabilities, not to all."""

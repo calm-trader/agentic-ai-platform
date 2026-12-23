@@ -118,6 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     outside.add_argument(
         "--run", action="store_true", help="run every check that an enforced control names"
     )
+    outside.add_argument("--open-store", metavar="MODULE:FUNCTION", help=OPEN_STORE)
     outside.set_defaults(func=check.controls)
 
     gate = commands.add_parser(

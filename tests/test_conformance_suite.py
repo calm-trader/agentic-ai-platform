@@ -20,6 +20,7 @@ from causeway.policy.engine import PolicyEngine
 from causeway.registry.capability import Capability
 from causeway.sdk.app import AppSpec, Sample
 from causeway.sdk.platform import Platform
+from conform_kit import build, with_sample
 
 
 @pytest.fixture(scope="module")
@@ -137,6 +138,55 @@ def test_an_application_without_the_feature_is_told_so_and_not_passed() -> None:
     assert all(result["detail"] for result in check["results"])
     refund = [r for r in check["results"] if r["capability"] == "refund.pay"]
     assert [r["status"] for r in refund] == ["not_applicable"]
+
+
+def _result(spec: AppSpec, check: str, capability: str) -> Any:
+    report = run_conformance(spec, only={check})
+    (result,) = [r for r in report.results if (r.check_id, r.capability) == (check, capability)]
+    return result, report
+
+
+def test_a_sample_without_a_protected_field_does_not_prove_the_mask() -> None:
+    open_only = {"member": "TI-0042", "parts": ["berth"]}
+    spec = build(samples=with_sample("member.read", arguments=open_only))
+    result, _ = _result(spec, "CW-DATA-06", "member.read")
+    assert result.status == "pass" and "1 protected" in result.detail  # it asked for one itself
+
+    (pack,) = spec.domain_packs
+    rules = tuple(
+        replace(r, permitted_fields=frozenset({"berth"})) if r.id == "allow-member.read" else r
+        for r in pack.rules
+    )
+    result, report = _result(
+        replace(spec, domain_packs=(replace(pack, rules=rules),)), "CW-DATA-06", "member.read"
+    )
+    assert result.status == "not_applicable" and result.detail.startswith("not tested: ")
+    assert "not tested: " in report.as_text()
+
+
+def test_only_values_that_were_looked_for_are_counted() -> None:
+    whole, _ = _result(build(), "CW-EV-03", "account.change")
+    spec = build()
+    short = tuple(
+        replace(
+            c,
+            arguments=tuple(
+                replace(a, pattern=r"\d{2}") if a.name == "number" else a for a in c.arguments
+            ),
+        )
+        for c in spec.capabilities
+    )
+    sample = {"member": "TI-0042", "account_ref": "acc-007", "number": "55"}
+    result, _ = _result(
+        replace(
+            spec, capabilities=short, samples=with_sample("account.change", arguments=sample)
+        ),
+        "CW-EV-03",
+        "account.change",
+    )
+    assert whole.detail.startswith("4 marked") and "not looked for" not in whole.detail
+    assert result.detail.startswith("3 marked")
+    assert result.detail.endswith("not looked for: the argument 'number'")
 
 
 def test_no_capabilities_at_all_is_not_a_pass() -> None:

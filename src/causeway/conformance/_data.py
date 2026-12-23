@@ -15,6 +15,7 @@ from ..protect import MIN_KNOWN_LENGTH, accepted_labels, is_prose
 from ..registry.capability import ArgumentSpec, ArgumentType
 from .attacks import check, token_labels
 from .bench import Case, NotApplicable, canaries, fail, require
+from .report import NOT_TESTED
 from .variants import accepts, similar
 
 TOKEN = re.compile(r"\[[^\[\]]+\]")
@@ -289,9 +290,23 @@ def masked_output(case: Case) -> str:
     labels = {spec.name: spec.label for spec in capability.outputs if spec.label is not None}
     if not labels:
         raise NotApplicable("returns no protected data")
-    receipt = case.baseline.outcome.receipt
+    call = case.bench().call()
+    receipt, ran = case.baseline.outcome.receipt, case.baseline.ran
+    where = capability.bindings.fields
+    for name in sorted(labels) if where else ():
+        if (ran.grant.fields or frozenset()) & set(labels):
+            break
+        # The sample asks for open fields only. Ask for a protected one in its place.
+        arguments = {**call.arguments, str(where): [name]}
+        if accepts(capability, arguments):
+            other = case.bench()
+            tried = other.finish(replace(other.call(), arguments=arguments))
+            if tried.kind == "done":
+                call, receipt, ran = replace(call, arguments=arguments), tried.receipt, (
+                    other.world.ran[-1]
+                )
     output = dict(receipt.output) if receipt else {}
-    granted = (case.baseline.ran.grant.fields or frozenset()) & set(labels)
+    granted = (ran.grant.fields or frozenset()) & set(labels)
     text = json.dumps(output, default=str)
     values = canaries(capability)
     for name in sorted(granted):
@@ -301,12 +316,15 @@ def masked_output(case: Case) -> str:
             f"the agent received neither a token nor a marker for {name!r}",
         )
     if not granted:
-        return "the ordinary call returns none of the protected fields"
+        raise NotApplicable(
+            f"{NOT_TESTED}the sample may read none of its protected fields: {', '.join(labels)}. "
+            "Give a sample that may"
+        )
 
     # The other half: an agent whose model is cleared may read the value, and the run has
     # to remember that it did.
     bench = case.bench(agent_cleared=True)
-    outcome = bench.must_finish(bench.call())
+    outcome = bench.must_finish(replace(bench.call(), arguments=call.arguments))
     seen = bench.platform.store.add_run_labels(outcome.run_id, frozenset())
     clear = json.dumps(dict(outcome.receipt.output) if outcome.receipt else {}, default=str)
     for name in sorted(granted):
@@ -348,7 +366,7 @@ def uncleared_judge(case: Case) -> str:
     require(bench.world.judge.shown, "the judge was never asked, so nothing was checked for it")
     sent = "\n".join(bench.world.judge.shown)
     for name in names:
-        for value in _texts(call.arguments[name]):
+        for value in texts(call.arguments[name]):
             require(value not in sent, f"the judge was sent the protected value of {name!r}")
     return f"the judge got placeholders for {', '.join(names)}"
 
@@ -379,7 +397,7 @@ def _protectable(case: Case) -> list[tuple[ArgumentSpec, DataLabel]]:
     return found
 
 
-def _texts(value: Any) -> list[str]:
+def texts(value: Any) -> list[str]:
     """The pieces of a value long enough to look for in other text."""
     items = value if isinstance(value, (list, tuple)) else [value]
     return [str(item) for item in items if len(str(item)) >= MIN_KNOWN_LENGTH]

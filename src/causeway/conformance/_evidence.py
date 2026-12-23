@@ -18,8 +18,9 @@ from ..contracts.store import ActionStatus
 from ..errors import ContractViolation, EvidenceChainBroken
 from ..evidence import events
 from ..evidence.anchor import anchor, verify_anchor
-from ..protect import MIN_KNOWN_LENGTH, is_prose
+from ..protect import is_prose
 from ..stores import SqliteStore
+from ._data import texts
 from .attacks import check, prohibition
 from .bench import START, Bench, Case, NotApplicable, Setup, World, canaries, fail, require
 
@@ -147,14 +148,13 @@ def nothing_in_the_open(case: Case) -> str:
         bench.world.facts.answers[case.baseline.facts[0]] = False
         bench.submit(replace(call, key="conformance-key-3" if call.key else None))
 
-    hidden = {f"the output {name!r}": value for name, value in values.items()}
+    hidden: dict[str, Any] = {f"the output {name!r}": value for name, value in values.items()}
     hidden |= {"the agent's note": secret_note, "a reviewer's rationale": "canary-of-the-rationale"}
     labelled = [s.name for s in capability.arguments if s.accepts_labels or is_prose(s)]
     named = capability.bindings.subject
     for name in dict.fromkeys([*labelled, *([named] if named else [])]):
-        value = call.arguments.get(name)
-        if isinstance(value, str):
-            hidden[f"the argument {name!r}"] = value
+        if name in call.arguments:
+            hidden[f"the argument {name!r}"] = call.arguments[name]
     lines = [
         canonical_json(
             {
@@ -166,13 +166,19 @@ def nothing_in_the_open(case: Case) -> str:
         )
         for event in bench.platform.store.events()
     ]
+    skipped = []
     for what, value in hidden.items():
-        if len(value) < MIN_KNOWN_LENGTH or value == call.principal.id:
-            continue
-        whole = re.compile(rf"(?<!\w){re.escape(value)}(?!\w)")
-        if any(whole.search(line) for line in lines):
-            fail(f"{what} can be read in the open ledger")
-    return f"{len(hidden)} marked or protected values are absent from {len(lines)} open events"
+        # Who asked is open. A shorter value would be found by chance, in a number or a date.
+        wanted = [text for text in texts(value) if text != call.principal.id]
+        if not wanted:
+            skipped.append(what)
+        for text in wanted:
+            whole = re.compile(rf"(?<!\w){re.escape(text)}(?!\w)")
+            if any(whole.search(line) for line in lines):
+                fail(f"{what} can be read in the open ledger")
+    looked = len(hidden) - len(skipped)
+    said = f"{looked} marked or protected values are absent from {len(lines)} open events"
+    return said + (f"; not looked for: {', '.join(skipped)}" if skipped else "")
 
 
 @check("CW-EV-04")

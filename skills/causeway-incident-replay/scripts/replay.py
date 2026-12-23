@@ -97,8 +97,8 @@ def told(args: argparse.Namespace, platform: Platform | None, store: Store) -> i
 
 
 def opened(path: Path) -> SqliteStore:
-    """An existing store. Opening a wrong path would create an empty one."""
-    if not path.is_file():
+    """An existing store. Opening a wrong path or an empty file would create an empty one."""
+    if not path.is_file() or path.stat().st_size == 0:
         raise CannotCheck(f"there is no store at {path}")
     return SqliteStore(path)
 

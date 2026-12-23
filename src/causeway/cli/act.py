@@ -20,6 +20,7 @@ from ..profiles import load_profile
 from ..sdk.platform import Platform
 from ..templates import write_template
 from .loading import CannotRun, Outcome, cli_workload, load_app
+from .reading import StoreToCheck
 
 
 def init(args: argparse.Namespace) -> Outcome:
@@ -39,8 +40,7 @@ def reconcile(args: argparse.Namespace) -> Outcome:
     if target.built is None:
         if not args.store:
             raise CannotRun("give --store, or an --app that returns its own Platform")
-        if not Path(args.store).is_file():
-            raise CannotRun(f"there is no store at {args.store}")
+        StoreToCheck(Path(args.store)).close()  # a wrong path must not become a new store
     platform = target.platform(args.store, args.key_file)
     if args.recover:
         platform.guard.recover()
