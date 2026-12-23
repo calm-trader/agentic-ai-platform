@@ -53,7 +53,7 @@ A second process under the same user is not enough, because it can read the guar
 | Replay of a captured call | Each envelope is good for one action | `CW-ID-06` |
 | An amount in one field, another in the payment | The bound is read from what the handler gets | `CW-ARG-02` |
 | Many small ones instead of one large one | A cumulative limit in the starting transaction | `CW-RUN-05` |
-| A changed letter after the approval | The preview is read again and compared | `CW-HUM-09` |
+| A changed letter after the approval | The preview is read again and compared. Your handler gets the approved text for the last moment | `CW-HUM-09` |
 | Two servers, one approval | It is spent once, in one transaction | `CW-RUN-04` |
 | The judge is made to time out | No answer is a no | `CW-POL-03` |
 | A protected value said in other words | What the run has seen decides where it may send | `CW-DATA-04` |

@@ -45,6 +45,7 @@ from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.risk import RiskTier
 from causeway.errors import (
     ContractViolation,
+    NotExecuted,
     PolicyDenied,
 )
 from causeway.judgment.offline import Cue, OfflineSystemOne
@@ -144,6 +145,32 @@ def test_the_reviewer_sees_what_will_be_sent_and_a_later_change_voids_the_yes(
     clinic.decide(item.approval_id, PRIVACY_OFFICER)
     clinic.records.patients["PT-1001"].entries.append(Entry("problems", "A new, private matter"))
     assert runner.resume(run).status is RunStatus.FAILED
+    assert untouched(clinic)
+
+
+@pytest.mark.parametrize("what", [RELEASE, REFILL])
+def test_what_changes_after_the_last_check_is_not_sent(clinic: Clinic, what: str) -> None:
+    if what == RELEASE:
+        run = clinic.run(RELEASE_DESK, "authorized_disclosure", "PT-1001")
+        asked, reviewer = RELEASE_ARGUMENTS, PRIVACY_OFFICER
+    else:
+        run = clinic.run(COORDINATOR, "treatment", "PT-1001")
+        asked, reviewer = REFILL_ASK, PHYSICIAN
+    pause = clinic.waits(run, what, asked, "k")
+    clinic.decide(pause.approval_id, reviewer)
+    store = clinic.platform.store
+    begins = store.begin_action
+
+    def then_changed(*args: Any, **how: Any) -> Any:
+        begun = begins(*args, **how)
+        entry = Entry("problems", "A new, private matter")
+        clinic.records.patients["PT-1001"].entries.append(entry)
+        clinic.records.prescriptions[REFILL_ASK["prescription_id"]].dose = "ten times as much"
+        return begun
+
+    store.begin_action = then_changed  # type: ignore[method-assign]
+    with pytest.raises(NotExecuted):
+        run.act(what, asked, key="k")
     assert untouched(clinic)
 
 

@@ -275,6 +275,42 @@ def test_a_letter_changed_in_place_after_approval_is_not_sent(office: Office) ->
     assert office.case(90001).status == "open"
 
 
+def after_the_start(office: Office, happens: Callable[[], None]) -> None:
+    """Do this once the guard has looked for the last time, and before the handler runs."""
+    store = office.platform.store
+    begins = store.begin_action
+
+    def then(*asked: Any, **how: Any) -> Any:
+        begun = begins(*asked, **how)
+        happens()
+        return begun
+
+    store.begin_action = then  # type: ignore[method-assign]
+
+
+def test_a_letter_changed_after_the_last_check_is_not_sent(office: Office) -> None:
+    waiting = paused(propose_issue(office, 90001, file_notice(office, 90001)))
+    office.approve(waiting, "official-3", "deciding_official")
+    notices = office.case(90001).notices
+
+    def edited() -> None:
+        notices[0] = replace(notices[0], reasons="Your household moved away.")
+
+    after_the_start(office, edited)
+    with pytest.raises(NotExecuted):
+        office.resume(waiting)
+    assert office.case(90001).status == "open" and notices[0].sent_at is None
+
+
+def test_a_record_changed_after_the_last_check_is_not_released(office: Office) -> None:
+    waiting = released(office)
+    office.approve(waiting, "privacy-officer-1", "privacy_officer")
+    after_the_start(office, lambda: setattr(office.case(90001), "status", "under investigation"))
+    with pytest.raises(NotExecuted):
+        office.resume(waiting)
+    assert office.system.releases == []
+
+
 def test_a_draft_can_be_taken_back_and_then_cannot_be_issued(office: Office) -> None:
     notice_id = file_notice(office, 90001)
     ids = {"notice_id": notice_id, "claimant_id": "CLM-90001"}

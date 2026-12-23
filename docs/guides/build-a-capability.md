@@ -118,6 +118,9 @@ def show(intent: ActionIntent) -> dict[str, str]:
 
 - **Use what is in `intent`.** The guard checked those values and no others. If you look something
   up, look it up *with* them, as `find` does.
+- **Send what the approver read.** `grant.preview` is that text. The guard compares it with your
+  system just before the start, and your system can still change after that. So give it to the system
+  that sends, and let that one compare and send in one step. Raise `NotExecuted` if it differs.
 - **Raise `NotExecuted` only when you are sure.** Let every other error through. The guard then
   records "unknown" and does not try again. [Why](../how-it-works/states.md#how-a-handler-reports-failure).
 - **The verifier asks for this action**, by its key or reference. "There is a refund for this

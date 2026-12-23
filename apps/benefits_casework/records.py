@@ -212,11 +212,19 @@ class CaseSystem:
         self._did(key, notice.id)
         return notice
 
-    def send_notice(self, notice_id: str, *, decided_by: tuple[str, ...], key: str) -> str:
-        """Mail a notice over the deciding official's name and record the decision."""
+    def send_notice(
+        self, notice_id: str, *, decided_by: tuple[str, ...], text: str, key: str
+    ) -> str:
+        """Mail a notice over the deciding official's name and record the decision.
+
+        ``text`` is what the official read. A notice that says something else by now is not
+        sent. The check is here because only this system can check and send in one step.
+        """
         if not decided_by:
             raise ValueError("a decision needs a named official")
         notice = self._unsent(notice_id)
+        if notice.text() != text:
+            raise ValueError("the notice is not the one that was approved")
         case = self.cases[notice.case_id]
         sent = replace(notice, sent_at=self.clock(), decided_by=decided_by)
         case.notices[case.notices.index(notice)] = sent

@@ -143,6 +143,8 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
 
     def release(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         key = _key(intent)
+        if show_release(intent) != grant.preview:
+            raise NotExecuted("nothing was sent: the chart changed after the approval")
         contents = parcel(intent, grant.fields or frozenset())
         records.releases[key] = contents
         # Counts, not contents: the agent has no need to read what was sent.
@@ -162,6 +164,8 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
 
     def request_refill(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         key = _key(intent)
+        if show_refill(intent) != grant.preview:
+            raise NotExecuted("nothing was sent: the order changed after the approval")
         # The order itself is not touched: same drug, same dose, one refill fewer.
         order = records.prescriptions[str(intent.resource)]
         if order.refills_left < 1:

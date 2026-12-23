@@ -123,7 +123,10 @@ def capabilities(system: CaseSystem, *, banner: str) -> tuple[Capability, ...]:
     def issue(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         try:
             ref = system.send_notice(
-                intent.arguments["notice_id"], decided_by=grant.approvers, key=_key(grant)
+                intent.arguments["notice_id"],
+                decided_by=grant.approvers,
+                text=(grant.preview or {}).get("notice", ""),
+                key=_key(grant),
             )
         except ValueError as exc:
             raise NotExecuted(str(exc)) from exc
@@ -158,6 +161,8 @@ def capabilities(system: CaseSystem, *, banner: str) -> tuple[Capability, ...]:
 
     def release(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         case = system.cases[intent.arguments["case_id"]]
+        if show_release(intent) != grant.preview:
+            raise NotExecuted("the record or the address changed after the approval")
         record = releasable(case.id)
         sent = {name: record[name] for name in sorted(grant.fields or ()) if name in record}
         if not sent:
