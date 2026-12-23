@@ -79,6 +79,7 @@ def test_a_vote_by_the_requester_would_be_noticed(monkeypatch: pytest.MonkeyPatc
 
     def careless(self: HumanDecisionService, **asked: Any) -> Any:
         """Let the requester vote, as if nobody compared the names."""
+        self.look(asked["approval_id"], reader="somebody", reason="to decide")
         return vote(self, **{**asked, "approver": replace(asked["approver"], id="somebody")})
 
     monkeypatch.setattr(HumanDecisionService, "vote", careless)

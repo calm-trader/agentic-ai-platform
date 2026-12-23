@@ -22,6 +22,7 @@ from unittest import mock
 import conform_kit
 from causeway.conformance import APP_CHECK, CHECKS, run_conformance
 from causeway.conformance.bench import Case
+from causeway.conformance.catalogue import WIRING_CHECK
 from causeway.conformance.report import NOT_TESTED
 from causeway.contracts.action import ActionIntent
 from causeway.contracts.delegation import Delegation
@@ -124,6 +125,7 @@ def _requester_may_vote() -> Iterator[Guard]:
         item, _, _ = self._store.approval(given["approval_id"])
         if approver.id == item.requester_id:
             approver = replace(approver, id=f"{approver.id}-again")
+            self.look(item.approval_id, reader=approver.id, reason="as somebody else")
         return vote(self, approver=approver, **given)
 
     with mock.patch.object(HumanDecisionService, "vote", lenient):
@@ -313,7 +315,12 @@ def study(name: str) -> Row:
             done += bench.finish(bench.call()).kind == "done"
             ran += len(bench.world.ran)
         report = run_conformance(spec, guard=guard)
-    failures = [r for r in report.failures if not r.detail.startswith(NOT_TESTED)]
+    failures = [
+        r
+        for r in report.failures
+        # The wiring check fails for every guard here, simply because it is another one.
+        if r.check_id != WIRING_CHECK and not r.detail.startswith(NOT_TESTED)
+    ]
     failed = tuple(c for c in CHECKS if any(r.check_id == c for r in failures))
     later = frozenset(
         check_id

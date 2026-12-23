@@ -181,7 +181,9 @@ def test_a_withdrawal_is_seen_after_a_restart_too(tmp_path: Path) -> None:
         subject="PT-1001",
     )
     state = WorkflowRunner(RELEASE_WORKFLOW).start(run, initial=RELEASE_ARGUMENTS)
-    item, _, _ = first.store.approval(str(state.pending_approval_id))
+    item = first.approvals.look(
+        str(state.pending_approval_id), reader=PRIVACY_OFFICER.id, reason="to decide"
+    )
     first.approvals.vote(
         approval_id=item.approval_id,
         approver=PRIVACY_OFFICER,

@@ -149,7 +149,7 @@ def test_a_provider_error_does_not_carry_the_request_into_a_log() -> None:
     with pytest.raises(JudgmentUnavailable) as caught:
         HostedSystemOne(client=Client(error=error)).ask("x", QUESTIONS)
     assert "Whitfield" not in str(caught.value)
-    assert caught.value.__suppress_context__
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
 
 
 def test_an_api_key_in_the_environment_does_not_choose_the_judge(

@@ -252,7 +252,8 @@ def test_an_approved_public_interest_read_still_gets_only_its_fields(purpose: st
     )
     with pytest.raises(ApprovalRequired):
         run.act("probe.read", {"patient": "PT-1001"})
-    (item,) = built.approvals.pending()
+    (waiting,) = built.approvals.pending()
+    item = built.approvals.look(waiting.approval_id, reader="approver", reason="to decide")
     built.approvals.vote(
         approval_id=item.approval_id,
         approver=person("approver", "platform-approver"),

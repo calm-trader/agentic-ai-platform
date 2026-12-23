@@ -442,7 +442,8 @@ def test_reconcile_asks_the_other_system(
     asked = {"order_id": "ORD-1001", "customer_id": "CUS-1001", "amount": "25"}
     with pytest.raises(ApprovalRequired) as pause:
         work.act("refund.issue", asked, key="k")
-    (item,) = platform.approvals.pending()
+    (waiting,) = platform.approvals.pending()
+    item = platform.approvals.look(waiting.approval_id, reader="approver-1", reason="to decide")
     platform.approvals.vote(
         approval_id=item.approval_id,
         approver=staff("approver-1", "refund_approver"),

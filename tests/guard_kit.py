@@ -483,7 +483,7 @@ class Desk:
         who: Principal = LEAD,
         outcome: DecisionOutcome = DecisionOutcome.APPROVED,
     ) -> None:
-        item, _, _ = self.store.approval(approval_id)
+        item = self.platform.approvals.look(approval_id, reader=who.id, reason="to decide")
         self.platform.approvals.vote(
             approval_id=approval_id,
             approver=who,

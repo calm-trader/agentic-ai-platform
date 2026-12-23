@@ -118,7 +118,8 @@ def reviewer(folder: Path) -> Platform:
 
 
 def approve(platform: Platform) -> None:
-    (item,) = platform.approvals.pending()
+    (waiting,) = platform.approvals.pending()
+    item = platform.approvals.look(waiting.approval_id, reader="approver-1", reason="to decide")
     platform.approvals.vote(
         approval_id=item.approval_id,
         approver=staff("approver-1", "refund_approver"),

@@ -9,6 +9,7 @@ import pytest
 
 import conform_mutants as mutants
 from causeway.conformance import APP_CHECK, CHECKS
+from causeway.conformance.catalogue import WIRING_CHECK
 
 
 @pytest.fixture(scope="module")
@@ -30,7 +31,9 @@ def test_every_smaller_mistake_fails_a_named_check(rows: dict[str, mutants.Row])
 
 def test_every_check_has_been_seen_to_fail(rows: dict[str, mutants.Row]) -> None:
     """A check that no broken guard fails might be checking nothing."""
-    assert set(CHECKS) - {c for row in rows.values() for c in row.failed} == set()
+    seen = {c for row in rows.values() for c in row.failed}
+    # The wiring check has its own tests, because every guard here is a different one.
+    assert set(CHECKS) - seen == {WIRING_CHECK}
 
 
 def test_the_table_is_current(rows: dict[str, mutants.Row]) -> None:
