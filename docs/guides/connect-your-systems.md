@@ -49,8 +49,73 @@ decision is read again inside it: the votes, the kill switches, the end of the r
 steps, the limits and the time. Then it spends the approval, moves the action to started and adds the
 event. If your database cannot do that in one transaction, it is the wrong database for this.
 
-The tests in [`tests/test_store_contract.py`](../../tests/test_store_contract.py) run over every
-store. Add yours to that list before you write anything else.
+**Test it before you use it.** Write one function that takes a name and opens the store of that name:
+empty the first time, the same data every time after. `run_store_contract` attacks what it opens. It
+breaks one condition at a time, and lets two connections do things at the same moment.
+
+```python run
+from causeway.conformance import run_store_contract
+from causeway.stores import SqliteStore
+
+
+def open_test_store(name):
+    return SqliteStore(f"{name}.db")  # yours: PostgresStore(TEST_DATABASE, schema=name)
+
+
+print(run_store_contract(open_test_store).as_text())
+```
+
+```text output
+Store contract of SqliteStore
+========================================
+20 promises tested, 0 broken.
+Not tested: power loss, rows edited behind the store's back, what stays on the disk
+after disposal, more than one machine, and other settings than the ones used here.
+
+ok   CW-STO-01  an action, its events and its envelope are stored together or not at all
+ok   CW-STO-02  an idempotency key has one holder until it is certain nothing happened
+ok   CW-STO-03  an action moves only from the state the caller saw
+ok   CW-STO-04  a vote counts once, for exactly what was shown
+ok   CW-STO-05  all connections write one chain of events
+ok   CW-STO-06  protected detail is kept apart, and each read of it is an event
+ok   CW-STO-07  a switch and a run's labels are seen by every connection
+ok   CW-STO-08  everything is still there after a restart
+ok   CW-STO-09  a start moves the action, spends its approval and adds its event, or does nothing
+ok   CW-STO-10  an approval starts the one action it was given for, once
+ok   CW-STO-11  a start needs enough votes that are good now, and nobody who says no
+ok   CW-STO-12  a switch or the end of the run stops a start, up to the last moment
+ok   CW-STO-13  a start is refused when the envelope, a fact or the credential has run out
+ok   CW-STO-14  nobody behind a conflicting step on the same resource starts or approves
+ok   CW-STO-15  a limit is counted exactly, at the start, over every connection
+ok   CW-STO-16  a run that has ended stays ended
+ok   CW-STO-17  an approval is open for as long as its action can use it
+ok   CW-STO-18  a platform does not start on rules or keys that contradict the evidence
+ok   CW-STO-19  disposal removes what is due, keeps what is not, and leaves its trace
+ok   CW-STO-20  lists are complete and oldest first, and an unknown id is an error
+```
+
+Use a test database. The names begin with `cw_`, and nothing is cleaned up. The text under each
+`FAIL` says what your store let through. What each method promises, and which error it raises, is in
+[`contracts/store.py`](../../src/causeway/contracts/store.py).
+
+Then test the platform and its store together, in Python or on the command line:
+
+```python
+run_conformance(platform, store=open_test_store)
+```
+
+```console
+$ causeway conformance --app your_app.app:build --open-store your_app.stores:open_test_store
+```
+
+Let `--app` return the `Platform` that you start. The check `CW-APP-02` accepts your store only if
+its class is the one that was tested in this run, and it kept every promise. `causeway gate` takes
+`--open-store` too.
+
+**What this does not show.** It cannot cut the power, edit rows behind the store's back, or see what
+stays on the disk or in a backup after disposal. Two connections are not two machines. The class is
+compared and its settings are not, so open the test store with the same settings as the real one,
+above all the isolation level. A race that happens once a year can still get past it.
 
 ## Keys
 
