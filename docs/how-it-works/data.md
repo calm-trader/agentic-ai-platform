@@ -52,7 +52,8 @@ made-up token: invalid_request
 ```
 
 The same value gives the same token within one run, so the agent can see that two fields match. A
-token from another run is refused. Before any rule, limit or person looks at the action, the guard
+token from another run is refused. When a workflow ends, its tokens are dropped and the run can start
+nothing new. Before any rule, limit or person looks at the action, the guard
 puts the real values back.
 
 For some labels even "there is something here" says too much. There the agent sees `[withheld]`.

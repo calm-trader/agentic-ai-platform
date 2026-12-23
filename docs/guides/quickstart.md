@@ -140,7 +140,7 @@ print("facts:", *item.packet.facts)
 ```
 
 ```text output
-shown to the approver: 25 USD for CUS-1001
+shown to the approver: 25.00 USD for CUS-1001
 facts: order.in_return_window: True (shop order/ORD-1001)
 ```
 
