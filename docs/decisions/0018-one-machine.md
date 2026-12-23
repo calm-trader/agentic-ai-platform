@@ -16,11 +16,11 @@ SQLite without a change to the guard. Nobody has written or tested that store.
 
 | Part | With two machines | What you would need |
 |---|---|---|
-| The SQLite file | It relies on file locks. On a network drive these are not dependable, and two servers could spend one approval twice | A `Store` on a database with real transactions. [`test_store_contract.py`](../../tests/test_store_contract.py) is its test |
+| The SQLite file | It relies on file locks. On a network drive these are not dependable, and two servers could spend one approval twice | A `Store` on a database with real transactions. [`run_store_contract`](../guides/connect-your-systems.md#the-store) is its test |
 | Two separate files | Each machine has its own keys, limits and chain. A daily limit of 50,000 becomes 100,000 | The same, or a fixed split: one tenant always goes to one machine |
 | The chain of events | Each event needs the hash of the one before, so all writes wait for each other | One chain for each tenant, or accept the queue. Not designed yet |
 | Tokens | They live in the memory of the process. Another machine cannot read them | Keep a run on one machine, or start a new run |
-| Memory and budgets | They live in the process too | Your own memory store. A budget starts again when a run is rejoined |
+| Memory | It lives in the process too | Your own memory store |
 | `recover()` | It marks every started action as unknown, also one that another machine is running | Stop all workers first, or a lease for each worker. Not built |
 | Keys | A different `tag_key` makes every repeat look new | The same `tag_key` on every machine |
 | Clocks | Expiry, limits and fresh sign-ins compare times | Clocks that are kept in step |

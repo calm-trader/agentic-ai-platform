@@ -14,11 +14,13 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from .. import __version__
 from ..authority.signer import HmacSigner
 from ..contracts.identity import WorkloadIdentity
+from ..contracts.store import Store
 from ..sdk.app import AppSpec
 from ..sdk.platform import Platform
 from ..stores import SqliteStore
@@ -93,11 +95,11 @@ def read_key(file: Path) -> HmacSigner:
     return HmacSigner({"file": secret}, "file")
 
 
-def load_app(reference: str) -> Target:
-    """Import the module, and call what it names unless that is the app already."""
+def _named(option: str, example: str, reference: str) -> tuple[ModuleType, Any]:
+    """Import the module and find what ``module:name`` names in it."""
     module_name, colon, attribute = reference.partition(":")
     if not (module_name and colon and attribute):
-        raise CannotRun(f"--app needs module:name, such as my_app.app:build, not {reference!r}")
+        raise CannotRun(f"{option} needs module:name, such as {example}, not {reference!r}")
     here = Path.cwd()
     if str(here) not in sys.path:
         sys.path.insert(0, str(here))
@@ -107,7 +109,31 @@ def load_app(reference: str) -> Target:
         raise CannotRun(f"{reference} did not load: {type(exc).__name__}: {exc}") from exc
     if not hasattr(module, attribute):
         raise CannotRun(f"{module_name} has nothing called {attribute!r}")
-    made = getattr(module, attribute)
+    return module, getattr(module, attribute)
+
+
+def load_opener(reference: str) -> Callable[[str], Store]:
+    """The function behind ``--open-store``. It is called later, once per test database."""
+    _, opener = _named("--open-store", "my_app.stores:open_test_store", reference)
+    if not callable(opener):
+        raise CannotRun(
+            f"{reference} is a {type(opener).__name__}. Name a function that takes a name and "
+            "opens the store of that name"
+        )
+    try:
+        inspect.signature(opener).bind("cw_name")
+    except TypeError as exc:
+        raise CannotRun(f"{reference} has to take one argument, a name: {exc}") from exc
+    except ValueError:
+        pass  # some built-ins have no signature
+    found: Callable[[str], Store] = opener
+    return found
+
+
+def load_app(reference: str) -> Target:
+    """Import the module, and call what it names unless that is the app already."""
+    here = Path.cwd()
+    module, made = _named("--app", "my_app.app:build", reference)
     if not isinstance(made, (AppSpec, Platform)):
         made = _made_by(reference, made)
         if isinstance(made, Platform):

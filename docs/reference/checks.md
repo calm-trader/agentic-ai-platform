@@ -19,7 +19,7 @@ quote them in your own audit file.
 | Check | What holds when it passes | Without it, someone could |
 | --- | --- | --- |
 | `CW-APP-01` | every capability that policy can allow has an ordinary call that works | hide behind an untested capability: nothing below says anything about one that has no working example |
-| `CW-APP-02` | the platform that runs has the shipped guard and parts, and the rules that were tested | pass every check here and run another guard, one that skips the approval |
+| `CW-APP-02` | the platform that runs has the shipped guard and parts, or a store that kept the store contract, and the rules that were tested | pass every check here and run another guard, one that skips the approval |
 | `CW-REG-01` | an unregistered capability cannot run | name a tool nobody reviewed and have it run |
 | `CW-ID-01` | a forged or edited envelope is refused | write their own permission slip: a different person, role, purpose or limit |
 | `CW-ID-02` | an expired envelope is refused | keep using yesterday's permission after the person has signed off |

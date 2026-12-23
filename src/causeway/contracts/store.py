@@ -129,7 +129,8 @@ class StartConditions:
     it. Nothing here has a default: a condition somebody forgot would be one not checked."""
 
     clock: Callable[[], datetime]
-    """Read inside the transaction. A time read earlier is a time that has passed."""
+    """Read inside the transaction, once it holds its lock. A time read earlier is a time
+    that has passed."""
     switches: tuple[str, ...]
     """Every kill switch that would stop this action."""
     conflicts_with: frozenset[str]
@@ -234,6 +235,9 @@ class Store(Protocol):
     ) -> ActionRecord:
         """Compare-and-set one legal transition, with its events.
 
+        A move to ``STARTED`` is refused with ``ContractViolation``. Only ``begin_action``
+        starts an action, because only that one checks everything again.
+
         ``retention_class=`` is one of the ``changes``, here and in ``begin_action``.
         Give the policy's class as soon as it is known. An action that settles without
         one gets the default.
@@ -256,8 +260,29 @@ class Store(Protocol):
         Read again are: the status, the end of the run, the switches, the votes and the
         time they are good for, separation of duties, the limits, and when the envelope,
         the facts and the credential run out. Whatever was recorded before this
-        transaction counts, and whatever comes after it is too late. Raises the refusal
-        that fits, and then changes nothing.
+        transaction counts, and whatever comes after it is too late. Something that is on
+        file by the time ``conditions.clock`` is read was recorded before. Every end counts
+        from its exact moment, and ``updated_at`` becomes the time the clock gave.
+
+        Raises the refusal that fits, and then changes nothing:
+
+        * ``ReplayDetected``: the action is no longer in ``expected``, or the approval is
+          spent. This is what the loser of a race hears;
+        * ``ContractViolation``: the approval it waits for is not given, or is a review after
+          the fact; a limit check does not describe this action or has a negative amount;
+          ``event`` is not its own ``tool.action_started``;
+        * ``DigestMismatch``: the approval is for another action, or is another one than the
+          action waits for;
+        * ``PolicyDenied`` with ``reason_code`` ``run_ended``, ``kill_switch``,
+          ``separation_of_duties``, ``approval_denied`` or ``approval_expired``. The guard
+          closes the action by this code;
+        * ``ApprovalRequired``: too few votes are good now;
+        * ``DelegationExpired``, if no approval carries the envelope forward,
+          ``FactUnavailable``, ``CredentialUnavailable`` and ``LimitReached``.
+
+        A limit counts every action in ``COUNTS_TOWARD_LIMITS`` that started inside the
+        window or later, because another machine's clock may run ahead. Its amounts are
+        exact and in one currency. Its number is over all currencies.
         """
         ...
 
@@ -304,6 +329,9 @@ class Store(Protocol):
         policy packs is on record with the same label and another digest, or when an
         earlier start had another ``tag_key_check``. Checked in the
         same transaction, so of two processes that start at once only one can win.
+
+        An event type in ``evidence.events.STORE_ONLY`` is refused with
+        ``ContractViolation``, so nobody can write down a start that did not happen.
         """
         ...
 
@@ -350,7 +378,9 @@ class Store(Protocol):
         run_id: str | None = None,
         subject_ref: str | None = None,
     ) -> None:
-        """Place or lift a legal hold on one run, or on one person.
+        """Place or lift a legal hold on one run, or on one person. Each is an event.
+
+        Holds add up: what two of them cover stays until both are lifted.
 
         A hold on a person covers every run that has an event about them, including
         runs that start later.
@@ -377,7 +407,11 @@ class Store(Protocol):
         ...
 
     def set_switch(self, scope: str, *, off: bool, by: str, reason: str) -> None:
-        """Turn off ``all``, ``tenant:x``, ``domain:x``, ``capability:x`` or ``model:x``."""
+        """Turn off ``all``, ``tenant:x``, ``domain:x``, ``capability:x`` or ``model:x``.
+
+        Any other scope is refused with ``ContractViolation``: a typo would stop nothing.
+        The change is an event with ``by`` as its actor.
+        """
         ...
 
     def switched_off(self, scopes: Sequence[str]) -> str | None:

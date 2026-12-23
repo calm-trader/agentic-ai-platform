@@ -403,11 +403,12 @@ def accepts_prose(pattern: str, max_length: int | None = None) -> str | None:
         if len(text) < length:
             continue
         for style in styles:
-            started = time.perf_counter()
+            # The time this thread worked, so a busy machine does not make a good pattern fail.
+            started = time.thread_time()
             matched = compiled.fullmatch(style(text)) is not None
             if matched:
                 return "accepts a sentence"
-            if time.perf_counter() - started > _SLOW:
+            if time.thread_time() - started > _SLOW:
                 return "backtracks so badly that a short input can stall the guard"
     return None
 

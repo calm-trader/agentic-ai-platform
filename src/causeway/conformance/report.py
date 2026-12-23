@@ -6,9 +6,12 @@ import json
 import textwrap
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from .catalogue import APP_CHECK, CHECKS, THEMES, Check
+
+if TYPE_CHECKING:
+    from .stores import StoreReport
 
 Status = Literal["pass", "fail", "not_applicable"]
 
@@ -39,15 +42,17 @@ class ConformanceReport:
     results: tuple[CheckResult, ...]
     app: str = ""
     profile: str = ""
+    store: StoreReport | None = None
+    """What the contract said about a store of your own. ``None`` if none was given."""
 
     @property
     def ok(self) -> bool:
-        """Whether something was checked and nothing failed."""
-        return bool(self.results) and not self.failures
+        """Whether something was checked and nothing failed, the given store included."""
+        return bool(self.results) and not self.failures and (self.store is None or self.store.ok)
 
     @property
     def failures(self) -> tuple[CheckResult, ...]:
-        """The results that failed."""
+        """The results on the application that failed. ``store`` has its own."""
         return tuple(result for result in self.results if result.status == "fail")
 
     def status_of(self, check_id: str) -> Status | None:
@@ -83,6 +88,7 @@ class ConformanceReport:
                 "ok": self.ok,
                 "counts": self.counts(),
                 "checks": [self._check_document(check) for check in self.checked()],
+                "store_contract": None if self.store is None else self.store.as_document(),
             },
             indent=2,
         )
@@ -128,6 +134,8 @@ class ConformanceReport:
                 lines += ["", f"{theme}: {held} of {applies} hold", "-" * len(theme)]
                 for check in checks:
                     lines += self._check_lines(check)
+        if self.store is not None:
+            lines += ["", self.store.as_text().rstrip("\n")]
         return "\n".join(lines) + "\n"
 
     def _failure_lines(self) -> Iterable[str]:

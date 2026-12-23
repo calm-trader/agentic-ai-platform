@@ -1,0 +1,345 @@
+"""The promises about runs, open approvals, a platform's start, disposal and lists."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import replace
+from datetime import timedelta
+from decimal import Decimal
+from functools import partial
+from typing import Any
+
+from ..contracts.evidence import EventDomain
+from ..contracts.store import ENDED_RUNS, ActionRecord, ActionStatus, EventDraft
+from ..errors import ContractViolation, DigestMismatch, ReplayDetected
+from ..evidence import events
+from . import _store_records as make
+from ._store_bench import (
+    Place,
+    both,
+    chain_length,
+    promise,
+    refused,
+    together,
+    until_free,
+    winners,
+)
+from .bench import _plain, fail
+
+CANARY = "account-of-nobody"
+"""Text that disposal has to remove."""
+
+
+@promise("CW-STO-16", "a run that has ended stays ended")
+def _ended(place: Place) -> str:
+    store, other = place.store, place.second()
+    if store.load_run("run-nobody") is not None:
+        fail("a run that was never saved has a checkpoint")
+    for status in sorted(ENDED_RUNS):
+        run_id, end = f"run-{status}", {"status": status, "step": 2}
+        store.save_run(run_id, {"status": "running", "step": 1})
+        other.save_run(run_id, end)
+        for late in ({"status": "running", "step": 3}, {"status": "cancelled", "step": 3}):
+            refused(
+                store,
+                f"a checkpoint of a run that is {status}",
+                partial(store.save_run, run_id, late),
+                ContractViolation,
+            )
+        if store.load_run(run_id) != end:
+            fail(f"a run that was {status} was written over")
+    for number, (one, two) in enumerate(both(place)):
+        run_id = f"run-raced-{number}"
+        one.save_run(run_id, {"status": "running", "step": 1})
+        said = together(
+            [
+                partial(until_free, partial(one.save_run, run_id, {"status": "running"})),
+                partial(until_free, partial(two.save_run, run_id, {"status": "cancelled"})),
+            ]
+        )
+        for error in said:
+            if error is not None and not isinstance(error, ContractViolation):
+                fail(f"two checkpoints at once raised {type(error).__name__}: {_plain(error)}")
+        # A checkpoint may come before the end of the run. It may not undo it.
+        if said[1] is not None or (two.load_run(run_id) or {}).get("status") != "cancelled":
+            fail("a run was cancelled, and a checkpoint from another process brought it back")
+    return "no later checkpoint brought a run back, also when both came at once"
+
+
+@promise("CW-STO-17", "an approval is open for as long as its action can use it")
+def _open_items(place: Place) -> str:
+    store, other = place.store, place.second()
+    item = make.action()
+    refused(
+        store,
+        "an approval of an action that is not stored",
+        lambda: store.save_approval(make.approval(item)),
+        ContractViolation,
+    )
+    store.create_action(item, [])
+    refused(
+        store,
+        "an approval with the digest of another action",
+        lambda: store.save_approval(make.approval(item, action_digest="sha256:0")),
+        DigestMismatch,
+        about=[item],
+    )
+    first = make.approval(item)
+    second = make.approval(make.proposed(store))
+    second = replace(second, requirement=replace(second.requirement, queue="privacy"))
+    for approval in (first, second):
+        store.save_approval(approval)
+    refused(
+        store,
+        "a second approval with an id that is taken",
+        lambda: store.save_approval(first),
+        ContractViolation,
+    )
+    if other.approvals() != (first, second) or other.approvals(queue="privacy") != (second,):
+        fail("approvals() does not list the open items, oldest first and by queue")
+    store.move_action(
+        item.intent.action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.DENIED
+    )
+    begun, spent = make.waiting(store, "supervisor-1")
+    make.start(store, begun, spent)
+    if other.approvals() != (second,):
+        fail("approvals() lists an item whose action is over")
+    for closed in (first, spent):
+        refused(
+            other,
+            "a vote on an item that closed with its action",
+            partial(make.cast, other, closed, "supervisor-2"),
+            ContractViolation,
+            ReplayDetected,
+            about=[item, begun],
+        )
+    refused(
+        store,
+        "a new approval for an action that is over",
+        lambda: store.save_approval(make.approval(item)),
+        ContractViolation,
+        about=[item],
+    )
+    make.finish(store, begun, ActionStatus.SUCCEEDED)
+    review = make.approval(begun, after_the_fact=True)
+    store.save_approval(review)
+    if other.approvals() != (second, review):
+        fail("a review after the fact is not open, and it is about something that is over")
+    make.cast(other, review, "supervisor-2")
+    return "items closed with their action, and a review after the fact stayed open"
+
+
+@promise("CW-STO-18", "a platform does not start on rules or keys that contradict the evidence")
+def _platform_start(place: Place) -> str:
+    store, other = place.store, place.second()
+
+    def begins(*packs: str, tag: str = "tag-1") -> EventDraft:
+        return EventDraft(
+            domain=EventDomain.POLICY,
+            event_type=events.PLATFORM_STARTED,
+            run_id=events.PLATFORM,
+            tenant=events.PLATFORM,
+            actor="platform",
+            payload={"policy_packs": list(packs), "tag_key_check": tag},
+        )
+
+    store.append(begins("core@1=sha256:a", "pay@1=sha256:b"))
+    other.append(begins("core@1=sha256:a", "pay@2=sha256:c"))
+    refused(
+        store,
+        "a start with a policy pack that changed and kept its label",
+        lambda: store.append(begins("pay@2=sha256:d")),
+        ContractViolation,
+    )
+    refused(
+        store,
+        "a start with another tag key, which would recognise no repeat,",
+        lambda: store.append(begins("core@1=sha256:a", tag="tag-2")),
+        ContractViolation,
+    )
+    for number, (one, two) in enumerate(both(place)):
+        won = winners(
+            "two starts with one label for two packs",
+            [
+                partial(one.append, begins(f"new@{number}=sha256:a")),
+                partial(two.append, begins(f"new@{number}=sha256:b")),
+            ],
+            ContractViolation,
+        )
+        if won > 1:
+            fail("two platforms started with one label for two different policy packs")
+    chain_length(store)
+    return "one label kept one meaning, also when two platforms started at once"
+
+
+@promise("CW-STO-19", "disposal removes what is due, keeps what is not, and leaves its trace")
+def _disposal(place: Place) -> str:
+    store = place.store
+    store.use_default_retention("standard")
+    now = make.now()
+    person = events.subject_ref(make.SIGNER, tenant=make.TENANT, subject="customer-2")
+
+    def done(run_id: str, *, about: str = make.SUBJECT, **changes: Any) -> ActionRecord:
+        """An action that was approved and has succeeded, in a run that is over."""
+        last = changes.pop("last", {})
+        record = replace(
+            make.action(
+                run_id=run_id,
+                resource=CANARY,
+                arguments={"amount": Decimal("40.10"), "to": CANARY},
+                **changes,
+            ),
+            resource_tag="resource-tag",
+        )
+        store.create_action(record, [make.proposal(record, subject_ref=about)])
+        approval = make.approval(record)
+        store.save_approval(approval)
+        make.cast(store, approval, "supervisor-1", rationale=CANARY)
+        make.start(store, record, approval, expected=ActionStatus.PROPOSED)
+        make.finish(store, record, ActionStatus.SUCCEEDED, **last)
+        store.save_run(run_id, {"status": "completed", "to": CANARY})
+        return record
+
+    due = done("run-due", capability="add_payee", principal_id="clerk-9", idempotency_key="k")
+    kept = {
+        "kept under another class": done("run-long", last={"retention_class": "long"}),
+        "in a run on hold": done("run-held"),
+        "about a person on hold": done("run-person", about=person),
+        "an emergency nobody reviewed": done("run-emergency"),
+        "not settled": make.proposed(store, run_id="run-open", resource=CANARY),
+    }
+    store.save_approval(make.approval(kept["an emergency nobody reviewed"], after_the_fact=True))
+    hold = partial(store.set_hold, authority="counsel")
+    hold(hold_id="hold-1", active=True, run_id="run-held")
+    hold(hold_id="hold-2", active=True, run_id="run-held")
+    hold(hold_id="hold-3", active=True, subject_ref=person)
+    if [event.event_type for event in store.events()[-3:]] != [events.HOLD_SET] * 3:
+        fail("a legal hold was set and no event says so")
+    if {event.retention_class for event in store.events()} != {"standard"}:
+        fail("an event that no rule gave a class does not have the default one")
+    if store.action(due.intent.action_id).retention_class != "standard":
+        fail("an action that no rule gave a class does not have the default one")
+
+    before = {what: _content(place, record) for what, record in kept.items()}
+    dispose = partial(store.dispose, retention_class="standard", authority="schedule-3")
+    head = store.head()
+    if dispose(before=now - timedelta(days=1)) or store.head() != head:
+        fail("a disposal removed what settled after the date it was given")
+    later = now + timedelta(hours=1)
+    if dispose(before=later) < 1:
+        fail("a disposal of what is due says that it removed nothing")
+
+    text = repr(_content(place, due))
+    if CANARY in text:
+        fail("the content of an action, its approval, its evidence or its run is still there")
+    blank = store.action(due.intent.action_id)
+    if (blank.redacted, blank.status, blank.action_digest) != (
+        True,
+        ActionStatus.SUCCEEDED,
+        due.intent.digest,
+    ):
+        fail("a disposed action does not say so, or lost its status or its digest")
+    trace = store.events()[-1]
+    if (trace.event_type, trace.actor) != (events.PROTECTED_DISPOSED, "schedule-3"):
+        fail("a disposal left no event with the authority behind it")
+    for what, record in kept.items():
+        if _content(place, record) != before[what]:
+            fail(f"a disposal touched an action that is {what}")
+    chain_length(store)
+    if dispose(before=later):
+        fail("a second disposal removed something again")
+
+    # What disposal must not make possible.
+    refused(
+        store,
+        "a repeat of a key whose action was disposed of",
+        lambda: store.create_action(replace(make.action(**_same_key(due)), agent_note=""), []),
+        ContractViolation,
+        about=[due],
+    )
+    payment = replace(make.action(resource=CANARY), resource_tag="resource-tag")
+    store.create_action(payment, [])
+    behind = store.people_behind(payment.intent.action_id, frozenset({"add_payee"}))
+    if behind != {"clerk-9", "supervisor-1"}:
+        fail("whoever set up a payee is forgotten once that was disposed of")
+    hold(hold_id="hold-1", active=False, run_id="run-held")
+    if dispose(before=later):
+        fail("one of two holds was lifted, and the run was disposed of")
+    hold(hold_id="hold-2", active=False, run_id="run-held")
+    if not dispose(before=later):
+        fail("a run stays on hold after every hold on it was lifted")
+    limited = make.proposed(store, principal_id="clerk-limit")
+    day = make.limit(limited, max_amount=Decimal(100), window=timedelta(days=1))
+    make.start(store, limited, limits=(day,))
+    refused(
+        store,
+        "a disposal inside the longest limit window, which would make room under the limit,",
+        lambda: dispose(before=make.now() - timedelta(hours=1)),
+        ContractViolation,
+        about=[limited],
+    )
+    chain_length(store)
+    return "content went and ids stayed, holds and limits were kept, and the chain holds"
+
+
+def _same_key(record: ActionRecord) -> dict[str, Any]:
+    names = ("tenant", "capability", "principal_id", "idempotency_key")
+    return {name: getattr(record.intent, name) for name in names}
+
+
+def _content(place: Place, record: ActionRecord) -> tuple[Any, ...]:
+    """All that the store still has about one action, read as everybody else would."""
+    store, intent = place.store, record.intent
+    details: list[Any] = []
+    asked: list[Any] = []
+    for event in store.events(run_id=intent.run_id):
+        # Reading is recorded too, so what a read left behind is not read again.
+        if event.event_type == events.PROTECTED_READ:
+            continue
+        if event.protected_ref is not None:
+            with suppress(ContractViolation):  # disposed of
+                details.append(
+                    store.protected(event.protected_ref, reader="auditor-1", reason="a check")
+                )
+        if (approval_id := event.payload.get("approval_id")) is not None:
+            asked.append(store.approval(approval_id))
+    return store.action(intent.action_id), asked, details, store.load_run(intent.run_id)
+
+
+@promise("CW-STO-20", "lists are complete and oldest first, and an unknown id is an error")
+def _lists(place: Place) -> str:
+    store, other = place.store, place.second()
+    changes: tuple[dict[str, str], ...] = (
+        {"resource": "account-1"},
+        {"resource": "account-2"},
+        {"resource": "account-1", "tenant": "tenant-2"},
+        {"resource": "account-1"},
+    )
+    items = [make.action(**change) for change in changes]
+    for item in items:
+        store.create_action(item, [])
+    begun = make.start(store, items[3])
+    asked: tuple[tuple[dict[str, Any], list[ActionRecord]], ...] = (
+        ({}, [*items[:3], begun]),
+        ({"tenant": "tenant-2"}, [items[2]]),
+        ({"resource": "account-1", "tenant": make.TENANT}, [items[0], begun]),
+        ({"status": ActionStatus.STARTED}, [begun]),
+        ({"status": ActionStatus.UNKNOWN}, []),
+    )
+    for filters, wanted in asked:
+        if list(other.actions(**filters)) != wanted:
+            fail(f"actions({', '.join(filters)}) is not every such action, oldest first")
+    calls: tuple[tuple[str, Callable[[str], object]], ...] = (
+        ("action", other.action),
+        ("approval", other.approval),
+    )
+    for name, call in calls:
+        refused(other, f"an unknown {name}", partial(call, "nobody"), ContractViolation)
+    one = store.append(make.event(events.RUN_STARTED, run_id="run-2", subject_ref=make.SUBJECT))
+    store.append(make.event(events.RUN_STARTED, run_id="run-3"))
+    if other.events(subject_ref=make.SUBJECT)[-1:] != (one,) or other.events(run_id="run-2") != (
+        one,
+    ):
+        fail("events() does not find what was recorded about one person, or one run")
+    return "every filter found what it should, from another connection"

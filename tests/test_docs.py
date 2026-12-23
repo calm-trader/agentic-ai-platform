@@ -162,13 +162,14 @@ def test_every_chart_is_used_and_every_page_can_be_reached() -> None:
 
 @pytest.mark.parametrize("page", PAGES, ids=name_of)
 def test_named_checks_and_rules_exist(page: Path) -> None:
+    from causeway.conformance import STORE_CHECKS
     from causeway.conformance.catalogue import CHECKS
     from causeway.lint.catalogue import RULES
 
     known = {check.id for check in (CHECKS.values() if isinstance(CHECKS, dict) else CHECKS)}
     text = page.read_text(encoding="utf-8")
     named = set(re.findall(r"\bCW-[A-Z]+-\d+\b", text)) | set(re.findall(r"\bCWL\d{3}\b", text))
-    assert named - known - set(RULES) == set()
+    assert named - known - set(STORE_CHECKS) - set(RULES) == set()
 
 
 def _commands(page: Path) -> Iterator[str]:

@@ -30,7 +30,7 @@ from ..policy.diff import ChangeKind
 from ..profiles import Coverage
 from ..sdk.app import AppSpec
 from ..stores import SqliteStore
-from .loading import CannotRun, Outcome, Target, load_app, table
+from .loading import CannotRun, Outcome, Target, load_app, load_opener, table
 from .packs import compare_files, compare_with
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -92,16 +92,18 @@ def _lint_limits(report: LintReport, spec: AppSpec) -> list[str]:
 def conformance(args: argparse.Namespace) -> Outcome:
     """Attack the app's own capabilities, one control at a time."""
     target = load_app(args.app)
-    report = _conform(target.built or target.spec, args.only or None)
+    report = _conform(target.built or target.spec, args.only or None, args.open_store)
     return Outcome(0 if report.ok else 1, report.as_text(), _results(report))
 
 
-def _conform(app: AppSpec | Platform, only: Collection[str] | None) -> ConformanceReport:
+def _conform(
+    app: AppSpec | Platform, only: Collection[str] | None, opener: str | None = None
+) -> ConformanceReport:
     try:
         from ..conformance import run_conformance
     except ImportError as exc:
         raise CannotRun("this installation has no conformance suite") from exc
-    report = run_conformance(app, only=only)
+    report = run_conformance(app, only=only, store=load_opener(opener) if opener else None)
     if not report.results:
         raise CannotRun("no conformance check ran, which proves nothing")
     return report
@@ -120,6 +122,7 @@ def _results(report: ConformanceReport) -> dict[str, Any]:
             }
             for r in report.results
         ],
+        "store_contract": None if report.store is None else report.store.as_document(),
     }
 
 
@@ -451,11 +454,13 @@ def gate(args: argparse.Namespace) -> Outcome:
 
     def run_conform() -> list[str]:
         # The platform itself when there is one, so that a guard put into it is seen.
-        reports.append(_conform(target.built or target.spec, None))
+        reports.append(_conform(target.built or target.spec, None, args.open_store))
         return [
             f"{r.check_id} {r.capability or 'app'}: {r.detail or r.title}"
-            for r in reports[0].results
-            if str(r.status) == "fail"
+            for r in reports[0].failures
+        ] + [
+            f"{r.check_id} store: {r.detail or r.title}"
+            for r in (reports[0].store.failures if reports[0].store else ())
         ]
 
     def run_controls() -> list[str]:

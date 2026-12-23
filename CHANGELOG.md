@@ -21,6 +21,7 @@ before its release. [What that found](docs/what-the-second-attack-found.md).
 - `causeway init`, `demo`, `conformance`, `controls`, `gate`, `lint`, `reconcile` and `serve-mcp`.
 - `causeway policy simulate` and `causeway policy diff`.
 - `causeway evidence anchor`, `export` and `verify`, so an auditor can check the chain alone.
+- `run_store_contract`, and `--open-store` on the command line, to test a store of your own.
 - Six agent skills, one for each stage of the work.
 - Signed anchors, legal holds and disposal on time.
 - ECDSA signatures, with the extra `crypto`.

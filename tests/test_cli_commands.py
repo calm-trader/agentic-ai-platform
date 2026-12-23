@@ -310,6 +310,45 @@ def test_lint(run: Run, tmp_path: Path) -> None:
     assert run("lint")[0] == 2
 
 
+OWN_STORE = """
+from causeway.authority.signer import HmacSigner
+from causeway.sdk.platform import Platform
+from causeway.stores import SqliteStore
+from causeway.templates.general.app import build
+
+class OurStore(SqliteStore): pass
+
+def app():
+    signer = HmacSigner({"k": b"k" * 32}, "k")
+    return Platform.build(build(), store=OurStore("live.db"), signer=signer)
+
+def open_test_store(name): return OurStore(f"{name}.db")
+def nothing(): ...
+NUMBER = 3
+"""
+
+
+def test_conformance_tests_a_store_of_your_own(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "own_store.py").write_text(OWN_STORE)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(tmp_path)
+    asks = ("conformance", "--app", "own_store:app", "--only", "CW-REG-01")
+    code, document = run(*asks)
+    assert code == 1 and document["store_contract"] is None
+    code, document = run(*asks, "--open-store", "own_store:open_test_store")
+    assert code == 0 and document["store_contract"]["ok"] is True
+    for wrong in ("own_store:nothing", "own_store:NUMBER", "own_store:gone", "own_store"):
+        assert run(*asks, "--open-store", wrong)[0] == 2
+
+    left_out = [f"--skip={part}" for part in ("lint", "policy", "evidence", "controls")]
+    gate = ("gate", "--app", "own_store:app", *left_out)
+    code, document = run(*gate)
+    assert code == 1 and "nothing here tested it" in str(document["parts"])
+    assert run(*gate, "--open-store", "own_store:open_test_store")[0] == 0
+
+
 def test_the_control_table_says_what_is_left_to_the_organisation(
     run: Run, capsys: pytest.CaptureFixture[str]
 ) -> None:
