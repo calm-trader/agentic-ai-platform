@@ -36,6 +36,9 @@ PYTHONPATH=src python -m apps.sparring_partner.scenarios
 PYTHONPATH=src python -m pytest tests/test_app_sparring_partner.py
 ```
 
+`intake.toml` is the page an owner would agree to, `policy_cases.json` is who gets a yes and who
+gets a no, and `attacks/` tries to break the promises. The skills in `skills/` check all three.
+
 The story has twelve scenes. Look at scene 11 first. The case system files a case and the
 connection drops before it answers. The run does not try again. It says that it does not
 know, asks the case system, and goes on. There is one case, not two.

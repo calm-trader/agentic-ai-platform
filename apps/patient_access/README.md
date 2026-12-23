@@ -36,6 +36,9 @@ PYTHONPATH=src python -m apps.patient_access.scenarios
 PYTHONPATH=src python -m pytest tests/test_app_patient_access.py
 ```
 
+`intake.toml` is the page an owner would agree to, `policy_cases.json` is who gets a yes and who
+gets a no, and `attacks/` tries to break the promises. The skills in `skills/` check all three.
+
 The story has ten scenes. Look at scene 9 first. A privacy officer approves a release, the
 patient then withdraws the authorization, and the release stops, because the guard asks the
 consent registry again just before it acts.

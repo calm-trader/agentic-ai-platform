@@ -59,6 +59,7 @@ CASE_FIELDS = {
     "attested",
     "facts",
     "signals",
+    "fields",
     "expect",
     "reason",
 }
@@ -285,7 +286,7 @@ def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding
         where = f"case {case.get('name', index)!r}"
         if unknown or case.get("expect") not in ("allow", "review", "deny"):
             raise CannotCheck(f"{where}: unknown fields {sorted(unknown)} or no valid expect")
-        effect, reason = ask(platform, case)
+        effect, reason, shown = ask(platform, case)
         outcomes.setdefault(case["capability"], set()).add(effect)
         if effect != case["expect"]:
             yield Finding(
@@ -301,8 +302,23 @@ def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding
                 f"refused for {reason}, not for {case['reason']}",
                 "The case passes for another reason, so it does not test what it says.",
             )
+        elif "fields" in case and shown != set(case["fields"]):
+            yield Finding(
+                "CASE-FAILED",
+                where,
+                f"it returns {sorted(shown)}, not {sorted(case['fields'])}",
+                "Policy trims an answer without refusing it. Decide what this person needs.",
+            )
         if earlier is not None:
-            was, _ = ask(earlier, case)
+            was, _, before_shown = ask(earlier, case)
+            if was == effect and before_shown != shown:
+                yield Finding(
+                    "CASE-MOVED",
+                    where,
+                    f"it returned {sorted(before_shown)} under the live pack, now {sorted(shown)}",
+                    "Say this change out loud to the policy owner.",
+                    blocks=False,
+                )
             if was != effect:
                 yield Finding(
                     "CASE-MOVED",
@@ -324,8 +340,8 @@ def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding
             )
 
 
-def ask(platform: Platform, case: Mapping[str, Any]) -> tuple[str, str]:
-    """One case: the effect, and the exact reason."""
+def ask(platform: Platform, case: Mapping[str, Any]) -> tuple[str, str, set[str]]:
+    """One case: the effect, the exact reason, and the fields that would come back."""
     now = datetime.now(UTC)
     person = Principal(
         id="case.person",
@@ -352,8 +368,15 @@ def ask(platform: Platform, case: Mapping[str, Any]) -> tuple[str, str]:
             signals=CLEAR | case.get("signals", {}),
         )
     except CausewayError as exc:
-        return "deny", exc.reason_code
-    return decision.effect.value, decision.reason_code
+        return "deny", exc.reason_code, set()
+    if decision.effect.value == "deny":
+        return "deny", decision.reason_code, set()
+    capability = platform.registry.get(case["capability"])
+    shown = {output.name for output in capability.outputs}
+    asked = case.get("arguments", {}).get(capability.bindings.fields or "")
+    for limit in (asked, decision.permitted_fields):
+        shown &= shown if limit is None else set(limit)
+    return decision.effect.value, decision.reason_code, shown
 
 
 def numbers(arguments: Mapping[str, Any]) -> dict[str, Any]:
