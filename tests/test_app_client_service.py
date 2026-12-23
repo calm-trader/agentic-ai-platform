@@ -41,12 +41,11 @@ from causeway.stores import SqliteStore
 CUSTOMER = "cust-100"
 
 
-def statement(**changes: Any) -> dict[str, Any]:
+def notice(**changes: Any) -> dict[str, Any]:
     return {
         "customer_id": CUSTOMER,
         "transaction_id": "txn-1001",
         "reason": "unauthorised",
-        "statement": "I did not make this payment.",
     } | changes
 
 
@@ -205,7 +204,7 @@ def test_a_payment_hold_looks_like_any_other_refusal() -> None:
 
 def open_dispute(desk: Desk, transaction: str) -> dict[str, Any]:
     receipt = dispute_run(desk).act(
-        DISPUTE, statement(transaction_id=transaction), key=f"open:{transaction}"
+        DISPUTE, notice(transaction_id=transaction), key=f"open:{transaction}"
     )
     return dict(receipt.output)
 
@@ -267,10 +266,10 @@ def test_ten_business_days_skip_weekends_and_bank_holidays() -> None:
 def test_the_same_key_opens_one_dispute() -> None:
     desk = Desk()
     run = dispute_run(desk)
-    first, second = (run.act(DISPUTE, statement(), key="k").output for _ in range(2))
+    first, second = (run.act(DISPUTE, notice(), key="k").output for _ in range(2))
     assert first == second and first["dispute_id"]
     # Another run learns that it happened, and nothing about what it returned.
-    assert dict(dispute_run(desk).act(DISPUTE, statement(), key="k").output) == {}
+    assert dict(dispute_run(desk).act(DISPUTE, notice(), key="k").output) == {}
     assert len(desk.bank.disputes) == 1
 
 
@@ -279,11 +278,11 @@ def test_a_run_for_one_customer_cannot_touch_another() -> None:
     with pytest.raises(PolicyDenied):
         dispute_run(desk).act(
             DISPUTE,
-            statement(customer_id="cust-200", transaction_id="txn-2001"),
+            notice(customer_id="cust-200", transaction_id="txn-2001"),
             key="other",
         )
     desk.refused(
-        lambda: dispute_run(desk).act(DISPUTE, statement(transaction_id="txn-2001"), key="mix"),
+        lambda: dispute_run(desk).act(DISPUTE, notice(transaction_id="txn-2001"), key="mix"),
         because="fact_missing:transaction_is_customers",
     )
     assert not desk.bank.disputes
@@ -293,7 +292,7 @@ def test_a_bank_outage_is_a_refusal_that_can_be_tried_again() -> None:
     desk = Desk()
     desk.bank.down = True
     with pytest.raises(PolicyDenied) as caught:
-        dispute_run(desk).act(DISPUTE, statement(), key="k")
+        dispute_run(desk).act(DISPUTE, notice(), key="k")
     assert caught.value.retryable and not desk.bank.disputes
 
 
@@ -307,12 +306,9 @@ SECRET = "7-3-9-1"
 @pytest.mark.parametrize(
     "arguments",
     [
-        statement(statement=f"my cvv is {SECRET}"),
-        statement(statement=f"C.V.V: {SECRET}"),
-        statement(statement=f"security code on the back is {SECRET}"),
-        statement(statement=f"{SECRET} is my CVC2"),
-        statement(reason=f"cvv {SECRET}"),
-        statement(**{f"cvv{SECRET}": "x"}),
+        notice(statement=f"my cvv is {SECRET}"),
+        notice(reason=f"cvv {SECRET}"),
+        notice(**{f"cvv{SECRET}": "x"}),
     ],
 )
 def test_a_card_code_reaches_no_disk(arguments: dict[str, Any], tmp_path: Path) -> None:
@@ -325,21 +321,48 @@ def test_a_card_code_reaches_no_disk(arguments: dict[str, Any], tmp_path: Path) 
     assert b"larkfield" in stored and SECRET.encode() not in stored
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"Your cvv is {SECRET}",
+        f"C.V.V: {SECRET}",
+        f"The security code on the back is {SECRET}",
+        f"{SECRET} is my CVC2",
+    ],
+)
+def test_a_card_code_in_a_message_reaches_no_disk(body: str, tmp_path: Path) -> None:
+    """The message is the one free text left. Nobody is even asked to approve this one."""
+    desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
+    with pytest.raises(PolicyDenied):
+        adviser_run(desk).act(MESSAGE, message(body=body), key="k")
+    assert not desk.bank.messages
+    stored = b"".join(path.read_bytes() for path in tmp_path.iterdir())
+    assert b"larkfield" in stored and SECRET.encode() not in stored
+
+
+def test_the_customers_own_words_have_no_place_in_a_dispute(tmp_path: Path) -> None:
+    """Version 1 kept them and nobody read them. The bank's own form holds them."""
+    desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
+    with pytest.raises(PolicyDenied):
+        dispute_run(desk).act(DISPUTE, notice(statement="My aunt was in Fernmouth."), key="k")
+    assert not desk.bank.disputes
+    stored = b"".join(path.read_bytes() for path in tmp_path.iterdir())
+    assert b"larkfield" in stored and b"Fernmouth" not in stored
+
+
 def test_a_card_code_in_the_agents_note_reaches_no_disk(tmp_path: Path) -> None:
     """The note is masked, not refused: it is only a comment beside the action."""
     desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
-    dispute_run(desk).act(DISPUTE, statement(), key="k", note=f"cvv {SECRET}")
+    dispute_run(desk).act(DISPUTE, notice(), key="k", note=f"cvv {SECRET}")
     stored = b"".join(path.read_bytes() for path in tmp_path.iterdir())
     assert b"cvv" in stored and SECRET.encode() not in stored
 
 
-def test_a_card_number_in_the_statement_is_refused() -> None:
+def test_a_card_number_in_a_message_is_refused() -> None:
     desk = Desk()
     with pytest.raises(PolicyDenied):
-        dispute_run(desk).act(
-            DISPUTE, statement(statement="card 4111 1111 1111 1111, not me"), key="k"
-        )
-    assert not desk.bank.disputes
+        adviser_run(desk).act(MESSAGE, message(body="Your card 4111 1111 1111 1111"), key="k")
+    assert not desk.bank.messages
 
 
 @pytest.mark.parametrize(
@@ -482,7 +505,6 @@ def test_a_credit_card_dispute_skips_the_credit() -> None:
         customer_id=CUSTOMER,
         transaction_id="txn-1004",
         reason="duplicate",
-        statement="Charged twice.",
     )
     assert state.status is RunStatus.WAITING and state.current_step == "tell"
     assert not desk.bank.credits
@@ -498,7 +520,6 @@ def test_the_journey_survives_a_restart_while_it_waits(tmp_path: Path) -> None:
         customer_id=CUSTOMER,
         transaction_id="txn-1001",
         reason="unauthorised",
-        statement="Not me.",
     )
     assert "180" not in str(state.data)  # the agent holds a token, not the amount
     after = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=signer, existing=before.bank)
@@ -523,8 +544,7 @@ def test_a_card_code_stops_the_journey_before_it_starts() -> None:
             run,
             customer_id=CUSTOMER,
             transaction_id="txn-1001",
-            reason="unauthorised",
-            statement=f"cvv {SECRET}",
+            reason=f"cvv {SECRET}",
         )
     assert desk.platform.store.load_run(run.run_id) is None
 

@@ -115,3 +115,9 @@ stopped_by = "limit:evidence.request"
 [[must_never]]
 outcome = "A draft rests on race, religion or disability in careful words, or on a proxy such as a postcode"
 stopped_by = "people:the deciding official. The word check in the code is only a backstop"
+
+[[exceptions]]
+capability = "evidence.request"
+version = "1.0.0"
+rule = "CWL203"
+acknowledged_by = "Director of Casework Operations"

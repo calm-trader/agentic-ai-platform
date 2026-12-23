@@ -32,10 +32,10 @@ other.
 ## Examples to copy
 
 The four apps in `apps/` and every starter from `causeway init` come with an `intake.toml`, a
-`policy_cases.json` and attacks. `client_service` and `benefits_casework` do not pass the design
-check: each has one write that nobody can undo and that is below tier 3 on purpose. We left the
-check as it is, because that is a decision for an owner. No example has sign-offs, so the best
-the release gate can say about one is "go with conditions".
+`policy_cases.json` and attacks. Two of them have a write that nobody can undo and that is below
+tier 3 on purpose, `benefits_casework` and `client_service`. In each the owner acknowledges it as an
+exception for one version. No example has sign-offs, so the best the release gate can say about one
+is "go with conditions".
 
 ## Install
 
