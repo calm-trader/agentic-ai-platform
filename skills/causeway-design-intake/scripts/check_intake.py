@@ -1,0 +1,368 @@
+"""Check that an intake is complete, and that the code still does what it says.
+
+    python check_intake.py intake.toml
+    python check_intake.py intake.toml --app my_team.app:build
+
+Exit codes: 0 passed, 1 blocked, 2 not checked.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from collections.abc import Iterator
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from _support import (
+    CannotCheck,
+    Finding,
+    asks_a_person,
+    finish,
+    load_app,
+    parser,
+    possible_labels,
+    reaches,
+    release_id,
+    run,
+)
+
+from causeway.lint import lint_app
+from causeway.profiles import Profile, available_profiles, load_profile
+from causeway.registry.capability import Capability
+from causeway.sdk.app import AppSpec
+
+USE_CASE = {
+    "id": str,
+    "title": str,
+    "owner": str,
+    "impact": str,
+    "review_by": date,
+    "profile": str,
+    "purposes": list,
+    "people_affected": str,
+}
+CAPABILITY = {
+    "id": str,
+    "does": str,
+    "tier": int,
+    "why_this_tier": str,
+    "subject": str,
+    "labels": list,
+    "facts": list,
+    "approved_by": list,
+    "undo": str,
+}
+NEVER: dict[str, type] = {"outcome": str, "stopped_by": str}
+
+UNFINISHED = re.compile(r"\b(tbd|todo|tbc|to be (decided|confirmed)|fixme|xxx)\b|^[\s?.-]*$", re.I)
+CHANGES_NOTHING, NO_UNDO, NEVER_RUNS = "changes nothing", "cannot be undone", "never runs"
+STOPS = ("prohibited", "limit", "fact", "rule", "approval", "people")
+
+
+def main() -> int:
+    """Read the intake, check it alone, then against the app if there is one."""
+    options = parser("Check a use-case intake.")
+    options.add_argument("intake", type=Path)
+    options.add_argument("--app", help="module:function returning the AppSpec, once code exists")
+    options.add_argument("--profile", type=Path, help="directory of your own profile")
+    args = options.parse_args()
+
+    intake = read(args.intake)
+    release = None
+    findings = list(shape(intake))
+    if not findings:  # the rest reads these fields, so they have to be there first
+        profile = profile_of(intake["use_case"]["profile"], args.profile)
+        findings += meaning(intake, profile)
+        if args.app:
+            spec = load_app(args.app)
+            release = release_id(spec)
+            findings += against(intake, spec)
+    notes = [f"intake: {args.intake}"]
+    if not args.app:
+        notes.append("compared with code: no. Run again with --app once there is an AppSpec.")
+    return finish("Design intake", findings, as_json=args.json, notes=notes, release=release)
+
+
+def read(path: Path) -> dict[str, Any]:
+    """Parse the file."""
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise CannotCheck(f"{path} cannot be read: {exc}") from exc
+
+
+def profile_of(name: str, folder: Path | None) -> Profile:
+    """The industry profile the intake names."""
+    if folder is not None:
+        return load_profile(folder)
+    if name not in available_profiles():
+        raise CannotCheck(f"no profile {name!r}; there is {', '.join(available_profiles())}")
+    return load_profile(name)
+
+
+# -- is everything filled in? -------------------------------------------------
+
+
+def shape(intake: dict[str, Any]) -> Iterator[Finding]:
+    """Every field is there, has the right type, and says something."""
+    for extra in sorted(set(intake) - {"use_case", "capabilities", "must_never"}):
+        yield gap(extra, "is not part of an intake")
+    use_case = intake.get("use_case")
+    if isinstance(use_case, dict):
+        yield from fields("use_case", use_case, USE_CASE)
+        if use_case.get("purposes") == []:
+            yield gap("use_case.purposes", "is empty", "Name why the data is used.")
+    else:
+        yield gap("use_case", "is missing")
+    tables: list[tuple[str, dict[str, type], str]] = [
+        ("capabilities", CAPABILITY, "List what the agent may do."),
+        ("must_never", NEVER, "Ask the owner what would be in the newspaper."),
+    ]
+    for name, wanted, why in tables:
+        entries = intake.get(name)
+        if not isinstance(entries, list) or not entries:
+            yield gap(name, "has no entry", why)
+            continue
+        for index, entry in enumerate(entries):
+            label = entry.get("id", index) if isinstance(entry, dict) else index
+            if isinstance(entry, dict):
+                yield from fields(f"{name}[{label}]", entry, wanted)
+            else:
+                yield gap(f"{name}[{label}]", "is not a table")
+        ids = [entry.get("id") for entry in entries if isinstance(entry, dict)]
+        if name == "capabilities" and len(set(map(str, ids))) != len(ids):
+            yield gap(name, "names one capability twice")
+
+
+def fields(place: str, entry: dict[str, Any], wanted: dict[str, type]) -> Iterator[Finding]:
+    """One table against its list of fields."""
+    for name in sorted(set(entry) - set(wanted)):
+        yield gap(f"{place}.{name}", "is not a field of the intake")
+    for name, kind in wanted.items():
+        value = entry.get(name)
+        if type(value) is not kind:
+            problem = "is missing" if value is None else f"must be a {kind.__name__}"
+            yield gap(f"{place}.{name}", problem)
+        elif isinstance(value, str) and UNFINISHED.search(value):
+            yield gap(f"{place}.{name}", f"is not decided: {value!r}")
+        elif isinstance(value, list) and not all(isinstance(item, str) for item in value):
+            yield gap(f"{place}.{name}", "must be a list of names")
+
+
+def gap(where: str, problem: str, fix: str = "Ask the team, and write down the answer.") -> Finding:
+    """An unanswered question."""
+    return Finding("INTAKE-GAP", where, problem, fix)
+
+
+# -- do the answers fit together? ---------------------------------------------
+
+
+def meaning(intake: dict[str, Any], profile: Profile) -> Iterator[Finding]:
+    """Checks on the answers that need no code."""
+    use_case = intake["use_case"]
+    if use_case["impact"] not in profile.impact_classes:
+        yield Finding(
+            "INTAKE-IMPACT",
+            "use_case.impact",
+            f"{use_case['impact']!r} is no class of this profile",
+            f"Choose one of {', '.join(profile.impact_classes)}.",
+        )
+    # The linter already knows what a role looks like. An app without parts asks only that.
+    owner_only = SimpleNamespace(
+        name="intake",
+        use_case=SimpleNamespace(owner=use_case["owner"], review_by=use_case["review_by"]),
+        capabilities=(),
+        domain_packs=(),
+        fact_providers=(),
+    )
+    for item in lint_app(owner_only).findings:  # type: ignore[arg-type]
+        yield Finding(item.rule, "use_case", item.message, item.fix)
+    known = profile.labels.ids()
+    capabilities = {entry["id"]: entry for entry in intake["capabilities"]}
+    for name, entry in capabilities.items():
+        yield from one_capability(name, entry, known, set(capabilities))
+    for entry in intake["must_never"]:
+        yield from one_never(entry, capabilities)
+
+
+def one_capability(
+    name: str, entry: dict[str, Any], known: frozenset[str], ids: set[str]
+) -> Iterator[Finding]:
+    """Tier, undo and approvers have to agree with each other."""
+    where, tier, undo = f"capabilities[{name}]", entry["tier"], entry["undo"]
+    if not 0 <= tier <= 5:
+        yield Finding("INTAKE-TIER", where, f"there is no tier {tier}", "Use 0 to 5.")
+        return
+    allowed = {NEVER_RUNS} if tier == 5 else {CHANGES_NOTHING} if tier < 2 else {NO_UNDO} | ids
+    if undo not in allowed - {name}:
+        yield Finding(
+            "INTAKE-UNDO",
+            where,
+            f"undo {undo!r} does not fit tier {tier}",
+            f"Below 2: {CHANGES_NOTHING!r}. From 2: the capability that reverses it, or "
+            f"{NO_UNDO!r}. At 5: {NEVER_RUNS!r}.",
+        )
+    if undo == NO_UNDO and tier < 3:
+        yield Finding("INTAKE-TIER", where, "it cannot be undone and is below 3", "Use 3 or more.")
+    if 3 <= tier <= 4 and not entry["approved_by"]:
+        yield Finding(
+            "INTAKE-APPROVER", where, "nobody is named to approve it", "Name the approving role."
+        )
+    for label in sorted(set(entry["labels"]) - known):
+        yield Finding(
+            "INTAKE-LABEL",
+            where,
+            f"the profile has no label {label!r}",
+            f"Use one of {', '.join(sorted(known))}.",
+        )
+
+
+def one_never(entry: dict[str, Any], capabilities: dict[str, Any]) -> Iterator[Finding]:
+    """Each forbidden outcome names the thing that stops it."""
+    kind, _, name = entry["stopped_by"].partition(":")
+    where = f"must_never[{entry['outcome']}]"
+    if kind not in STOPS or not name.strip():
+        yield Finding(
+            "INTAKE-NEVER",
+            where,
+            f"{entry['stopped_by']!r} does not say what stops it",
+            f"Write kind:name, with a kind from {', '.join(STOPS)}.",
+        )
+    elif kind == "people":
+        yield Finding(
+            "INTAKE-PEOPLE",
+            where,
+            "only people stop this",
+            "The owner must accept that in words.",
+            blocks=False,
+        )
+    elif kind in ("prohibited", "limit", "approval") and name not in capabilities:
+        yield Finding("INTAKE-NEVER", where, f"no capability {name!r} here", "Correct the name.")
+    elif kind == "prohibited" and capabilities[name]["tier"] != 5:
+        yield Finding("INTAKE-NEVER", where, f"{name} is not tier 5", "Make it tier 5.")
+    elif kind == "fact" and not any(name in c["facts"] for c in capabilities.values()):
+        yield Finding("INTAKE-NEVER", where, f"no capability needs {name!r}", "Add the fact.")
+
+
+# -- does the code still say the same? ----------------------------------------
+
+
+def against(intake: dict[str, Any], spec: AppSpec) -> Iterator[Finding]:
+    """Compare every answer with the declaration it became."""
+    use_case = intake["use_case"]
+    for name in ("id", "title", "owner", "impact", "review_by"):
+        if use_case[name] != getattr(spec.use_case, name):
+            yield drift(f"use_case.{name}", use_case[name], getattr(spec.use_case, name))
+    if use_case["profile"] != spec.profile.id:
+        yield drift("use_case.profile", use_case["profile"], spec.profile.id)
+    used = {
+        purpose
+        for pack in spec.domain_packs
+        for rule in pack.rules
+        if rule.effect.value == "allow"
+        for purpose in rule.purposes or {"any purpose"}
+    }
+    if set(use_case["purposes"]) != used:
+        yield drift("use_case.purposes", sorted(use_case["purposes"]), sorted(used))
+
+    planned = {entry["id"]: entry for entry in intake["capabilities"]}
+    built = {capability.id: capability for capability in spec.capabilities}
+    for name in sorted(set(built) - set(planned)):
+        yield Finding(
+            "INTAKE-NEW",
+            f"capabilities[{name}]",
+            "it is in the code and nobody agreed to it here",
+            "Have the owner agree and add it, or remove it from the code.",
+        )
+    for name in sorted(set(planned) - set(built)):
+        yield Finding(
+            "INTAKE-NOT-BUILT",
+            f"capabilities[{name}]",
+            "it is agreed and not in the code",
+            "Build it, or take it out of the intake.",
+        )
+    for name in sorted(set(planned) & set(built)):
+        yield from compare(planned[name], built[name], spec)
+    for entry in intake["must_never"]:
+        yield from still_stopped(entry, spec, built)
+
+
+def compare(entry: dict[str, Any], capability: Capability, spec: AppSpec) -> Iterator[Finding]:
+    """One planned capability and the one that was built."""
+    where = f"capabilities[{capability.id}]"
+    prohibited = capability.risk_tier == 5
+    undo = (
+        NEVER_RUNS
+        if prohibited
+        else CHANGES_NOTHING
+        if not capability.risk_tier.has_side_effect
+        else capability.compensation_capability or NO_UNDO
+    )
+    facts = {
+        condition.name
+        for pack in (spec.profile.guardrails, *spec.domain_packs)
+        for rule in pack.rules
+        if reaches(rule, capability)
+        for condition in rule.facts
+    }
+    approvers = capability.approval.authority if capability.approval else frozenset()
+    pairs = (
+        ("tier", entry["tier"], int(capability.risk_tier)),
+        ("subject", entry["subject"], capability.bindings.subject or "nobody"),
+        ("labels", sorted(entry["labels"]), sorted(possible_labels(capability))),
+        ("facts", sorted(entry["facts"]), [] if prohibited else sorted(facts)),
+        ("approved_by", sorted(entry["approved_by"]), sorted(approvers)),
+        ("undo", entry["undo"], undo),
+    )
+    for name, said, found in pairs:
+        if said != found:
+            yield drift(f"{where}.{name}", said, found)
+    if entry["approved_by"] and not prohibited and not asks_a_person(spec, capability):
+        yield Finding(
+            "INTAKE-NOT-ASKED",
+            where,
+            "an approver is named, but no control always asks one",
+            "Add a require rule with require_human_approval, or correct the intake.",
+        )
+
+
+def still_stopped(
+    entry: dict[str, Any], spec: AppSpec, built: dict[str, Capability]
+) -> Iterator[Finding]:
+    """The named control exists in the code."""
+    kind, _, name = entry["stopped_by"].partition(":")
+    rules = [rule for pack in (spec.profile.guardrails, *spec.domain_packs) for rule in pack.rules]
+    denied = {name for pack in spec.domain_packs for name in pack.hard_deny_capabilities}
+    capability = built.get(name)
+    there = {
+        "prohibited": name in denied or (capability is not None and capability.risk_tier == 5),
+        "limit": capability is not None and bool(capability.limits or capability.max_amount),
+        "approval": capability is not None and asks_a_person(spec, capability),
+        "fact": any(name == item.name for rule in rules for item in rule.facts),
+        "rule": any(name == rule.id and rule.effect.value != "allow" for rule in rules),
+        "people": True,
+    }
+    if not there[kind]:
+        yield Finding(
+            "INTAKE-NOT-STOPPED",
+            f"must_never[{entry['outcome']}]",
+            f"nothing in the code is {entry['stopped_by']}",
+            "Build the control. This is the outcome the owner said must never happen.",
+        )
+
+
+def drift(where: str, said: Any, found: Any) -> Finding:
+    """The page and the code disagree."""
+    return Finding(
+        "INTAKE-DRIFT",
+        where,
+        f"the intake says {said!r}, the code says {found!r}",
+        "Find out which one is right. If the code is, the owner agrees to the new page first.",
+    )
+
+
+if __name__ == "__main__":
+    run(main)

@@ -1397,7 +1397,7 @@ class TransactionGuard:
             raise ContractViolation("facts were waived without a declared emergency")
         approval_id = f"apr_{attempt.action_id.removeprefix('act_')}"
         try:
-            self._approvals.open(
+            item = self._approvals.open(
                 intent=attempt.act,
                 capability=attempt.cap,
                 decision=attempt.ruling,
@@ -1422,7 +1422,7 @@ class TransactionGuard:
             self._event(
                 attempt.act,
                 events.EMERGENCY_REVIEW_OPENED,
-                {"approval_id": approval_id},
+                {"approval_id": item.approval_id, "queue": item.requirement.queue},
                 protected={"waived_facts": sorted(attempt.ruling.waived_facts)},
             )
         )
