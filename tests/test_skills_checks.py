@@ -126,6 +126,61 @@ def test_a_capability_nobody_agreed_to(desk: Path) -> None:
     assert answer.blocking == {"INTAKE-NEW"}
 
 
+EXTRA_RULE = """    {{
+      "id": "extra-check",
+      "effect": "require",
+      "purposes": ["{purpose}"],
+      "facts": [{{"name": "claim_is_approved"}}],
+      "description": "A rule about one purpose."
+    }},
+    {{
+      "id": "large-payment-login","""
+
+
+@pytest.mark.parametrize(
+    ("purpose", "drifts"),
+    [
+        ("claims_handling", True),
+        ("customer_service", True),  # the parent, so it covers claims_handling
+        ("research", False),  # nothing here is ever allowed for research
+    ],
+)
+def test_a_fact_counts_only_for_a_purpose_the_app_is_allowed(
+    desk: Path, purpose: str, drifts: bool
+) -> None:
+    old = '    {\n      "id": "large-payment-login",'
+    change(desk, PACK, old, EXTRA_RULE.format(purpose=purpose))
+    answer = intake(desk, *APP_OPTION)
+    assert answer.blocking == ({"INTAKE-DRIFT"} if drifts else set()), problems(answer)
+
+
+def test_an_approver_who_is_only_sometimes_asked_has_to_be_written_down(desk: Path) -> None:
+    reads = '            outputs=(OutputSpec("claim_status"),'
+    change(desk, CODE, reads, f"            approval=supervisor,\n{reads}")
+    page = (desk / "intake.toml").read_text()
+    named = page.replace("approved_by = []", 'approved_by = ["claims_supervisor"]', 1)
+    (desk / "intake.toml").write_text(named)
+    assert intake(desk, *APP_OPTION).blocking == {"INTAKE-NOT-ASKED"}
+
+    said = 'approved_by = ["claims_supervisor"]\nasked_when = "after an emergency"'
+    (desk / "intake.toml").write_text(page.replace("approved_by = []", said, 1))
+    answer = intake(desk, *APP_OPTION)
+    assert answer.code == 0
+    assert "INTAKE-SOMETIMES" in problems(answer) and "after an emergency" in problems(answer)
+
+
+def test_from_tier_three_a_person_is_never_asked_only_sometimes(desk: Path) -> None:
+    said = 'approved_by = ["claims_supervisor"]\nasked_when = "when it looks odd"'
+    change(desk, "intake.toml", 'approved_by = ["claims_supervisor"]', said)
+    assert "INTAKE-APPROVER" in intake(desk).blocking
+    assert "INTAKE-DRIFT" in intake(desk, *APP_OPTION).blocking
+
+
+def test_a_moment_with_nobody_to_ask_blocks(desk: Path) -> None:
+    change(desk, "intake.toml", "approved_by = []", 'approved_by = []\nasked_when = "at night"')
+    assert "INTAKE-APPROVER" in intake(desk).blocking
+
+
 def test_a_limit_that_is_gone_no_longer_stops_anything(desk: Path) -> None:
     change(desk, CODE, "            max_amount=Decimal(500),\n", "")
     change(
@@ -263,6 +318,23 @@ def test_a_weak_pack_or_table_blocks(desk: Path, file: str, old: str, new: str, 
         answer = policy(desk)
     assert answer.code == 1, answer.err
     assert code in answer.blocking
+
+
+@pytest.mark.parametrize(
+    ("fields", "code"), [(["claim_status"], 0), (["claim_status", "summary"], 1), ([], 1)]
+)
+def test_an_answer_that_policy_trims_is_not_simply_a_yes(
+    desk: Path, fields: list[str], code: int
+) -> None:
+    """The effect stays ``allow``, so only the list of fields shows what somebody gets."""
+    rule = '"id": "read-claim",\n      "effect": "allow",'
+    change(desk, PACK, rule, f'{rule}\n      "permitted_fields": ["claim_status"],')
+    table = json.loads((desk / "policy_cases.json").read_text())
+    table[0]["fields"] = fields
+    (desk / "policy_cases.json").write_text(json.dumps(table))
+    answer = policy(desk)
+    assert answer.code == code, problems(answer)
+    assert answer.blocking == ({"CASE-FAILED"} if code else set())
 
 
 def test_a_table_that_only_says_yes_blocks(desk: Path) -> None:

@@ -1,0 +1,50 @@
+# What this agent may do, on one page. It describes this app as first written, with an invented
+# role as the owner: nobody has agreed to it yet. Change it first, have your own owner agree,
+# and check that the two still match with the causeway-design-intake skill.
+[use_case]
+id = "AI-001"
+title = "Customer care assistant"
+owner = "Head of Customer Care"
+impact = "standard"
+review_by = 2027-12-01
+profile = "general"
+purposes = ["customer_service"]
+people_affected = "Customers who ask about an order. They get money back or they do not. For now the app holds two invented customers. Count your own."
+
+[[capabilities]]
+id = "order.read"
+does = "Show one order to the member of staff who helps this customer"
+tier = 1
+why_this_tier = "Read only. Name and e-mail address reach the agent as tokens."
+subject = "customer_id"
+labels = ["personal"]
+facts = []
+approved_by = []
+undo = "changes nothing"
+
+[[capabilities]]
+id = "refund.issue"
+does = "Pay back part or all of one order, up to 100 dollars"
+tier = 3
+why_this_tier = "Moves money to a customer."
+subject = "customer_id"
+labels = []
+facts = ["order.in_return_window"]
+approved_by = ["refund_approver"]
+undo = "cannot be undone"
+
+[[must_never]]
+outcome = "One customer gets more than 150 dollars back in 30 days"
+stopped_by = "limit:refund.issue"
+
+[[must_never]]
+outcome = "Money is paid back and no person agreed"
+stopped_by = "approval:refund.issue"
+
+[[must_never]]
+outcome = "A refund is paid for an order past its return window"
+stopped_by = "fact:order.in_return_window"
+
+[[must_never]]
+outcome = "A customer who should get a refund never hears why it was refused"
+stopped_by = "people:the member of staff who talks to the customer"

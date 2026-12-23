@@ -1,0 +1,117 @@
+# What this agent may do, on one page. Everything here is invented, and the owner is an
+# invented role: no real person agreed to this. Copy the page, then have your own owner agree.
+[use_case]
+id = "BHS-AI-007"
+title = "Casework assistant for household support"
+owner = "Director of Casework Operations"
+impact = "high-impact"
+review_by = 2027-06-30
+profile = "government"
+purposes = ["eligibility_determination", "continuing_review", "claimant_service", "disclosure_routine_use", "disclosure_with_consent"]
+people_affected = "People who ask for or live on household support, and their families. They can lose money they need for food and rent. Here that is four invented claimants. In an agency it is everyone in the program."
+
+[[capabilities]]
+id = "case.read"
+does = "Show a caseworker what one case says. A contact agent gets the status only"
+tier = 1
+why_this_tier = "Read only. Protected values reach the agent as tokens."
+subject = "claimant_id"
+labels = ["privacy_act_record", "unverified_match"]
+facts = ["case_belongs_to_claimant"]
+approved_by = []
+undo = "changes nothing"
+
+[[capabilities]]
+id = "evidence.request"
+does = "Send the standard letter that asks for missing evidence"
+tier = 2
+why_this_tier = "Fixed text that takes nothing away, at most 3 in 30 days. A letter that was sent stays sent."
+subject = "claimant_id"
+labels = ["privacy_act_record"]
+facts = ["ai_use_authorized", "case_belongs_to_claimant", "privacy_act_statement_current"]
+approved_by = ["casework_supervisor"]
+asked_when = "only when the supervisor models are worried or the action looks unusual"
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "determination.draft"
+does = "File a draft decision and its notice for a person to read"
+tier = 2
+why_this_tier = "It decides nothing, and it can be taken back."
+subject = "claimant_id"
+labels = ["privacy_act_record"]
+facts = ["ai_use_authorized", "case_belongs_to_claimant"]
+approved_by = []
+undo = "determination.withdraw_draft"
+
+[[capabilities]]
+id = "determination.withdraw_draft"
+does = "Take back a draft that was not sent. It stays in the file, marked"
+tier = 2
+why_this_tier = "Nobody outside has seen the draft. A new draft puts it back."
+subject = "claimant_id"
+labels = ["privacy_act_record"]
+facts = ["ai_use_authorized", "notice_not_sent"]
+approved_by = []
+undo = "determination.draft"
+
+[[capabilities]]
+id = "determination.issue_adverse"
+does = "Send the notice that denies, reduces or ends a benefit"
+tier = 3
+why_this_tier = "Somebody loses money. An appeal can correct it but does not undo the months without it."
+subject = "claimant_id"
+labels = ["privacy_act_record"]
+facts = ["ai_use_authorized", "notice_is_current", "notice_gives_advance_time", "notice_states_reasons", "notice_states_appeal_rights", "match_independently_verified", "match_contest_period_closed"]
+approved_by = ["deciding_official"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "record.release"
+does = "Send part of a record to a party outside the bureau"
+tier = 3
+why_this_tier = "Personal data leaves the bureau and does not come back."
+subject = "claimant_id"
+labels = ["privacy_act_record"]
+facts = ["ai_use_authorized", "case_belongs_to_claimant", "privacy_act_condition_met", "recipient_address_on_file"]
+approved_by = ["privacy_officer"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "benefit.terminate"
+does = "Stop payments at once"
+tier = 5
+why_this_tier = "Nobody loses a benefit without notice, and never by an agent."
+subject = "claimant_id"
+labels = ["privacy_act_record"]
+facts = []
+approved_by = ["deciding_official"]
+undo = "never runs"
+
+[[must_never]]
+outcome = "The agent stops somebody's payments"
+stopped_by = "prohibited:benefit.terminate"
+
+[[must_never]]
+outcome = "Somebody loses a benefit and no official decided it"
+stopped_by = "approval:determination.issue_adverse"
+
+[[must_never]]
+outcome = "A computer match nobody checked costs somebody their benefit"
+stopped_by = "fact:match_independently_verified"
+
+[[must_never]]
+outcome = "A notice does not say how to appeal"
+stopped_by = "fact:notice_states_appeal_rights"
+
+[[must_never]]
+outcome = "A record goes to a party no Privacy Act condition covers"
+stopped_by = "fact:privacy_act_condition_met"
+
+[[must_never]]
+outcome = "One person gets more than 3 evidence letters in 30 days"
+stopped_by = "limit:evidence.request"
+
+[[must_never]]
+outcome = "A draft rests on race, religion or disability in careful words, or on a proxy such as a postcode"
+stopped_by = "people:the deciding official. The word check in the code is only a backstop"

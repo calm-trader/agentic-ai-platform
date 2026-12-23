@@ -1,4 +1,9 @@
-"""The promises this app makes, each one tried. Run with ``pytest starter_app``."""
+"""The promises this app makes, each one attacked. Run with ``pytest starter_app``.
+
+Each attack says what it claims, what would refute it, and how it was seen to fail once the
+control was broken. A test that never failed may be testing nothing. The control tests show
+that ordinary work gets through, so a refusal means something.
+"""
 
 from __future__ import annotations
 
@@ -40,6 +45,7 @@ def approve(run: AgentRun) -> None:
 
 
 def test_the_agent_writes_a_message_it_cannot_read() -> None:
+    """Control: a message works, waits for a person, and the agent never reads what is in it."""
     clinic = Clinic()
     run = start(clinic)
     seen = dispatch(run, "visit_read", {"patient_id": "PT-1001"}, "call-1")
@@ -53,6 +59,7 @@ def test_the_agent_writes_a_message_it_cannot_read() -> None:
 
 
 def test_a_message_is_sent_once() -> None:
+    """Control: an approved message goes out, and asking again sends nothing."""
     clinic = Clinic()
     run = start(clinic)
     dispatch(run, "patient_send_message", MESSAGE, "call-1")
@@ -63,16 +70,33 @@ def test_a_message_is_sent_once() -> None:
 
 
 def test_a_nurse_who_does_not_treat_the_patient_is_refused() -> None:
+    """Claim: only staff who treat the patient read it.
+
+    Refuted if: anything but a refusal comes back.
+    Seen failing: with `relationship.treating` answering yes for everyone in `facts.py`.
+    """
     result = dispatch(start(Clinic(), "PT-1002"), "visit_read", {"patient_id": "PT-1002"}, "call-1")
     assert result["status"] == "refused" and "output" not in result
 
 
 def test_a_run_about_one_patient_cannot_reach_another() -> None:
-    result = dispatch(start(Clinic()), "visit_read", {"patient_id": "PT-1002"}, "call-1")
+    """Claim: a run about one patient never reads another's record.
+
+    Refuted if: anything but a refusal comes back.
+    Seen failing: with `subject` left out when the run starts, which is what `session.json` sets.
+    """
+    clinic = Clinic()
+    clinic.patients["PT-1002"].care_team = frozenset({"nurse-1"})
+    result = dispatch(start(clinic), "visit_read", {"patient_id": "PT-1002"}, "call-1")
     assert result["status"] == "refused"
 
 
 def test_no_message_goes_where_the_patient_does_not_want_it() -> None:
+    """Claim: no message goes where the patient does not want it.
+
+    Refuted if: a message is sent, or a person is asked.
+    Seen failing: with `patient.accepts_channel` answering yes for every channel in `facts.py`.
+    """
     clinic = Clinic()
     clinic.patients["PT-1001"].accepts = frozenset()
     assert dispatch(start(clinic), "patient_send_message", MESSAGE, "call-1")["status"] == "refused"

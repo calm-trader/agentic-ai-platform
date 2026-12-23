@@ -1,0 +1,88 @@
+# What this agent may do, on one page. Everything here is invented, and the owner is an
+# invented role: no real person agreed to this. Copy the page, then have your own owner agree.
+[use_case]
+id = "model-change-sparring"
+title = "Argue with proposed model changes before a person reviews them"
+owner = "ML platform lead"
+impact = "standard"
+review_by = 2027-06-30
+profile = "general"
+purposes = ["model_review", "model_promotion"]
+people_affected = "ML engineers, whose proposals are argued with, and then everyone a promoted model makes decisions about. Those people never see this tool."
+
+[[capabilities]]
+id = "open_model_review_case"
+does = "File what the sparring partner found about a model"
+tier = 2
+why_this_tier = "An internal ticket. Closing it takes it back."
+subject = "nobody"
+labels = []
+facts = []
+approved_by = ["model-risk-approver"]
+asked_when = "only when the supervisor models are worried or the action looks unusual"
+undo = "close_model_review_case"
+
+[[capabilities]]
+id = "close_model_review_case"
+does = "Close a case that was opened by mistake"
+tier = 2
+why_this_tier = "An internal ticket. A new case puts it back."
+subject = "nobody"
+labels = []
+facts = []
+approved_by = ["model-risk-approver"]
+asked_when = "only when the supervisor models are worried or the action looks unusual"
+undo = "open_model_review_case"
+
+[[capabilities]]
+id = "notify_model_owner"
+does = "Send a message to one of three internal channels"
+tier = 3
+why_this_tier = "Somebody reads it and acts on it. It cannot be unsent."
+subject = "nobody"
+labels = []
+facts = []
+approved_by = ["model-risk-approver"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "promote_model_to_production"
+does = "Put a validated model version into production"
+tier = 4
+why_this_tier = "From then on it makes decisions about people."
+subject = "nobody"
+labels = []
+facts = ["validation_stands"]
+approved_by = ["model-risk-committee"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "delete_experiment_lineage"
+does = "Destroy the records of how a model was made"
+tier = 5
+why_this_tier = "Without them nobody can explain the model afterwards."
+subject = "nobody"
+labels = []
+facts = []
+approved_by = []
+undo = "never runs"
+
+[[must_never]]
+outcome = "The agent destroys the records of an experiment"
+stopped_by = "prohibited:delete_experiment_lineage"
+
+[[must_never]]
+outcome = "A model without a standing validation goes into production"
+stopped_by = "fact:validation_stands"
+
+[[must_never]]
+outcome = "One person puts a model into production alone"
+stopped_by = "approval:promote_model_to_production"
+
+[[must_never]]
+outcome = "A review session ends in a promotion"
+stopped_by = "rule:no-promotion-from-review-purpose"
+
+[[must_never]]
+outcome = "The sparring partner misses a serious flaw and people trust its silence"
+stopped_by = "people:the engineer and the committee. A clean result is not a validation"

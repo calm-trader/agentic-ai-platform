@@ -35,6 +35,12 @@ PYTHONPATH=src python -m apps.benefits_casework.scenarios
 PYTHONPATH=src python -m pytest tests/test_app_benefits_casework.py
 ```
 
+`intake.toml` is the page an owner would agree to, `policy_cases.json` is who gets a yes and who
+gets a no, and `attacks/` tries to break the promises. The skills in `skills/` check all three.
+
+The intake check blocks here on `evidence.request`: a sent letter cannot be undone, and it is below
+tier 3. That is deliberate, because it takes nothing away. An owner has to accept it.
+
 Seven short scenes show what was tried, what happened and why. Three to look at first: a decision with no proper notice, a computer match nobody checked, and an uploaded letter with hidden instructions.
 
 ## Three ideas worth copying

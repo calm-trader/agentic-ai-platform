@@ -30,6 +30,8 @@ from _support import (
 )
 
 from causeway.lint import lint_app
+from causeway.policy import RuleEffect
+from causeway.policy.pack import Rule
 from causeway.profiles import Profile, available_profiles, load_profile
 from causeway.registry.capability import Capability
 from causeway.sdk.app import AppSpec
@@ -55,6 +57,8 @@ CAPABILITY = {
     "approved_by": list,
     "undo": str,
 }
+SOMETIMES = {"asked_when": str}
+"""Only for an approver who is not always asked, such as one who looks after an emergency."""
 NEVER: dict[str, type] = {"outcome": str, "stopped_by": str}
 
 UNFINISHED = re.compile(r"\b(tbd|todo|tbc|to be (decided|confirmed)|fixme|xxx)\b|^[\s?.-]*$", re.I)
@@ -139,6 +143,8 @@ def shape(intake: dict[str, Any]) -> Iterator[Finding]:
 
 def fields(place: str, entry: dict[str, Any], wanted: dict[str, type]) -> Iterator[Finding]:
     """One table against its list of fields."""
+    if wanted is CAPABILITY and "asked_when" in entry:
+        wanted = wanted | SOMETIMES
     for name in sorted(set(entry) - set(wanted)):
         yield gap(f"{place}.{name}", "is not a field of the intake")
     for name, kind in wanted.items():
@@ -210,6 +216,15 @@ def one_capability(
     if 3 <= tier <= 4 and not entry["approved_by"]:
         yield Finding(
             "INTAKE-APPROVER", where, "nobody is named to approve it", "Name the approving role."
+        )
+    if "asked_when" in entry and (tier >= 3 or not entry["approved_by"]):
+        yield Finding(
+            "INTAKE-APPROVER",
+            where,
+            "asked_when is for an approver below tier 3. From 3 a person always decides"
+            if tier >= 3
+            else "asked_when names a moment, and nobody to ask",
+            "Take it out, or name the role.",
         )
     for label in sorted(set(entry["labels"]) - known):
         yield Finding(
@@ -305,7 +320,7 @@ def compare(entry: dict[str, Any], capability: Capability, spec: AppSpec) -> Ite
         condition.name
         for pack in (spec.profile.guardrails, *spec.domain_packs)
         for rule in pack.rules
-        if reaches(rule, capability)
+        if reaches(rule, capability) and in_use(rule, capability, spec)
         for condition in rule.facts
     }
     approvers = capability.approval.authority if capability.approval else frozenset()
@@ -320,13 +335,48 @@ def compare(entry: dict[str, Any], capability: Capability, spec: AppSpec) -> Ite
     for name, said, found in pairs:
         if said != found:
             yield drift(f"{where}.{name}", said, found)
-    if entry["approved_by"] and not prohibited and not asks_a_person(spec, capability):
+    always, when = asks_a_person(spec, capability), entry.get("asked_when")
+    if when and always:
+        yield drift(f"{where}.asked_when", when, "always")
+    elif when:
+        yield Finding(
+            "INTAKE-SOMETIMES",
+            where,
+            f"{', '.join(entry['approved_by'])} is asked {when}. Otherwise nobody is",
+            "The owner must know that this usually happens without a person.",
+            blocks=False,
+        )
+    elif entry["approved_by"] and not prohibited and not always:
         yield Finding(
             "INTAKE-NOT-ASKED",
             where,
             "an approver is named, but no control always asks one",
-            "Add a require rule with require_human_approval, or correct the intake.",
+            "Add a require rule with require_human_approval, or say when in asked_when.",
         )
+
+
+def in_use(rule: Rule, capability: Capability, spec: AppSpec) -> bool:
+    """Whether ``rule`` speaks about a purpose this capability is allowed for.
+
+    A profile has rules for every purpose in its industry. "An outside disclosure needs a
+    condition" is no condition on a read that is only ever allowed for casework, and an
+    intake that lists it tells the owner about a check that never happens.
+    """
+    allowed = [
+        other.purposes
+        for pack in spec.domain_packs
+        for other in pack.rules
+        if other.effect is RuleEffect.ALLOW and reaches(other, capability)
+    ]
+    if not rule.purposes or not allowed or not all(allowed):  # empty means any purpose
+        return True
+    nested = spec.profile.purposes.extended(spec.purposes).may_narrow
+    return any(
+        nested(mine, theirs) or nested(theirs, mine)
+        for mine in rule.purposes
+        for purposes in allowed
+        for theirs in purposes
+    )
 
 
 def still_stopped(

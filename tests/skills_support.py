@@ -17,7 +17,7 @@ KEY: dict[str, dict[str, Any]] = json.loads((SKILLS / "evals" / "answer_key.json
 APP = ("--app", "claims_desk.app:build")
 
 HAS_CONFORMANCE = importlib.util.find_spec("causeway.conformance") is not None
-"""The suite is written on another branch. Without it the skills must refuse to pass."""
+"""An installation can lack the suite. Without it the skills must refuse to pass."""
 
 
 @dataclass(frozen=True)

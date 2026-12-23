@@ -29,6 +29,14 @@ policy and evidence, on every commit. The release gate skill comes once per rele
 results of the earlier stages, the signatures, and what is still open. One does not replace the
 other.
 
+## Examples to copy
+
+The four apps in `apps/` and every starter from `causeway init` come with an `intake.toml`, a
+`policy_cases.json` and attacks. `client_service` and `benefits_casework` do not pass the design
+check: each has one write that nobody can undo and that is below tier 3 on purpose. We left the
+check as it is, because that is a decision for an owner. No example has sign-offs, so the best
+the release gate can say about one is "go with conditions".
+
 ## Install
 
 Causeway must be importable by the Python that runs the scripts. Then copy the skills into the
@@ -45,6 +53,11 @@ can use them the same way. Without an agent, call the scripts directly.
 A pass means that these checks found nothing. It does not show that the app is safe, that a law
 is met, or that a person who signed was right. The agent half can miss things, which is why
 [`evals/`](evals/README.md) measures it with faults we planted ourselves.
+
+Results and sign-offs are plain JSON files that anyone with access to the folder can edit. They are
+tied to one release, so an old one does not count for new code, but they are not signed yet: the
+gate cannot tell who wrote them. Keep them where changes are reviewed, such as the repository.
+Signing them is planned for later.
 
 `scripts/_support.py` is the same file in every skill, so that each can be installed alone.
 Change one, copy it to the others. A test compares them.

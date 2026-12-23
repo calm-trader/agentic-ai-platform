@@ -22,7 +22,9 @@ _FILES = (
     "app.py",
     "capabilities.py",
     "facts.py",
+    "intake.toml",
     "policy.json",
+    "policy_cases.json",
     "session.json",
     "test_app.py",
 )

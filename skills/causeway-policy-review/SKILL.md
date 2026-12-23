@@ -47,7 +47,9 @@ refused. Give the exact `reason` for a refusal, or a case can pass because of a 
      "facts": {"consent_on_file": false},
      "expect": "deny", "reason": "fact_missing:consent_on_file"}
 
-`expect` is `allow`, `review` (a person decides) or `deny`. A fact you leave out is missing. Add a
+`expect` is `allow`, `review` (a person decides) or `deny`. A fact you leave out is missing.
+Policy can also trim an answer instead of refusing it, and then the effect is still `allow`. For a
+read, add `"fields": [...]` with exactly what this person gets back; `[]` means nothing. Add a
 case for every widening, so the next reader sees what was meant.
 
 ## What blocks
