@@ -59,12 +59,12 @@ from ..evidence import events
 from ..human.decisions import HumanDecisionService, Standing
 from ..ids import new_action_id, new_nonce
 from ..judgment.questions import read_guardrails
-from ..policy.engine import PolicyEngine
+from ..policy.engine import PolicyEngine, fact_request, released_fields
 from ..protect import TokenVault, check_arguments, check_egress, imply_labels, project_output
 from ..registry.capability import Capability, CapabilityRegistry, CapabilityResult
 from ..runtime.workflow import ENDED
 from .credentials import CredentialBroker, LocalCredentialBroker
-from .facts import FactDirectory, answer, fact_request
+from .facts import FactDirectory, answer
 from .model_gateway import ModelGateway, RunContext
 
 ENTRY_STEPS: Final[tuple[str, ...]] = (
@@ -357,10 +357,10 @@ class TransactionGuard:
         needed = self._policy.required_facts(
             intent=attempt.act, delegation=delegation, capability=attempt.cap
         )
-        assumed = facts or {}
+        assumed, fields = facts or {}, self._releases(attempt)
         found = {
             condition.name: answer(
-                fact_request(condition.name, attempt.act, now=now),
+                fact_request(condition.name, attempt.act, fields=fields, now=now),
                 holds=assumed[condition.name],
                 source="simulation",
                 ref="assumed",
@@ -793,6 +793,9 @@ class TransactionGuard:
 
         amount = bound(bind.amount)
         fields = bound(bind.fields)
+        if fields is not None and not fields:
+            # A handler may read an empty list as "no filter", and the rules read "nothing".
+            raise ValidationFailed("name the fields, or leave the argument out for all of them")
         attempt.intent = ActionIntent(
             action_id=attempt.action_id,
             run_id=body.run_id,
@@ -952,7 +955,15 @@ class TransactionGuard:
         needed = self._policy.required_facts(
             intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
         )
-        attempt.facts = self._facts.gather(needed, attempt.act, now=attempt.now)
+        attempt.facts = self._facts.gather(
+            needed, attempt.act, fields=self._releases(attempt), now=attempt.now
+        )
+
+    def _releases(self, attempt: Attempt) -> frozenset[str]:
+        """Every field this action may give out, also when the caller named none."""
+        return self._policy.released_fields(
+            intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
+        )
 
     def _decide_without_model(self, attempt: Attempt) -> None:
         """If the rules already say no, no data goes to a judgment model."""
@@ -1050,6 +1061,7 @@ class TransactionGuard:
             agent_note=attempt.agent_note,
             now=attempt.now,
             preview=self._preview(attempt),
+            releases=self._releases(attempt),
             excluded=self._conflicted(attempt),
         )
         self._store.move_action(
@@ -1122,6 +1134,8 @@ class TransactionGuard:
             raise PolicyDenied(
                 "an approver has since done a conflicting step", reason_code="separation_of_duties"
             )
+        if set(tally.item.packet.releases) != self._releases(attempt):
+            raise PolicyDenied("what would be released has changed", reason_code="stale_preview")
         if dict(tally.item.packet.preview) != self._preview(attempt):
             raise PolicyDenied("what was approved has changed", reason_code="stale_preview")
         attempt.approvers = tuple(sorted(approvers))
@@ -1325,7 +1339,8 @@ class TransactionGuard:
             intent,
             attempt.first_obligations,
             certain=confirmed,
-            what=attempt.result.disclosed if attempt.result else (),
+            what=(attempt.result.disclosed if attempt.result else ())
+            or sorted(intent.requested_fields or attempt.output),
             retention_class=retention,
         )
         self._store.move_action(
@@ -1492,11 +1507,17 @@ class TransactionGuard:
                 protected={
                     "subject": intent.subject,
                     "recipient": intent.destination or intent.principal_id,
-                    "what": sorted(what or intent.requested_fields or intent.arguments),
+                    "what": sorted(what or self._at_most(intent) or intent.arguments),
                 },
                 retention_class=retention_class,
             )
         ]
+
+    def _at_most(self, intent: ActionIntent) -> frozenset[str]:
+        """What may have gone out, for an outcome nobody knows."""
+        if not self._registry.has(intent.capability):
+            return intent.requested_fields or frozenset()
+        return released_fields(intent, self._registry.get(intent.capability))
 
     def _open_emergency_review(self, attempt: Attempt) -> None:
         """Every use of an emergency is looked at afterwards, by someone else.
@@ -1523,6 +1544,7 @@ class TransactionGuard:
                 after_the_fact=True,
                 expires_at=emergency.review_by,
                 approval_id=approval_id,
+                releases=self._releases(attempt),
             )
         except ContractViolation:
             item, _, _ = self._store.approval(approval_id)

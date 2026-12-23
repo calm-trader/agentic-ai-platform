@@ -38,7 +38,7 @@ class Limit:
         if self.max_amount is None and self.max_count is None:
             raise ConfigurationError("a limit must bound an amount, a count, or both")
         if self.window <= timedelta(0):
-            raise ConfigurationError("a window with no length adds nothing up, so it limits nothing")
+            raise ConfigurationError("a window without length limits nothing")
         if self.max_count is not None and self.max_count <= 0:
             raise ConfigurationError("max_count must be at least 1; to forbid an action, deny it")
         if self.max_amount is not None and not (

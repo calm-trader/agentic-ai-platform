@@ -134,6 +134,7 @@ def test_nobody_can_hand_the_guard_a_decision() -> None:
         "resume": {"action_id", "run_id"},
         "reconcile": {"action_id"},
         "recover": set(),
+        "actions_of": {"run_id", "tenant", "status"},
         "end_run": {"run_id", "tenant"},
         "sweep": {"every"},
     }

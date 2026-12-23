@@ -100,6 +100,7 @@ class HumanDecisionService:
         agent_note: str,
         now: datetime,
         preview: Mapping[str, str] | None = None,
+        releases: frozenset[str] = frozenset(),
         excluded: frozenset[str] = frozenset(),
         after_the_fact: bool = False,
         expires_at: datetime | None = None,
@@ -127,6 +128,7 @@ class HumanDecisionService:
             facts=tuple(f"{f.name}: {f.holds} ({f.source} {f.ref})" for f in decision.facts),
             signals=tuple(f"{k}={v:.2f}" for k, v in sorted(decision.signals.items())),
             preview=dict(preview or {}),
+            releases=tuple(sorted(releases)),
             rollback=capability.compensation_capability,
             agent_note=agent_note,
         )

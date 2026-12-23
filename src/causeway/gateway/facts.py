@@ -8,6 +8,7 @@ from datetime import datetime
 from ..contracts.action import ActionIntent
 from ..contracts.facts import Fact, FactCondition, FactProvider, FactRequest
 from ..errors import ConfigurationError, FactUnavailable
+from ..policy.engine import fact_request
 
 
 class FactDirectory:
@@ -26,9 +27,14 @@ class FactDirectory:
         return frozenset(self._by_name)
 
     def gather(
-        self, conditions: Iterable[FactCondition], intent: ActionIntent, *, now: datetime
+        self,
+        conditions: Iterable[FactCondition],
+        intent: ActionIntent,
+        *,
+        fields: frozenset[str],
+        now: datetime,
     ) -> dict[str, Fact]:
-        """Fetch what the conditions need.
+        """Fetch what the conditions need, for an action that may release ``fields``.
 
         A provider with no record leaves the fact out, and policy then denies. A
         provider that fails raises ``FactUnavailable``, which also denies but tells
@@ -39,7 +45,7 @@ class FactDirectory:
             provider = self._by_name.get(name)
             if provider is None:
                 raise FactUnavailable(f"no provider answers fact {name!r}")
-            request = fact_request(name, intent, now=now)
+            request = fact_request(name, intent, fields=fields, now=now)
             try:
                 fact = provider.fetch(request)
             except Exception as exc:
@@ -47,23 +53,6 @@ class FactDirectory:
             if fact is not None:
                 found[name] = fact
         return found
-
-
-def fact_request(name: str, intent: ActionIntent, *, now: datetime) -> FactRequest:
-    """Build the closed question. Only identifiers that passed a pattern get in."""
-    return FactRequest(
-        name=name,
-        tenant=intent.tenant,
-        principal_id=intent.principal_id,
-        capability=intent.capability,
-        purpose=intent.purpose,
-        at=now,
-        subject=intent.subject,
-        counterparty=intent.destination,
-        resource=intent.resource,
-        fields=intent.requested_fields or frozenset(),
-        labels=intent.labels,
-    )
 
 
 def answer(request: FactRequest, *, holds: bool, source: str, ref: str) -> Fact:

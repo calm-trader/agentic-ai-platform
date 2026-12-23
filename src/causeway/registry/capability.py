@@ -288,6 +288,16 @@ class Capability:
             problems.append("an amount is bounded but no argument is bound to it")
         if self.bindings.amount and not (self.bindings.currency or self.bindings.fixed_currency):
             problems.append("an amount needs a currency argument or a fixed currency")
+        if self.bindings.currency in specs:
+            # A total is kept for each currency, so two spellings would be two limits.
+            allowed = self.currencies or specs[self.bindings.currency].choices
+            if not (self.currencies or specs[self.bindings.currency].type is ArgumentType.ENUM):
+                allowed = ()
+            if not allowed or len({name.strip().upper() for name in allowed}) != len(allowed):
+                problems.append(
+                    f"{self.bindings.currency!r} carries the currency, so it needs choices, each "
+                    "spelled once; or set currencies, or a fixed currency"
+                )
         if self.destinations is not None and self.bindings.destination is None:
             problems.append("destinations are bounded but no argument is bound to them")
         for limit in self.limits:

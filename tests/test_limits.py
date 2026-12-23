@@ -9,7 +9,15 @@ from typing import Any
 import pytest
 
 from causeway.contracts.limits import Limit, LimitScope
+from causeway.contracts.risk import RiskTier
 from causeway.errors import ConfigurationError
+from causeway.registry.capability import (
+    ArgumentBindings,
+    ArgumentSpec,
+    ArgumentType,
+    Capability,
+    CapabilityResult,
+)
 
 
 @pytest.mark.parametrize(
@@ -28,3 +36,49 @@ from causeway.errors import ConfigurationError
 def test_a_limit_that_limits_nothing_is_refused(values: dict[str, Any]) -> None:
     with pytest.raises(ConfigurationError):
         Limit(**{"scope": LimitScope.PRINCIPAL, "window": timedelta(days=1), **values})
+
+
+def pays(currency: ArgumentSpec, **changes: Any) -> Capability:
+    values: dict[str, Any] = {
+        "id": "pay",
+        "version": "1",
+        "owner": "Treasurer",
+        "domain": "lending",
+        "summary": "Pay",
+        "risk_tier": RiskTier.R2_REVERSIBLE_WRITE,
+        "irreversible": True,
+        "arguments": (ArgumentSpec("amount", ArgumentType.DECIMAL, "Amount"), currency),
+        "handler": lambda intent, grant: CapabilityResult({}),
+        "verifier": lambda intent, result: True,
+        "bindings": ArgumentBindings(amount="amount", currency="currency"),
+        "limits": (Limit(LimitScope.PRINCIPAL, timedelta(days=1), max_amount=Decimal("100")),),
+        **changes,
+    }
+    return Capability(**values)
+
+
+def named(kind: ArgumentType, *choices: str, **more: Any) -> ArgumentSpec:
+    return ArgumentSpec("currency", kind, "Currency", choices=choices, **more)
+
+
+@pytest.mark.parametrize(
+    "currency",
+    [
+        named(ArgumentType.STRING),
+        named(ArgumentType.STRING, "USD"),  # a string argument does not check its choices
+        named(ArgumentType.STRING, pattern="[A-Za-z]{3}"),
+        named(ArgumentType.ENUM, "USD", "usd"),
+    ],
+)
+def test_a_currency_comes_from_a_closed_list(currency: ArgumentSpec) -> None:
+    """Every spelling has its own total, so an open list has as many limits as spellings."""
+    with pytest.raises(ConfigurationError, match="carries the currency"):
+        pays(currency)
+
+
+def test_a_closed_list_of_currencies_is_accepted() -> None:
+    pays(named(ArgumentType.ENUM, "USD", "EUR"))
+    with pytest.raises(ConfigurationError, match="carries the currency"):
+        pays(named(ArgumentType.STRING), currencies=frozenset({"USD", "Usd"}))
+    # Policy compares a stated currency with this list exactly, so it is a closed list too.
+    pays(named(ArgumentType.STRING), currencies=frozenset({"USD", "EUR"}))

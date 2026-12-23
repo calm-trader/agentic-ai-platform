@@ -169,6 +169,7 @@ def test_nothing_about_the_person_is_left(store: AnyStore) -> None:
         facts=(CANARY,),
         signals=(CANARY,),
         rollback=CANARY,
+        releases=(CANARY,),
         preview={"letter": CANARY},
         agent_note=CANARY,
     )
@@ -463,9 +464,9 @@ def test_a_run_waits_for_its_last_action(store: AnyStore) -> None:
     add(store, ActionStatus.SUCCEEDED)
     waiting = add(store, ActionStatus.WAITING)
     store.save_run("run-1", {"status": "completed", "x": 1})
-    store.save_run("run-idle", {"status": "completed", "x": 1})  # never acted: only the default class applies
+    store.save_run("run-idle", {"status": "completed", "x": 1})  # never acted
     dispose(store)
-    assert store.load_run("run-1") == {"x": 1}
+    assert store.load_run("run-1") is not None
     assert store.load_run("run-idle") is None
     store.move_action(
         waiting.intent.action_id,

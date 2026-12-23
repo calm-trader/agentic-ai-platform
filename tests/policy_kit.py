@@ -26,7 +26,7 @@ from causeway.contracts.labels import DataLabel, LabelScheme
 from causeway.contracts.policy import Obligation, PolicyDecision
 from causeway.contracts.purpose import Purpose, PurposeRegistry
 from causeway.contracts.risk import RiskTier
-from causeway.policy.engine import PolicyEngine, fact_request
+from causeway.policy.engine import PolicyEngine, fact_request, released_fields
 from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect, compose
 from causeway.registry.capability import Capability, CapabilityResult
 
@@ -182,7 +182,12 @@ class Case:
             "source": "register",
             "ref": "rec-1",
             "observed_at": self.now,
-            "request_digest": fact_request(name, self.action(), now=self.now).digest,
+            "request_digest": fact_request(
+                name,
+                self.action(),
+                fields=released_fields(self.action(), self.capability),
+                now=self.now,
+            ).digest,
         }
         return Fact(**{**values, **changes})
 

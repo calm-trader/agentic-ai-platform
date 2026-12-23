@@ -134,8 +134,29 @@ def effective_labels(intent: ActionIntent, capability: Capability) -> frozenset[
     return intent.labels | capability.labels | returned
 
 
-def fact_request(name: str, intent: ActionIntent, *, now: datetime) -> FactRequest:
-    """The one question that answers ``name`` for this action.
+def released_fields(
+    intent: ActionIntent, capability: Capability, *, permitted: frozenset[str] | None = None
+) -> frozenset[str]:
+    """Every field this action may give out, by name.
+
+    A caller who names no fields gets all that the rules permit, so that is what consent is
+    asked about and what a reviewer reads. An empty list would say "nothing" of the widest
+    request there is.
+    """
+    if intent.requested_fields is not None:
+        return intent.requested_fields
+    every = {output.name for output in capability.outputs}
+    for argument in capability.arguments:
+        if argument.name == capability.bindings.fields:
+            every.update(argument.choices)
+    return frozenset(every) if permitted is None else permitted & every
+
+
+def fact_request(
+    name: str, intent: ActionIntent, *, fields: frozenset[str], now: datetime
+) -> FactRequest:
+    """The one question that answers ``name`` for this action. Only identifiers that
+    passed a pattern get in. ``fields`` comes from ``released_fields``.
 
     The engine rebuilds the question to check the answer. An answer to a different
     question, such as one about another patient, is refused.
@@ -150,7 +171,7 @@ def fact_request(name: str, intent: ActionIntent, *, now: datetime) -> FactReque
         subject=intent.subject,
         counterparty=intent.destination,
         resource=intent.resource,
-        fields=intent.requested_fields or frozenset(),
+        fields=fields,
         labels=intent.labels,
     )
 
@@ -303,6 +324,13 @@ class PolicyEngine:
         """The facts this action needs, without those a declared emergency skips."""
         rules = self._matching(intent, delegation, capability)
         return _conditions(rules, emergency=delegation.body.break_glass is not None)[0]
+
+    def released_fields(
+        self, *, intent: ActionIntent, delegation: SignedDelegation, capability: Capability
+    ) -> frozenset[str]:
+        """What this action may give out under the rules that match it."""
+        rules = self._matching(intent, delegation, capability)
+        return released_fields(intent, capability, permitted=_permitted(rules))
 
     def evaluate(
         self,
@@ -459,13 +487,11 @@ class PolicyEngine:
         state.conditions, state.waived = _conditions(
             state.rules, emergency=state.delegation.body.break_glass is not None
         )
-        limits = [
-            rule.permitted_fields for rule in state.rules if rule.permitted_fields is not None
-        ]
-        if state.intent.requested_fields is not None:
-            limits.append(state.intent.requested_fields)
-        if limits:
-            state.permitted_fields = frozenset.intersection(*limits)
+        state.permitted_fields = _permitted(state.rules)
+        asked = state.intent.requested_fields
+        if asked is not None:
+            within = state.permitted_fields
+            state.permitted_fields = asked if within is None else asked & within
         state.retention_class = self._retention(state.rules)
 
     def _retention(self, rules: tuple[Rule, ...]) -> str | None:
@@ -498,7 +524,8 @@ class PolicyEngine:
             if intent.subject is None:
                 # Reading a public form names nobody and touches nobody's data.
                 # A write that names nobody could still be about somebody else.
-                if intent.labels or state.capability.risk_tier.has_side_effect:
+                # What comes back counts too: a search by ward returns people.
+                if state.labels or state.capability.risk_tier.has_side_effect:
                     raise refuse(
                         Reason.SUBJECT_MISSING, "the run is about one subject; none is named"
                     )
@@ -611,8 +638,11 @@ class PolicyEngine:
         state.facts = tuple(
             facts[condition.name] for condition in state.conditions if condition.name in facts
         )
+        fields = released_fields(
+            state.intent, state.capability, permitted=state.permitted_fields
+        )
         for condition in state.conditions:
-            request = fact_request(condition.name, state.intent, now=now)
+            request = fact_request(condition.name, state.intent, fields=fields, now=now)
             try:
                 met = condition.met_by(facts.get(condition.name), request)
             except TypeError:  # a date without a time zone cannot be compared
@@ -749,6 +779,12 @@ def _closed(obligations: set[Obligation] | frozenset[Obligation]) -> frozenset[O
     if Obligation.REQUIRE_DUAL_CONTROL in closed:
         closed |= {Obligation.REQUIRE_HUMAN_APPROVAL}
     return closed
+
+
+def _permitted(rules: tuple[Rule, ...]) -> frozenset[str] | None:
+    """The fields every rule that names any agrees on. ``None`` if no rule does."""
+    limits = [rule.permitted_fields for rule in rules if rule.permitted_fields is not None]
+    return frozenset.intersection(*limits) if limits else None
 
 
 def _conditions(
