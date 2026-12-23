@@ -9,7 +9,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +36,7 @@ SESSION: dict[str, Any] = {
         "tenant": "example-shop",
         "roles": ["care_agent"],
         "auth_strength": "multi_factor",
+        "authenticated_at": datetime.now(UTC).isoformat(),
     },
     "workload": {"service": "test", "version": "1", "environment": "test"},
     "purpose": "customer_service",
@@ -383,7 +384,7 @@ def test_the_session_file_is_strict(tmp_path: Path) -> None:
     file = tmp_path / "session.json"
     file.write_text(json.dumps(SESSION))
     session = load_session(file)
-    assert session.principal.roles == {"care_agent"} and session.principal.authenticated_at is None
+    assert session.principal.roles == {"care_agent"} and session.principal.authenticated_at
     assert session.workload.attested is False
     principal = SESSION["principal"]
     assert isinstance(principal, dict)
@@ -397,10 +398,53 @@ def test_the_session_file_is_strict(tmp_path: Path) -> None:
         file.write_text(json.dumps(SESSION | change))
         with pytest.raises(ConfigurationError):
             load_session(file)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="these are permissions of a POSIX system")
+def test_a_session_file_that_somebody_else_can_change_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever can write or replace it chooses the person and the roles."""
+    folder = tmp_path / "app"
+    folder.mkdir(mode=0o755)
+    folder.chmod(0o755)
+    file = folder / "session.json"
     file.write_text(json.dumps(SESSION))
-    file.chmod(0o666)
-    with pytest.raises(ConfigurationError, match="changed by anyone"):
+
+    def refused() -> None:
+        with pytest.raises(ConfigurationError, match=r"chmod|belongs to"):
+            load_session(file)
+
+    for mode in (0o666, 0o664, 0o660, 0o602):
+        file.chmod(mode)
+        refused()
+    for mode in (0o600, 0o644, 0o640):
+        file.chmod(mode)
         load_session(file)
+    for mode in (0o777, 0o775):
+        folder.chmod(mode)
+        refused()
+    folder.chmod(0o1777)  # as in /tmp: only the owner of a file can replace it there
+    load_session(file)
+    folder.chmod(0o755)
+
+    # Through a link, both the place of the link and the place of the file count.
+    open_to_all = tmp_path / "open"
+    open_to_all.mkdir()
+    real = file
+    file = open_to_all / "link.json"
+    file.symlink_to(real)
+    load_session(file)
+    open_to_all.chmod(0o777)
+    refused()
+
+    file = real
+    if os.geteuid() == 0:
+        os.chown(file, 12345, -1)
+    else:
+        uid = os.geteuid()
+        monkeypatch.setattr(os, "geteuid", lambda: uid + 1)
+    refused()
 
 
 def test_authority_is_renewed_for_the_same_run_until_the_session_ends() -> None:
@@ -409,7 +453,7 @@ def test_authority_is_renewed_for_the_same_run_until_the_session_ends() -> None:
     time = [now]
     platform = Platform.build(build(), clock=lambda: time[0])
     session = Session(
-        principal=staff("agent-1", "care_agent"),
+        principal=replace(staff("agent-1", "care_agent"), authenticated_at=now),
         workload=load_workload(),
         purpose="customer_service",
         subject="CUS-1001",
@@ -526,3 +570,57 @@ def test_a_restart_does_not_refill_the_budget(folder: Path) -> None:
         for client in serve(folder, small):
             codes.append(client.call("order_read", ORDER).get("code"))
     assert codes == [None, None, "limit_reached"]
+
+
+def test_a_session_ends_an_hour_after_the_sign_in_whenever_the_server_starts(
+    folder: Path,
+) -> None:
+    """The agent's host starts servers, so a start says nothing about the person."""
+    signed_in = datetime.now(UTC)
+    file = folder / "session.json"
+
+    def lives(sign_in: datetime, now: datetime) -> bool:
+        principal = SESSION["principal"] | {"authenticated_at": sign_in.isoformat()}
+        file.write_text(json.dumps({**SESSION, "principal": principal}))
+        built = reviewer(folder)
+        platform = Platform.build(
+            built.spec, store=built.store, signer=built.signer, clock=lambda: now
+        )
+        server = McpServer(platform, load_session(file))
+        params = {"name": "order_read", "arguments": ORDER, "_meta": META}
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+        answer = server.answer(line.encode())
+        assert answer is not None
+        return "session has ended" not in answer["result"]["structuredContent"].get("next", "")
+
+    assert lives(signed_in, signed_in + timedelta(minutes=1))
+    assert lives(signed_in, signed_in + timedelta(minutes=59))
+    for later in (timedelta(minutes=60), timedelta(days=30)):
+        assert not lives(signed_in, signed_in + later)
+    again = signed_in + timedelta(minutes=70)
+    assert lives(again, again), "a new sign-in continues the same conversation"
+    with pytest.raises(ConfigurationError, match="in the future"):
+        lives(again + timedelta(days=365), again)
+
+
+def test_a_durable_store_needs_to_know_when_the_person_signed_in(folder: Path) -> None:
+    principal = {k: v for k, v in SESSION["principal"].items() if k != "authenticated_at"}
+    file = folder / "session.json"
+    file.write_text(json.dumps({**SESSION, "principal": principal}))
+    with pytest.raises(ConfigurationError, match="authenticated_at"):
+        McpServer(reviewer(folder), load_session(file))
+    McpServer(Platform.build(build()), load_session(file))
+
+
+def test_an_unreadable_call_key_is_a_plain_refusal_on_record(folder: Path) -> None:
+    file = folder / "session.json"
+    file.write_text(json.dumps(SESSION))
+    platform = reviewer(folder)
+    server = McpServer(platform, load_session(file))
+    meta = META | {"causeway/call-key": "\ud800"}
+    params = {"name": "refund_issue", "arguments": REFUND, "_meta": meta}
+    line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+    answer = server.answer(line.encode())
+    assert answer is not None
+    assert answer["result"]["structuredContent"]["code"] == "invalid_request"
+    assert [e for e in platform.store.events() if e.event_type == "delegation.rejected"]

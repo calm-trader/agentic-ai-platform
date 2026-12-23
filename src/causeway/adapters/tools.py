@@ -242,7 +242,7 @@ def dispatch(
     try:
         if not isinstance(arguments, Mapping):
             raise TypeError("arguments must be an object")
-        digest(arguments)
+        digest([arguments, key])
     except (TypeError, ValueError, RecursionError):
         # Such as half a character, or nesting without end. No store could keep it.
         return turn_away(run, "unreadable_arguments", capability.id, PublicCode.INVALID_REQUEST)

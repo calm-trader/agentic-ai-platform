@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from collections.abc import Callable
@@ -13,6 +14,7 @@ from threading import Barrier
 
 import pytest
 
+from causeway.adapters.session import load_session
 from causeway.templates import write_template
 from causeway.templates.financial.facts import Bank
 from causeway.templates.general.facts import Shop
@@ -56,3 +58,13 @@ def test_the_invented_approval_of_the_government_starter_ends_soon(tmp_path: Pat
     left = date(*map(int, found)) - datetime.now(UTC).date()
     assert timedelta(days=88) < left <= timedelta(days=90)
     assert "Replace `ai_uses` first" in (tmp_path / "my_app" / "README.md").read_text()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="these are permissions of a POSIX system")
+def test_a_new_app_can_be_served_where_new_files_belong_to_the_group(tmp_path: Path) -> None:
+    before = os.umask(0o002)
+    try:
+        write_template("general", "my_app", tmp_path)
+    finally:
+        os.umask(before)
+    load_session(tmp_path / "my_app" / "session.json")

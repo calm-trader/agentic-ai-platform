@@ -18,6 +18,7 @@ from types import ModuleType
 from typing import Any
 
 from .. import __version__
+from ..adapters.session import refuse_if_others_can_change
 from ..authority.signer import HmacSigner
 from ..contracts.identity import WorkloadIdentity
 from ..contracts.store import Store
@@ -92,6 +93,7 @@ def read_key(file: Path) -> HmacSigner:
         raise CannotRun(f"{file} cannot be read: {exc.strerror}") from exc
     if os.name == "posix" and mode & 0o077:
         raise CannotRun(f"{file} holds a key and others can open it: chmod 600 {file}")
+    refuse_if_others_can_change(file, file.stat())
     return HmacSigner({"file": secret}, "file")
 
 

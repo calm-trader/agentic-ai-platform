@@ -76,4 +76,8 @@ def write_template(profile: str, name: str, parent: Path) -> tuple[Path, ...]:
         text = text.replace(_APPROVED_UNTIL, _as_source(today + _APPROVED_FOR))
         (folder / file).write_text(text, encoding="utf-8")
         written.append(folder / file)
+    # It says who the server acts for, so ``serve-mcp`` refuses it when others can change it.
+    # On many systems a new file and its folder can be written by the whole group.
+    folder.chmod(folder.stat().st_mode & ~0o022)
+    (folder / "session.json").chmod(0o600)
     return tuple(written)
