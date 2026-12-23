@@ -36,6 +36,12 @@ KEY_HELP = (
 )
 
 
+OPEN_STORE = (
+    "for a store of your own: a function that takes a name and opens the store of that name in "
+    "a test database. The store contract is run on it, and what it writes stays there"
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Every command and its options."""
     parser = argparse.ArgumentParser(
@@ -101,6 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
         "conformance", parents=[needs_app], help="attack the app, one control at a time"
     )
     attack.add_argument("--only", action="append", metavar="CHECK", help="repeat for more")
+    attack.add_argument("--open-store", metavar="MODULE:FUNCTION", help=OPEN_STORE)
     attack.set_defaults(func=check.conformance)
 
     outside = commands.add_parser(
@@ -123,6 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gate.add_argument("--evidence", dest="file", metavar="FILE", help="an exported chain")
     gate.add_argument("--store", metavar="FILE", help="a SQLite store to verify instead")
+    gate.add_argument("--open-store", metavar="MODULE:FUNCTION", help=OPEN_STORE)
     _anchor_options(gate)
     gate.add_argument(
         "--skip",

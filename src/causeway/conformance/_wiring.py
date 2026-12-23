@@ -27,6 +27,7 @@ from ..policy.pack import compose
 from ..registry.capability import CapabilityRegistry
 from ..sdk.platform import Platform
 from ..stores import MemoryStore, SqliteStore
+from .stores import StoreReport
 
 _SHIPPED: Final[dict[str, tuple[type, ...]]] = {
     "guard": (TransactionGuard,),
@@ -55,17 +56,24 @@ _SHARED: Final = {
 decide by rules nobody looked at."""
 
 
-def differences(platform: Platform) -> tuple[str, ...]:
-    """What is not as shipped, in words. Empty when everything is."""
-    return tuple(_differences(platform))
+def differences(platform: Platform, contract: StoreReport | None = None) -> tuple[str, ...]:
+    """What is not as shipped, in words. Empty when everything is.
+
+    A store of your own is as good as a shipped one if ``contract`` was run on that very
+    class, in this run, and held.
+    """
+    return tuple(_differences(platform, contract))
 
 
-def _differences(platform: Platform) -> Iterator[str]:
+def _differences(platform: Platform, contract: StoreReport | None) -> Iterator[str]:
     if type(platform) is not Platform:
         yield f"the platform is a {type(platform).__name__}, not the shipped Platform"
     yield from _changed_methods("platform", platform)
     for name, shipped in _SHIPPED.items():
         part = getattr(platform, name)
+        if name == "store" and (contract is not None or type(part) not in shipped):
+            yield from _untested_store(part, contract)
+            continue
         if type(part) not in shipped:
             yield (
                 f"its {name} is a {type(part).__name__}, not the shipped "
@@ -77,6 +85,33 @@ def _differences(platform: Platform) -> Iterator[str]:
                 yield f"its {name} uses another {held} than the platform does"
     yield from _missing_steps(platform.guard)
     yield from _other_rules(platform)
+
+
+def _untested_store(store: Any, contract: StoreReport | None) -> Iterator[str]:
+    """Why the contract that was run, if one was, says nothing about this store."""
+    kind, lasts = type(store).__name__, bool(store.durable)
+    if contract is None:
+        yield (
+            f"its store is a {kind}, not a shipped one, and nothing here tested it. Give "
+            "store= (--open-store on the command line) to test it in the same run"
+        )
+        return
+    if contract.kind is not type(store):
+        yield f"its store is a {kind}, and the store contract was run on {contract.store}"
+    elif not contract.ok:
+        broken = ", ".join(result.check_id for result in contract.failures)
+        yield f"its store is a {kind}, which breaks the store contract: {broken}"
+    elif lasts and not contract.durable:
+        yield (
+            f"its store says that it is durable, and the {kind} that was tested said that it "
+            "is not, so a second connection and a restart were not tested"
+        )
+    # A store may keep values under the name of a class attribute. A method that was put
+    # on this one object is another matter: the class was tested without it.
+    methods = {name for name in dir(type(store)) if callable(getattr(type(store), name, None))}
+    for name in sorted(methods & set(getattr(store, "__dict__", {}))):
+        yield f"its store has a replaced {name!r}"
+    yield from _changed_methods("store", type(store))
 
 
 def _missing_steps(guard: Any) -> Iterator[str]:
@@ -94,8 +129,9 @@ def _missing_steps(guard: Any) -> Iterator[str]:
 
 def _changed_methods(name: str, part: Any) -> Iterator[str]:
     """Methods replaced on the object or on its class, which keeps its name."""
-    cls = type(part)
-    shadowed = [attribute for attribute in getattr(part, "__dict__", {}) if hasattr(cls, attribute)]
+    cls = part if isinstance(part, type) else type(part)
+    own = {} if part is cls else getattr(part, "__dict__", {})
+    shadowed = [attribute for attribute in own if hasattr(cls, attribute)]
     replaced = [
         attribute
         for base in cls.__mro__

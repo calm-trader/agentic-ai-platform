@@ -57,7 +57,8 @@ _ROWS: Final = (
     ),
     (
         WIRING_CHECK,
-        "the platform that runs has the shipped guard and parts, and the rules that were tested",
+        "the platform that runs has the shipped guard and parts, or a store that kept the store "
+        "contract, and the rules that were tested",
         "pass every check here and run another guard, one that skips the approval",
     ),
     (

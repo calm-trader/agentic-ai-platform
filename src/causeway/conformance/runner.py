@@ -17,6 +17,7 @@ from .attacks import ATTACKS, Attack
 from .bench import Case, Failed, NotApplicable, _plain
 from .catalogue import APP_CHECK, CHECKS, WIRING_CHECK
 from .report import NOT_TESTED, CheckResult, ConformanceReport, Status
+from .stores import OpenStore, StoreReport, run_store_contract
 
 _MODULES = (_identity, _data, _policy, _people, _running, _evidence)
 """Imported because importing them registers their attacks."""
@@ -29,6 +30,7 @@ def run_conformance(
     *,
     only: Collection[str] | None = None,
     guard: type[TransactionGuard] = TransactionGuard,
+    store: OpenStore | None = None,
 ) -> ConformanceReport:
     """Attack an application and say which controls hold.
 
@@ -41,7 +43,14 @@ def run_conformance(
     policy engine and the other parts it attacked. Your platform is only looked at. The
     attacks run on copies, so nothing is written to your store.
 
-    ``only`` limits the run to some check ids. The samples are always checked.
+    ``store`` is for a team that wrote its own ``Store``: the function that
+    ``run_store_contract`` takes, which opens a store of that class in a *test* database.
+    The contract is then part of the report, and a platform with a store of exactly the
+    class that kept it passes ``CW-APP-02``. The attacks on the application itself still
+    run on a store in memory.
+
+    ``only`` limits the run to some check ids. The samples are always checked, and
+    so is the contract of ``store``.
     ``guard`` puts another guard class in the same wiring, which is how the suite's own
     tests show that each check can fail.
     """
@@ -51,6 +60,7 @@ def run_conformance(
         raise ConfigurationError(f"there are no conformance checks {unknown}")
 
     spec = app.spec if isinstance(app, Platform) else app
+    contract = None if store is None else run_store_contract(store)
     results: list[CheckResult] = []
 
     def add(check_id: str, capability: str | None, status: Status, detail: str) -> None:
@@ -59,9 +69,11 @@ def run_conformance(
     def finish() -> ConformanceReport:
         order = list(CHECKS)
         ranked = sorted(results, key=lambda result: order.index(result.check_id))
-        return ConformanceReport(tuple(ranked), app=spec.name, profile=spec.profile.id)
+        return ConformanceReport(
+            tuple(ranked), app=spec.name, profile=spec.profile.id, store=contract
+        )
 
-    add(WIRING_CHECK, None, *_wiring(app, guard))
+    add(WIRING_CHECK, None, *_wiring(app, guard, contract))
     # A platform that was handed in has started already, with a catalog of its own.
     problem = None if isinstance(app, Platform) else _build_problem(spec)
     if problem is not None:
@@ -110,7 +122,9 @@ def run_conformance(
     return finish()
 
 
-def _wiring(app: AppSpec | Platform, guard: type[TransactionGuard]) -> tuple[Status, str]:
+def _wiring(
+    app: AppSpec | Platform, guard: type[TransactionGuard], contract: StoreReport | None
+) -> tuple[Status, str]:
     """Whether the parts that were attacked are the parts that run."""
     if guard is not TransactionGuard:
         return "fail", f"the suite was told to attack {guard.__name__}, not the shipped guard"
@@ -119,9 +133,14 @@ def _wiring(app: AppSpec | Platform, guard: type[TransactionGuard]) -> tuple[Sta
             "an AppSpec was handed in, so the platform that runs was not looked at. Hand in "
             "the Platform itself to have it compared"
         )
-    found = differences(app)
+    found = differences(app, contract)
     if found:
         return "fail", "what runs is not what was tested: " + "; ".join(found)
+    if contract is not None:
+        return "pass", (
+            f"every enforcing part is the shipped one, with the rules of this AppSpec, and its "
+            f"{contract.store} kept the store contract"
+        )
     return "pass", "every enforcing part is the shipped one, with the rules of this AppSpec"
 
 
