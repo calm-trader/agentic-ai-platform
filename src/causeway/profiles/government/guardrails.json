@@ -75,7 +75,7 @@
     {
       "id": "gov-adverse-determination-due-process",
       "effect": "require",
-      "purposes": ["eligibility_determination", "continuing_review"],
+      "purposes": ["eligibility_determination", "continuing_review", "appeal_review", "computer_matching", "program_integrity"],
       "risk_tier_at_least": 3,
       "obligations": ["require_human_approval", "retain_as_record"],
       "facts": [
@@ -85,7 +85,7 @@
         {"name": "match_contest_period_closed"}
       ],
       "retention_class": "adjudication_record",
-      "description": "In a decision purpose, tier R3 and above means the outcome reaches the person. Nobody loses a benefit without a written notice, reasons, a way to appeal and a person who decides.",
+      "description": "When an agent works on a decision, an appeal, a match or a fraud check, tier R3 and above means the outcome reaches the person. It then needs a written notice, reasons, a way to appeal and a person who decides. Work under claimant_service or benefits_administration is not covered: no rule can tell that a capability there takes a benefit away.",
       "source": "GOV-DP-01"
     },
     {

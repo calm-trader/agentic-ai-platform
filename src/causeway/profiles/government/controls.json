@@ -55,7 +55,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.whitehouse.gov/wp-content/uploads/2025/02/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Public-Trust.pdf",
       "coverage": "supported",
-      "mechanism": "An adverse determination needs the fact notice_states_appeal_rights. There is no capability that decides an appeal.",
+      "mechanism": "An action at R3 or above in a run for a decision, an appeal, a match or a fraud check needs the fact notice_states_appeal_rights. There is no capability that decides an appeal.",
       "checks": [
         "CW-FACT-01"
       ],
@@ -174,7 +174,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.law.cornell.edu/uscode/text/5/552a",
       "coverage": "supported",
-      "mechanism": "Raw matching results carry the label unverified_match, which no decision argument accepts. An adverse determination needs two facts: match_independently_verified and match_contest_period_closed.",
+      "mechanism": "Raw matching results carry the label unverified_match, which no decision argument accepts. In a run for eligibility_determination, continuing_review, appeal_review, computer_matching or program_integrity, an action at R3 or above needs two facts: match_independently_verified and match_contest_period_closed. Other purposes do not ask for them.",
       "checks": [
         "CW-FACT-01",
         "CW-FACT-04",
@@ -212,7 +212,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.govinfo.gov/content/pkg/USREPORTS-397/pdf/USREPORTS-397-254.pdf",
       "coverage": "supported",
-      "mechanism": "An adverse determination needs facts about the exact notice version: it states reasons and appeal rights. Then a named official is shown the text of that version and approves it. If the text changes, the approval no longer counts. The agent has no way to end a benefit by itself.",
+      "mechanism": "In a run for eligibility_determination, continuing_review, appeal_review, computer_matching or program_integrity, an action at R3 or above needs facts about the exact notice version: it states reasons and appeal rights. Other purposes do not ask for them. Then a named official is shown the text of that version and approves it. If the text changes, the approval no longer counts. The agent has no way to end a benefit by itself.",
       "checks": [
         "CW-FACT-01",
         "CW-FACT-04",

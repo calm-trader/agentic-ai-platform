@@ -40,6 +40,13 @@ checks it, and policy believes it.
 5. Put your own owner, people and capabilities in `intake.toml`, and a yes and a no for each
    capability in `policy_cases.json`.
 
+## Before you add an action that takes something away
+
+The profile asks for a notice with reasons, appeal rights and a checked match when a run is for a decision,
+an appeal, a match or a fraud check. This app runs as service to the claimant, and `claimant_service` asks for
+none of them. A capability that stops, reduces or refuses a benefit must not be allowed here. Allow it only
+under `eligibility_determination` or `continuing_review`. No linter or check finds this mistake for you.
+
 ## Not done yet
 
 The government profile wants a fresh step-up sign-in and an attested workload before a letter
