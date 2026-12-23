@@ -8,12 +8,12 @@ The profile: [`profiles/government`](../../src/causeway/profiles/government)
 
 ## What this journey shows
 
-A wage file says that a person has income they did not report. The agent drafts a notice that reduces
-the benefit. It is refused, because nobody checked the match with the employer and the person had no
-time to answer. When both are done, a named official reads the letter itself and decides.
+A wage file says that a person has income they did not report. The agent drafts a notice that reduces the
+benefit. It is refused, because nobody checked the match with the employer and the person had no time to
+answer. When both are done, a named official gets the letter itself and decides.
 
-The agent tried once more and left the match out of the letter. That did not help. The guard asks the
-case system about the case, and does not read what the agent says about it.
+The agent tried once more and left the match out of the letter. That did not help. The guard asks the case
+system about the case, and does not read what the agent says about it.
 
 ## Run it
 
@@ -85,18 +85,18 @@ flowchart TD
 
 ## Choices you may want to argue with
 
-- **A person who reviews does not make it low-impact.** OMB M-25-21 says so. The file for the use case
-  is a fact here. If it runs out, every action that changes something stops.
-- **"Routine use" is a term of law.** In the Privacy Act it means a published disclosure to someone
-  outside the agency. Here it is a purpose of its own, and casework cannot turn into it.
-- **Approving a number is not approving.** The official is shown the text of the letter. If the text
-  changes before it goes out, the approval no longer counts.
-- **Stopping a benefit is never an agent's action.** The app registers it so that every attempt is
-  refused and on record.
-- **Personal traits stay out of a decision.** There is a label for them and it is refused in every
-  step. A word filter helps and misses proxies, such as a postcode.
-- **No default time to delete a case file.** Your agency's schedule decides. Until someone sets it,
-  nothing is deleted.
+- **A person who reviews does not make it low-impact.** OMB M-25-21 says so. The file for the use case is a
+  fact here. If it runs out, every action that changes something stops.
+- **"Routine use" is a term of law.** In the Privacy Act it means a published disclosure to someone outside
+  the agency. Here it is a purpose of its own, and casework cannot turn into it.
+- **The official approves the letter and not its number.** They are shown the text. If the text changes
+  before it goes out, the approval no longer counts.
+- **Stopping a benefit is never an agent's action.** The app registers it so that every attempt is refused
+  and on record.
+- **Personal traits stay out of a decision.** There is a label for them and it is refused in every step. A
+  word filter helps and misses proxies, such as a postcode.
+- **No default time to delete a case file.** Your agency's schedule decides. Until someone sets it, nothing
+  is deleted.
 
 ## Data this profile knows
 
@@ -120,8 +120,8 @@ flowchart TD
 
 <!-- fact:controls.government.count -->25<!-- /fact --> sources. [What the words
 mean](../guides/map-to-your-regulator.md#three-words-used-strictly). For each one
-[`controls.json`](../../src/causeway/profiles/government/controls.json) also says what your
-organisation must do, with a link to the source.
+[`controls.json`](../../src/causeway/profiles/government/controls.json) also says what your organisation
+must do, with a link to the source.
 
 <!-- fact:controls.government.table -->
 
@@ -158,6 +158,5 @@ organisation must do, with a link to the source.
 ## What it does not do
 
 It holds no hearing and decides no appeal. The hashing and signing here is not a FIPS 140-3 validated
-module, so your agency has to supply one through the `Signer`. The time limits in the example
-belong to an invented program. It is not an authorization to operate, and classified information does
-not belong in it.
+module, so your agency has to supply one through the `Signer`. The time limits in the example belong to an
+invented program. It is not an authorization to operate, and classified information does not belong in it.

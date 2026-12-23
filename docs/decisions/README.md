@@ -2,8 +2,7 @@
 
 [Up: all pages](../index.md)
 
-Each record has the problem, the decision, what we rejected and why, and what it costs. A record without
-a cost has not been thought through.
+Each record has the problem, the decision, what we rejected and why, and what it costs.
 
 Records 0001 to 0008 are from version 0.1. They were corrected where 0.2 changed them, and say so.
 
@@ -26,5 +25,8 @@ Records 0001 to 0008 are from version 0.1. They were corrected where 0.2 changed
 | [0013](0013-profiles-are-data.md) | An industry is data, not code | Accepted |
 | [0014](0014-exact-reasons-stay-private.md) | The exact reason for a refusal stays private | Accepted |
 | [0015](0015-tokens-and-a-mark-on-the-run.md) | Tokens for values, and a mark on the run | Accepted |
+| [0016](0016-a-guess-is-not-confirmed.md) | A right guess is not confirmed | Accepted |
+| [0017](0017-not-on-a-workflow-engine.md) | Not built on a workflow engine | Accepted. Written down after the fact, because reviewers asked |
+| [0018](0018-one-machine.md) | One machine, for now | Accepted for 0.2 |
 
 <!-- /fact -->

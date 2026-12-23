@@ -5,8 +5,7 @@
 
 ## The problem
 
-This is the part that everything else has to trust. A bad package in it would be invisible and would
-reach everything.
+Everything else has to trust the core. A tampered package in it would reach every application.
 
 ## The decision
 
@@ -25,7 +24,7 @@ worse than any dependency. So the three industry profiles do need one package in
 - **Pydantic for the types.** Nicer messages. But an auditor reads these types to understand what is
   trusted, and plain dataclasses need no other knowledge.
 - **YAML for policy.** Nicer to write. JSON is enough, and it needs no parser from outside.
-- **A logging library for evidence.** Evidence is not logging. A log may lose lines.
+- **A logging library for evidence.** A log may lose lines. Evidence may not.
 
 ## What it costs
 

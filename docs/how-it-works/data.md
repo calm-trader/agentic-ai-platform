@@ -7,9 +7,9 @@
 
 ## Labels come from the source
 
-A field gets a label because of where it comes from, not because of how it looks. The list of
-labels belongs to the profile: `phi` in a hospital, `account_number` in a bank, `ssn` in an agency.
-You put the label on the output of the capability that reads the field.
+A field gets a label because of where it comes from, not because of how it looks. The list of labels belongs
+to the profile: `phi` in a hospital, `account_number` in a bank, `ssn` in an agency. You put the label on
+the output of the capability that reads the field.
 
 ```python
 outputs=(
@@ -55,13 +55,29 @@ the agent sees: [PHI:jmfpakcooa]
 made-up token: invalid_request
 ```
 
-The same value gives the same token within one run, so the agent can see that two fields match. A
-token from another run is refused. When a workflow ends, its tokens are dropped and the run can start
-nothing new.
+The same value gives the same token within one run, so the agent can see that two fields match. A token from
+another run is refused. When a workflow ends, its tokens are dropped and the run can start nothing new.
 
 Before any rule, limit or person looks at the action, the guard puts the real values back.
 
-For some labels even "there is something here" says too much. There the agent sees `[withheld]`.
+For some labels even the token would say too much. There the agent sees `[withheld]`.
+
+## A right guess looks like a wrong one
+
+An agent that cannot read a value can still guess. It can write 32 possible diagnoses into one message and
+see whether the message is refused. In an earlier build it was refused exactly when one of them was right.
+Six calls were enough to find a hidden medication among 64.
+
+So the guard compares what an agent writes only with values that this agent was **shown in clear**. If it
+was shown a value and types it out again without its token, the guard recognises it and treats it by its
+label. If it writes a value it was never shown, nothing changes that the agent could notice: no refusal, no
+label, no token. The match goes into the protected record. A person can count them. One is usually innocent,
+because users type such things into their request. Many, from one person about one patient, look like
+guessing.
+
+This gives up no protection, because the agent cannot copy a value that nobody showed it. What stays open is
+in the [threat model](../threat-model.md#guessing-a-hidden-value), and the options we did not take are in
+[decision 0016](../decisions/0016-a-guess-is-not-confirmed.md).
 
 ### If the agent guesses
 
@@ -81,21 +97,19 @@ This takes away the *confirmation*, not the guess. Know what it leaves open:
 
 ## If a model may see the value
 
-You can clear a model for a label, in its `ModelCard`. The provider's agreements must cover it,
-and a provider that keeps your data or trains on it is never cleared.
+You can clear a model for a label, in its `ModelCard`. The provider's agreements must cover it, and a
+provider that keeps your data or trains on it is never cleared.
 
-Then the run is marked: it has seen this label in clear. From that moment it can only send to
-places that accept the label. The mark never comes off. The reason is simple. A model that has
-read a diagnosis can repeat it in words that no pattern will find. You cannot check what is in the
-text, so the control is on where the text may go. The mark is only as good as the label on what was
-read.
+Then the run is marked: it has seen this label in clear. From that moment it can only send to places that
+accept the label. The mark never comes off. A model that has read a diagnosis can repeat it in words that no
+pattern will find, so the control is on where the text may go.
 
 ## Patterns are a backstop
 
-The framework also looks for the shape of US social security numbers, card numbers, bank routing
-numbers, email addresses, US phone numbers, and a card security code next to its name. It catches
-some accidents. It does not find names, addresses or diagnoses. Do not call it detection of
-health information, and do not build a control on it.
+The framework also looks for the shape of US social security numbers, card numbers, bank routing numbers,
+email addresses, US phone numbers, and a card security code next to its name. It catches some accidents. It
+does not find names, addresses or diagnoses. Do not call it detection of health information, and do not
+build a control on it.
 
 ## What goes into the record
 
@@ -108,16 +122,12 @@ health information, and do not build a control on it.
 The queue, `platform.approvals.pending()`, shows no values. The guard reads packets for its own work
 without an event, through `store.approval()`. Your own screens should use `look`.
 
-A field that is not on the list for its event is an error, not a warning. In 0.1 a social security
-number could end up in the open log. [Every event and its open fields](../reference/events.md).
+A field that is not on the list for its event is an error, not a warning. In 0.1 a social security number
+could end up in the open log. [Every event and its open fields](../reference/events.md).
 
 ## Memory and retrieval
 
 `run.retrieve` filters by tenant, right, purpose, person and label *before* it searches. So a
-result count cannot hint at a document the person may not see. A caller can ask for fewer labels, but
-not for one that the agent's model is not cleared for. A document that is handed out in clear marks
-the run, like any other clear value.
-
-`run.remember` keys every note to
-its tenant and its run, person or case. The memory in this repository lives in the process. For
-real use, connect your own.
+result count cannot hint at a document the person may not see. A document that is handed out in clear marks the
+run, like any other clear value. `run.remember` keys every note to its tenant and its run,
+person or case. The memory in this repository lives in the process. For real use, connect your own.

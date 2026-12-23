@@ -24,6 +24,7 @@ task. Each page says who it is for and links up and down.
 |---|---|
 | Run it | [Quickstart](guides/quickstart.md) |
 | Add an action | [Build your first capability](guides/build-a-capability.md) |
+| Let small amounts through, ask for large ones, forbid one action | [A threshold, an undo and a never](guides/a-threshold-an-undo-and-a-never.md) |
 | Say who may do what | [Write a policy pack](guides/write-a-policy-pack.md) |
 | Connect a database, keys, a model or an agent | [Connect your systems](guides/connect-your-systems.md) |
 | Go live | [Take it to production](guides/take-it-to-production.md) |
@@ -45,13 +46,14 @@ it.
 ## To judge it
 
 [Threat model](threat-model.md) · [What the first version got
-wrong](what-the-first-version-got-wrong.md) · [Decisions, and what they
+wrong](what-the-first-version-got-wrong.md) · [What the second attack
+found](what-the-second-attack-found.md) · [Decisions, and what they
 cost](decisions/README.md) · [The development cycle](development-cycle.md) · [How this was
 built](how-this-was-built.md)
 
 ## To look something up
 
-[Conformance checks](reference/checks.md) · [Guard steps](reference/guard-steps.md) · [Evidence
+[Every field of a profile and a policy pack](reference/profiles.md) · [Conformance checks](reference/checks.md) · [Guard steps](reference/guard-steps.md) · [Evidence
 events](reference/events.md) · [Lint rules](reference/lint-rules.md) · [Glossary](glossary.md)
 
 ## How to read the charts

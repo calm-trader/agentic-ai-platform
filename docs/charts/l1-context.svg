@@ -33,7 +33,7 @@
 <text x="585" y="273.78" font-size="16" fill="#1f2328" data-in="478,246,214,84" font-weight="650" text-anchor="middle">Model provider</text>
 <text x="585" y="293.6" font-size="15" fill="#1f2328" data-in="478,246,214,84" text-anchor="middle">a company</text>
 <text x="585" y="313.1" font-size="15" fill="#1f2328" data-in="478,246,214,84" text-anchor="middle">outside yours</text>
-<text x="180" y="432" font-size="15" fill="#1d5fa8" font-weight="650">Trusted: runs under its own identity</text>
+<text x="180" y="432" font-size="15" fill="#1d5fa8" font-weight="650">Trusted. Give it its own identity</text>
 <g data-shape="84,448,278,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="84" y="448" width="278" height="92" rx="4"/><rect x="84" y="448" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="102" y="479.78" font-size="16" fill="#1f2328" data-in="84,448,278,92" font-weight="650">Transaction guard</text>
 <text x="102" y="499.6" font-size="15" fill="#1f2328" data-in="84,448,278,92">the only way to act or</text>

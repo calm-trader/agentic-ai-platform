@@ -77,8 +77,31 @@ def test_an_id_may_differ_and_a_word_may_not() -> None:
     assert not facts.same("done act_01ABCDEFG", "refused act_01ABCDEFG")
 
 
+def test_a_field_without_words_or_without_code_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
+    words = dict(facts._FIELDS["label"])
+    monkeypatch.setitem(facts._FIELDS, "label", {**words, "colour": "Not read by anything"})
+    with pytest.raises(RuntimeError, match="colour"):
+        facts._field_table("label")
+    del words["fallback"]
+    monkeypatch.setitem(facts._FIELDS, "label", words)
+    with pytest.raises(KeyError, match="fallback"):
+        facts._field_table("label")
+
+
 def test_charts_are_the_ones_the_script_draws() -> None:
     assert _load("charts").main(["--check"]) == 0
+
+
+def test_the_states_chart_fails_when_a_move_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It once read the moves after "started" from the table it was compared with."""
+    charts = _load("charts")
+    for before, after in charts.TRANSITIONS.items():
+        for gone in after:
+            fewer = {**charts.TRANSITIONS, before: after - {gone}}
+            with monkeypatch.context() as patch:
+                patch.setattr(charts, "TRANSITIONS", fewer)
+                with pytest.raises(ValueError, match="differ"):
+                    charts.states()
 
 
 # -- links and pictures ---------------------------------------------------------
@@ -151,7 +174,7 @@ def test_named_checks_and_rules_exist(page: Path) -> None:
 def _commands(page: Path) -> Iterator[str]:
     text = page.read_text(encoding="utf-8")
     for language, _, body in FENCE.findall(text):
-        for line in body.splitlines():
+        for line in re.sub(r"\\\n\s*", "", body).splitlines():  # a \ goes on with the line
             line = line.removeprefix("$ ").removeprefix("- run: ")
             if language in ("console", "yaml") and line.startswith("causeway "):
                 yield line
@@ -207,24 +230,28 @@ def _identifiers() -> set[str]:
         for path in (ROOT / folder).rglob("*.json"):
             for word in re.findall(r'"([\w.]+)"', path.read_text(encoding="utf-8")):
                 names.update(word.split("."))
-    return names
+    return names | {name.lower() for name in names if name.isupper()}  # enum members in JSON
 
 
 NAMES = _identifiers()
-OUTSIDE = {"crypto", "dev", "hipaa", "if"}
+OUTSIDE = {"crypto", "dev", "hipaa", "if", "null", "permit_clark", "usd", "Usd"}
 """Words in code marks that are not ours: examples of what someone else might write."""
 
 
 @pytest.mark.parametrize("page", PAGES, ids=name_of)
 def test_named_classes_and_functions_exist(page: Path) -> None:
     unknown = set()
+    # Code that a page writes and runs proves its own names.
+    ran = r"^```(?:python|json) (?:run|file|add).*?\n(.*?)^```"
+    text = page.read_text(encoding="utf-8")
+    own = set(re.findall(r"\w+", " ".join(re.findall(ran, text, re.M | re.S))))
     for code in re.findall(r"`([^`\n]+)`", prose(page)):
         if not re.fullmatch(r"[A-Za-z_][\w.]*(\(.*\))?", code) or code.startswith("your_app"):
             continue
         parts = re.findall(r"[A-Za-z_]\w*", code.split("(")[0])
         if re.search(r"\.(py|md|json|cjs|toml|pem|db|jsonl)$", code):
             continue
-        unknown |= {part for part in parts if part not in NAMES | OUTSIDE}
+        unknown |= {part for part in parts if part not in NAMES | OUTSIDE | own}
     assert unknown == set()
 
 

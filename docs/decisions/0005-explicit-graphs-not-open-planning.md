@@ -27,8 +27,9 @@ may think as freely as it likes inside a step.
 ## Rejected
 
 - **A free planning loop.** Good for exploring. The plan can change between the approval and the act.
-- **A graph written by a model for each run.** It looks like a graph, and nobody reviewed it.
-- **Plain code.** It works, and loses the pause, the restart and the picture.
+- **A graph written by a model for each run.** Nobody has reviewed it.
+- **Plain code.** It has no pause, no restart and no picture.
+- **A workflow engine.** [Decision 0017](0017-not-on-a-workflow-engine.md).
 
 ## What it costs
 

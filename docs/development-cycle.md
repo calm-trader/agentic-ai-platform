@@ -5,8 +5,7 @@
 
 ![Six stages: design, build, rules, attack, release, operate. Each has one skill, the mistake it looks for, and a script that gives the verdict. What operation learns goes back to design.](charts/development-cycle.svg)
 
-A mistake costs least where it is made. A wrong owner is a talk in week one and a crisis in week ten.
-So there is one check for each stage.
+A mistake costs less the earlier it is found, so there is one check for each stage.
 
 | Stage | Skill | The question | What blocks |
 |---|---|---|---|
@@ -23,10 +22,8 @@ A **skill** is a text that a coding agent follows, such as Claude Code. Each has
 
 The script gives the verdict. The same input gives the same answer, and it runs in a pipeline
 without a model. The skill does what a script cannot: it notices that a verifier looks up the wrong
-payment, or that "our staff" is not who the outcome lands on. The agent may add a problem to the
-verdict. It may never take one away.
-
-That is the same rule as for signals in the guard, and for the same reason.
+payment, or that "our staff" is not who the outcome lands on. The agent may add a problem to the verdict and
+may never take one away, as with signals in the guard.
 
 Exit codes are the same for all: `0` passed, `1` blocked, `2` not checked. Only `0` is good. The
 release gate has one more, `3`: go, with conditions that named people must sign.

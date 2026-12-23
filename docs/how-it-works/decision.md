@@ -7,9 +7,8 @@
 
 ## The rules about rules
 
-- **No match means no.** Silence is never permission.
-- **A deny wins.** It does not matter how many rules allow it, or in which order they are written.
-  There are no priorities to work out in your head.
+- **No match means no.**
+- **A deny wins**, however many rules allow it and in whatever order they are written. There are no priorities.
 - **All matching rules count.** If two rules match, their conditions add up. A rule can `allow`,
   `deny` or `require`. A `require` rule grants nothing. It adds a condition to whoever is allowed.
 - **A bound on a value nobody stated is a no.** If a rule limits the amount and the action has no
@@ -47,16 +46,17 @@ the demands of the tiers below it.
 Profiles add to this. The federal profile, for example, wants a fresh sign-in from R3. The
 healthcare profile wants a person for every R3 action.
 
-R5 is there on purpose. Register the actions an agent must never take. They need no handler, and one is refused. Then the attempt is on
-record, and nobody can later register the same name with a lower tier by accident.
+Register the actions an agent must never take, as R5. They need no handler, and registering one
+with a handler is refused. Then the attempt is on record, and nobody can later
+register the same name with a lower tier by accident.
+[An example](../guides/a-threshold-an-undo-and-a-never.md#the-never).
 
 ## What a signal can do
 
 The guard asks the judge model itself, on the arguments that will run. A caller cannot pass a
 signal in, and can only add *advice* from a review board, which can raise concern and nothing else.
 
-A missing signal is a no for anything with a side effect. A judge that is down stops those
-actions. It does not switch the check off.
+A missing signal is a no for anything with a side effect, so a judge that is down stops those actions.
 
 The thresholds are in the profile's `guardrails.json`, because moving one is a risk decision. A
 domain pack cannot change them.

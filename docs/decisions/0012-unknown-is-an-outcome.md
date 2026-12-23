@@ -14,7 +14,7 @@ An action whose outcome nobody knows is `unknown`, and it stays so until someone
 unknown:
 
 - the key stays taken, so the same request cannot run again;
-- the amount counts against the limit, as if it had gone;
+- the amount counts against the limit, as if it had gone, for as long as the limit looks back;
 - a disclosure is on record as "may have been sent";
 - the workflow stops at this step.
 
@@ -24,8 +24,8 @@ Only `NotExecuted` frees the key. It is a promise by the handler that nothing ha
 
 ## Rejected
 
-- **Retry on a timeout.** Fine if the other system really remembers keys. Many do for a day. Some say they
-  do.
+- **Retry on a timeout.** Safe only if the other system remembers keys, and for as long as it does. The guard
+  cannot know that.
 - **Count it as failed.** Pays twice.
 - **Count it as done.** Then a customer is told that money is on its way, and it is not.
 - **Undo to be safe.** To undo a payment that may not exist is a second unknown action.

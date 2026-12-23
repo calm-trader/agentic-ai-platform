@@ -33,5 +33,5 @@ they cannot vote on an approval.
 ## What it costs
 
 - One model call for each member. So it is for actions with consequences and not for every read.
-- Weights and limits have to be set. Set badly, it fires all day or never.
+- Weights and limits have to be set, and badly set ones fire all day or never.
 - A member for a concern that nobody owns has nothing useful to say.

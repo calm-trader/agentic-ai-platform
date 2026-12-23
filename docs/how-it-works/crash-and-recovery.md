@@ -5,34 +5,77 @@
 
 ![A timeline with four points where the process can die. Before the start is written, nothing happened. Between start and outcome, the action is unknown and the other system is asked. After the outcome, it happened once.](../charts/l4-crash.svg)
 
-## One rule makes it work
+## The rule behind it
 
-**Write "started" before the effect, in the same transaction that spends the approval and takes
-the limit.** Everything else on the chart follows from that.
+**"Started" is written before the effect, in the same transaction that spends the approval and takes the
+limit.**
 
-If the process dies at A, there is no "started", so nothing happened. If it dies at B or C, there
-is a "started" and no end. From the inside, B and C look the same, and guessing would be wrong half
-the time. So the guard does not guess.
+If the process dies at A, there is no "started", so nothing happened. If it dies at B or C, there is a
+"started" and no end. The guard cannot tell B from C, so it calls the outcome unknown.
 
 ## After a restart
 
 ```python
-platform.guard.recover()          # once, before you take new work
-for record in platform.store.actions(status=ActionStatus.UNKNOWN):
-    platform.guard.reconcile(record.intent.action_id)
+platform.guard.recover()  # once, before you take new work
+for status in (ActionStatus.UNKNOWN, ActionStatus.UNVERIFIED):
+    for record in platform.store.actions(status=status):
+        try:
+            platform.guard.reconcile(record.intent.action_id)
+        except NotExecuted:
+            ...  # certain: it did not happen
+        except OutcomeUnknown:
+            ...  # still open: a person has to look in the other system
 ```
 
-`recover` turns every action that was left at "started" into `unknown`, and closes the ones that
-never started. Call it once, when no other process is running actions. Otherwise it would call a
-running action unknown.
+What `recover` does depends on where the action stood:
+
+| It was | After `recover` | Why |
+|---|---|---|
+| `proposed` | `denied`, and the key is free | It never started, so nothing happened |
+| `waiting` | `waiting` | The approval is in the store. A person can still decide |
+| `started` | `unknown`, and the key stays taken | The handler may have finished its work |
+| `unverified`, `unknown` | The same | Only the other system knows. That is what `reconcile` is for |
+| Ended | The same | |
+
+Call it once, when no other process is running actions. Otherwise it would call a running action unknown.
 
 `reconcile` asks your system: did you see this key? [What the answers do](states.md#getting-out-of-unknown).
 
-On the command line: `causeway reconcile --app your_app.app:build --store FILE --key-file FILE --recover`.
+## Two kinds of factory
 
-The key has to last as long as the store. A run's budget is stored before each piece of work is
-charged, so a restart does not refill it. A workflow step that is run again must ask for the action it
-was waiting for. If it does not, the run fails with `left_waiting` and the action is closed.
+On the command line, `causeway reconcile` does the loop above. `--app` names a function, and there are two
+kinds:
+
+| The function returns | You write | Good for |
+|---|---|---|
+| An `AppSpec`, by custom `build` | `causeway reconcile --app your_app.app:build --store state.db --key-file state.key --recover` | A laptop. The command makes a platform around it, with the store and the key that you name |
+| A `Platform`, by custom `live` | `causeway reconcile --app your_app.app:live --recover` | Everything real. It brings its own store and keys. `--store` and `--key-file` are then an error |
+
+The idempotency key that reaches the store and your payment system is made with the signer's secret,
+`tag_key`. If that changed with a restart, the same request would look new and could run a second time. So a
+platform does not start on a durable store with a key that was made up for this process. `openssl rand -hex
+32 > state.key && chmod 600 state.key` makes one for a laptop.
+
+Real systems need `live`:
+
+```python
+def live() -> Platform:
+    return Platform.build(
+        build(),
+        environment="production",
+        store=SqliteStore("state.db"),
+        signer=EcdsaSigner(
+            active_key_id="2026-12", private_key=key_service.private(), tag_key=key_service.tag()
+        ),
+        ...
+    )
+```
+
+You may rotate the signing key. Keep `tag_key` the same for as long as a request could be repeated.
+
+A run's budget is stored before each piece of work is charged, so a restart does not refill it. A workflow
+step that is run again must ask for the action it was waiting for. If it does not, the run fails with
+`left_waiting` and the action is closed.
 
 ## Try it
 
@@ -132,14 +175,13 @@ The second attempt did not pay again, although nobody knew yet whether the first
 
 ## What is tested
 
-A test starts a real process, kills it after the effect and before the receipt, opens the store
-again and finds one effect:
-[`test_store_processes.py`](../../tests/test_store_processes.py) and
+A test starts a real process, kills it after the effect and before the receipt, opens the store again and
+finds one effect: [`test_store_processes.py`](../../tests/test_store_processes.py) and
 [`test_guard_crash.py`](../../tests/test_guard_crash.py).
 
 ## What you must bring
 
-- A `reconciler` that asks the other system by key. Without one, an unknown action stays unknown
-  until a person settles it with that system, and `reconcile` cannot close it.
-- A target system that remembers the key. If it cannot, search for the effect by its content, and
-  answer `None` when you are not sure.
+- A `reconciler` that asks the other system by key. Without one, an unknown action stays unknown until a
+  person settles it with that system, and `reconcile` cannot close it.
+- A target system that remembers the key. If it cannot, search for the effect by its content, and answer
+  `None` when you are not sure.

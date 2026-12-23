@@ -7,7 +7,7 @@ Up: [who talks to whom](1-who-talks-to-whom.md) · Down: [one action, step by st
 
 ## You write an application
 
-An application is one value, an `AppSpec`. It holds everything a reviewer needs to see.
+An application is one value, an `AppSpec`.
 
 | Part | What it is | Who should read it |
 |---|---|---|
@@ -19,10 +19,10 @@ An application is one value, an `AppSpec`. It holds everything a reviewer needs 
 
 ## A profile brings your industry
 
-A `Profile` is a folder of JSON: the kinds of data your industry protects, the purposes it
-knows, rules that no application may loosen, retention times, and a list of legal sources. There
-are four: `general`, `healthcare`, `financial` and `government`. You can write your own. See
-[write a policy pack](../guides/write-a-policy-pack.md#make-your-own-profile).
+A `Profile` is a folder of JSON: the kinds of data your industry protects, the purposes it knows, rules that
+no application may loosen, retention times, and a list of legal sources. There are four: `general`,
+`healthcare`, `financial` and `government`. You can [write your
+own](../guides/write-a-policy-pack.md#make-your-own-profile).
 
 ## The framework does the rest
 
@@ -37,14 +37,14 @@ are four: `general`, `healthcare`, `financial` and `government`. You can write y
 | Token vault | Swaps protected values for tokens and back | [`protect/`](../../src/causeway/protect) |
 | Evidence | Events in a chain, exports, anchors, replay | [`evidence/`](../../src/causeway/evidence) |
 
-`Platform.build` puts them together. It checks what it can at that moment: a rule that
-needs a fact nobody can answer, a label the profile does not know, a laptop key in production. It
-lists all the problems at once and does not start.
+`Platform.build` puts them together. It checks what it can at that moment: a rule that needs a fact nobody
+can answer, a label the profile does not know, a laptop key in production. It lists all the problems at once
+and does not start.
 
 ## Tools around it
 
-`causeway lint` reads source code and finds ways around the guard. `causeway conformance` attacks
-your application. `causeway gate` runs both and more, and gives one verdict for a release.
-[The development cycle](../development-cycle.md) shows where each one fits.
+`causeway lint` reads source code and finds ways around the guard. `causeway conformance` attacks your
+application. `causeway gate` runs both and more, and gives one verdict for a release. [The development
+cycle](../development-cycle.md) shows where each one fits.
 
 Next: [one action, from proposal to receipt](3-one-action.md).

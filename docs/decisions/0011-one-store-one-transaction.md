@@ -11,16 +11,16 @@ one approval twice.
 
 ## The decision
 
-One `Store` protocol for all of it. `begin_action` reads again all that can change after the decision:
-the votes, the kill switches, the end of the run, conflicting steps, the limits and the time. It spends
-the approval, moves the action to "started" and adds the event. All of that is one transaction, and it
-happens **before** the effect.
+One `Store` protocol for all of it. `begin_action` reads again all that can change after the decision: the
+votes, the kill switches, the end of the run, conflicting steps, the limits and the time. It spends the
+approval, moves the action to "started" and adds the event. All of that is one transaction, and it happens
+**before** the effect.
 
 The evidence is in the same store, for the same reason. An event that is written later can be missing.
 
 ## Rejected
 
-- **A store for each concern.** Cleaner on paper. The bugs live in the space between them.
+- **A store for each concern.** A crash between two of them is the problem above.
 - **A message queue or event stream as the truth.** Good for many readers. It cannot say "only if the
   limit still has room".
 - **Evidence in a separate service.** It protects the log from the application. It also means a payment
@@ -34,4 +34,4 @@ The evidence is in the same store, for the same reason. An event that is written
 - Your database must offer real transactions.
 - Whoever administers the store can reach evidence and state together. The
   [anchor](../how-it-works/evidence.md) must be kept elsewhere.
-- We ship SQLite, which means one machine.
+- We ship SQLite, which means [one machine](0018-one-machine.md).

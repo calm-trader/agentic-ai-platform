@@ -7,14 +7,14 @@
 
 The chart shows every legal move. The store refuses any other. A test makes each move really
 happen, and [the script that draws the chart](../tools/charts.py) fails if the chart and the code
-disagree.
+disagree. A move that is missing on either side stops it.
 
 | State | What is true | Can it still change? |
 |---|---|---|
 | `proposed` | Written down, not decided | Yes |
 | `waiting` | A person has to decide. Nothing has happened | Yes |
 | `started` | The handler may be running | Yes |
-| `succeeded` | It happened, and a check confirmed it if the action has one | No |
+| `succeeded` | The handler said yes. If the action has a verifier, it agreed. If not, nobody checked. Only plain reads may go without one | No |
 | `unverified` | The handler said yes. The check afterwards did not | Only by reconciling |
 | `unknown` | It broke off part way. It may have happened | Only by reconciling |
 | `denied` | A rule, a fact, a limit or a person said no. Or the process died before the start | No |
@@ -32,12 +32,13 @@ again, or a new one?
 - A proposal that nobody is working on lets go of its key after five minutes. If its process was only
   slow, that process finds the action closed and cannot start it.
 - `unknown` holds its key. In 0.1 a timeout freed it, and the retry paid twice.
-- A key belongs to one person and one capability, so nobody can block a colleague's payment by
-  using the key first.
+- A key belongs to one person and one capability, so nobody can block a colleague's payment by using the key
+  first. It also means that a colleague with the same key starts a second action.
+  [Once per invoice, whoever asks](../guides/a-threshold-an-undo-and-a-never.md#once-per-invoice-whoever-asks).
 
 ## How a handler reports failure
 
-A handler has two ways to fail, and the difference matters more than any other line you write.
+A handler has two ways to fail.
 
 - `raise NotExecuted(...)` is a **promise that nothing happened**. The order did not exist. The
   bank said "insufficient funds".
@@ -49,11 +50,15 @@ If you are not sure, let the error through. A wrong `NotExecuted` is how somethi
 ## Getting out of unknown
 
 `platform.guard.reconcile(action_id)` asks your `reconciler`: did you see this key? It answers
-`True`, `False` or `None`. `None` means it cannot tell yet, and the action stays unknown. Money in
-an unknown action still counts against its limit, because it may have moved.
+`True`, `False` or `None`. `None` means it cannot tell yet, and the action stays unknown.
+
+The amount of an unknown or unverified action counts against its limit, because the money may have
+moved. It stops counting in two cases: the action is settled as `not_executed`, or it started so long
+ago that it is outside the window of the limit, as any other payment would be. So a limit of 50,000 a
+day has room again the next day, while yesterday's payment may still be unknown.
 
 If the answer is `False`, the action becomes `not_executed` and the same step of a run may ask once
 more. That is a new action. It gets every check again, and a new approval if a person is needed.
 
-`causeway reconcile --app your_app.app:build --store FILE --key-file FILE` does this
-for all of them. See [operate and handle an incident](../guides/operate-and-handle-incidents.md).
+`causeway reconcile` does this for all of them. See
+[operate and handle an incident](../guides/operate-and-handle-incidents.md).

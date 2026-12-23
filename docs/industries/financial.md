@@ -8,8 +8,8 @@ profile: [`profiles/financial`](../../src/causeway/profiles/financial)
 
 ## What this journey shows
 
-Two wires of 30,000 to one payee were each approved, by two people each. The limit is 50,000 a day.
-Each wire is fine alone. Both together are not.
+Two wires of 30,000 to one payee were each approved, by two people each. The limit is 50,000 a day, so only one
+may go.
 
 The limit is counted in the same transaction that starts the payment. So it does not matter which
 one is first, or if they start in two processes. If the limit were counted when the wire is
@@ -75,7 +75,9 @@ flowchart TD
   still cannot release a wire to a payee they set up.
 - **The same short answer for a hold, a deal and a missing call-back.** A refusal must not hint at a
   suspicious activity report. The exact reason is in the protected record. Control who reads it.
-- **A blocked payment is refused before anyone is asked.** Nobody approves what the limit would stop.
+- **A payment that is already over the limit is refused before anyone is asked.** Two that each still fit
+  can both be approved, and then they compete for the room. So an approved payment can still be refused
+  with `limit_reached`. Tell your approvers.
 - **A person writes their name under a message.** A registered principal approves the exact text. The
   model supervisors in this framework are critics. They are not principals and cannot approve.
 - **SR 26-2 does not cover this.** The model risk guidance of April 2026 replaced SR 11-7, is not

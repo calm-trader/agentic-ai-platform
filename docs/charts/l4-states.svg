@@ -36,12 +36,13 @@
 <text x="272" y="366.53" font-size="16" fill="#1f2328" data-in="254,336,212,70" font-weight="650">Started</text>
 <text x="272" y="386.35" font-size="15" fill="#1f2328" data-in="254,336,212,70">written before the effect</text>
 <g data-shape="28,494,150,84" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 494h136l14 14v70h-150z"/><path d="M164 494v14h14" fill="none"/></g>
-<text x="103" y="531.53" font-size="16" fill="#1f2328" data-in="28,494,150,84" font-weight="650" text-anchor="middle">Succeeded</text>
-<text x="103" y="551.35" font-size="15" fill="#1f2328" data-in="28,494,150,84" text-anchor="middle">confirmed</text>
+<text x="103" y="521.78" font-size="16" fill="#1f2328" data-in="28,494,150,84" font-weight="650" text-anchor="middle">Succeeded</text>
+<text x="103" y="541.6" font-size="15" fill="#1f2328" data-in="28,494,150,84" text-anchor="middle">yes, and any</text>
+<text x="103" y="561.1" font-size="15" fill="#1f2328" data-in="28,494,150,84" text-anchor="middle">check agreed</text>
 <g data-shape="194,494,158,84" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="194" y="494" width="158" height="84" rx="4"/><rect x="194" y="494" width="7" height="84" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="212" y="521.78" font-size="16" fill="#1f2328" data-in="194,494,158,84" font-weight="650">Unverified</text>
-<text x="212" y="541.6" font-size="15" fill="#1f2328" data-in="194,494,158,84">ran, could not</text>
-<text x="212" y="561.1" font-size="15" fill="#1f2328" data-in="194,494,158,84">be confirmed</text>
+<text x="212" y="541.6" font-size="15" fill="#1f2328" data-in="194,494,158,84">said yes, check</text>
+<text x="212" y="561.1" font-size="15" fill="#1f2328" data-in="194,494,158,84">did not agree</text>
 <g data-shape="368,494,158,84" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="368" y="494" width="158" height="84" rx="4"/><rect x="368" y="494" width="7" height="84" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="386" y="521.78" font-size="16" fill="#1f2328" data-in="368,494,158,84" font-weight="650">Unknown</text>
 <text x="386" y="541.6" font-size="15" fill="#1f2328" data-in="368,494,158,84">broke off</text>
