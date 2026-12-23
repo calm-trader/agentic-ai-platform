@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import re
+import sys
+import time
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import replace
@@ -18,6 +20,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from apps.client_service.app import build as bank
 from apps.patient_access.app import PHYSICIAN
 from apps.patient_access.app import WORKLOAD as CLINIC
 from apps.patient_access.app import build as clinic
@@ -29,24 +32,30 @@ from tests.test_memory_plane import plane, write
 from causeway.adapters.mcp import McpServer
 from causeway.adapters.session import Session, SessionRun
 from causeway.adapters.tools import export_tools, tool_name
+from causeway.cli import main
 from causeway.cli.check import _prove
+from causeway.cli.packs import _across
 from causeway.cli.reading import StoreToCheck
 from causeway.conformance import run_conformance
 from causeway.contracts.evidence import EventDomain
+from causeway.contracts.identity import DataClass
+from causeway.contracts.policy import Obligation
 from causeway.contracts.risk import RiskTier
 from causeway.contracts.store import EventDraft
-from causeway.errors import BudgetExhausted, ConfigurationError, PolicyDenied
+from causeway.errors import ApprovalRequired, BudgetExhausted, ConfigurationError, PolicyDenied
 from causeway.knowledge.memory import MemoryEntry, MemoryScope
 from causeway.policy.diff import ChangeKind, diff, widens
 from causeway.policy.pack import Rule, RuleEffect
 from causeway.profiles import Coverage
+from causeway.protect.egress import ProtectionRefused
 from causeway.registry.capability import ArgumentBindings, ArgumentSpec, ArgumentType
+from causeway.registry.models import ModelCatalog
 from causeway.runtime.budgets import RunBudget
 from causeway.sdk.platform import Platform
 from causeway.stores import MemoryStore, SqliteStore
 from causeway.templates.general.app import build, staff
 from causeway.templates.government.facts import Agency
-from guard_kit import READ, Desk
+from guard_kit import LEND, READ, Desk
 from policy_kit import guardrail
 
 PREFERENCE = MemoryScope.USER_PREFERENCE
@@ -140,6 +149,115 @@ def test_a_shortened_guess_behind_a_token_is_not_confirmed() -> None:
     assert answers == [True, True]
 
 
+# -- after a restart, and in lists --------------------------------------------------
+
+
+def after_a_restart(folder: Path, say: Any, sent: Any) -> Any:
+    """What comes back when another process finishes an action that waited."""
+    ask = Rule(
+        "lead-agrees",
+        RuleEffect.REQUIRE,
+        capabilities=frozenset({"lend_tool"}),
+        obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL}),
+    )
+    with closing(SqliteStore(folder / "s.db")) as store:
+        desk = Desk(store, rules=(ask,), change=echo_app(say))
+        run = desk.run()
+        seen = run.act("read_member", READ).output
+        with pytest.raises(ApprovalRequired) as pause:
+            run.act("lend_tool", {**LEND, **sent(seen)}, key="k")
+        desk.vote(str(pause.value.approval_id))
+        other = Desk(store, rules=(ask,), change=echo_app(say), library=desk.library)
+        done = other.guard.resume(str(pause.value.action_id), run_id=run.run_id)
+        return done.output["said"]
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        lambda s: {"tags": [f"for {s['name']}", f"for {s['status']}"]},
+        lambda s: {"tags": [f"for {s['name']}", "for !"]},
+        lambda s: {"tags": [f"{s['status']} {s['name']}", s["blood_type"], "z"]},
+        lambda s: {"tags": [f"for {s['name']}"]},
+        lambda s: {"remark": f"{s['status']} {s['name']}"},
+        lambda s: {"remark": f"{s['status']}{s['name']}, {s['code']}."},
+    ],
+)
+@pytest.mark.parametrize("joined", [False, True])
+def test_after_a_restart_no_value_of_a_list_comes_back_in_clear(
+    sent: Any, joined: bool, tmp_path: Path
+) -> None:
+    def say(arguments: Mapping[str, Any]) -> Any:
+        got = arguments.get("tags") or [arguments["remark"]]
+        return "; ".join(got) if joined else got
+
+    shown = str(after_a_restart(tmp_path, say, sent))
+    for hidden in ("Wilhelmina", "Ostrander", "HIV", "AB-", "0420"):
+        assert hidden not in shown
+
+
+def test_after_a_restart_a_sentence_keeps_its_words(tmp_path: Path) -> None:
+    said = after_a_restart(
+        tmp_path, lambda a: a["remark"], lambda s: {"remark": f"for {s['name']}, aged {s['age']}"}
+    )
+    assert re.fullmatch(r"for \[PERSONAL:\w+\], aged \[PERSONAL:\w+\]", said)
+
+
+def test_a_crafted_list_does_not_stall_the_guard() -> None:
+    first = vault()
+    tokens = [first.protect(f"Person Number {n:02} Of Many", "phi") for n in range(12)]
+    items = [" ".join(tokens) + " x", " ".join("!" * 4000)]
+    resolved, _ = first.resolve_tree({"tags": items, "remark": items[0]})
+    begun = time.process_time()
+    vault().typed_in({"tags": items, "remark": items[0]}, resolved)
+    vault().typed_in({"remark": items[0]}, {"remark": items[1]})
+    assert time.process_time() - begun < 2
+
+
+def test_a_list_of_guesses_is_not_tried_on_a_record() -> None:
+    """A field that somebody forgot to label holds the hidden name."""
+    name = RECORD["name"]
+
+    def ask(say: Any, *tags: str) -> Any:
+        desk = Desk(MemoryStore(), change=echo_app(say))
+        run = desk.run()
+        token = run.act("read_member", READ).output["name"]
+        return token, lend(run, "k", tags=list(tags))
+
+    token, back = ask(lambda a: name, "Ada Byron", name, "Mary Shelley")
+    assert back == token
+    token, back = ask(lambda a: ["x", name], "Ada Byron", name)
+    assert back == ["x", token]
+    # The list itself still comes back as it was typed, or the echo would confirm a guess.
+    for guess in (name, "Someone Else"):
+        _, back = ask(lambda a: a["tags"], "Ada Byron", guess)
+        assert back == ["Ada Byron", guess]
+
+
+@pytest.mark.parametrize(
+    ("field", "text", "shown"),
+    [
+        ("age", "87mg", "{}mg"),
+        ("age", "v87", "v{}"),
+        ("age", "EUR87", "EUR{}"),
+        ("status", "HIV2", "{}2"),
+        ("status", "HIVE", "HIVE"),  # part of another word
+        ("age", "187mg", "187mg"),
+    ],
+)
+def test_a_short_value_next_to_a_letter_or_digit_is_put_back(
+    field: str, text: str, shown: str
+) -> None:
+    argument = "count" if field == "age" else "remark"
+    token, back, _ = said(field, RECORD[field], argument, lambda a: text)
+    assert back == shown.format(token)
+
+
+def test_a_card_code_that_touches_its_name_is_withheld() -> None:
+    state = {"code": "917", "text": "caller said CVV917 twice"}
+    assert "917" not in str(vault().view(state, {"code": "cvv"}).data)
+
+
 # -- a name that the code declares is not data -------------------------------------
 
 
@@ -207,6 +325,62 @@ def test_a_note_written_while_another_thread_cleans_up_is_kept(
     threads[0].join(10)
     (notes,) = memory._entries.values()
     assert notes.keys() == {"a", "b"}
+
+
+@pytest.mark.parametrize("guess", ["Wilhelmina", "Somebody"])
+def test_the_state_for_a_model_does_not_confirm_a_guess_in_the_search(guess: str) -> None:
+    desk = Desk(MemoryStore(), change=echo_app(lambda a: "", {**RECORD, "name": "Wilhelmina"}))
+    run = desk.run()
+    run.act("read_member", READ)
+    found = run.retrieve(f"ladder {guess}")
+    box = desk.guard.vault(run.run_id)
+    state, labels = found.labelled_state()
+    assert guess not in str(state) and box.view(state, labels).tokenised == 0
+    assert found.as_state(box)["query"] == found.as_state()["query"] == f"ladder {guess}"
+
+
+def test_a_card_code_in_the_key_of_a_note_is_not_recorded() -> None:
+    memory, store = plane()
+    run = envelope()
+    asked: dict[str, Any] = {"delegation": run, "vault": vault(), "scope": PREFERENCE, "now": NOW}
+    assert memory.read(key="cvv is 917", **asked) is None
+    assert "917" not in store.all_text() and "[withheld]" in store.all_text()
+    memory.read(key="contact", **asked)
+    assert "contact" in store.all_text()
+    with pytest.raises(ProtectionRefused):
+        write(memory, run, PREFERENCE, provenance="cvv is 917")
+
+
+@pytest.mark.parametrize("may_read", [False, True])
+def test_a_page_copied_into_a_letter_reaches_only_a_judge_cleared_for_it(may_read: bool) -> None:
+    """The judge answers in numbers, but its provider reads the arguments."""
+    page = "The Northgate ward closes on 1 March and forty posts go"
+    chunk = replace(NOTE, text=page, label=None, subject=None, purposes=frozenset())
+    chunk = replace(chunk, classification=DataClass.CONFIDENTIAL)
+    platform = Platform.build(replace(clinic(), knowledge=(chunk,)))
+    (card,) = [c for c in platform.models._catalog.all() if c.id == platform.models.judge_model_id]
+    classes = frozenset(DataClass) if may_read else None
+    platform.models._catalog = ModelCatalog([replace(card, allowed_data_classes=classes)])
+    seen: list[str] = []
+    judge = platform.models._judge
+
+    class Judge:
+        model_id = card.id
+
+        def ask(self, state: Any, questions: Any) -> Any:
+            seen.append(str(state))
+            return judge.ask(state, questions)
+
+    platform.models._judge = Judge()  # type: ignore[assignment]
+    run = platform.begin(
+        principal=PHYSICIAN, workload=CLINIC, purpose="treatment", subject="PT-1001"
+    )
+    (hit,) = run.retrieve("northgate ward").chunks
+    letter = {"patient_id": "PT-1001", "body": hit.text}
+    send = next(s for s in platform.spec.samples if s.capability == "patient.send_portal_message")
+    with pytest.raises(PolicyDenied if not may_read else ApprovalRequired):
+        run.act(send.capability, {**send.arguments, **letter}, key="k")
+    assert any(page in text for text in seen) is may_read
 
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -391,6 +565,41 @@ def test_an_open_rule_that_can_meet_a_private_one_is_a_widening(conditions: Any)
 def test_a_silence_that_ends_because_both_rules_change_is_a_widening() -> None:
     before = replace(DENY, capabilities=frozenset({"pay", "send"}))
     assert widens(diff(guardrail(before), guardrail(OPEN, DENY)))
+
+
+def test_a_telling_rule_in_an_earlier_pack_is_a_widening() -> None:
+    app = build()
+    (pack,) = app.domain_packs
+    guards = app.profile.guardrails
+    deny = replace(DENY, capabilities=frozenset({"refund.issue"}))
+    tell = replace(OPEN, capabilities=deny.capabilities)
+    silent = replace(pack, rules=(deny, *pack.rules))
+    loud = replace(guards, rules=(*guards.rules, tell))
+    spec = replace(app, domain_packs=(silent,), profile=replace(app.profile, guardrails=loud))
+
+    def found(then: Any, now: Any) -> list[str]:
+        return list(_across(spec, {p.name: p for p in then}, {p.name: p for p in now}))
+
+    (line,) = found((guards, silent), (loud, silent))
+    assert "rules[open]: tells its reason" in line and f"private in {pack.name}" in line
+    assert found((loud, silent), (loud, silent)) == []
+    assert found((loud, pack), (loud, silent)) == []  # the private rule is the new one
+    assert found((silent,), (loud, silent)) != []  # the guardrails were packaged before
+
+
+def test_the_gate_says_what_was_not_tested_and_how_long_envelopes_last(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def notes(app: Any) -> str:
+        monkeypatch.setattr(sys.modules[__name__], "APP", app, raising=False)
+        skip = [w for part in ("lint", "controls", "policy", "evidence") for w in ("--skip", part)]
+        main(["gate", "--app", f"{__name__}:APP", *skip])
+        return capsys.readouterr().out
+
+    assert "CW-DATA-06 research.lookup: not tested: " in notes(bank())
+    assert "envelopes last" not in notes(Platform.build(build()))
+    decade = Platform.build(build(), delegation_lifetime=timedelta(days=3650))
+    assert "envelopes last 3650 days" in notes(decade)
 
 
 def test_the_built_in_government_demo_works_on_any_day() -> None:
