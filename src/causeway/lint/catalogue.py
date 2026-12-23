@@ -134,6 +134,11 @@ RULES: dict[str, RuleInfo] = {
     "CWL213": RuleInfo(
         "capability no rule allows", W, "Add an ALLOW rule in the owning pack, or remove it."
     ),
+    "CWL214": RuleInfo(
+        "read that must have an idempotency key",
+        E,
+        "Ask only writes for a key. A read never has one, so it would always be refused.",
+    ),
 }
 
 

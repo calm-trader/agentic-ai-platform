@@ -9,10 +9,12 @@ from typing import Any
 
 import pytest
 
+from causeway.contracts.action import ResultClass
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.store import ActionStatus
-from causeway.errors import ApprovalRequired, ContractViolation
+from causeway.errors import ApprovalRequired, ContractViolation, ValidationFailed
 from causeway.gateway.transaction_guard import TransactionGuard
+from causeway.registry.capability import ArgumentSpec, ArgumentType
 from guard_kit import LEAD, LEND, REFUND, Desk
 
 
@@ -47,16 +49,40 @@ def test_the_amount_policy_checks_is_the_argument(desk: Desk) -> None:
     )
 
 
-def test_another_spelling_of_an_amount_never_pays_twice(desk: Desk) -> None:
-    """40 and 40.00 have different digests, so the same key is refused, not repeated."""
+@pytest.mark.parametrize("spelled", ["40", "40.0", "4E+1", 40, Decimal("40.000")])
+def test_an_amount_has_one_spelling(desk: Desk, spelled: Any) -> None:
+    """Approved as 40.00, asked again as 40: the same action, continued and done once."""
     run, pause = desk.approved()
-    desk.resume(pause)
-    run.pending = None
-    again = {**REFUND, "amount": "40"}
-    assert desk.refused(lambda: run.act("refund_deposit", again, key="k-1")) == (
-        "contract_violation"
-    )
+    again = {**REFUND, "amount": spelled}
+    receipt = run.act("refund_deposit", again, key="k-1")
+    assert receipt.action_id == pause.action_id
+    repeat = desk.run().act("refund_deposit", again, key="k-1")
+    assert repeat.result_class is ResultClass.DUPLICATE
     assert desk.library.did("refund_deposit") == 1
+
+
+@pytest.mark.parametrize(
+    ("asked", "shown"),
+    [("40", "40.00 EUR"), ("39.5", "39.50 EUR"), ("1E+1", "10.00 EUR"), ("0.125", "0.125 EUR")],
+)
+def test_a_reviewer_reads_an_amount_as_people_write_it(desk: Desk, asked: str, shown: str) -> None:
+    """Two places at least, and never rounded: 0.125 must not pass for 0.13."""
+    _, pause = desk.waiting(arguments={**REFUND, "amount": asked})
+    item, _, _ = desk.store.approval(pause.approval_id)
+    assert item.packet.amount_display == shown
+    assert "E" not in str(item.packet.arguments["amount"])
+
+
+def test_numbers_are_exact_and_bounded() -> None:
+    """Nothing is rounded away, and a short text cannot unfold into a million digits."""
+    number = ArgumentSpec("n", ArgumentType.DECIMAL, "n")
+    long = "123456789012345678901234567890.1234567890123456789"
+    assert str(number.normalise(long + "000")) == long
+    assert str(number.normalise("-0.00")) == "0"
+    assert str(number.normalise("-7.10")) == "-7.1"
+    for wild in ("1E+999999", "1E-999999", "0E-999999", "NaN", "Infinity", "sNaN"):
+        with pytest.raises(ValidationFailed):
+            number.normalise(wild)
 
 
 def test_an_approval_moved_to_another_action_does_nothing(desk: Desk) -> None:
@@ -109,7 +135,7 @@ def test_nobody_can_hand_the_guard_a_decision() -> None:
         "reconcile": {"action_id"},
         "recover": set(),
     }
-    reads = {"simulate", "vault"}
+    reads = {"simulate", "vault", "forget"}
     public = {
         name
         for name, item in vars(TransactionGuard).items()

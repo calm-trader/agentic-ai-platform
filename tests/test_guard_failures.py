@@ -363,3 +363,96 @@ def test_a_read_is_never_answered_from_memory(desk: Desk) -> None:
     run.act("read_member", READ, key="k")
     desk.store.set_switch("capability:read_member", off=True, by="ops", reason="test")
     assert desk.refused(lambda: run.act("read_member", READ, key="k")) == "kill_switch"
+
+
+# -- proposals nobody is working on ----------------------------------------------------
+
+
+def stranded(desk: Desk) -> str:
+    """The store goes away while the judge thinks. Gives the id of what is left."""
+
+    def store_goes_away() -> None:
+        desk.store.fail_before, desk.store.stay_down = desk.store.writes + 1, True
+
+    desk.judge.when_asked = store_goes_away
+    with pytest.raises(PolicyDenied) as caught:
+        desk.run().act("lend_tool", LEND, key="k")
+    desk.judge.when_asked = lambda: None
+    desk.store.heal()
+    desk.store.stay_down = False
+    action_id = str(caught.value.action_id)
+    assert desk.status(action_id) is S.PROPOSED
+    return action_id
+
+
+def test_a_stranded_proposal_lets_go_of_its_key(desk: Desk) -> None:
+    left = stranded(desk)
+    run = desk.run()
+    with pytest.raises(OutcomeUnknown):
+        run.act("lend_tool", LEND, key="k")
+    desk.wait(minutes=5)
+    with pytest.raises(OutcomeUnknown):
+        run.act("lend_tool", LEND, key="k")
+    desk.wait(seconds=1)
+    receipt = run.act("lend_tool", LEND, key="k")
+    assert receipt.result_class is ResultClass.SUCCESS and receipt.action_id != left
+    assert desk.status(left) is S.DENIED and desk.why(left) == "proposal_expired"
+    assert desk.library.did("lend_tool") == 1
+    with pytest.raises(NotExecuted):
+        desk.guard.reconcile(left)
+    desk.store.verify()
+
+
+@pytest.mark.parametrize("what", ["lend_tool", "refund_deposit"])
+def test_a_process_that_was_only_slow_loses_cleanly(desk: Desk, what: str) -> None:
+    """It is alive after all, with its judge still thinking, when another takes the key."""
+    asked = LEND if what == "lend_tool" else REFUND
+    other: list[str] = []
+
+    def another_comes_along() -> None:
+        desk.judge.when_asked = lambda: None
+        desk.wait(minutes=6)
+        run = desk.run()
+        try:
+            other.append(run.act(what, asked, key="k").action_id)
+        except ApprovalRequired as pause:
+            desk.vote(pause.approval_id)
+            other.append(desk.resume(pause).action_id)
+
+    desk.judge.when_asked = another_comes_along
+    slow = desk.run()
+    with pytest.raises(PolicyDenied) as caught:
+        slow.act(what, asked, key="k")
+    assert_says_little(caught.value)
+    assert (str(caught.value), caught.value.retryable) == ("unavailable", True)
+    assert desk.library.did(what) == 1
+    assert desk.status(str(caught.value.action_id)) is S.DENIED
+    again = slow.act(what, asked, key="k")
+    assert (again.result_class, again.action_id) == (ResultClass.DUPLICATE, other[0])
+    assert desk.library.did(what) == 1
+
+
+@pytest.mark.parametrize("status", [S.WAITING, S.STARTED, S.UNKNOWN])
+def test_only_a_proposal_expires(desk: Desk, status: S) -> None:
+    """Anything further along may have had an effect, or has a person's time in it."""
+    run = desk.run()
+
+    def store_goes_away() -> None:
+        desk.store.fail_before, desk.store.stay_down = desk.store.writes + 1, True
+
+    if status is S.WAITING:
+        action_id = desk.waiting(run=run, key="k")[1].action_id
+    else:
+        desk.library.after = raising(TimeoutError())
+        if status is S.STARTED:
+            desk.library.before = store_goes_away
+        with pytest.raises(OutcomeUnknown) as caught:
+            run.act("lend_tool", LEND, key="k")
+        desk.store.heal()
+        desk.store.stay_down = False
+        action_id = caught.value.action_id
+    assert desk.status(action_id) is status
+    desk.wait(hours=1)
+    with pytest.raises((ApprovalRequired, OutcomeUnknown)):
+        desk.guard.resume(action_id, run_id=run.run_id)
+    assert desk.status(action_id) is status

@@ -52,6 +52,10 @@ RESUMABLE = frozenset({RunStatus.RUNNING, RunStatus.WAITING, RunStatus.BLOCKED})
 """``RUNNING`` is here because that is what a killed process leaves behind."""
 
 
+ENDED = frozenset(RunStatus) - RESUMABLE
+"""Nothing continues from here. The guard has forgotten the run's protected values."""
+
+
 @dataclass(frozen=True, slots=True)
 class StepOutcome:
     """What a step decided: an edge to follow, or the end."""
@@ -314,6 +318,7 @@ class WorkflowRunner:
             },
             protected={"error": state.error, "detail": detail, "budget": state.budget},
         )
+        run.platform.guard.forget(run.run_id)
 
     @staticmethod
     def _save(run: AgentRun, state: RunState) -> None:
@@ -322,6 +327,7 @@ class WorkflowRunner:
 
 
 __all__ = [
+    "ENDED",
     "RESUMABLE",
     "RunState",
     "RunStatus",
