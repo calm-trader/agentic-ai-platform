@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from ..contracts.store import ENDED_RUNS, ActionStatus
+from ..contracts.store import ENDED_RUNS, ActionStatus, EventDraft
 from ..errors import (
     ApprovalRequired,
     CausewayError,
@@ -215,8 +215,9 @@ class Checkpoints:
         self._lock = threading.Lock()  # a step may work in several threads
         self.overtaken = False
 
-    def save(self, state: RunState) -> bool:
-        """Store the state with what was used so far. ``False`` if another worker went on.
+    def save(self, state: RunState, *, event: EventDraft | None = None) -> bool:
+        """Store the state with what was used so far, and ``event`` with it. ``False`` if
+        another worker went on.
 
         Raises ``ContractViolation`` when the run has ended.
         """
@@ -227,7 +228,9 @@ class Checkpoints:
             if self._unsure is not None and store.load_run(state.run_id) == self._unsure:
                 self._was = self._unsure  # it did land, and only the answer was lost
             self._unsure = now
-            if self.overtaken or not store.swap_run(state.run_id, now, was=self._was):
+            if self.overtaken or not store.swap_run(
+                state.run_id, now, was=self._was, event=event
+            ):
                 self.overtaken = True
                 return False
             self._was, self._unsure = now, None

@@ -46,6 +46,9 @@ may not: they are what policy judged and what the approver read."""
 VOTABLE: Final = frozenset({ActionStatus.PROPOSED, ActionStatus.WAITING})
 """While an action is here, a decision about it can still change something."""
 
+NEVER_RAN: Final = frozenset({ActionStatus.DENIED, ActionStatus.STALE})
+"""Closed before the start. Whatever was opened for it, an emergency's review too, is over."""
+
 CAME_TO_NOTHING: Final = frozenset(
     {ActionStatus.DENIED, ActionStatus.STALE, ActionStatus.NOT_EXECUTED}
 )
@@ -214,9 +217,11 @@ def check_start(event: EventDraft, earlier: Sequence[Mapping[str, Any]]) -> None
 def check_votable(item: ApprovalItem, record: ActionRecord) -> None:
     """Refuse to open or decide an item whose action is over.
 
-    A review after the fact is about something that already happened, so it stays open.
+    A review after the fact is about something that already happened, so it stays open. It
+    is opened just before the start, so when the start fails there is nothing to review.
     """
-    if not item.after_the_fact and record.status not in VOTABLE:
+    over = record.status in NEVER_RAN if item.after_the_fact else record.status not in VOTABLE
+    if over:
         raise ContractViolation(f"approval {item.approval_id} closed with its action")
 
 
@@ -228,9 +233,15 @@ def is_answered(review: ApprovalItem, votes: Sequence[Vote]) -> bool:
     return len({vote.approver_id for vote in votes}) >= review.requirement.quorum
 
 
-def check_vote_again(item: ApprovalItem, earlier: Sequence[Vote], vote: Vote) -> None:
+def check_vote_again(
+    item: ApprovalItem, earlier: Sequence[Vote], vote: Vote, *, cast_before: int | None
+) -> None:
     """Refuse a second vote of one person, unless it renews a yes that lapsed or takes a yes back.
-    And any vote on a review that is answered: the record would say something else later."""
+    And any vote on a review that is answered: the record would say something else later.
+    And one whose person has voted since the caller looked: it opened the packet once."""
+    mine = sum(prior.approver_id == vote.approver_id for prior in earlier)
+    if cast_before is not None and mine != cast_before:
+        raise ReplayDetected("this person has voted on this item in the meantime")
     if item.after_the_fact and is_answered(item, earlier):
         raise ContractViolation(f"review {item.approval_id} is already answered")
     if any(

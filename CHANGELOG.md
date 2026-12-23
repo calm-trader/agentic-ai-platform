@@ -28,7 +28,8 @@ team](docs/what-the-security-team-found.md).
 - ECDSA signatures, with the extra `crypto`.
 
 - A yes that ran out after 30 minutes can be renewed by the same person. The file format of `SqliteStore`
-  changed for this, so a file made by an earlier build of 0.2 is refused.
+  has changed since, so a file made by an earlier build of 0.2 is refused.
+- `Platform.build` refuses a capability that an emergency can reach when nobody could answer its review.
 
 ### Changed
 

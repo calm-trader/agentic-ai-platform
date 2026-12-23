@@ -411,14 +411,33 @@ def test_nothing_is_read_for_another_tenant(desk: Desk) -> None:
     refused = desk.run()
     with pytest.raises(PolicyDenied) as caught:
         refused.act("sell_tool", SELL, key="s")
-    with pytest.raises(ContractViolation, match="another tenant"):
-        desk.platform.why(str(caught.value.action_id), reader=stranger, reason="curious")
-    with pytest.raises(ContractViolation, match="another tenant"):
-        forensic_package(desk.store, pause.run_id, reader=stranger, reason="curious")
-    for event in desk.store.events():
-        if event.protected_ref and event.tenant != stranger.tenant:
-            with pytest.raises(ContractViolation, match="another tenant"):
-                desk.store.protected(event.protected_ref, reader=stranger, reason="curious")
+    detail = [e for e in desk.store.events() if e.protected_ref and e.tenant != stranger.tenant]
+    action_id = str(caught.value.action_id)
+    for read, run_id in (
+        (lambda: desk.platform.why(action_id, reader=stranger, reason="x"), refused.run_id),
+        (
+            lambda: forensic_package(
+                desk.store, pause.run_id, reader=stranger, reason="x", include_protected=True
+            ),
+            pause.run_id,
+        ),
+        *(
+            (
+                lambda ref=str(e.protected_ref): desk.store.protected(
+                    ref, reader=stranger, reason="x"
+                ),
+                e.run_id,
+            )
+            for e in detail
+        ),
+    ):
+        so_far = desk.store.head().sequence
+        with pytest.raises(ContractViolation, match="another tenant"):
+            read()
+        (refusal,) = desk.store.events()[so_far:]
+        assert (refusal.event_type, refusal.actor) == (events.POLICY_DENIED, stranger.id)
+        assert (refusal.tenant, refusal.run_id) == (CLERK.tenant, run_id)
+    assert desk.why(action_id) == "prohibited_autonomy"  # still the reason of the refusal
     seen = {e.event_type for e in desk.store.events()[before:] if e.actor == stranger.id}
     assert seen == {events.QUEUE_READ, events.POLICY_DENIED}
 
@@ -559,10 +578,10 @@ def test_the_store_holds_an_answer_when_two_come_at_once(store: Any) -> None:
     desk, review, _ = in_an_emergency(store, quorum=1)
     add = desk.store.add_vote
 
-    def slow(vote: Any, event: Any) -> None:
+    def slow(vote: Any, **given: Any) -> None:
         desk.store.add_vote = add
         desk.vote(review, SECOND_LEAD, YES)
-        add(vote, event)
+        add(vote, **given)
 
     desk.store.add_vote = slow
     with pytest.raises(ContractViolation):

@@ -241,7 +241,9 @@ class Delegation:
 
         Refuses every widening: extra capabilities, looser constraints, a later
         expiry, a purpose that is not underneath the parent's, or a different
-        subject. A child asked for before its parent starts begins with the parent.
+        subject. A parent about nobody has only children about nobody: whom a run is about
+        is decided where it begins. A child asked for before its parent starts begins with
+        the parent.
         Audience and workload cannot be changed at all; 0.1 allowed both, and let a child
         take any purpose it liked.
         """
@@ -269,8 +271,7 @@ class Delegation:
             raise AttenuationViolation(
                 f"purpose {child_purpose!r} is not a narrowing of {self.purpose!r}"
             )
-        child_subject = self.subject if subject is None else subject
-        if self.subject is not None and child_subject != self.subject:
+        if subject is not None and subject != self.subject:
             raise AttenuationViolation("child delegation names a different subject")
 
         child_expiry = self.expires_at if expires_at is None else expires_at
@@ -285,7 +286,6 @@ class Delegation:
             capabilities=child_capabilities,
             constraints=child_constraints,
             purpose=child_purpose,
-            subject=child_subject,
             nonce=nonce,
             issued_at=moment,
             expires_at=child_expiry,

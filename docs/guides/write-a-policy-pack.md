@@ -86,7 +86,8 @@ rules: hc-treating
 ```
 
 `labels` differ too. An `allow` rule needs every label of the action to be on its list. A `deny` or
-`require` rule needs only one.
+`require` rule needs only one. If a model of the run read a label in clear, these rules also apply to
+each later write of that run that has a text of its own.
 
 ## Try it before you use it
 

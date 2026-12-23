@@ -462,9 +462,9 @@ def test_ending_twice_changes_nothing(desk: Desk) -> None:
     assert (event.run_id, detail["detail"]) == (run.run_id, "done")
 
 
-@pytest.mark.parametrize("turn", [1, 2, 3])
+@pytest.mark.parametrize("turn", [1, 2])
 def test_an_end_that_broke_off_is_finished_by_the_next(desk: Desk, turn: int) -> None:
-    """The end, the sweep and the event are three writes, and the store may fail at each."""
+    """The end with its event, and the sweep, are two writes, and the store may fail at each."""
     run, pause = desk.approved()
     desk.store.fail_before = desk.store.writes + turn
     with pytest.raises(StoreUnavailable):

@@ -92,8 +92,10 @@ The guard does not tell an agent that a guess is right. Eight limits remain:
    accepts the label also still checks the form of the value, so an agent can learn whether it fits. Where
    the label is not accepted, the refusal is the same for every value.
 2. **Matching is exact.** When an agent was shown a value and writes it in another form or in other words,
-   the guard does not recognise it. The control for that is the mark on the run, which limits where it may
-   send. The mark is only as good as the label on the text that was shown.
+   the guard does not recognise it. After a restart, or in a second process, it does not recognise the exact
+   words either. The control for that is the mark on the run, which limits where it may send. Rules for the
+   label also apply to a write that has a text. But an argument that does not accept the label takes such
+   words, if no rule forbids it. The mark is only as good as the label on the text that was shown.
 3. **A run and all its helpers count as one reader.** What one of them was shown, all of them were shown.
 4. **Tokens show equality.** Within a run, two equal values have the same token. The agent learns that they
    are equal.

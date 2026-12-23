@@ -25,7 +25,7 @@ from typing import Any, Final
 
 from ..authority.signer import Signer
 from ..authority.verifier import DelegationVerifier
-from ..canonical import canonical_json
+from ..canonical import canonical_json, one_spelling
 from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, ResultClass
 from ..contracts.delegation import SignedDelegation
 from ..contracts.evidence import EventDomain
@@ -56,7 +56,12 @@ from ..errors import (
     ValidationFailed,
 )
 from ..evidence import events
-from ..human.decisions import FALLBACK_REQUIREMENT, HumanDecisionService, Standing
+from ..human.decisions import (
+    FALLBACK_REQUIREMENT,
+    HumanDecisionService,
+    Standing,
+    count_votes,
+)
 from ..ids import new_action_id, new_nonce
 from ..judgment.questions import read_guardrails
 from ..policy.engine import PolicyEngine, fact_request, released_fields
@@ -121,6 +126,9 @@ A proposal is short-lived: checks, facts and one judgment. One this old was left
 process that died or lost its store. If that process is only slow, it still cannot run:
 starting is a compare-and-set, and the action is no longer proposed."""
 
+KEY_ATTEMPTS: Final = 5
+"""How often one proposal tries to take a key that others keep taking and letting go."""
+
 SWEEP_EVERY: Final = timedelta(minutes=1)
 """How often starting a run also looks for approvals and proposals that ran out."""
 
@@ -161,6 +169,8 @@ class Attempt:
     arguments: dict[str, Any] = field(default_factory=dict, repr=False)
     argument_labels: dict[str, frozenset[str]] = field(default_factory=dict)
     written: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    read: frozenset[str] = frozenset()
+    """Every label a model of the run had read in clear when this was asked for."""
     request_tag: str = ""
     intent: ActionIntent | None = None
     status: ActionStatus | None = None
@@ -338,6 +348,7 @@ class TransactionGuard:
             action_id=record.intent.action_id,
             arguments=dict(record.intent.arguments),
             written=record.written,
+            read=record.read_labels,
             request_tag=record.request_tag,
             intent=record.intent,
             status=record.status,
@@ -376,12 +387,19 @@ class TransactionGuard:
             if name != "check_switches":
                 getattr(self, "_" + name)(attempt)
         early = self._policy.precheck(
-            intent=attempt.act, delegation=delegation, capability=attempt.cap, authority_at=now
+            intent=attempt.act,
+            delegation=delegation,
+            capability=attempt.cap,
+            read=attempt.read,
+            authority_at=now,
         )
         if early is not None:
             return early
         needed = self._policy.required_facts(
-            intent=attempt.act, delegation=delegation, capability=attempt.cap
+            intent=attempt.act,
+            delegation=delegation,
+            capability=attempt.cap,
+            read=attempt.read,
         )
         assumed, fields = facts or {}, self._releases(attempt)
         found = {
@@ -398,6 +416,7 @@ class TransactionGuard:
             intent=attempt.act,
             delegation=delegation,
             capability=attempt.cap,
+            read=attempt.read,
             facts=found,
             signals=signals,
             now=now,
@@ -756,7 +775,10 @@ class TransactionGuard:
             return None
         try:
             return self._policy.retention_class(
-                intent=attempt.intent, delegation=attempt.delegation, capability=attempt.capability
+                intent=attempt.intent,
+                delegation=attempt.delegation,
+                capability=attempt.capability,
+                read=attempt.read,
             )
         except Exception:
             return None  # a rule with a bug refuses the action where it decides, not here
@@ -937,7 +959,8 @@ class TransactionGuard:
             return None
         return self._signer.tag(
             "idempotency",
-            canonical_json([body.tenant, attempt.cap.id, body.principal.id, key]),
+            # An accent typed in its other way is the same key, or it would act twice.
+            one_spelling(canonical_json([body.tenant, attempt.cap.id, body.principal.id, key])),
         )
 
     def _match_subject(self, attempt: Attempt) -> None:
@@ -960,9 +983,10 @@ class TransactionGuard:
             .view({"note": attempt.agent_note}, {}, to_agent=False, fields={"note"})
             .data["note"]
         )
+        # First, so that a refusal here is kept as long as the rules for this data say.
+        attempt.read = self._store.add_run_labels(intent.run_id, frozenset())
         check_arguments(attempt.cap, intent.arguments, attempt.argument_labels, self._labels)
-        seen = self._store.add_run_labels(intent.run_id, frozenset())
-        check_egress(attempt.cap, intent.destination, attempt.argument_labels, seen)
+        check_egress(attempt.cap, intent.destination, attempt.argument_labels, attempt.read)
 
     def _require_key(self, attempt: Attempt) -> None:
         """A side effect without a key could not be told apart from its own retry."""
@@ -1027,6 +1051,7 @@ class TransactionGuard:
             intent=attempt.act,
             delegation=attempt.delegation,
             capability=attempt.cap,
+            read=attempt.read,
             authority_at=attempt.authority_at or attempt.now,
         )
         return None if early is None else _denied(early)
@@ -1069,15 +1094,19 @@ class TransactionGuard:
         The same request may arrive twice in one moment, and then both found nobody with
         the key. The one that comes second here is answered as the repeat it is.
         """
-        if attempt.looks_new:
+        if not attempt.looks_new:
+            self._propose(attempt)
+            return
+        for _ in range(KEY_ATTEMPTS):
             with suppress(KeyConflict):
                 self._propose(attempt)
                 return
             self._answer_repeat(attempt)
             if attempt.receipt is not None:
                 return
-            # Whoever held the key let go of it in between. So it is free to take.
-        self._propose(attempt)
+            # Whoever held the key let go of it in between. So it is free to take, unless a
+            # third one is faster.
+        raise StoreUnavailable("others keep taking this key")
 
     def _propose(self, attempt: Attempt) -> None:
         intent = attempt.act
@@ -1091,10 +1120,14 @@ class TransactionGuard:
                 agent_note=attempt.agent_note,
                 request_tag=attempt.request_tag,
                 written=attempt.written,
+                read_labels=attempt.read,
                 retention_class=self._kept_for(attempt),
                 resource_tag=(
                     self._signer.tag(
-                        "subject", canonical_json(["resource", intent.tenant, intent.resource])
+                        "subject",
+                        one_spelling(
+                            canonical_json(["resource", intent.tenant, intent.resource])
+                        ),
                     )
                     if intent.resource is not None
                     else ""
@@ -1122,6 +1155,7 @@ class TransactionGuard:
             intent=attempt.act,
             delegation=attempt.delegation,
             capability=attempt.cap,
+            read=attempt.read,
             authority_at=attempt.authority_at or attempt.now,
         )
         if early is not None:
@@ -1131,7 +1165,10 @@ class TransactionGuard:
     def _gather_facts(self, attempt: Attempt) -> None:
         """Ask the systems of record what the matching rules need to know."""
         needed = self._policy.required_facts(
-            intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
         )
         attempt.facts = self._facts.gather(
             needed, attempt.act, fields=self._releases(attempt), now=attempt.now
@@ -1140,7 +1177,10 @@ class TransactionGuard:
     def _releases(self, attempt: Attempt) -> frozenset[str]:
         """Every field this action may give out, also when the caller named none."""
         return self._policy.released_fields(
-            intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
         )
 
     def _decide_without_model(self, attempt: Attempt) -> None:
@@ -1287,7 +1327,7 @@ class TransactionGuard:
         """Count the votes again, now, just before spending them."""
         if attempt.approval_id is None:
             return
-        tally = self._approvals.count(attempt.approval_id, now=attempt.now)
+        tally = count_votes(self._store, self._signer, attempt.approval_id, now=attempt.now)
         if tally.item.action_digest != attempt.act.digest:
             raise PolicyDenied("the approval is for another action", reason_code="digest_mismatch")
         if tally.standing is Standing.PENDING:
@@ -1393,7 +1433,10 @@ class TransactionGuard:
         """When the first fact this decision used stops being fresh enough."""
         ends = []
         needed = self._policy.required_facts(
-            intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
         )
         for condition in needed:
             fact = attempt.facts.get(condition.name)
@@ -1539,9 +1582,12 @@ class TransactionGuard:
                 retention_class=retention,
             )
         ]
-        told = attempt.result.disclosed if attempt.result else ()
-        gone = frozenset(told) or attempt.released
-        if not told and intent.requested_fields is None and attempt.output:
+        gone = frozenset(attempt.result.disclosed if attempt.result else ()) or attempt.released
+        if not (attempt.result and attempt.result.disclosed) and (
+            attempt.output or intent.destination is None
+        ):
+            # What came back, which can be less than was asked for. When nothing did and it
+            # went to somebody else, only the handler could say more than the rules do.
             gone = frozenset(attempt.output)
         closing += self._disclosure(
             intent,
@@ -1617,6 +1663,7 @@ class TransactionGuard:
             intent=attempt.act,
             delegation=attempt.delegation,
             capability=attempt.cap,
+            read=attempt.read,
             facts=attempt.facts,
             signals=signals,
             now=attempt.now,

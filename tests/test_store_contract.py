@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from causeway.contracts.human import DecisionOutcome
+from causeway.contracts.identity import DataClass
 from causeway.contracts.limits import LimitScope
 from causeway.contracts.store import TRANSITIONS, ActionStatus, ChainHead, Store
 from causeway.errors import (
@@ -530,16 +531,12 @@ def test_a_protected_read_is_recorded(store: AnyStore) -> None:
     )
     assert event.protected_ref is not None
     ref = event.protected_ref
-    for who, reason in (
-        (reader(), " "),
-        (reader(tenant="southwind"), "audit"),
-        (reader(tenant=events.PLATFORM), "audit"),
-    ):
-        unchanged(
-            store,
-            lambda who=who, reason=reason: store.protected(ref, reader=who, reason=reason),
-            ContractViolation,
-        )
+    unchanged(store, lambda: store.protected(ref, reader=reader(), reason=" "), ContractViolation)
+    for tenant in ("southwind", events.PLATFORM):
+        with pytest.raises(ContractViolation, match="another tenant"):
+            store.protected(ref, reader=reader(tenant=tenant), reason="audit")
+        tried = store.events()[-1]
+        assert (tried.event_type, tried.tenant) == (events.POLICY_DENIED, event.tenant)
     assert store.protected(ref, reader=reader(), reason="case 7 review") == {"pin": "1234"}
     read = store.events()[-1]
     assert (read.event_type, read.actor, read.subject_ref) == (
@@ -688,6 +685,14 @@ def test_run_labels_only_grow(store: AnyStore) -> None:
     assert store.add_run_labels("run-1", frozenset({"b"})) == {"a", "b"}
     assert store.add_run_labels("run-1", frozenset()) == {"a", "b"}
     assert store.add_run_labels("run-2", frozenset()) == frozenset()
+
+
+def test_the_class_a_run_has_read_only_grows(store: AnyStore) -> None:
+    assert store.raise_run_class("run-1") is DataClass.PUBLIC
+    assert store.raise_run_class("run-1", DataClass.RESTRICTED) is DataClass.RESTRICTED
+    assert store.raise_run_class("run-1", DataClass.INTERNAL) is DataClass.RESTRICTED
+    assert store.raise_run_class("run-1") is DataClass.RESTRICTED
+    assert store.raise_run_class("run-2") is DataClass.PUBLIC
 
 
 def test_switches(store: AnyStore) -> None:

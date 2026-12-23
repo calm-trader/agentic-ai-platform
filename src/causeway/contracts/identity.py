@@ -129,6 +129,14 @@ def check_principal(principal: Principal) -> None:
         check_id("a role or entitlement", role)
 
 
+def check_reader(reader: Principal) -> None:
+    """``check_principal``, for somebody who asks to see what is on file. The record of a
+    read names them, so it has to be a person or service that did sign in."""
+    check_principal(reader)
+    if reader.auth_strength <= AuthStrength.UNAUTHENTICATED:
+        raise ContractViolation("whoever reads this has to sign in first")
+
+
 @dataclass(frozen=True, slots=True)
 class WorkloadIdentity:
     """The agent process itself: what code is running, where, at what version.

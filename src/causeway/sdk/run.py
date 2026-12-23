@@ -60,8 +60,8 @@ JUDGMENT_COST = Decimal("0.0002")
 def _as_plain(bounds: Constraints) -> dict[str, Any]:
     """The bounds of a run, as they are stored with it.
 
-    Letter for letter. The canonical encoding would write an accent in one way only, and
-    after a restart the run could then reach another resource than before, or not its own.
+    Letter for letter. Written in another way, an accent would let the run reach another
+    resource after a restart than before, or not its own.
     """
 
     def listed(values: frozenset[str] | None) -> list[str] | None:
@@ -250,25 +250,35 @@ class AgentRun:
             self._step_capabilities = before
 
     @contextmanager
-    def _noted(self, *capabilities: str) -> Iterator[None]:
-        """Put a refusal on record that the guard never gets to see."""
+    def _noted(self, *capabilities: str, counts: str = "tool_calls") -> Iterator[None]:
+        """Put a refusal on record that the guard never gets to see. ``counts`` names what
+        the call is charged as."""
         try:
             yield
         except CausewayError as refusal:
             self.reject(
-                refusal.reason_code, *capabilities, code=public_code(refusal), detail=str(refusal)
+                refusal.reason_code,
+                *capabilities,
+                code=public_code(refusal),
+                detail=str(refusal),
+                counts=counts,
             )
             raise
 
     def reject(
-        self, reason_code: str, *asked: str, code: PublicCode, detail: str = ""
+        self,
+        reason_code: str,
+        *asked: str,
+        code: PublicCode,
+        detail: str = "",
+        counts: str = "tool_calls",
     ) -> None:
         """Record that something was refused before it reached the guard.
 
         For an adapter that turns a call away itself. If the store is down the refusal
         still stands, and only its record is missing.
         """
-        over = self.budget.tool_calls - self.budget.budget.max_tool_calls
+        over = getattr(self.budget, counts) - getattr(self.budget.budget, f"max_{counts}")
         if reason_code == BudgetExhausted.reason_code and over > 1:
             return  # Said once. After that, a loop would fill the store and nothing else.
         with suppress(StoreUnavailable):
@@ -304,7 +314,7 @@ class AgentRun:
             raw = store.load_run(self.run_id)
             state = self._without_workflow() if raw is None else RunState.from_json(raw)
             if state.status in ENDED:
-                return self._closed(state, detail=reason)
+                return self._closed(state)
             if state.workflow_id:
                 state.status, state.error = RunStatus.CANCELLED, "cancelled"
             else:
@@ -314,8 +324,10 @@ class AgentRun:
                 state.budget = self.budget.snapshot()
             # Else what is on file is the whole use. This handle may never have counted.
             try:
-                if store.swap_run(self.run_id, state.as_json(), was=raw):
-                    return self._closed(state, detail=reason)
+                if store.swap_run(
+                    self.run_id, state.as_json(), was=raw, event=self._end_event(state, reason)
+                ):
+                    return self._closed(state)
             except ContractViolation:
                 now = store.load_run(self.run_id)
                 if now is None or now["status"] not in ENDED:
@@ -388,40 +400,42 @@ class AgentRun:
         if state.status not in ENDED:
             raise ContractViolation("a run is closed with a final status")
         self.budget.pause()
+        state.budget = self.budget.snapshot()
         try:
-            if not record.save(state):
+            if not record.save(state, event=self._end_event(state, detail)):
                 state = record.stored()
         except ContractViolation:
             if not record.ended():
                 raise
             state = record.stored()
-        return self._closed(state, detail=detail) if state.status in ENDED else state
+        return self._closed(state) if state.status in ENDED else state
 
-    def _closed(self, state: RunState, *, detail: str) -> RunState:
+    def _end_event(self, state: RunState, detail: str) -> EventDraft:
+        """The one event for the end of this run. It is written with the end itself, so of
+        two workers that end a run only the first one gives the reason."""
+        return self._draft(
+            events.RUN_FINISHED if state.status is RunStatus.COMPLETED else events.RUN_FAILED,
+            {
+                "status": state.status.value,
+                "step": state.current_step,
+                "steps": len(state.history),
+            },
+            protected={"error": state.error, "detail": detail, "budget": state.budget},
+        )
+
+    def _closed(self, state: RunState) -> RunState:
         """What follows once the end is on file, and only then.
 
         Every action checks for the end after it is on file and before it waits or starts,
         so whatever the sweep below misses still finds out. If this stops halfway, calling
         ``end`` again does the rest.
         """
-        store = self.platform.store
         self.budget.pause()
         self.budget.keep = None
         self.pending = None
         self.platform.guard.end_run(self.run_id, tenant=self.tenant)
         with suppress(StoreUnavailable):  # they are gone, and only the record is missing
             self.platform.memory.forget_run(delegation=self.delegation)
-        ends = (events.RUN_FINISHED, events.RUN_FAILED)
-        if not any(event.event_type in ends for event in store.events(run_id=self.run_id)):
-            self.record(
-                events.RUN_FINISHED if state.status is RunStatus.COMPLETED else events.RUN_FAILED,
-                {
-                    "status": state.status.value,
-                    "step": state.current_step,
-                    "steps": len(state.history),
-                },
-                protected={"error": state.error, "detail": detail, "budget": state.budget},
-            )
         return state
 
     # -- judging --------------------------------------------------------------
@@ -590,7 +604,7 @@ class AgentRun:
         for chunk in result.chunks:
             vault.note_shown(chunk.text)
             if chunk.label is None:
-                vault.note_class(chunk.classification)
+                self.platform.store.raise_run_class(self.run_id, chunk.classification)
         self.record(
             events.RETRIEVAL_PERFORMED,
             {"returned": len(result.chunks), "withheld": result.withheld},
@@ -652,24 +666,35 @@ class AgentRun:
 
         Your own events start with ``app.`` and their detail belongs in ``protected``.
         """
-        body = self.delegation.body
         self.platform.store.append(
-            EventDraft(
-                domain=domain,
-                event_type=event_type,
-                run_id=self.run_id,
-                tenant=self.tenant,
-                actor=body.principal.id if by_principal else body.workload.service,
-                payload=payload or {},
-                protected=protected,
-                subject_ref=(
-                    events.subject_ref(
-                        self.platform.signer, tenant=body.tenant, subject=body.subject
-                    )
-                    if body.subject
-                    else None
-                ),
+            self._draft(
+                event_type, payload, protected=protected, domain=domain, by_principal=by_principal
             )
+        )
+
+    def _draft(
+        self,
+        event_type: str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        protected: Mapping[str, Any] | None = None,
+        domain: EventDomain = EventDomain.AGENT,
+        by_principal: bool = False,
+    ) -> EventDraft:
+        body = self.delegation.body
+        return EventDraft(
+            domain=domain,
+            event_type=event_type,
+            run_id=self.run_id,
+            tenant=self.tenant,
+            actor=body.principal.id if by_principal else body.workload.service,
+            payload=payload or {},
+            protected=protected,
+            subject_ref=(
+                events.subject_ref(self.platform.signer, tenant=body.tenant, subject=body.subject)
+                if body.subject
+                else None
+            ),
         )
 
     # -- subagents ------------------------------------------------------------
@@ -692,20 +717,21 @@ class AgentRun:
         budget, or ten subagents would mean ten budgets. Inside a workflow step it gets
         what the step declared and nothing else, or a step could reach through it.
         """
-        declared = self._declared()
-        if declared is not None and capabilities <= self.delegation.body.capabilities:
-            capabilities = capabilities & declared
-        self.budget.charge_subagent()
-        held, asked = self.delegation.body.constraints, constraints or Constraints()
-        narrowed = held.meet(asked)
-        for name in ("resources", "destinations", "data_classes"):
-            if getattr(held, name) is None and getattr(asked, name):
-                raise AttenuationViolation(
-                    f"this run names no {name}, so it has none to hand on; name them in begin()"
-                )
-        if max_risk_tier is not None:
-            narrowed = narrowed.meet(Constraints(max_risk_tier=max_risk_tier))
-        with self._noted(*capabilities):
+        with self._noted(*capabilities, counts="subagents"):
+            declared = self._declared()
+            if declared is not None and capabilities <= self.delegation.body.capabilities:
+                capabilities = capabilities & declared
+            self.budget.charge_subagent()
+            held, asked = self.delegation.body.constraints, constraints or Constraints()
+            narrowed = held.meet(asked)
+            for name in ("resources", "destinations", "data_classes"):
+                if getattr(held, name) is None and getattr(asked, name):
+                    raise AttenuationViolation(
+                        f"this run names no {name}, so it has none to hand on; "
+                        "name them in begin()"
+                    )
+            if max_risk_tier is not None:
+                narrowed = narrowed.meet(Constraints(max_risk_tier=max_risk_tier))
             child = self.platform.issuer.attenuate(
                 self.delegation,
                 capabilities=capabilities,

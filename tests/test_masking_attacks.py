@@ -22,6 +22,7 @@ from apps.patient_access.app import PHYSICIAN, build
 from apps.patient_access.app import WORKLOAD as CLINIC
 from tests.protect_support import vault
 
+from causeway.authority.signer import HmacSigner
 from causeway.contracts.delegation import Constraints
 from causeway.contracts.identity import DataClass
 from causeway.contracts.judgment import JudgmentResult, Noul, NoulAnswer, Score, ScoreAnswer
@@ -320,10 +321,18 @@ def test_an_honest_mistake_is_still_called_an_invalid_request(desk: Desk) -> Non
 # -- the clinic -------------------------------------------------------------------
 
 
-def clinic(*cards: ModelCard, judge: Any = None, **changes: Any) -> Platform:
+def clinic(
+    *cards: ModelCard, judge: Any = None, store: Any = None, signer: Any = None, **changes: Any
+) -> Platform:
     spec = replace(build(), **changes)
     (offline,) = offline_catalog(spec).all()
-    return Platform.build(spec, judge=judge, catalog=ModelCatalog([offline, *cards]))
+    return Platform.build(
+        spec,
+        judge=judge,
+        store=store,
+        signer=signer,
+        catalog=ModelCatalog([offline, *cards]),
+    )
 
 
 def start(platform: Platform, **changes: Any) -> Any:
@@ -440,6 +449,51 @@ def test_a_document_does_not_reach_another_model_whose_card_is_lower() -> None:
     ask(start(platform), "helper")
     assert sent == ["helper", "agent", "helper"]
     run.ask({"x": "y"}, {"q": Noul("Is it?")})  # the offline judge keeps all in this process
+
+
+def test_the_class_of_a_document_goes_with_the_run_and_with_its_notes(tmp_path: Path) -> None:
+    """In another process, after a restart, and in the next run of the same person."""
+    reads_all = agent(DataClass.INTERNAL, DataClass.CONFIDENTIAL)
+    cards = (reads_all, replace(agent(DataClass.INTERNAL), id="helper"))
+
+    class Vendor:
+        def complete(self, model_id: str, messages: Any) -> ModelReply:
+            return ModelReply("ok")
+
+    def ask(platform: Platform, run: Any, model: str = "helper") -> None:
+        context = RunContext(
+            run.run_id, run.tenant, "a", "treatment", RiskTier.R1_INTERNAL_READ, "PT-1001"
+        )
+        text = [{"role": "user", "content": "in other words: hours"}]
+        box = platform.guard.vault(run.run_id)
+        platform.models.complete(context, box, model, Vendor(), text, {})
+
+    def worker() -> Platform:
+        return clinic(
+            *cards,
+            knowledge=PAPERS,
+            agent_model="agent",
+            store=SqliteStore(tmp_path / "s.db"),
+            signer=HmacSigner({"k1": bytes(range(32))}, "k1"),
+        )
+
+    first, second = worker(), worker()
+    run = start(first)
+    run.remember("before", "nothing special", scope=MemoryScope.USER_PREFERENCE)
+    run.retrieve("visiting hours")
+    run.remember("after", "in other words: hours", scope=MemoryScope.USER_PREFERENCE)
+    for platform in (first, second, worker()):
+        same = start(platform, run_id=run.run_id)
+        ask(platform, same, "agent")
+        with pytest.raises(PolicyDenied):
+            ask(platform, same)
+    following = start(first)
+    assert following.recall("before", scope=MemoryScope.USER_PREFERENCE).data_class == "public"
+    ask(first, following)  # a note from before the document holds nobody back
+    assert following.recall("after", scope=MemoryScope.USER_PREFERENCE).data_class == "confidential"
+    with pytest.raises(PolicyDenied):
+        ask(first, following)
+    ask(first, start(first))
 
 
 # -- data-4, data-5: what may never be kept ------------------------------------------

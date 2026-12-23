@@ -71,6 +71,8 @@ def capabilities(clinic: Clinic) -> tuple[Capability, ...]:
                 OutputSpec("prepare", "phi"),
             ),
             labels=PHI,
+            # No read waits for a person. This says who reviews one made in an emergency.
+            approval=ApprovalRequirement("care-team", authority=frozenset({"charge_nurse"})),
             handler=read_visit,
         ),
         # causeway: allow CWL202 -- the approving charge nurse works this case and may read it

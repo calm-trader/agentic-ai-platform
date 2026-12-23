@@ -36,6 +36,7 @@ from ..contracts.purpose import PurposeRegistry
 from ..contracts.risk import RiskTier
 from ..errors import ConfigurationError
 from ..ids import new_id
+from ..protect import is_prose
 from ..registry.capability import Capability
 from .pack import PackKind, PolicyPack, Rule, RuleEffect, RuleQuery, Thresholds
 
@@ -135,6 +136,21 @@ def effective_labels(intent: ActionIntent, capability: Capability) -> frozenset[
     return intent.labels | capability.labels | returned
 
 
+def retold_labels(
+    intent: ActionIntent, capability: Capability, read: frozenset[str]
+) -> frozenset[str]:
+    """What the action may say in other words: ``read``, if it changes something and has text.
+
+    A model that has seen a value can put it in words that nothing recognises. So rules and
+    obligations treat what such a run writes as if it carried every label it has read. This
+    only makes a decision stricter. Bounds of the run look at the action alone.
+    """
+    if not capability.risk_tier.has_side_effect:
+        return frozenset()
+    text = any(is_prose(spec) and intent.arguments.get(spec.name) for spec in capability.arguments)
+    return read if text else frozenset()
+
+
 def released_fields(
     intent: ActionIntent, capability: Capability, *, permitted: frozenset[str] | None = None
 ) -> frozenset[str]:
@@ -213,6 +229,7 @@ class _Evaluation:
     capability: Capability
     constraints: Constraints
     labels: frozenset[str]
+    read: frozenset[str]
     authority_at: datetime
     rules: tuple[Rule, ...] = ()
     obligations: frozenset[Obligation] = frozenset()
@@ -310,9 +327,14 @@ class PolicyEngine:
         delegation: SignedDelegation,
         capability: Capability,
         authority_at: datetime,
+        read: frozenset[str] = frozenset(),
     ) -> PolicyDecision | None:
-        """A denial, if one follows without facts or signals. ``None`` allows nothing."""
-        state = self._begin(intent, delegation, capability, authority_at)
+        """A denial, if one follows without facts or signals. ``None`` allows nothing.
+
+        ``read``, here and below, is every label a model of the run had seen in clear when
+        this was asked for. See ``retold_labels``.
+        """
+        state = self._begin(intent, delegation, capability, authority_at, read)
         try:
             self._deterministic(state)
         except _Denied as denied:
@@ -320,26 +342,41 @@ class PolicyEngine:
         return None
 
     def required_facts(
-        self, *, intent: ActionIntent, delegation: SignedDelegation, capability: Capability
+        self,
+        *,
+        intent: ActionIntent,
+        delegation: SignedDelegation,
+        capability: Capability,
+        read: frozenset[str] = frozenset(),
     ) -> tuple[FactCondition, ...]:
         """The facts this action needs, without those a declared emergency skips."""
-        rules = self._matching(intent, delegation, capability)
+        rules = self._matching(intent, delegation, capability, read)
         return _conditions(rules, emergency=delegation.body.break_glass is not None)[0]
 
     def released_fields(
-        self, *, intent: ActionIntent, delegation: SignedDelegation, capability: Capability
+        self,
+        *,
+        intent: ActionIntent,
+        delegation: SignedDelegation,
+        capability: Capability,
+        read: frozenset[str] = frozenset(),
     ) -> frozenset[str]:
         """What this action may give out under the rules that match it."""
-        rules = self._matching(intent, delegation, capability)
+        rules = self._matching(intent, delegation, capability, read)
         return released_fields(intent, capability, permitted=_permitted(rules))
 
     def retention_class(
-        self, *, intent: ActionIntent, delegation: SignedDelegation, capability: Capability
+        self,
+        *,
+        intent: ActionIntent,
+        delegation: SignedDelegation,
+        capability: Capability,
+        read: frozenset[str] = frozenset(),
     ) -> str | None:
         """How long the rules that match say to keep this, also if they then refuse it.
         ``None`` if they do not say, or do not agree."""
         try:
-            return self._retention(self._matching(intent, delegation, capability))
+            return self._retention(self._matching(intent, delegation, capability, read))
         except _Denied:
             return None
 
@@ -353,6 +390,7 @@ class PolicyEngine:
         signals: Mapping[str, float] | None,
         now: datetime,
         authority_at: datetime,
+        read: frozenset[str] = frozenset(),
     ) -> PolicyDecision:
         """Decide.
 
@@ -363,7 +401,7 @@ class PolicyEngine:
         ``signals=None`` gives the deterministic part only. If the action needs
         signals, the decision then stops at ``L1`` and must not be executed.
         """
-        state = self._begin(intent, delegation, capability, authority_at)
+        state = self._begin(intent, delegation, capability, authority_at, read)
         try:
             self._deterministic(state)
             self._check_facts(state, facts, now)
@@ -381,6 +419,7 @@ class PolicyEngine:
         delegation: SignedDelegation,
         capability: Capability,
         authority_at: datetime,
+        read: frozenset[str],
     ) -> _Evaluation:
         return _Evaluation(
             intent=intent,
@@ -388,11 +427,16 @@ class PolicyEngine:
             capability=capability,
             constraints=delegation.body.constraints.under(capability.registered_constraints),
             labels=effective_labels(intent, capability),
+            read=read,
             authority_at=authority_at,
         )
 
     def _matching(
-        self, intent: ActionIntent, delegation: SignedDelegation, capability: Capability
+        self,
+        intent: ActionIntent,
+        delegation: SignedDelegation,
+        capability: Capability,
+        read: frozenset[str],
     ) -> tuple[Rule, ...]:
         query = RuleQuery(
             capability=capability.id,
@@ -401,6 +445,7 @@ class PolicyEngine:
             purpose=intent.purpose,
             purpose_line=self._purpose_lines.get(intent.purpose, frozenset({intent.purpose})),
             labels=effective_labels(intent, capability),
+            retold=retold_labels(intent, capability, read),
             amount=intent.amount,
             risk_tier=capability.risk_tier,
         )
@@ -454,7 +499,8 @@ class PolicyEngine:
             Reason.UNKNOWN_PURPOSE,
             f"purpose {intent.purpose!r} is not registered",
         )
-        unknown = sorted(state.labels - self._labels.ids())
+        told = retold_labels(intent, capability, state.read)
+        unknown = sorted((state.labels | told) - self._labels.ids())
         refuse_if(bool(unknown), Reason.UNKNOWN_LABEL, f"labels {unknown} are not declared")
         refuse_if(
             capability.id not in body.capabilities,
@@ -480,7 +526,9 @@ class PolicyEngine:
 
     def _apply_rules(self, state: _Evaluation) -> None:
         """Deny wins, then default deny. What is left are the demands to combine."""
-        state.rules = self._matching(state.intent, state.delegation, state.capability)
+        state.rules = self._matching(
+            state.intent, state.delegation, state.capability, state.read
+        )
         level = DecisionTier.L1_CACHED_AUTHORIZATION
         for rule in state.rules:
             if rule.effect is RuleEffect.DENY:
@@ -587,7 +635,9 @@ class PolicyEngine:
         """Add up what the tier, the labels, the capability and the rules demand."""
         capability = state.capability
         found = set(self._pack.posture_for(capability.risk_tier).obligations)
-        found |= self._labels.obligations(state.labels)
+        found |= self._labels.obligations(
+            state.labels | retold_labels(state.intent, capability, state.read)
+        )
         for rule in state.rules:
             found |= rule.obligations
         if state.retention_class is not None:

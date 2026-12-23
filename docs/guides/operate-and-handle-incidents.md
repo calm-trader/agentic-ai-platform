@@ -125,7 +125,7 @@ needs work.
 |---|---|
 | Every hour, or more often | Take an anchor and send it to another place. How often is how much you can lose |
 | Every hour | `platform.guard.sweep()`, which closes approvals that nobody answered. Starting a run does it too |
-| Every day | Unknown and unverified actions. Emergency reviews that are open, first those past their date: they keep that person from declaring the next emergency. A late answer still counts and is marked `late` |
+| Every day | Unknown and unverified actions. Emergency reviews that are open, first those past their date: they keep that person from declaring the next emergency. A late answer still counts and is marked `late`. They are in the queue of the capability, or in `platform-review` for the role `platform-approver` if it names none |
 | Every week | Hidden values written, by person. Refusals by reason. Approvals per person. Approvals that ran out without an answer |
 | Every quarter | Check an old anchor. Use a switch in a drill. Read twenty approvals with the people who gave them |
 | At `review_by` | Decide if the use case should go on. In production the platform does not start after that date |
@@ -158,8 +158,8 @@ The store learns the days when a platform starts on it.
 
 Run it when nothing reads the store for long, such as a backup, an export or a check of the chain. The
 deleted text leaves the SQLite file only when such a read has ended. If it lasts longer than half a
-minute, `dispose` gives a `RuntimeWarning`, and the first write after the read finishes the work. A copy
-of the file made before that still has the text.
+minute, `dispose` gives a `RuntimeWarning`, and the first write after the read finishes the work, whichever
+process writes. A copy of the file made before that still has the text.
 
 ## After an incident
 

@@ -92,8 +92,18 @@ A pipeline needs little:
 - [ ] Each reconciler was tried against the real system, with a timeout
 - [ ] Somebody turned a switch off and on again, at night, without help
 - [ ] An anchor is taken on a schedule, and one was checked
+- [ ] No customer can get the tenant name `platform`. It is for your operators, who read the reason for a
+      switch with it
 - [ ] Approvers were trained, and one of them has already said no
 - [ ] The people affected know how to reach a person
+
+## When you take a newer version
+
+Nothing migrates between versions yet, so start each version with a new store. `SqliteStore` refuses a file
+with another layout, so keep the old file together with its version of Causeway to read it. If you carry the
+records over into a store of your own, approvals that wait are lost, and a run that was paused may never
+continue: start it again. The history of a person whose id or tenant has a `|` in it begins anew, and a
+model call from before says "may have been shown", because the old record does not say what was sent.
 
 ## What does not scale yet
 

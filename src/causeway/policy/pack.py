@@ -73,6 +73,9 @@ class RuleQuery:
     labels: frozenset[str]
     amount: Decimal | None
     risk_tier: RiskTier
+    retold: frozenset[str] = frozenset()
+    """What the action may say in other words. It can only make a rule stricter: a deny or
+    a demand sees it as a label, and an allow has to name it as well."""
 
 
 def _check_type(owner: str, name: str, value: object, kind: type | tuple[type, ...]) -> None:
@@ -94,6 +97,8 @@ class Rule:
       the purposes it names.
     * ``labels``: a deny or require rule matches when *any* of its labels is present.
       An allow rule matches only when there are labels and *all* of them are named.
+      A write with a text of its own also counts what a model of its run read in clear,
+      but only to be stricter.
     """
 
     id: str
@@ -196,9 +201,10 @@ class Rule:
             if not self.purposes & held:
                 return False
         if self.labels:
-            if grants and not (query.labels and query.labels <= self.labels):
+            seen = query.labels | query.retold
+            if grants and not (query.labels and seen <= self.labels):
                 return False
-            if not grants and not self.labels & query.labels:
+            if not grants and not self.labels & seen:
                 return False
         if self.amount_over is not None and (
             query.amount is None or query.amount <= self.amount_over

@@ -41,6 +41,7 @@ def action(record: ActionRecord, *, action_digest: str) -> ActionRecord:
         agent_note="",
         request_tag="",
         written={},
+        read_labels=frozenset(),
         reason_code="",
         released=None,
         clear_labels=None,

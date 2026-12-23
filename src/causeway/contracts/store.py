@@ -24,7 +24,7 @@ from .action import ActionIntent, ExecutionReceipt
 from .delegation import SignedDelegation
 from .evidence import EventDomain, EvidenceEvent
 from .human import ApprovalItem, Vote
-from .identity import Principal
+from .identity import DataClass, Principal
 from .limits import LimitCheck
 
 
@@ -184,6 +184,9 @@ class ActionRecord:
     released: frozenset[str] | None = None
     """The fields the rules allowed it to give out, set when it starts, and what went out
     once that is known. ``None`` on a record from before this was kept."""
+    read_labels: frozenset[str] = frozenset()
+    """What a model of the run had read in clear when it asked for this. Its rules look at
+    that also after a wait. What the run reads later cannot be in what it wrote before."""
     clear_labels: frozenset[str] | None = None
     """Labels of what the stored answer holds in clear. The agent's model may be another
     one when the answer is asked for again. ``None`` means unknown."""
@@ -326,7 +329,9 @@ class Store(Protocol):
         """
         ...
 
-    def add_vote(self, vote: Vote, event: EventDraft) -> None:
+    def add_vote(
+        self, vote: Vote, event: EventDraft, *, cast_before: int | None = None
+    ) -> None:
         """Record one vote and its event. One standing vote per person per item.
 
         Refused while an earlier vote of the same person ``stands`` at the new one's
@@ -337,13 +342,18 @@ class Store(Protocol):
         An item closes with its action. Once that is neither proposed nor waiting, a
         vote is refused. A review after the fact stays open until it is answered, and then
         any further vote is refused with ``ContractViolation``. Read that in the same
-        transaction too, or a late no could turn an answer around.
+        transaction too, or a late no could turn an answer around. A review whose action
+        was called off before it started closes with it: nothing ran.
+
+        ``cast_before`` is how many votes the caller found of this person on this item. If
+        there are more by now, the vote is refused with ``ReplayDetected``. Whoever opened the
+        packet once would otherwise vote twice when both come at the same moment.
         """
         ...
 
     def approvals(self, *, queue: str | None = None) -> tuple[ApprovalItem, ...]:
         """Items somebody can still decide, oldest first. Not those closed with their
-        action."""
+        action, which for a review after the fact means: refused or stale, so never started."""
         ...
 
     # -- evidence -------------------------------------------------------------
@@ -378,7 +388,8 @@ class Store(Protocol):
     def protected(self, ref: str, *, reader: Principal, reason: str) -> Mapping[str, Any]:
         """Read restricted detail of the reader's own tenant. The read is itself recorded.
 
-        Another tenant's detail is refused with ``ContractViolation``. Events about no
+        Another tenant's detail is refused with ``ContractViolation``, and an event of the
+        tenant it belongs to says who tried. Events about no
         tenant, such as an envelope that was not authentic, belong to the tenant
         ``platform``: only whoever runs the platform signs in under that name.
         """
@@ -402,12 +413,20 @@ class Store(Protocol):
         ...
 
     def use_default_retention(
-        self, class_id: str, *, days: Mapping[str, int | None] | None = None
+        self,
+        class_id: str,
+        *,
+        days: Mapping[str, int | None] | None = None,
+        start: EventDraft | None = None,
     ) -> None:
         """Set the class for events and actions that no rule gave one.
 
         ``days`` gives the shortest time of every class, and ``None`` for one that nobody
         decided. ``dispose`` holds to it. Classes that are left out stay as they were.
+
+        ``start`` is the ``platform.started`` event of the platform that sets this, checked
+        as in ``append`` and written in the same transaction. So a start is on record with
+        all it changed, or a start that failed changed nothing and is not on record.
         """
         ...
 
@@ -441,7 +460,12 @@ class Store(Protocol):
         ...
 
     def swap_run(
-        self, run_id: str, state: Mapping[str, Any], *, was: Mapping[str, Any] | None
+        self,
+        run_id: str,
+        state: Mapping[str, Any],
+        *,
+        was: Mapping[str, Any] | None,
+        event: EventDraft | None = None,
     ) -> bool:
         """``save_run``, but only if the stored checkpoint still equals ``was``, checked in
         the same transaction. ``None`` means that there is none yet.
@@ -449,6 +473,9 @@ class Store(Protocol):
         ``False`` means that somebody else saved first, and nothing was changed: load it
         again. Two servers that count one budget need this, or each would write its own
         number over the other's. Raises for an ended run, as ``save_run`` does.
+
+        ``event`` is appended in the same transaction, and only if the swap is made. The end
+        of a run goes with its event in this way, so there is one end and it has one reason.
         """
         ...
 
@@ -458,6 +485,14 @@ class Store(Protocol):
 
     def add_run_labels(self, run_id: str, labels: frozenset[str]) -> frozenset[str]:
         """Add labels this run has seen in clear, and return all of them. Only grows."""
+        ...
+
+    def raise_run_class(
+        self, run_id: str, data_class: DataClass = DataClass.PUBLIC
+    ) -> DataClass:
+        """Note the class of a document without a label that this run has read, and return the
+        highest one so far. It never goes down, and ``PUBLIC`` only asks. A model that may
+        not see this class gets nothing more from the run, in any process."""
         ...
 
     def set_switch(self, scope: str, *, off: bool, by: str, reason: str) -> None:

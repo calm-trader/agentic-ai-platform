@@ -28,7 +28,7 @@ from typing import Any, Final, Self
 from ..canonical import canonical_json, to_rfc3339
 from ..contracts.evidence import EventDomain, EvidenceEvent
 from ..contracts.human import ApprovalItem, Vote
-from ..contracts.identity import Principal, check_principal
+from ..contracts.identity import DataClass, Principal, check_reader
 from ..contracts.limits import LimitCheck
 from ..contracts.store import (
     COUNTS_TOWARD_LIMITS,
@@ -51,9 +51,10 @@ from ..errors import (
 )
 from ..evidence import events as names
 from ..evidence.chain import EMPTY, check_link, event_from_json, protected_digest
+from ..ids import new_id
 from . import _redact, _rules, codec
 
-SCHEMA_VERSION: Final = 4
+SCHEMA_VERSION: Final = 5
 APPLICATION_ID: Final = 0x43575331
 """Marks the file as a Causeway store, so another program's file is refused."""
 
@@ -180,6 +181,7 @@ SCHEMA: Final = (
         PRIMARY KEY (run_id, label)
     )
     """,
+    "CREATE TABLE run_classes (run_id TEXT PRIMARY KEY, data_class TEXT NOT NULL)",
     "CREATE TABLE switches (scope TEXT PRIMARY KEY)",
 )
 
@@ -201,6 +203,7 @@ The platform's own events are not a run, so there only the event itself is held.
 _DEFAULT_RETENTION: Final = "default_retention"
 _RETENTION_DAYS: Final = "retention_days"
 _LONGEST_WINDOW: Final = "longest_limit_window_us"
+_NOT_CLEAN: Final = "disposed_text_left"
 
 
 def utc_now() -> datetime:
@@ -236,7 +239,11 @@ class SqlStore:
         raise NotImplementedError
 
     def _erase_leftovers(self, db: sqlite3.Connection) -> None:
-        """Remove copies of deleted rows that the database engine still keeps."""
+        """Remove copies of deleted rows that the database engine still keeps.
+
+        The setting ``_NOT_CLEAN`` is there until that is done. It is written together with
+        the disposal, so a process that dies or exits in between leaves the work to the next.
+        """
 
     # -- connection and transactions ------------------------------------------
 
@@ -649,7 +656,9 @@ class SqlStore:
             votes = self._votes(db, approval_id)
         return item, tuple(votes), spent
 
-    def add_vote(self, vote: Vote, event: EventDraft) -> None:
+    def add_vote(
+        self, vote: Vote, event: EventDraft, *, cast_before: int | None = None
+    ) -> None:
         """Record one vote and its event. See ``Store.add_vote``."""
         with self._transaction() as db:
             item, spent = self._load_approval(db, vote.approval_id)
@@ -661,7 +670,9 @@ class SqlStore:
             _rules.check_votable(item, action)
             if (vote.action_digest, vote.packet_digest) != (item.action_digest, item.packet_digest):
                 raise DigestMismatch("the vote is about something else")
-            _rules.check_vote_again(item, self._votes(db, vote.approval_id), vote)
+            _rules.check_vote_again(
+                item, self._votes(db, vote.approval_id), vote, cast_before=cast_before
+            )
             db.execute(
                 "INSERT INTO votes (approval_id, approver_id, body) VALUES (?, ?, ?)",
                 (vote.approval_id, vote.approver_id, codec.dumps(vote)),
@@ -675,8 +686,9 @@ class SqlStore:
             rows = db.execute(
                 f"SELECT body FROM approvals{where} AND action_id NOT IN"
                 " (SELECT action_id FROM actions WHERE redacted = 1)"
-                " AND (after_the_fact = 1 OR action_id IN (SELECT action_id FROM actions"
-                f" WHERE status IN ({_sql_set(_rules.VOTABLE)}))) ORDER BY n",
+                " AND action_id IN (SELECT action_id FROM actions WHERE CASE after_the_fact"
+                f" WHEN 1 THEN status NOT IN ({_sql_set(_rules.NEVER_RAN)})"
+                f" ELSE status IN ({_sql_set(_rules.VOTABLE)}) END) ORDER BY n",
                 values,
             ).fetchall()
         return tuple(codec.loads(row[0], ApprovalItem) for row in rows)
@@ -695,13 +707,17 @@ class SqlStore:
     def append(self, event: EventDraft) -> EvidenceEvent:
         """Append one event to the chain. See ``Store.append`` for a platform's start."""
         with self._transaction() as db:
-            if event.event_type == names.PLATFORM_STARTED:
-                earlier = db.execute(
-                    "SELECT payload FROM events WHERE run_id = ? AND event_type = ?",
-                    (names.PLATFORM, names.PLATFORM_STARTED),
-                )
-                _rules.check_start(event, [codec.loads(row[0], dict) for row in earlier])
+            self._check_start(db, event)
             return self._append(db, event)
+
+    @staticmethod
+    def _check_start(db: sqlite3.Connection, event: EventDraft) -> None:
+        if event.event_type == names.PLATFORM_STARTED:
+            earlier = db.execute(
+                "SELECT payload FROM events WHERE run_id = ? AND event_type = ?",
+                (names.PLATFORM, names.PLATFORM_STARTED),
+            )
+            _rules.check_start(event, [codec.loads(row[0], dict) for row in earlier])
 
     def events(
         self, *, run_id: str | None = None, subject_ref: str | None = None
@@ -761,7 +777,7 @@ class SqlStore:
         The record and the read are one transaction: if the event cannot be
         written, nothing is returned.
         """
-        check_principal(reader)
+        check_reader(reader)
         if not reason.strip():
             raise ContractViolation("reading protected detail needs a reader and a reason")
         with self._transaction() as db:
@@ -771,36 +787,50 @@ class SqlStore:
             if row is None:
                 raise ContractViolation("there is no protected detail with that reference")
             source = _event(row)
-            if source.tenant != reader.tenant:
-                raise ContractViolation("that protected detail belongs to another tenant")
-            stored = db.execute(
-                "SELECT salt, payload FROM protected WHERE ref = ?", (ref,)
-            ).fetchone()
-            if stored is None:
-                raise ContractViolation("that protected detail has been disposed of")
-            payload = _plain(stored[1])
-            if protected_digest(payload, stored[0]) != source.protected_digest:
-                raise EvidenceChainBroken("that protected detail was changed")
-            self._append(
-                db,
-                EventDraft(
-                    domain=EventDomain.HUMAN,
-                    event_type=names.PROTECTED_READ,
-                    run_id=source.run_id,
-                    tenant=source.tenant,
-                    actor=reader.id,
-                    payload={
-                        "ref": ref,
-                        "source_event_type": source.event_type,
-                        "source_sequence": source.sequence,
-                    },
-                    protected={"reason": reason},
-                    action_id=source.action_id,
-                    subject_ref=source.subject_ref,
-                    retention_class=source.retention_class,
-                ),
-                by_store=True,
-            )
+            foreign = source.tenant != reader.tenant
+            if foreign:
+                draft = names.reader_refused(
+                    reader, run_id=source.run_id, tenant=source.tenant, ref=ref
+                )
+                self._append(db, draft)
+            else:
+                payload = self._read_protected(db, source, reader, reason)
+        if foreign:  # out here, so that the record of it is kept
+            raise ContractViolation("that protected detail belongs to another tenant")
+        return payload
+
+    def _read_protected(
+        self, db: sqlite3.Connection, source: EvidenceEvent, reader: Principal, reason: str
+    ) -> Mapping[str, Any]:
+        ref = source.protected_ref
+        stored = db.execute(
+            "SELECT salt, payload FROM protected WHERE ref = ?", (ref,)
+        ).fetchone()
+        if stored is None:
+            raise ContractViolation("that protected detail has been disposed of")
+        payload = _plain(stored[1])
+        if protected_digest(payload, stored[0]) != source.protected_digest:
+            raise EvidenceChainBroken("that protected detail was changed")
+        self._append(
+            db,
+            EventDraft(
+                domain=EventDomain.HUMAN,
+                event_type=names.PROTECTED_READ,
+                run_id=source.run_id,
+                tenant=source.tenant,
+                actor=reader.id,
+                payload={
+                    "ref": ref,
+                    "source_event_type": source.event_type,
+                    "source_sequence": source.sequence,
+                },
+                protected={"reason": reason},
+                action_id=source.action_id,
+                subject_ref=source.subject_ref,
+                retention_class=source.retention_class,
+            ),
+            by_store=True,
+        )
         return payload
 
     def dispose(self, *, before: datetime, retention_class: str, authority: str) -> int:
@@ -860,6 +890,10 @@ class SqlStore:
                         ),
                         by_store=True,
                     )
+            if total:
+                # A new value each time: whoever cleaned up after the last disposal then
+                # cannot take away the mark of this one.
+                self._set(db, _NOT_CLEAN, new_id("dsp"))
         if total:
             with self._lock:
                 if self._db is not None:
@@ -870,14 +904,18 @@ class SqlStore:
         self, db: sqlite3.Connection, cutoff: str, retention_class: str
     ) -> list[tuple[str, str]]:
         rows = db.execute(
-            "SELECT tenant, action_id, action_digest FROM actions a"
+            "SELECT tenant, action_id, action_digest, status FROM actions a"
             f" WHERE redacted = 0 AND status IN ({_sql_set(SETTLED)})"
             f" AND retention_class = ? AND settled_at < ? AND run_id NOT IN {_HELD_RUNS}"
             " ORDER BY tenant, n",
             (retention_class, cutoff),
         ).fetchall()
-        rows = [row for row in rows if not self._under_review(db, row[1])]
-        for _, action_id, action_digest in rows:
+        rows = [
+            row
+            for row in rows
+            if row[3] in _rules.NEVER_RAN or not self._under_review(db, row[1])
+        ]
+        for _, action_id, action_digest, _ in rows:
             blank = _redact.action(self._load_action(db, action_id), action_digest=action_digest)
             db.execute(
                 "UPDATE actions SET subject = NULL, resource = NULL, amount = NULL,"
@@ -967,7 +1005,11 @@ class SqlStore:
         return rows
 
     def use_default_retention(
-        self, class_id: str, *, days: Mapping[str, int | None] | None = None
+        self,
+        class_id: str,
+        *,
+        days: Mapping[str, int | None] | None = None,
+        start: EventDraft | None = None,
     ) -> None:
         """Set the class for events and actions that no rule gave one, and with ``days``
         the shortest time of every class. See ``Store.use_default_retention``.
@@ -977,6 +1019,9 @@ class SqlStore:
         """
         names.check_identifier("retention class", class_id)
         with self._transaction() as db:
+            if start is not None:
+                self._check_start(db, start)
+                self._append(db, start)
             self._set(db, _DEFAULT_RETENTION, class_id)
             if days is not None:
                 # Another application may share this store and know other classes.
@@ -1101,7 +1146,12 @@ class SqlStore:
             self._put_run(db, run_id, text)
 
     def swap_run(
-        self, run_id: str, state: Mapping[str, Any], *, was: Mapping[str, Any] | None
+        self,
+        run_id: str,
+        state: Mapping[str, Any],
+        *,
+        was: Mapping[str, Any] | None,
+        event: EventDraft | None = None,
     ) -> bool:
         """Checkpoint a run unless somebody else did since. See ``Store.swap_run``."""
         text = codec.dumps(dict(state))
@@ -1111,6 +1161,8 @@ class SqlStore:
             if stored != expected:
                 return False
             self._put_run(db, run_id, text)
+            if event is not None:
+                self._append(db, event)
         return True
 
     @staticmethod
@@ -1144,6 +1196,23 @@ class SqlStore:
             )
             rows = db.execute("SELECT label FROM run_labels WHERE run_id = ?", (run_id,)).fetchall()
         return frozenset(row[0] for row in rows)
+
+    def raise_run_class(
+        self, run_id: str, data_class: DataClass = DataClass.PUBLIC
+    ) -> DataClass:
+        """The highest class this run has read, once ``data_class`` counts too. Only grows."""
+        asking = data_class is DataClass.PUBLIC
+        with self._reading() if asking else self._transaction() as db:
+            row = db.execute(
+                "SELECT data_class FROM run_classes WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            held = DataClass.PUBLIC if row is None else DataClass(row[0])
+            if data_class.rank <= held.rank:
+                return held
+            db.execute(
+                "INSERT OR REPLACE INTO run_classes VALUES (?, ?)", (run_id, data_class.value)
+            )
+        return data_class
 
     def set_switch(self, scope: str, *, off: bool, by: str, reason: str) -> None:
         """Turn ``scope`` off or on again. See ``Store.set_switch``."""

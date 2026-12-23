@@ -29,7 +29,7 @@ from causeway.conformance import (
 )
 from causeway.conformance import _store_records as make
 from causeway.contracts.human import ApprovalItem, DecisionOutcome, Vote
-from causeway.contracts.identity import Principal
+from causeway.contracts.identity import DataClass, Principal
 from causeway.contracts.store import ENDED_RUNS, ActionRecord, ActionStatus, ChainHead
 from causeway.errors import (
     CausewayError,
@@ -164,6 +164,15 @@ class TellsAnybody(SqliteStore):
         return super().protected(ref, reader=replace(reader, tenant=make.TENANT), reason=reason)
 
 
+class RefusesInSilence(SqliteStore):
+    """Turns a reader of another tenant away, and tells nobody."""
+
+    def protected(self, ref: str, *, reader: Principal, reason: str) -> Any:
+        if reader.tenant != make.TENANT:
+            raise ContractViolation("another tenant")
+        return super().protected(ref, reader=reader, reason=reason)
+
+
 class KeepsLabelsToItself(SqliteStore):
     """Counts what a run has read in the memory of one server."""
 
@@ -171,6 +180,29 @@ class KeepsLabelsToItself(SqliteStore):
         mine = self.__dict__.setdefault("mine", {})
         mine[run_id] = mine.get(run_id, frozenset()) | labels
         return frozenset(mine[run_id])
+
+
+class KeepsTheClassToItself(SqliteStore):
+    """Knows only on one server which class a run has read."""
+
+    def raise_run_class(
+        self, run_id: str, data_class: DataClass = DataClass.PUBLIC
+    ) -> DataClass:
+        mine = self.__dict__.setdefault("classes", {})
+        mine[run_id] = max(mine.get(run_id, data_class), data_class, key=lambda item: item.rank)
+        return DataClass(mine[run_id])
+
+
+class TakesTheLastClass(SqliteStore):
+    """Writes the newest class over a higher one."""
+
+    def raise_run_class(
+        self, run_id: str, data_class: DataClass = DataClass.PUBLIC
+    ) -> DataClass:
+        if data_class is not DataClass.PUBLIC:
+            with self._transaction() as db:
+                db.execute("DELETE FROM run_classes WHERE run_id = ?", (run_id,))
+        return super().raise_run_class(run_id, data_class)
 
 
 class ForgetsSwitches(SqliteStore):
@@ -748,6 +780,43 @@ class ReturnsTheNewestVoteFirst(SqliteStore):
         return item, votes[::-1], spent
 
 
+class VotesWithoutCounting(SqliteStore):
+    """Does not look whether the person voted in the meantime."""
+
+    def add_vote(self, vote: Any, event: Any, *, cast_before: Any = None) -> None:
+        super().add_vote(vote, event)
+
+
+class KeepsAReviewOfNothing(SqliteStore):
+    """Lists every review, also of an action that was called off."""
+
+    def approvals(self, *, queue: Any = None) -> Any:
+        with self._reading() as db:
+            rows = db.execute("SELECT approval_id FROM approvals WHERE after_the_fact").fetchall()
+        found = super().approvals(queue=queue)
+        every = [self.approval(row[0])[0] for row in rows]
+        return (*found, *(item for item in every if item not in found))
+
+
+class StartsInTwoWrites(SqliteStore):
+    """Sets the retention first, and writes the start after."""
+
+    def use_default_retention(self, class_id: str, *, days: Any = None, start: Any = None) -> None:
+        super().use_default_retention(class_id, days=days)
+        if start is not None:
+            self.append(start)
+
+
+class WritesTheEndLater(SqliteStore):
+    """Swaps, and adds the event in a transaction of its own."""
+
+    def swap_run(self, run_id: str, state: Any, *, was: Any, event: Any = None) -> bool:
+        done = super().swap_run(run_id, state, was=was)
+        if done and event is not None:
+            self.append(event)
+        return done
+
+
 COUNTS_VOTES_NOT_PEOPLE = misreads(
     votes=lambda votes: [replace(vote, approver_id=f"row-{n}") for n, vote in enumerate(votes)]
 )
@@ -762,8 +831,11 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-04", CountsAnyVote, "a vote about something else was accepted"),
     ("CW-STO-05", RemembersTheHead, "head() does not name the last event"),
     ("CW-STO-06", ReadsInSilence, "left no event"),
-    ("CW-STO-06", TellsAnybody, "somebody of another tenant"),
+    ("CW-STO-06", TellsAnybody, "somebody of another tenant was accepted"),
+    ("CW-STO-06", RefusesInSilence, "left no event"),
     ("CW-STO-07", KeepsLabelsToItself, "a label added at the same moment"),
+    ("CW-STO-07", KeepsTheClassToItself, "forgot the highest class"),
+    ("CW-STO-07", TakesTheLastClass, "forgot the highest class"),
     ("CW-STO-15", ReadsCapitalsAsAnother, "in capitals"),
     ("CW-STO-19", ForgetsTheShortestTime, "before its shortest time was accepted"),
     ("CW-STO-07", FlipsSwitchesInSilence, "no event says by whom"),
@@ -818,6 +890,8 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-16", LooksForTheEndFirst, "brought it back"),
     ("CW-STO-17", ListsWhatIsOver, "lists an item whose action is over"),
     ("CW-STO-17", CountsLateVotes, "closed with its action was accepted"),
+    ("CW-STO-17", KeepsAReviewOfNothing, "its action was called off before it started"),
+    ("CW-STO-18", StartsInTwoWrites, "that was refused changed the default retention"),
     ("CW-STO-18", StartsOnAnyRules, "kept its label was accepted"),
     ("CW-STO-18", ComparesRulesFirst, "two platforms started with one label"),
     ("CW-STO-19", ForgetsHowLongToKeepIt, "lost the class that it was stored with"),
@@ -835,6 +909,8 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-21", SavesAndSaysNo, "left something behind"),
     ("CW-STO-21", SwapsAfterTheEnd, "a swap in a run that is cancelled was accepted"),
     ("CW-STO-21", ComparesAndThenSwaps, "2 of two connections were told that they saved"),
+    ("CW-STO-21", WritesTheEndLater, "a swap was saved without its event"),
+    ("CW-STO-22", VotesWithoutCounting, "who voted since the caller looked was accepted"),
     ("CW-STO-22", votes_again(lambda *_: False), "a second yes while the first one stands"),
     ("CW-STO-22", votes_again(Vote.stands, final=True), "takes back a yes"),
     ("CW-STO-22", votes_again(lambda *_: True), "a renewal from the moment the first yes lapsed"),

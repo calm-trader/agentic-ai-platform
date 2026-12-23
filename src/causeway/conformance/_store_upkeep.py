@@ -135,6 +135,23 @@ def _open_items(place: Place) -> str:
     if other.approvals() != (second, review):
         fail("a review after the fact is not open, and it is about something that is over")
     make.cast(other, review, "supervisor-2")
+
+    # Opened just before a start that then failed. Nothing ran, so nobody has to review it.
+    called_off = make.proposed(store)
+    nothing = make.approval(called_off, after_the_fact=True)
+    store.save_approval(nothing)
+    store.move_action(
+        called_off.intent.action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.DENIED
+    )
+    if nothing in other.approvals():
+        fail("a review is still open, and its action was called off before it started")
+    refused(
+        other,
+        "an answer to a review of an action that never started",
+        partial(make.cast, other, nothing, "supervisor-2"),
+        ContractViolation,
+        about=[called_off],
+    )
     return "items closed with their action, and a review after the fact stayed open"
 
 
@@ -177,6 +194,21 @@ def _platform_start(place: Place) -> str:
         )
         if won > 1:
             fail("two platforms started with one label for two different policy packs")
+    # The start and the retention it brings are one transaction.
+    refused(
+        store,
+        "a start with its retention, on a policy pack that changed and kept its label",
+        lambda: store.use_default_retention("seven_years", start=begins("pay@2=sha256:d")),
+        ContractViolation,
+    )
+    before = make.event("app.note", run_id="run-before")
+    if store.append(before).retention_class == "seven_years":
+        fail("a start that was refused changed the default retention")
+    store.use_default_retention("seven_years", days={"seven_years": 2555}, start=begins())
+    if other.events()[-1].event_type != events.PLATFORM_STARTED:
+        fail("a start that brought its retention is not on record")
+    if other.append(before).retention_class != "seven_years":
+        fail("a start is on record, and its retention is not in force")
     chain_length(store)
     return "one label kept one meaning, also when two platforms started at once"
 
@@ -418,6 +450,24 @@ def _swap(place: Place) -> str:
                 run_id += "-again"
                 one.save_run(run_id, was)
             _race(run_id, was, one, two)
+    # The end of a run and the event that says why go together.
+    going, over = {"status": "running"}, {"status": "completed"}
+    store.save_run("run-over", going)
+    note = make.event(events.RUN_FINISHED, run_id="run-over")
+    if store.swap_run("run-over", over, was=first, event=note) or other.events(run_id="run-over"):
+        fail("a swap was refused, and its event is on record")
+    unfit = make.event(events.RUN_FINISHED, run_id="run-over", payload={"note": "not allowed"})
+    refused(
+        store,
+        "a swap with an event that cannot be recorded",
+        lambda: store.swap_run("run-over", over, was=going, event=unfit),
+        ContractViolation,
+    )
+    if other.load_run("run-over") != going:
+        fail("a swap was saved without its event")
+    store.swap_run("run-over", over, was=going, event=note)
+    if len(other.events(run_id="run-over")) != 1:
+        fail("a swap was saved, and its event is not on record")
     return "only the stored checkpoint could be replaced, and one of two rivals did it"
 
 
@@ -530,4 +580,14 @@ def _renewed(place: Place) -> str:
                 fail(f"two renewals at once raised {type(error).__name__}: {_plain(error)}")
         if said.count(None) != 1 or len(one.approval(raced.approval_id)[1]) != 2:
             fail(f"{said.count(None)} of two renewals of one yes were kept, and not one")
+    # They looked when no vote was on file, and one came since. A no may follow a yes, but
+    # not from somebody who opened the packet once.
+    _, item = make.waiting(store, who, quorum=2)
+    newer = make.vote(item, who, outcome=DecisionOutcome.DENIED)
+    refused(
+        store,
+        "a vote of a person who voted since the caller looked",
+        lambda: store.add_vote(newer, make.vote_cast(item, who), cast_before=0),
+        ReplayDetected,
+    )
     return "a yes was renewed from the moment it lapsed, and one person stayed one person"

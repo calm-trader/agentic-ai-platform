@@ -91,7 +91,8 @@ This takes away the *confirmation*, not the guess. Know what it leaves open:
 - A capability, fact or rule whose *result* depends on the hidden value confirms it. A lookup by
   birth date is such a capability.
 - Values are matched exactly. A value that was shown and is then said in other words is not
-  recognised. Then only the mark below controls where it goes.
+  recognised. After a restart, or in a second process, the exact words are not recognised either.
+  Then only the mark below controls what happens to it.
 - A run and every run it starts count as one reader. What one was shown, all were shown.
 - The time an answer takes is not covered.
 
@@ -103,6 +104,11 @@ provider that keeps your data or trains on it is never cleared.
 Then the run is marked: it has seen this label in clear. From that moment it can only send to places that
 accept the label. The mark never comes off. A model that has read a diagnosis can repeat it in words that no
 pattern will find, so the control is on where the text may go.
+
+Rules look at the mark too. When such a run changes something and gives a text with it, a `deny` or
+`require` rule for the label applies, also when nothing in the text is recognised. The check whether an
+*argument* accepts a label does not look at the mark. It would stop nearly every write of the run. So if a
+label must never get into some record, write a rule for it.
 
 ## Patterns are a backstop
 
@@ -116,7 +122,7 @@ build a control on it.
 | Part | Holds | Who can read it |
 |---|---|---|
 | Open | Ids, codes, counts, times. A fixed list for each kind of event | Whoever can read the store |
-| Protected | Arguments, exact reasons, facts, results | `store.protected()` asks who signed in and why, and refuses another tenant. Each read is an event |
+| Protected | Arguments, exact reasons, facts, results | `store.protected()` asks who signed in and why, and refuses another tenant. Each read is an event, and so is a refusal for another tenant |
 | Approval packet | What the approver is shown, in clear | `platform.approvals.look()` asks the same, and refuses another tenant. Each look is an event, and nobody can vote without one |
 
 The queue, `platform.approvals.pending(reader=...)`, shows no values, and only the reader's own tenant.
@@ -136,9 +142,11 @@ the run, like any other clear value.
 - A document whose class is not on the card of your app's `agent_model` is left out. If the app names no such
   model, your own code is the reader and gets it.
 - After that, no model whose card is lower gets anything from this run. That includes the judge, because an
-  agent can copy the page into the letter that the judge reads. So the judge's card names the classes too. The run forgets the class when the
-  process restarts. It does not forget a label, so use one where that matters.
+  agent can copy the page into the letter that the judge reads. So the judge's card names the classes too.
+  The store keeps the class next to the labels of the run, so this also holds after a restart and in
+  another process.
 
-`run.remember` keys every note to its tenant and its run, person or case. It refuses a card security code.
+`run.remember` keys every note to its tenant and its run, person or case. The note keeps the labels and the
+class of what its run has read, and a run that reads the note has read them too. It refuses a card security code.
 Working notes go when the run ends. The memory in this repository lives in the process. For real use,
 connect your own.

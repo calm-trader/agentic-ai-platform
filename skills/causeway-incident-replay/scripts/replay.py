@@ -24,7 +24,7 @@ from typing import Any
 from _support import CannotCheck, Finding, finish, load, parser, run
 
 from causeway.contracts.evidence import EvidenceEvent
-from causeway.contracts.identity import Principal, PrincipalKind
+from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind
 from causeway.contracts.store import Store
 from causeway.errors import CausewayError, EvidenceChainBroken, NotExecuted, OutcomeUnknown
 from causeway.evidence import events as names
@@ -182,7 +182,13 @@ def switches(chosen: list[EvidenceEvent]) -> list[str]:
 def protected(store: Store, chosen: list[EvidenceEvent], args: Any) -> list[str]:
     """Restricted detail of these events. Every read is recorded by the store."""
     lines = []
-    reader = Principal(id=args.reader, kind=PrincipalKind.HUMAN, tenant=args.tenant)
+    # Whoever runs this signed in to the machine that holds the store. No more is known.
+    reader = Principal(
+        id=args.reader,
+        kind=PrincipalKind.HUMAN,
+        tenant=args.tenant,
+        auth_strength=AuthStrength.SINGLE_FACTOR,
+    )
     for event in chosen:
         if event.protected_ref is None or event.event_type == names.PROTECTED_READ:
             continue
