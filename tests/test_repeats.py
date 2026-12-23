@@ -142,14 +142,16 @@ def test_forty_and_forty_point_zero_are_one_request(desk: Desk) -> None:
     assert desk.library.did("refund_deposit") == 1
 
 
-def test_a_repeat_from_another_run_or_process_brings_its_own_token(tmp_path: Path) -> None:
+def test_a_repeat_from_another_run_or_process_brings_its_own_token(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
     """A token differs from run to run. What it stands for does not."""
     change = fields_only("lend_tool", takes_labels)
-    desk = Desk(SqliteStore(tmp_path / "s.db"), change=change)
+    desk = Desk(open_store(tmp_path / "s.db"), change=change)
     tokens = []
     for turn in range(3):
         if turn == 2:
-            desk = Desk(SqliteStore(tmp_path / "s.db"), library=desk.library, change=change)
+            desk = Desk(open_store(tmp_path / "s.db"), library=desk.library, change=change)
         run = desk.run()
         tokens.append(run.act("read_member", READ).output["name"])
         receipt = run.act("lend_tool", {**LEND, "remark": f"for {tokens[-1]}"}, key="visit-7")
@@ -159,13 +161,13 @@ def test_a_repeat_from_another_run_or_process_brings_its_own_token(tmp_path: Pat
 
 @pytest.mark.parametrize("key", [None, "toolu_1"])
 def test_a_client_that_asks_again_after_a_restart_gets_its_answer(
-    tmp_path: Path, key: str | None
+    tmp_path: Path, key: str | None, open_store: Callable[[Path], SqliteStore]
 ) -> None:
     """The session keeps its run, so once the record was read again the token is the same."""
     change = fields_only("lend_tool", takes_labels)
     library, answers = Desk(MemoryStore()).library, []
     for _ in range(2):
-        client = Client(Desk(SqliteStore(tmp_path / "s.db"), library=library, change=change))
+        client = Client(Desk(open_store(tmp_path / "s.db"), library=library, change=change))
         token = client.call("read_member", READ)["output"]["name"]
         answers.append(client.call("lend_tool", {**LEND, "remark": f"for {token}"}, key))
     first, again = answers
@@ -438,8 +440,10 @@ def test_a_waiting_read_does_not_confirm_a_guess() -> None:
 # -- 4. a new version of a capability ---------------------------------------------
 
 
-def test_a_new_version_still_recognises_what_was_asked_before(tmp_path: Path) -> None:
-    desk = Desk(SqliteStore(tmp_path / "s.db"))
+def test_a_new_version_still_recognises_what_was_asked_before(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
+    desk = Desk(open_store(tmp_path / "s.db"))
     client = Client(desk)
     done = client.call("lend_tool", LEND, "a")
     waiting = client.call("refund_deposit", REFUND, "b")
@@ -449,7 +453,7 @@ def test_a_new_version_still_recognises_what_was_asked_before(tmp_path: Path) ->
     desk.library.after = lambda: None
 
     newer = Desk(
-        SqliteStore(tmp_path / "s.db"),
+        open_store(tmp_path / "s.db"),
         library=desk.library,
         change=lambda item: replace(item, version="2"),
     )
@@ -491,9 +495,11 @@ def test_a_call_after_the_end_is_refused_and_not_in_doubt(desk: Desk) -> None:
 
 
 @pytest.mark.parametrize("ceilings", [(6, 6), (9, 6), (6, 9)])
-def test_two_servers_share_one_budget(tmp_path: Path, ceilings: tuple[int, int]) -> None:
+def test_two_servers_share_one_budget(
+    tmp_path: Path, ceilings: tuple[int, int], open_store: Callable[[Path], SqliteStore]
+) -> None:
     clients = [
-        Client(Desk(SqliteStore(tmp_path / "s.db")), max_tool_calls=most) for most in ceilings
+        Client(Desk(open_store(tmp_path / "s.db")), max_tool_calls=most) for most in ceilings
     ]
     done = [0, 0]
 
@@ -529,8 +535,10 @@ def test_threads_of_one_run_do_not_lose_a_charge(desk: Desk) -> None:
 
 
 @pytest.mark.parametrize("kind", ["memory", "sqlite"])
-def test_a_checkpoint_is_swapped_only_if_nobody_else_saved(kind: str, tmp_path: Path) -> None:
-    store = MemoryStore() if kind == "memory" else SqliteStore(tmp_path / "s.db")
+def test_a_checkpoint_is_swapped_only_if_nobody_else_saved(
+    kind: str, tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
+    store = MemoryStore() if kind == "memory" else open_store(tmp_path / "s.db")
     one, two = {"status": "running", "n": Decimal("1.0")}, {"status": "running", "n": 2}
     assert not store.swap_run("r", one, was=two)
     assert store.load_run("r") is None

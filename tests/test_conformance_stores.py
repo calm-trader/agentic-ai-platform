@@ -876,7 +876,9 @@ def test_a_factory_that_hands_out_one_object_is_not_two_connections(tmp_path: Pa
     held: dict[str, SqliteStore] = {}
 
     def same(name: str) -> SqliteStore:
-        return held.setdefault(name, SqliteStore(tmp_path / f"{name}.db"))
+        if name not in held:
+            held[name] = SqliteStore(tmp_path / f"{name}.db")
+        return held[name]
 
     report = run_store_contract(same)
     assert not report.ok

@@ -110,12 +110,23 @@ def serve(folder: Path, session: dict[str, Any]) -> Iterator[Client]:
         assert process.stdout.read() == b""
 
 
+_OPENED: list[Platform] = []
+
+
+@pytest.fixture(autouse=True)
+def close_what_reviewers_opened() -> Iterator[None]:
+    yield
+    while _OPENED:
+        _OPENED.pop().__exit__(None, None, None)
+
+
 def reviewer(folder: Path) -> Platform:
     """The same store and key in this process, as a review screen would have."""
     sys.path.insert(0, str(ROOT / "tests"))
     from adapters_app import platform
 
-    return platform()
+    _OPENED.append(platform())
+    return _OPENED[-1]
 
 
 def approve(platform: Platform) -> None:

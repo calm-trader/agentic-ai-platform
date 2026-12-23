@@ -68,18 +68,22 @@ def test_a_start_says_what_is_in_force() -> None:
     store.verify()
 
 
-def test_each_start_is_on_the_record_also_after_a_restart(tmp_path: Path) -> None:
+def test_each_start_is_on_the_record_also_after_a_restart(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
     for expected in (1, 2):
-        store = SqliteStore(tmp_path / "store.db")
+        store = open_store(tmp_path / "store.db")
         Platform.build(build(), store=store, signer=SIGNER)
         assert len(starts(store)) == expected
         store.close()
 
 
 @pytest.mark.parametrize("extra_pack", [False, True])
-def test_a_changed_pack_needs_a_new_version(tmp_path: Path, extra_pack: bool) -> None:
+def test_a_changed_pack_needs_a_new_version(
+    tmp_path: Path, extra_pack: bool, open_store: Callable[[Path], SqliteStore]
+) -> None:
     """Also when another pack comes along with it, so that the joined label is new."""
-    store, spec = SqliteStore(tmp_path / "store.db"), build()
+    store, spec = open_store(tmp_path / "store.db"), build()
     Platform.build(spec, store=store, signer=SIGNER)
     before = store.head()
     changed = repacked(spec, description="other words")
@@ -237,8 +241,10 @@ def pay_once(platform: Platform) -> str:
         ).result_class.value
 
 
-def test_a_durable_store_needs_a_key_that_lasts(tmp_path: Path) -> None:
-    store = SqliteStore(tmp_path / "store.db")
+def test_a_durable_store_needs_a_key_that_lasts(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
+    store = open_store(tmp_path / "store.db")
     for signer in (None, HmacSigner()):
         with pytest.raises(ProfileViolation, match="Pass the same key at each start"):
             Platform.build(build(), store=store, signer=signer)
@@ -246,8 +252,10 @@ def test_a_durable_store_needs_a_key_that_lasts(tmp_path: Path) -> None:
     Platform.build(build())  # in memory both end together
 
 
-def test_a_rotated_signing_key_still_recognises_old_keys(tmp_path: Path) -> None:
-    store = SqliteStore(tmp_path / "store.db")
+def test_a_rotated_signing_key_still_recognises_old_keys(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
+    store = open_store(tmp_path / "store.db")
     old = HmacSigner({"k1": KEY}, "k1", tag_key=TAG)
     assert pay_once(Platform.build(build(), store=store, signer=old)) == "success"
     rotated = HmacSigner({"k1": KEY, "k2": KEY[::-1]}, "k2", tag_key=TAG)
@@ -257,8 +265,10 @@ def test_a_rotated_signing_key_still_recognises_old_keys(tmp_path: Path) -> None
     assert pay_once(Platform.build(build(), store=store, signer=fresh)) == "duplicate"
 
 
-def test_another_tag_key_does_not_start(tmp_path: Path) -> None:
-    store = SqliteStore(tmp_path / "store.db")
+def test_another_tag_key_does_not_start(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
+    store = open_store(tmp_path / "store.db")
     Platform.build(build(), store=store, signer=HmacSigner({"k1": KEY}, "k1", tag_key=TAG))
     before = store.head()
     for other in (

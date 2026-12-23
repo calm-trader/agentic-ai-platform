@@ -39,7 +39,11 @@ class Place:
         self._kinds = kinds  # of every store this function has opened, for any check
         self._name = f"cw_{secrets.token_hex(8)}"
         self._opened: list[Store] = []
-        self.store = self.connect()
+        try:
+            self.store = self.connect()
+        except BaseException:
+            self.close()  # it may be open already, and nobody else holds it
+            raise
         self.durable = self.store.durable
 
     def connect(self) -> Store:
