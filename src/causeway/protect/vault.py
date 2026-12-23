@@ -21,26 +21,36 @@ until one of them was refused. So what an agent writes is compared only with val
 that were *shown* to it in clear. A match on any other value has no effect the agent can
 see. It is kept for ``take_silent_matches``, and ends up in evidence for a person to
 read. How long a call takes is not covered.
+
+**What comes back.** A handler may repeat what it was given. Then a token is put back by
+where the value came from and not by recognising it, so that a short value or a number in
+another spelling stays a token too. A plain yes or no is given back as it is.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from itertools import accumulate
 from typing import Any, Final, Protocol
 
 from ..canonical import CanonicalEncodingError, canonical_json
+from ..contracts.identity import DataClass
 from ..contracts.labels import DataLabel, Fallback, LabelScheme
 from ..errors import ContractViolation, ValidationFailed
 from .detect import detect, detector_labels, fold
 
 MIN_KNOWN_LENGTH: Final = 4
 """Copies of a protected value shorter than this are not searched for in other text.
-Replacing every "42" in a document would destroy it and protect nobody."""
+Replacing every "42" in a document would destroy it and protect nobody. The limit does
+not hold where the vault knows that a value went in: a token sent with an action is put
+back in what that action returns, and a value that may never be kept is withheld from
+the rest of the same data, whatever its length."""
 
 _TAG_LENGTH: Final = 10
 _TAG_LETTERS = str.maketrans("0123456789abcdef", "abcdefghijklmnop")
@@ -80,6 +90,9 @@ class View:
     """Labels of values left readable. These raise the run's high-water mark."""
     tokenised: int = 0
     withheld: int = 0
+    unkept: tuple[_Copy, ...] = field(default=(), repr=False)
+    """How to find the values in it that may never be kept. For a second ``view`` of data
+    that travels with this one. Drop it after that."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,16 +113,58 @@ class _Tally:
 
 
 @dataclass(frozen=True, slots=True)
+class _Reading:
+    """One call of ``view``: who reads, and what is known about the data."""
+
+    clear: frozenset[str]
+    tally: _Tally
+    written: Callable[[Path], bool]
+    to_agent: bool
+    typed: Sequence[Typed]
+    unkept: Sequence[_Copy]
+    names: bool = False
+    """The text is the name of a field."""
+
+
+@dataclass(frozen=True, slots=True)
 class _Span:
     start: int
     end: int
     labels: frozenset[str]
     marker: str | None = None
+    token: str | None = None
+    """The token to put back. Without one, the found text gets its own."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Copy:
+    """How to find one value again in a text, at any length."""
+
+    labels: frozenset[str]
+    text: str = field(repr=False)
+    """Folded, with single spaces."""
+    number: Decimal | None = field(default=None, repr=False)
+    """What it is worth, if it is a number. 5200.50 and 5,200.5 are the same."""
+    pattern: re.Pattern[str] | None = field(default=None, repr=False)
+    token: str | None = None
+    written: bool = False
+    """The agent's own words, behind a token of their own."""
+
+    def places(self, folded: str) -> Iterable[tuple[int, int]]:
+        """Where a folded text holds it."""
+        if self.number is not None:
+            yield from _same_number(folded, self.number)
+        if self.pattern is not None:
+            for match in self.pattern.finditer(folded):
+                yield match.span()
+        elif self.number is None and folded.strip() == self.text:
+            # Only signs, such as "+". Anywhere else they mean nothing.
+            yield 0, len(folded)
 
 
 @dataclass(frozen=True, slots=True)
 class Typed:
-    """One value an agent wrote, to find it again in what a handler gives back."""
+    """One value an agent sent, to find it again in what a handler gives back."""
 
     folded: str = field(repr=False)
     """The text the handler got, folded, with every token resolved."""
@@ -117,6 +172,15 @@ class Typed:
     """Which parts of it the agent typed. The rest came out of a token."""
     in_list: bool = False
     """One of many. Then it is found only where it is the whole text."""
+    sent: tuple[tuple[int, int, _Copy], ...] = ()
+    """The parts that came out of a token, and which."""
+    inside: tuple[_Copy, ...] = ()
+    """Every single value that came out of a token, for text that repeats only that."""
+
+    @property
+    def number(self) -> Decimal | None:
+        """What it is worth, if it is one number and nothing else."""
+        return _number(self.folded) if len(self.own) + len(self.sent) == 1 else None
 
 
 @dataclass(slots=True)
@@ -167,6 +231,7 @@ class TokenVault:
         self._known: dict[str, _Known] = {}
         self._composed: dict[str, str] = {}
         """Sentences ``resolve_tree`` completed, to the same sentence with its tokens."""
+        self._data_class = DataClass.PUBLIC
         self._names: dict[str, str] = {}
         for label in labels.all():
             name = _display(label.id)
@@ -183,6 +248,16 @@ class TokenVault:
     def run_id(self) -> str:
         """The run whose tokens these are."""
         return self._run_id
+
+    @property
+    def data_class(self) -> DataClass:
+        """The highest class of an unlabelled document this run has read. Kept next to the
+        tokens, so like them it is gone after a restart."""
+        return self._data_class
+
+    def note_class(self, data_class: DataClass) -> None:
+        """Remember the class of a document that was handed out. It never goes down."""
+        self._data_class = max(self._data_class, data_class, key=lambda item: item.rank)
 
     # -- protecting -----------------------------------------------------------
 
@@ -227,9 +302,7 @@ class TokenVault:
         """Protect every labelled field, for a reader cleared for nothing.
 
         A key of ``field_labels`` is a field name, matched at any depth, or a dotted
-        path. A labelled field is replaced as a whole. The exception is a sentence this
-        vault itself completed in ``resolve_tree``: that goes back to the form it had
-        with its tokens, so a judge can still read the rest.
+        path. A labelled field is replaced as a whole.
 
         Unlabelled text is searched for values this run has protected and for the
         shapes in ``detect``, because a name in the ``patient`` field usually turns up
@@ -247,28 +320,42 @@ class TokenVault:
         written: Callable[[Path], bool] = lambda _: False,
         to_agent: bool = True,
         typed: Sequence[Typed] = (),
+        unkept: Sequence[_Copy] = (),
     ) -> View:
         """``protect_tree`` for a reader who may see the labels in ``clear``.
 
         ``written`` says which parts the agent wrote. There only values it was shown are
         recognised, and a shape such as a card number gets a token that matches no
         other. ``to_agent=False`` is for a reader that writes nothing back, such as a
-        judge or a reviewer: what they read, the agent cannot repeat.
+        judge or a reviewer: what they read, the agent cannot repeat. Such a reader gets a
+        labelled sentence that ``resolve_tree`` completed in the form it had with its
+        tokens, and can still read the rest. An agent does not, because it wrote the
+        sentence, and a hidden field that opens up would tell it that it guessed right.
 
         ``typed`` comes from ``typed_in``, for data a handler returned after it got the
-        agent's arguments. Where unlabelled text repeats one, that part counts as
-        ``written``. Otherwise a handler that says "noted: ..." would give a right guess
-        back as a token and a wrong one as text.
+        agent's arguments. Where unlabelled text repeats one, a token goes back to its
+        place, and what the agent typed counts as ``written``. Otherwise a handler that
+        says "noted: ..." would give a right guess back as a token and a wrong one as text.
+
+        ``unkept`` is the one of an earlier view of data that goes to the same reader.
         """
         for declared in field_labels.values():
             for label in _as_set(declared):
                 self._labels.get(label)
         clear = frozenset(label for label in clear if self._labels.get(label).storable)
         # Learn every labelled value first, so a copy is caught wherever it sits.
-        self._learn(data, field_labels, ())
+        passing = list(unkept)
+        self._learn(data, field_labels, (), written, to_agent, passing)
         tally = _Tally()
-        rendered = self._render(data, field_labels, (), clear, tally, written, to_agent, typed)
-        return View(rendered, frozenset(tally.clear), tally.tokenised, tally.withheld)
+        reading = _Reading(clear, tally, written, to_agent, typed, passing)
+        rendered = self._render(data, field_labels, (), reading)
+        return View(
+            rendered,
+            frozenset(tally.clear),
+            tally.tokenised,
+            tally.withheld,
+            tuple(passing),
+        )
 
     # -- resolving ------------------------------------------------------------
 
@@ -333,34 +420,113 @@ class TokenVault:
 
         return {key: walk(value) for key, value in arguments.items()}
 
-    def typed_in(self, arguments: Mapping[str, Any]) -> tuple[Typed, ...]:
-        """What the agent typed itself in ``arguments``, given as it wrote them. For
-        ``view``. A token this vault no longer knows is left as it is, and then the text
-        around it is found nowhere."""
+    def typed_in(
+        self, arguments: Mapping[str, Any], resolved: Mapping[str, Any] | None = None
+    ) -> tuple[Typed, ...]:
+        """What the agent sent in ``arguments``, given as it wrote them: which parts it
+        typed and which came out of a token. For ``view``.
+
+        After a restart this vault no longer knows the tokens. ``resolved``, the arguments
+        the handler got, then says what they stood for.
+        """
         found: list[Typed] = []
 
-        def walk(item: Any, in_list: bool) -> None:
+        def walk(item: Any, got: Any, in_list: bool) -> None:
             if isinstance(item, Mapping):
                 item = list(item.values())
+                got = list(got.values()) if isinstance(got, Mapping) else ()
             if isinstance(item, (list, tuple)):
                 for child in item:
-                    walk(child, True)
+                    # A list may have been sorted by its real values, so any may be it.
+                    walk(child, got if isinstance(got, (list, tuple)) else (), True)
                 return
             if item is None or isinstance(item, bool):
                 return
             folded = ""
             own: list[tuple[int, int]] = []
-            for piece, is_token in self._pieces(_text(item).strip()):
-                part = fold(_text(self._entries[piece].value) if is_token else piece)[0]
-                if part and not is_token:
+            sent: list[tuple[int, int, _Copy]] = []
+            inside: list[_Copy] = []
+            pieces = self._sent_pieces(_text(item).strip(), got if in_list else (got,))
+            for piece, copy, value in pieces:
+                part = fold(piece)[0]
+                if part and copy is None:
                     own.append((len(folded), len(folded) + len(part)))
+                elif part and copy is not None:
+                    sent.append((len(folded), len(folded) + len(part), copy))
+                    inside += self._copies(value, copy)
                 folded += part
-            if own and len(folded) >= MIN_KNOWN_LENGTH:
-                found.append(Typed(folded, tuple(own), in_list))
+            if folded:
+                found.append(Typed(folded, tuple(own), in_list, tuple(sent), tuple(inside)))
 
-        for value in arguments.values():
-            walk(value, False)
+        for name, value in arguments.items():
+            walk(value, (resolved or {}).get(name), False)
         return tuple(found)
+
+    def _sent_pieces(
+        self, text: str, resolved: Iterable[Any]
+    ) -> list[tuple[str, _Copy | None, Any]]:
+        """An argument in parts: the real text, and for a part that was a token what it
+        stood for."""
+        parts: list[tuple[str, _Copy | None, Any]] = []
+        unknown: list[int] = []
+        cursor = 0
+        for match in _TOKEN.finditer(text):
+            token, entry = match.group(), self._entries.get(match.group())
+            label = entry.label if entry is not None else self._names.get(match.group(1))
+            if label is None:
+                continue
+            if cursor < match.start():
+                parts.append((text[cursor : match.start()], None, None))
+            labels = entry.labels if entry is not None else frozenset({label})
+            copy = _Copy(labels, "", token=token, written=entry is not None and entry.written)
+            if entry is None:
+                unknown.append(len(parts))
+            value = entry.value if entry is not None else ""
+            parts.append((_text(value), copy, value))
+            cursor = match.end()
+        if cursor < len(text):
+            parts.append((text[cursor:], None, None))
+        if len(parts) == 1 and parts[0][1] is not None:
+            # The whole argument. In a list it may be any of the values.
+            whole = parts[0][2]
+            if unknown:
+                values = [value for value in resolved if value is not None]
+                if not values:
+                    return [(text, None, None)]
+                whole = values[0] if len(values) == 1 else values
+            return [(_text(whole).strip(), parts[0][1], whole)]
+        if not unknown:
+            return parts
+        shape = "".join(
+            "(.+?)" if number in unknown else re.escape(part)
+            for number, (part, _, _) in enumerate(parts)
+        )
+        for value in resolved:
+            fits = re.fullmatch(shape, value, re.DOTALL) if isinstance(value, str) else None
+            if fits:
+                for number, part in zip(unknown, fits.groups(), strict=True):
+                    parts[number] = (part, parts[number][1], part)
+                break
+        return parts
+
+    def _copies(self, value: Any, origin: _Copy) -> list[_Copy]:
+        """How to find ``value`` and every single value in it."""
+        if isinstance(value, Mapping):
+            value = list(value.values())
+        if isinstance(value, (list, tuple, Set)):
+            return [
+                copy for child in value for copy in self._copies(child, replace(origin, token=None))
+            ]
+        if value is None or isinstance(value, bool):
+            return []
+        text = " ".join(fold(_text(value))[0].split())
+        if not text:
+            return []
+        number = _number(text)
+        plain = number is not None and len(_digits(text)) < 6
+        worded = any(char.isalnum() for char in text) and not plain
+        pattern = _recognise(text).pattern if worded else None
+        return [replace(origin, text=text, number=number, pattern=pattern)]
 
     # -- internals ------------------------------------------------------------
 
@@ -482,55 +648,66 @@ class TokenVault:
         )
 
     def _learn(
-        self, data: Any, field_labels: FieldLabels, path: tuple[str | int, ...]
+        self,
+        data: Any,
+        field_labels: FieldLabels,
+        path: tuple[str | int, ...],
+        written: Callable[[Path], bool],
+        to_agent: bool,
+        passing: list[_Copy],
     ) -> None:
+        """Note every labelled value. One that may never be kept goes into ``passing``,
+        which lives as long as the call. What the agent wrote teaches nothing: it is known
+        already, or it is a guess from a note, and that must not look like a real value."""
         labels = self._labels_at(field_labels, path)
-        if labels and not self._is_composed(data):
+        if labels and (to_agent or not self._is_composed(data)):
             for label in labels:
+                value = self._expand(data)[0]
                 if self._labels.get(label).storable:
-                    self._remember(self._expand(data)[0], label)
+                    if not written(path):
+                        self._remember(value, label)
+                else:
+                    passing += self._copies(value, _Copy(frozenset({label}), ""))
         for key, child in _children(data):
-            self._learn(child, field_labels, (*path, key))
+            self._learn(child, field_labels, (*path, key), written, to_agent, passing)
 
     def _render(
         self,
         data: Any,
         field_labels: FieldLabels,
         path: tuple[str | int, ...],
-        clear: frozenset[str],
-        tally: _Tally,
-        written: Callable[[Path], bool],
-        to_agent: bool,
-        typed: Sequence[Typed],
+        reading: _Reading,
     ) -> Any:
-        by_agent = written(path)
+        by_agent, clear, tally = reading.written(path), reading.clear, reading.tally
 
-        def scrub(text: str, context: str) -> str:
-            shown, news = self._scrub(text, context, clear, tally, by_agent=by_agent, typed=typed)
-            if to_agent and not by_agent:
+        def scrub(text: str, context: str, how: _Reading = reading) -> str:
+            shown, news = self._scrub(text, context, how, by_agent=by_agent)
+            if reading.to_agent and not by_agent:
                 self.note_shown(news)
             return shown
 
         labels = self._labels_at(field_labels, path)
         if labels:
             if labels - clear:
-                if self._is_composed(data):
+                if not reading.to_agent and self._is_composed(data):
                     return scrub(self._composed[data.strip()], "")
-                return self._counted(self.protect_all(data, labels), tally)
+                guess = by_agent and not self._is_known(data)
+                return self._counted(self.protect_all(data, labels, written=guess), tally)
             tally.clear.update(labels)
         if isinstance(data, Mapping):
             rendered: dict[Any, Any] = {}
+            # A handler repeats what it was given in a value. The name of a field is only
+            # by chance the same, and without it the answer would be of no use.
+            names = replace(reading, typed=(), names=True)
             for key, child in data.items():
-                rendered[scrub(str(key), "")] = self._render(
-                    child, field_labels, (*path, str(key)), clear, tally, written, to_agent, typed
+                rendered[scrub(str(key), "", names)] = self._render(
+                    child, field_labels, (*path, str(key)), reading
                 )
             return rendered
         if isinstance(data, (list, tuple, Set)):
             items = sorted(data, key=canonical_json) if isinstance(data, Set) else data
             return [
-                self._render(
-                    child, field_labels, (*path, index), clear, tally, written, to_agent, typed
-                )
+                self._render(child, field_labels, (*path, index), reading)
                 for index, child in enumerate(items)
             ]
         if data is None or isinstance(data, bool):
@@ -561,15 +738,14 @@ class TokenVault:
         self,
         text: str,
         context: str,
-        clear: frozenset[str],
-        tally: _Tally,
+        reading: _Reading,
         *,
         by_agent: bool,
-        typed: Sequence[Typed],
     ) -> tuple[str, str]:
         """Replace protected values found inside free text. Also gives the text without
         what the agent typed itself: reading that again is no news to it, and counting it
         as shown would make the next answer to a right guess differ."""
+        clear, tally = reading.clear, reading.tally
         out: list[str] = []
         news: list[str] = []
         for piece, is_token in self._pieces(text):
@@ -577,7 +753,9 @@ class TokenVault:
                 out.append(piece)
                 news.append(piece)
                 continue
-            own = _own_parts(piece, typed)
+            own, back = _repeated(piece, reading.typed)
+            typed = _Places(own)
+            back = [span for span in back if span.labels - clear]
 
             def keep(start: int, end: int, piece: str = piece, own: Any = own) -> None:
                 out.append(piece[start:end])
@@ -585,7 +763,13 @@ class TokenVault:
 
             cursor = 0
             hidden: list[_Span] = []
-            for span in self._find(piece, context, by_agent=by_agent, own=own):
+            spans = self._find(piece, context, by_agent=by_agent, own=typed)
+            if not by_agent:
+                spans += self._find_sent(piece, reading, spans)
+            # Where a whole argument is repeated, its tokens are in a known place.
+            whole = _Places((span.start, span.end) for span in back)
+            spans = back + [span for span in spans if not whole.hold(span.start, span.end)]
+            for span in spans:
                 if span.marker is None and span.labels <= clear:
                     # Dropped before merging, or a readable chart that mentions one
                     # hidden number would be hidden with it.
@@ -594,9 +778,12 @@ class TokenVault:
                     hidden.append(span)
             for span in _merge(hidden):
                 keep(cursor, span.start)
-                if span.labels - clear:
+                if span.token is not None:
+                    out.append(span.token)
+                    tally.tokenised += 1
+                elif span.labels - clear:
                     found = piece[span.start : span.end]
-                    theirs = by_agent or _inside(span.start, span.end, own)
+                    theirs = by_agent or typed.hold(span.start, span.end)
                     token = self.protect_all(
                         found, span.labels, written=theirs and not self._was_shown(found)
                     )
@@ -620,12 +807,15 @@ class TokenVault:
         pieces.append((text[cursor:], False))
         return pieces
 
+    def _is_known(self, value: Any) -> bool:
+        return " ".join(fold(_text(value))[0].split()) in self._known
+
     def _was_shown(self, text: str) -> bool:
         known = self._known.get(" ".join(fold(text)[0].split()))
         return known is not None and known.shown
 
     def _find(
-        self, text: str, context: str, *, by_agent: bool, own: Sequence[tuple[int, int]]
+        self, text: str, context: str, *, by_agent: bool, own: _Places
     ) -> list[_Span]:
         spans = self._find_known(text, shown_only=by_agent, own=own)
         for hit in detect(text, context=context):
@@ -637,8 +827,42 @@ class TokenVault:
                 spans.append(_Span(hit.start, hit.end, frozenset({label})))
         return spans
 
+    def _find_sent(
+        self, text: str, reading: _Reading, known: Sequence[_Span]
+    ) -> list[_Span]:
+        """Where ``text`` holds a value the agent sent as a token, or one that may never be
+        kept. Not in what the agent typed next to it: there a right guess would be told
+        apart from a wrong one."""
+        sent = [copy for value in reading.typed for copy in value.inside]
+        # Its own words behind a token are known by no other means, also in a later answer.
+        # They come last, or a guess among them would show where the real value is.
+        notes = [
+            copy
+            for token, entry in self._entries.items()
+            if entry.written and not reading.names
+            for copy in self._copies(entry.value, _Copy(entry.labels, "", token=token))
+            if len(copy.text) >= MIN_KNOWN_LENGTH
+        ]
+        if not (sent or notes or reading.unkept):
+            return []
+        folded, origin = fold(text)
+        own = _Places(_repeated(text, reading.typed, short=True)[0])
+        spans: list[_Span] = []
+
+        def look(copies: Sequence[_Copy], taken: _Places) -> None:
+            for copy in copies:
+                for start, end in copy.places(folded):
+                    first, last = origin[start], origin[end - 1] + 1
+                    if not own.hold(first, last) and not taken.touch(first, last):
+                        spans.append(_Span(first, last, copy.labels, token=copy.token))
+
+        look([*reading.unkept, *(copy for copy in sent if not copy.written)], _Places())
+        taken = _Places((span.start, span.end) for span in [*known, *spans])
+        look([copy for copy in sent if copy.written] + notes, taken)
+        return spans
+
     def _find_known(
-        self, text: str, *, shown_only: bool, own: Sequence[tuple[int, int]] = ()
+        self, text: str, *, shown_only: bool, own: _Places | None = None
     ) -> list[_Span]:
         """Where ``text`` holds a value of this run. ``shown_only`` for an agent's text,
         and ``own`` for the parts of another text that are an agent's."""
@@ -655,7 +879,8 @@ class TokenVault:
                 _Span(origin[match.start()], origin[match.end() - 1] + 1, frozenset(known.labels))
                 for match in known.pattern.finditer(folded)
                 if known.shown
-                or not _inside(origin[match.start()], origin[match.end() - 1] + 1, own)
+                or own is None
+                or not own.hold(origin[match.start()], origin[match.end() - 1] + 1)
             ]
         return spans
 
@@ -704,26 +929,41 @@ class TokenVault:
                 raise ValidationFailed(f"{name!r} holds a damaged token")
 
 
-def _own_parts(text: str, typed: Sequence[Typed]) -> list[tuple[int, int]]:
-    """Where ``text`` repeats what an agent typed: a whole argument somewhere in it, or
-    one argument cut short.
+def _repeated(
+    text: str, typed: Sequence[Typed], *, short: bool = False
+) -> tuple[list[tuple[int, int]], list[_Span]]:
+    """Where ``text`` repeats what an agent sent: a whole argument somewhere in it, or one
+    argument cut short. First the parts it typed, then the parts that were a token.
 
     Less than that does not count. A record may happen to hold one of the words that the
     agent wrote, and if a whole list of guesses were tried against it, one call would do.
+    What it typed counts from ``MIN_KNOWN_LENGTH`` on, or at any length with ``short``.
     """
+    own: list[tuple[int, int]] = []
+    back: list[_Span] = []
     if not typed:
-        return []
+        return own, back
     folded, origin = fold(text)
     lead = len(folded) - len(folded.lstrip())
     whole = folded.strip()
     begin = whole.rstrip(" .")
-    parts: list[tuple[int, int]] = []
 
     def add(at: int, value: Typed, upto: int) -> None:
-        for start, end in value.own:
-            end = min(end, upto)
-            if start < end:
-                parts.append((origin[at + start], origin[at + end - 1] + 1))
+        long = len(value.folded) >= MIN_KNOWN_LENGTH
+        if long or (short and _stands_alone(folded, at, at + upto)):
+            for start, end in value.own:
+                end = min(end, upto)
+                if start < end:
+                    own.append((origin[at + start], origin[at + end - 1] + 1))
+        # A short number is looked for by its value, or it would be found in every date.
+        if (long or value.number is None) and _stands_alone(
+            folded, at, at + upto, letters=not long
+        ):
+            for start, end, copy in value.sent:
+                end = min(end, upto)
+                if start < end:
+                    first, last = origin[at + start], origin[at + end - 1] + 1
+                    back.append(_Span(first, last, copy.labels, token=copy.token))
 
     for value in typed:
         if value.in_list:
@@ -736,11 +976,85 @@ def _own_parts(text: str, typed: Sequence[Typed]) -> list[tuple[int, int]]:
             at = folded.find(value.folded, at + len(value.folded))
         if len(begin) >= MIN_KNOWN_LENGTH and value.folded.startswith(begin):
             add(lead, value, len(begin))
-    return parts
+        number = value.number
+        for start, end in _same_number(folded, number) if number is not None else ():
+            first, last = origin[start], origin[end - 1] + 1
+            back += [_Span(first, last, copy.labels, token=copy.token) for *_, copy in value.sent]
+            if value.own and (short or len(value.folded) >= MIN_KNOWN_LENGTH):
+                own.append((first, last))
+    # Two arguments may be the same, or one may hold the other. The longest is the place.
+    back.sort(key=lambda span: (span.start, -span.end))
+    kept: list[_Span] = []
+    for span in back:
+        if not kept or span.start >= kept[-1].end:
+            kept.append(span)
+    return own, kept
 
 
-def _inside(start: int, end: int, parts: Sequence[tuple[int, int]]) -> bool:
-    return any(first <= start and end <= last for first, last in parts)
+def _stands_alone(folded: str, start: int, end: int, *, letters: bool = True) -> bool:
+    """Whether a part of a text is not the middle of a longer word or number."""
+
+    def goes_on(left: str, right: str) -> bool:
+        return (left.isdigit() and right.isdigit()) or (
+            letters and left.isalnum() and right.isalnum()
+        )
+
+    return not (
+        (start > 0 and goes_on(folded[start - 1], folded[start]))
+        or (end < len(folded) and goes_on(folded[end - 1], folded[end]))
+    )
+
+
+_NUMBER = re.compile(
+    r"(?<!\d)(?<!\d[.,:/\-])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?!\d)(?![.,:/\-]\d)"
+)
+"""A number on its own. Not a part of a date or a time."""
+
+
+def _number(text: str) -> Decimal | None:
+    """What a text is worth, if it is one number and nothing else."""
+    if not any(char.isdigit() for char in text) or "_" in text:
+        return None
+    if re.fullmatch(r"[+-]?\d{1,3}(,\d{3})+(\.\d+)?", text):
+        text = text.replace(",", "")
+    try:
+        number = Decimal(text)
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() else None
+
+
+def _same_number(folded: str, number: Decimal) -> Iterable[tuple[int, int]]:
+    """Where a folded text has this number, in any spelling. The minus is part of it."""
+    for match in _NUMBER.finditer(folded):
+        if Decimal(match.group().replace(",", "")) == abs(number):
+            start, end = match.span()
+            # "5200.5EUR" is the amount. "T187" is a reference, whatever 187 is.
+            if end - start < MIN_KNOWN_LENGTH and not _stands_alone(folded, start, end):
+                continue
+            if number < 0 and start and folded[start - 1] in "-\u2212":
+                start -= 1
+            yield start, end
+
+
+class _Places:
+    """Parts of one text, to ask about quickly. A long record can hold very many."""
+
+    def __init__(self, parts: Iterable[tuple[int, int]] = ()) -> None:
+        ordered = sorted(parts)
+        self._starts = [start for start, _ in ordered]
+        self._ends = list(accumulate((end for _, end in ordered), max))
+        """The furthest end of all parts up to here."""
+
+    def hold(self, start: int, end: int) -> bool:
+        """Whether one of the parts holds all of this."""
+        before = bisect_right(self._starts, start)
+        return before > 0 and self._ends[before - 1] >= end
+
+    def touch(self, start: int, end: int) -> bool:
+        """Whether one of the parts shares anything with this."""
+        before = bisect_left(self._starts, end)
+        return before > 0 and self._ends[before - 1] > start
 
 
 def _without(text: str, start: int, end: int, parts: Sequence[tuple[int, int]]) -> str:
@@ -786,12 +1100,14 @@ def _recognise(key: str) -> _Known:
     if digits.isdigit() and len(digits) >= 6:
         body = r"[\s./_()\-]{0,3}".join(digits)
         return _Known(re.compile(rf"(?<!\d)\(?{body}(?!\d)"), digits, numeric=True)
+    # "AB-" is not "AB". Such a sign goes with the value where it is there.
+    ending = re.escape(key[len(key.rstrip("_.-")) :])
     words = [word for word in re.split(r"[\s_.\-]+", key) if word]
     if not words:
         return _Known(re.compile(re.escape(key)), key, numeric=False)
     body = r"[\s_.\-]+".join(re.escape(word) for word in words)
     # An underscore joins words in file names, so it does not count as part of one.
-    pattern = re.compile(rf"(?<![^\W_]){body}(?![^\W_])")
+    pattern = re.compile(rf"(?<![^\W_]){body}(?:{ending})?(?![^\W_])")
     return _Known(pattern, words[0], numeric=False)
 
 
@@ -814,6 +1130,17 @@ def _merge(spans: list[_Span]) -> list[_Span]:
                 max(last.end, span.end),
                 last.labels | span.labels,
                 last.marker or span.marker,
+                # A token stands for all that is replaced, or for none of it.
+                next(
+                    (
+                        each.token
+                        for each in (last, span)
+                        if each.token
+                        and each.start == last.start
+                        and each.end >= max(last.end, span.end)
+                    ),
+                    None,
+                ),
             )
         merged.append(span)
     return merged
