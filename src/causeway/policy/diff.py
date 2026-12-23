@@ -12,13 +12,14 @@ It is deliberately one-sided. When it cannot tell, it says widening. So "no
 widening" can be trusted, and "widening" means a person must look. The test suite
 checks the first half against thousands of generated packs and requests.
 
-``diff`` compares packs only. A change to labels, purposes, retention lengths or a
-capability's registration can also change a decision and is not shown here.
+``diff`` compares two packs. Only the gate compares the order across several. A change
+to labels, purposes, retention lengths or a capability's registration can also change a
+decision and is not shown here.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, fields
 from datetime import timedelta
 from enum import StrEnum
@@ -168,8 +169,18 @@ def _overheard(old: PolicyPack, new: PolicyPack) -> Changes:
     rule in front and a wider rule in front can each end a silence. Facts have no such
     order: the engine sorts them.
     """
-    was = {r.id: (n, r) for n, r in enumerate(old.rules) if r.effect is RuleEffect.DENY}
-    now = [r for r in new.rules if r.effect is RuleEffect.DENY]
+    for rule, silent in overheard(old.rules, new.rules):
+        yield PolicyChange(_W, f"rules[{rule}]", None, ", ".join(silent), TELLS)
+
+
+TELLS = "tells its reason, and now comes before a rule that keeps its own private"
+
+
+def overheard(old: Sequence[Rule], new: Sequence[Rule]) -> Iterator[tuple[str, list[str]]]:
+    """Each rule that tells, with the private ones it now answers for. The rules may come
+    from several packs, in the order in which the engine reads them."""
+    was = {r.id: (n, r) for n, r in enumerate(old) if r.effect is RuleEffect.DENY}
+    now = [r for r in new if r.effect is RuleEffect.DENY]
     for place, rule in enumerate(now):
         if not rule.disclose_reason:
             continue
@@ -186,13 +197,7 @@ def _overheard(old: PolicyPack, new: PolicyPack) -> Changes:
             ):
                 silent = [name for name in silent if was[name][0] < stood]
         if silent:
-            yield PolicyChange(
-                _W,
-                f"rules[{rule.id}]",
-                None,
-                ", ".join(silent),
-                "tells its reason, and now comes before a rule that keeps its own private",
-            )
+            yield rule.id, silent
 
 
 def _meet(one: Rule, other: Rule) -> bool:

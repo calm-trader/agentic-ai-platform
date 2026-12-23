@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..errors import CausewayError
 from ..policy import PackKind, PolicyChange, PolicyPack, RuleEffect, diff, load_pack, strict
-from ..policy.diff import ChangeKind
+from ..policy.diff import TELLS, ChangeKind, overheard
 from ..profiles import available_profiles, load_profile
 from ..sdk.app import AppSpec
 from .loading import CannotRun
@@ -64,7 +64,26 @@ def compare_with(ref: str, folders: Sequence[Path], spec: AppSpec) -> Comparison
         for change in _changes(then.get(name), now.get(name)):
             if change.kind is ChangeKind.WIDENING:
                 result.widening.append(f"{name} {change.path}: {change.why}")
+    result.widening += _across(spec, then, now)
     return result
+
+
+def _across(
+    spec: AppSpec, then: dict[str, PolicyPack], now: dict[str, PolicyPack]
+) -> Iterator[str]:
+    """A rule in one pack that now answers before a private one in another. The caller
+    hears the first denial of all packs together, and each file alone looks tighter."""
+    guardrails = spec.profile.guardrails
+    used = [now.get(guardrails.name, guardrails), *spec.domain_packs]
+    # Guardrails that are in no file are the packaged ones. They change with Causeway only.
+    before = [then.get(p.name) if p.name in now.keys() | then.keys() else p for p in used]
+    home = {rule.id: pack.name for pack in used for rule in pack.rules}
+    old = [rule for pack in before if pack is not None for rule in pack.rules]
+    for rule, silent in overheard(old, [rule for pack in used for rule in pack.rules]):
+        apart = [name for name in silent if home[name] != home[rule]]
+        if apart:
+            named = ", ".join(f"{name} in {home[name]}" for name in apart)
+            yield f"{home[rule]} rules[{rule}]: {TELLS}: {named}"
 
 
 def _changes(then: PolicyPack | None, now: PolicyPack | None) -> tuple[PolicyChange, ...]:
