@@ -18,13 +18,17 @@ wants to hide a call from this checker can. Process separation, network rules an
 credentials that only the guard holds are what stop that. Known gaps, each kept as a
 file in ``tests/lint_cases/limits`` so this list stays true:
 
-* a library that is not in the list. Name in-house clients in ``extra_outbound``;
+* a library that is not in the list. Name in-house clients in
+  ``AppSpec.extra_outbound``;
 * a client of unknown type that arrives as a parameter, in code outside a handler.
   Building it is reported, if that happens in a file that was read;
 * the place where a function is taken out of a dictionary. Putting it in is reported;
 * plain file writes, for example to a shared folder that another system collects;
 * a protected value inside an exception message, or in another system's reply;
 * a retry that happens elsewhere, such as a queue that delivers a message again.
+
+A read that changes something (CWL215) is seen through the same list. A handler can still
+change memory, a file or an ORM object, or use an unlisted client.
 
 It does not read installed packages, notebooks or compiled files (CWL004 lists the
 last two). It cannot tell whether a handler does what its summary says, whether a

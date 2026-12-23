@@ -101,6 +101,8 @@ REVIEW refund.issue
 reason: approval_required: refund.issue at R3: deterministic part only; signals still to come
 rules: care-refunds-returns
 obligations: emit_enhanced_evidence, require_human_approval, require_idempotency_key, verify_after_execute
+a person is asked because it cannot be undone and is R3
+a person is asked because rule care-refunds-returns asks for it
 facts assumed: order.in_return_window=True
 guardrail judge: not asked; add --signal injection_probability=0.1 to include one
 policy: composed@general-guardrails@2026.12.22+refund-helper@1
@@ -205,15 +207,15 @@ middle, the record says "started", and somebody can ask the shop what happened.
 
 ```console run
 $ pytest -q refund_helper
-....                                                                                         [100%]
-4 passed in 0.23s
+.....                                                                                        [100%]
+5 passed in 0.37s
 $ causeway lint --app refund_helper.app:build
 5 files read, 0 errors, 0 warnings, 0 waivers
 $ causeway conformance --app refund_helper.app:build | sed -n 1,4p
 Conformance of refund-helper, profile general
 ========================================
-61 controls attacked on 2 capabilities: 54 hold, 0 failed, 7 do not apply here.
-Handlers and fact sources were replaced by stand-ins. No real system was touched.
+54 controls attacked on 2 capabilities: 54 hold, 0 failed.
+7 more were not attacked, because they do not apply here.
 ```
 
 `conformance` takes your own capabilities and tries to break each control on them. It replaces

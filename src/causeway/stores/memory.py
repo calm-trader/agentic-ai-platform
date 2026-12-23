@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import weakref
 
 from ..errors import StoreUnavailable
 from ._sql import SqlStore
@@ -23,6 +24,9 @@ class MemoryStore(SqlStore):
         db = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
         db.execute("PRAGMA foreign_keys = ON")
         self._create_schema(db)
+        # Nobody closes a store that a sandbox made by default. It holds no file, so it can
+        # go with the object. A SqliteStore cannot: whoever opens one closes it.
+        weakref.finalize(self, db.close)
         return db
 
     def _after_fork(self) -> None:

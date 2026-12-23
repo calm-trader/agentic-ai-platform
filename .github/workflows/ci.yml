@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,10 +21,6 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
-      - run: python -m ruff check src tests apps tools
-      - run: python -m mypy
-      - run: python -m pytest -q
-      # The golden path must stay runnable with no API key and no network.
-      - run: PYTHONPATH=src python -m apps.sparring_partner.scenarios
-      # The eleven attacks that worked in September: open on 0.1, closed here.
-      - run: PYTHONPATH=src python -m tools.holes
+      # Lint, types, tests, the golden path with no key and no network, and the eleven
+      # attacks that worked in September: open on 0.1, closed here.
+      - run: make check

@@ -41,6 +41,7 @@ from causeway.contracts.identity import (
 from causeway.contracts.risk import RiskTier
 from causeway.errors import CausewayError
 from causeway.policy import ChangeKind, PolicyChange, PolicyPack, RuleEffect, diff, load_pack
+from causeway.policy.engine import SIGNAL_RANGES
 from causeway.registry.capability import CapabilityRegistry
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
@@ -281,11 +282,18 @@ def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding
     platform = Platform.build(spec)
     earlier = Platform.build(before) if before else None
     outcomes: dict[str, set[str]] = {}
+    known_facts = platform.facts.names() | platform.policy.pack.fact_names()
+    if earlier is not None:
+        known_facts |= earlier.facts.names() | earlier.policy.pack.fact_names()
     for index, case in enumerate(table):
         unknown = set(case) - CASE_FIELDS
         where = f"case {case.get('name', index)!r}"
         if unknown or case.get("expect") not in ("allow", "review", "deny"):
             raise CannotCheck(f"{where}: unknown fields {sorted(unknown)} or no valid expect")
+        assumed = set(case.get("facts", {})) - known_facts
+        assumed |= set(case.get("signals", {})) - set(SIGNAL_RANGES)
+        if assumed:
+            raise CannotCheck(f"{where}: no provider or rule knows {sorted(assumed)}")
         effect, reason, shown = ask(platform, case)
         outcomes.setdefault(case["capability"], set()).add(effect)
         if effect != case["expect"]:

@@ -19,12 +19,14 @@ import re
 import textwrap
 from collections.abc import Callable, Iterator
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from _support import (
     CannotCheck,
     Finding,
     Refused,
+    entry_of,
     finish,
     load_app,
     parser,
@@ -74,7 +76,7 @@ def main() -> int:
         raise CannotCheck(f"no capability {args.capability!r}; there is {names}")
 
     findings = [
-        *linted(spec, capability, sources_of(spec, args.source)),
+        *linted(spec, capability, sources_of(spec, args.source), entry_of(args.app)),
         *registration(spec),
         *bindings(capability),
         *callbacks(capability),
@@ -87,11 +89,17 @@ def main() -> int:
     return finish(title, findings, as_json=args.json, notes=notes, release=release_id(spec))
 
 
-def linted(spec: AppSpec, capability: Capability, sources: list[str]) -> Iterator[Finding]:
+def linted(
+    spec: AppSpec, capability: Capability, sources: list[str], entry: Path | None
+) -> Iterator[Finding]:
     """Source findings for the whole app, and declaration findings for this capability."""
-    declared = lint_app(spec, source_paths=sources)
-    kept = [f for f in declared.findings if f.message.startswith(f"{capability.id}: ")]
-    report = lint_paths(sources)
+    declared = lint_app(spec, source_paths=sources, entry=entry)
+    kept = [
+        f
+        for f in declared.findings
+        if f.message.startswith(f"{capability.id}: ") or f.rule in ("CWL004", "CWL005")
+    ]
+    report = lint_paths(sources, extra_outbound=spec.extra_outbound)
     for item in (*report.findings, *kept):
         yield Finding(
             item.rule,

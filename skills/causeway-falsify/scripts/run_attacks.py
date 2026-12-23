@@ -100,8 +100,8 @@ def suite(spec: AppSpec, notes: list[str]) -> Iterator[Finding]:
         return
     counts = Counter(result["status"] for result in results)
     notes.append(
-        f"conformance: {counts['pass']} passed, {counts['fail']} failed, "
-        f"{counts['not_applicable']} do not apply"
+        f"conformance: {counts['pass'] + counts['fail']} attacked, {counts['pass']} passed, "
+        f"{counts['fail']} failed; {counts['not_applicable']} not attacked, they do not apply"
     )
     if not counts["pass"]:
         yield Finding("NOT-RUN", "conformance", "no check passed", "It tested nothing here.")

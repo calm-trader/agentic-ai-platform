@@ -44,9 +44,11 @@ def build(bank: Bank | None = None) -> AppSpec:
         capabilities=capabilities(bank),
         domain_packs=(load_pack(Path(__file__).with_name("policy.json")),),
         fact_providers=(BankFacts(bank),),
+        # Every role your sign-in gives. The linter finds a rule that names another one.
+        roles=frozenset({"fee_refund_approver", "service_agent"}),
         # One call of each that works. The conformance suite starts here and attacks.
         samples=(
-            Sample("fee.read", fee, agent, "customer_servicing", "CUS-1001"),
-            Sample("fee.refund", fee | {"amount": "25"}, agent, "customer_servicing", "CUS-1001"),
+            Sample("fee.read", fee, agent, "customer_servicing"),
+            Sample("fee.refund", fee | {"amount": "25"}, agent, "customer_servicing"),
         ),
     )

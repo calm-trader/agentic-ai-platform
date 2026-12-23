@@ -203,7 +203,6 @@ def purge_member() -> Capability:
         arguments=(MEMBER,),
         bindings=ArgumentBindings(subject="member"),
         irreversible=True,
-        handler=handler("member.purge"),
     )
 
 

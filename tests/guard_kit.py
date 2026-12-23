@@ -185,6 +185,8 @@ def tool_capabilities(library: ToolLibrary) -> tuple[Capability, ...]:
             "approval": AUTHORITY,
             **changes,
         }
+        if tier is RiskTier.R5_PROHIBITED:
+            values["handler"] = None
         return Capability(id=name, risk_tier=tier, arguments=arguments, **values)
 
     about = {"subject": "member_id"}

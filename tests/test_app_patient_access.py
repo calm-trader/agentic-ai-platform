@@ -165,13 +165,15 @@ def test_an_expired_authorization_stops_a_waiting_release(clinic: Clinic) -> Non
     assert untouched(clinic)
 
 
-def test_a_withdrawal_is_seen_after_a_restart_too(tmp_path: Path) -> None:
+def test_a_withdrawal_is_seen_after_a_restart_too(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
     now = datetime.now(UTC)
     records = synthetic_records()
     signer = HmacSigner({"test-1": b"a key only this test may know, long"}, "test-1")
 
     def start() -> Platform:
-        store = SqliteStore(tmp_path / "clinic.db")
+        store = open_store(tmp_path / "clinic.db")
         return Platform.build(build_on(records), store=store, signer=signer, clock=lambda: now)
 
     first = start()

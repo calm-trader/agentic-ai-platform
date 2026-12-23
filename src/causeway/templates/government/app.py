@@ -47,9 +47,11 @@ def build(agency: Agency | None = None) -> AppSpec:
         capabilities=capabilities(agency),
         domain_packs=(load_pack(Path(__file__).with_name("policy.json")),),
         fact_providers=(AgencyFacts(agency),),
+        # Every role your sign-in gives. The linter finds a rule that names another one.
+        roles=frozenset({"casework_supervisor", "caseworker"}),
         # One call of each that works. The conformance suite starts here and attacks.
         samples=(
-            Sample("case.read", claimant, caseworker, PURPOSE, "CL-1001"),
-            Sample("claimant.send_letter", letter, caseworker, PURPOSE, "CL-1001"),
+            Sample("case.read", claimant, caseworker, PURPOSE),
+            Sample("claimant.send_letter", letter, caseworker, PURPOSE),
         ),
     )

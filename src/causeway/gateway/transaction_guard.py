@@ -1276,6 +1276,8 @@ class TransactionGuard:
         """Do it. Anything but a clean answer leaves the outcome unknown."""
         if attempt.grant is None:
             raise ContractViolation("no credential was minted")
+        if attempt.cap.handler is None:
+            raise ContractViolation("a prohibited capability has nothing to run")
         if self._clock() >= attempt.grant.expires_at:
             # The start is on file and nothing was sent, so this much is certain.
             self._did_not_run(attempt, CredentialUnavailable("the credential ran out"))

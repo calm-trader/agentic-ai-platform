@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -21,9 +23,12 @@ from causeway.authority.signer import HmacSigner
 from causeway.cli import main
 from causeway.cli.check import _prove, _run_tests
 from causeway.cli.loading import read_key
+from causeway.conformance import run_conformance
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
+from causeway.contracts.policy import Effect
 from causeway.evidence import anchor, export_jsonl, read_anchor, write_anchor
+from causeway.policy.people import always_asked
 from causeway.profiles import Control, ControlStatus, Coverage
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
@@ -64,6 +69,38 @@ def run(capsys: pytest.CaptureFixture[str]) -> Run:
 def test_an_app_that_does_not_load_is_not_a_finding(run: Run, reference: str) -> None:
     code, document = run("capabilities", "--app", reference)
     assert code == 2 and document["ok"] is False
+
+
+@pytest.mark.parametrize("name", ["made", "live", "make_app", "make_live"])
+def test_app_may_be_the_value_or_a_function(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.syspath_prepend(tmp_path)
+    (tmp_path / f"by_{name}.py").write_text(
+        "from causeway.templates.general.app import build\n"
+        "from causeway.sdk.platform import Platform\n"
+        "made = build()\nlive = Platform.build(made)\n"
+        "def make_app(): return made\ndef make_live(): return live\n"
+    )
+    assert run("capabilities", "--app", f"by_{name}:{name}")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [("staff", "no arguments"), ("PURPOSES", "is a tuple"), ("gone", "nothing called 'gone'")],
+)
+def test_anything_else_is_explained(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    said: str,
+) -> None:
+    monkeypatch.syspath_prepend(tmp_path)
+    (tmp_path / "odd_app.py").write_text("PURPOSES = ()\ndef staff(person): ...\n")
+    assert main(["capabilities", "--app", f"odd_app:{name}"]) == 2
+    shown = capsys.readouterr()
+    assert said in shown.err + shown.out
 
 
 def test_help_says_that_app_runs_code(capsys: pytest.CaptureFixture[str]) -> None:
@@ -115,6 +152,111 @@ def test_graph_draws_workflows_and_says_when_there_are_none(run: Run) -> None:
     code, document = run("graph", "--app", "apps.client_service.app:build")
     assert code == 0 and all(g.startswith("flowchart TD") for g in document["workflows"].values())
     assert run("graph", "--app", APP)[0] == 2
+
+
+@pytest.mark.parametrize(
+    ("option", "said"),
+    [
+        (("--fact", "order.in_retrun_window=false"), "did you mean 'order.in_return_window'"),
+        (("--fact", "zzz=true"), "no provider or rule knows a fact 'zzz'"),
+        (("--signal", "injection_probabilty=0.9"), "did you mean 'injection_probability'"),
+    ],
+)
+def test_simulate_refuses_a_name_nobody_knows(
+    capsys: pytest.CaptureFixture[str], option: tuple[str, str], said: str
+) -> None:
+    """Dropped in silence, the misspelled `false` above left the answer at "review"."""
+    ask = ["policy", "simulate", "--app", APP, "refund.issue", "--all-facts", *option]
+    assert main(ask) == 2
+    shown = capsys.readouterr()
+    assert said in shown.err + shown.out
+
+
+def test_simulate_says_why_a_person_is_asked(run: Run) -> None:
+    ask = ("policy", "simulate", "--all-facts", "--app")
+    _, document = run(*ask, APP, "refund.issue")
+    why = document["person_asked_because"]
+    assert why[0] == "it cannot be undone and is R3"
+    assert "rule care-refunds-returns asks for it" in why
+    assert run(*ask, APP, "order.read")[1]["person_asked_because"] == []
+    signal = ("--signal", "injection_probability=0", "--signal", "egress_probability=0")
+    doubted = run(*ask, APP, "order.read", *signal, "--signal", "anomaly=1")[1]
+    assert (doubted["effect"], len(doubted["person_asked_because"])) == ("review", 1)
+
+
+@pytest.mark.parametrize("name", ["client_service", "patient_access", "benefits_casework"])
+def test_the_reasons_agree_with_the_engine(name: str) -> None:
+    """The text is worked out beside the engine, so compare it with what the engine does."""
+    spec = importlib.import_module(f"apps.{name}.app").build()
+    packs = (spec.profile.guardrails, *spec.domain_packs)
+    agreed = 0
+    with Platform.build(spec) as platform:
+        for sample in spec.samples:
+            capability = platform.registry.get(sample.capability)
+            started = platform.begin(
+                principal=sample.principal,
+                workload=WorkloadIdentity("t", "1", "t", attested=True),
+                purpose=sample.purpose,
+                capabilities=frozenset({sample.capability}),
+                subject=sample.subject,
+            )
+            decision = platform.guard.simulate(
+                capability_id=sample.capability,
+                arguments=sample.arguments,
+                delegation=started.delegation,
+                facts=dict.fromkeys(platform.facts.names(), True),
+            )
+            if always_asked(capability, spec.profile.labels, packs):
+                assert decision.effect is Effect.REVIEW, (sample.capability, decision.explanation)
+                agreed += 1
+    assert agreed
+
+
+def test_a_check_that_does_not_apply_is_an_open_condition(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Any check that this app gives nothing to work on."""
+    results = run_conformance(build()).results
+    applied = {r.check_id for r in results if r.status != "not_applicable"}
+    idle = sorted({r.check_id for r in results} - applied)[0]
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setattr(sys.modules[__name__], "IDLE", with_control(idle), raising=False)
+    (tmp_path / "idle_app.py").write_text(f"import {__name__} as t\napp = t.IDLE\n")
+    left_out = ("--skip", "lint", "--skip", "policy", "--skip", "evidence")
+    code, document = run("gate", "--app", "idle_app:app", *left_out)
+    assert code == 0
+    assert "claim: not tested for this app" in document["open_conditions"]
+    _, shown = run("controls", "--app", "idle_app:app", "--run")
+    assert "claim: not tested for this app" in shown["open_conditions"]
+
+
+def test_simulate_writes_nothing_to_a_live_store(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(tmp_path)
+    path = tmp_path / "live.db"
+    SqliteStore(path).close()
+    (tmp_path / "live_app.py").write_text(
+        "from causeway.templates.general.app import build\n"
+        "from causeway.sdk.platform import Platform\n"
+        "from causeway.stores import SqliteStore\n"
+        "from causeway.authority.signer import HmacSigner\n"
+        "KEY = HmacSigner({'k1': b'k' * 32}, 'k1', tag_key=b't' * 32)\n"
+        f"def live(): return Platform.build(build(), store=SqliteStore({str(path)!r}), signer=KEY)\n"
+    )
+    ask = ("policy", "simulate", "--app", "live_app:live", "refund.issue")
+    assert run("capabilities", "--app", "live_app:live")[0] == 0  # opened, before the count
+    before = _rows(path)
+    assert run(*ask, "--all-facts")[0] == 0
+    assert run(*ask)[0] == 1
+    assert run(*ask, "--subject", "CUS-1002")[0] == 1
+    assert _rows(path) == before
+
+
+def _rows(path: Path) -> dict[str, list[Any]]:
+    with closing(sqlite3.connect(path)) as db, db:
+        names = [n for (n,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        return {name: db.execute(f"SELECT * FROM {name}").fetchall() for name in names}
 
 
 def test_simulate_answers_and_changes_nothing(run: Run) -> None:
@@ -392,7 +534,7 @@ def test_export_writes_over_nothing_and_exports_nothing_broken(run: Run, tmp_pat
     assert run(*export, "--store", str(path))[0] == 2
     assert out.read_text() == "earlier evidence"
     out.unlink()
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         triggers = db.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall()
         for (name,) in triggers:  # whoever holds the file can take the guard off it
             db.execute(f"DROP TRIGGER {name}")

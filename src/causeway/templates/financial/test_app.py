@@ -67,7 +67,23 @@ def test_a_refund_waits_for_a_person_and_happens_once() -> None:
     approve(run)
     assert resume(run, waiting["action_id"])["status"] == "done"
     assert dispatch(run, "fee_refund", asked, "call-1")["code"] == "duplicate"
-    assert list(bank.refunds.values()) == [Decimal("25")]
+    assert [r.amount for r in bank.refunds.values()] == [Decimal("25")]
+
+
+def test_approved_refunds_never_add_up_to_more_than_was_paid() -> None:
+    """Claim: one fee never gives back more than was paid for it.
+
+    Refuted if: a second approved refund of 25 on a fee of 35 goes through.
+    Seen failing: with `given` taken out of `Bank.refund` in `facts.py`.
+    """
+    bank = Bank()
+    run = start(bank)
+    for call in ("call-1", "call-2"):
+        waiting = dispatch(run, "fee_refund", FEE | {"amount": "25"}, call)
+        approve(run)
+        result = resume(run, waiting["action_id"])
+    assert result["status"] != "done"
+    assert [r.amount for r in bank.refunds.values()] == [Decimal("25")]
 
 
 def test_a_fee_the_policy_does_not_cover_is_refused() -> None:

@@ -1,6 +1,6 @@
-"""Turning ``--app module:factory`` into something the commands can use.
+"""Turning ``--app module:name`` into something the commands can use.
 
-This imports the module and calls the function. That runs the application's code with
+This imports the module and calls the function, if it is one. That runs the application's code with
 everything the person at the terminal may do, so ``--app`` belongs on code you would run
 anyway. ``causeway lint PATH`` without ``--app`` reads files and runs nothing.
 """
@@ -8,9 +8,10 @@ anyway. ``causeway lint PATH`` without ``--app`` reads files and runs nothing.
 from __future__ import annotations
 
 import importlib
+import inspect
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,9 +24,21 @@ from ..sdk.platform import Platform
 from ..stores import SqliteStore
 
 HELP = (
-    "module:factory that returns your AppSpec, or a Platform you built yourself. "
+    "module:name of your AppSpec or Platform, or of a function that returns one. "
     "This imports and runs that code"
 )
+
+
+_OPENED: list[Callable[[], None]] = []
+
+
+def close_stores() -> None:
+    """Close what a command opened: ``--store``, or the platform a factory made for it.
+
+    A platform that the module holds as a value is the module's own to close.
+    """
+    while _OPENED:
+        _OPENED.pop()()
 
 
 class CannotRun(Exception):
@@ -49,6 +62,8 @@ class Target:
     folder: Path
     """Where the module lives. What ``lint`` and ``gate`` read unless told otherwise."""
     built: Platform | None = None
+    file: Path | None = None
+    """The module itself, which ``lint`` must have read."""
 
     def platform(self, store: str | None = None, key_file: str | None = None) -> Platform:
         """The team's own platform, or a sandbox one around its spec."""
@@ -58,10 +73,12 @@ class Target:
                     "this app brings its own platform; leave out --store and --key-file"
                 )
             return self.built
+        opened: SqliteStore | None = None
+        if store is not None:
+            opened = SqliteStore(Path(store))
+            _OPENED.append(opened.close)
         return Platform.build(
-            self.spec,
-            store=SqliteStore(Path(store)) if store else None,
-            signer=read_key(Path(key_file)) if key_file else None,
+            self.spec, store=opened, signer=read_key(Path(key_file)) if key_file else None
         )
 
 
@@ -77,27 +94,52 @@ def read_key(file: Path) -> HmacSigner:
 
 
 def load_app(reference: str) -> Target:
-    """Import the module and call the factory."""
+    """Import the module, and call what it names unless that is the app already."""
     module_name, colon, attribute = reference.partition(":")
     if not (module_name and colon and attribute):
-        raise CannotRun(f"--app needs module:factory, such as my_app.app:build, not {reference!r}")
+        raise CannotRun(f"--app needs module:name, such as my_app.app:build, not {reference!r}")
     here = Path.cwd()
     if str(here) not in sys.path:
         sys.path.insert(0, str(here))
     try:
         module = importlib.import_module(module_name)
-        made = getattr(module, attribute)()
     except (Exception, SystemExit) as exc:
         raise CannotRun(f"{reference} did not load: {type(exc).__name__}: {exc}") from exc
+    if not hasattr(module, attribute):
+        raise CannotRun(f"{module_name} has nothing called {attribute!r}")
+    made = getattr(module, attribute)
+    if not isinstance(made, (AppSpec, Platform)):
+        made = _made_by(reference, made)
+        if isinstance(made, Platform):
+            _OPENED.append(made.close)
     file = getattr(module, "__file__", None)
+    own = Path(file) if file else None
     folder = Path(file).parent if file else here
     # Shown in every finding, so keep it short when it can be.
     folder = folder.relative_to(here) if folder.is_relative_to(here) else folder
     if isinstance(made, Platform):
-        return Target(made.spec, folder, made)
+        return Target(made.spec, folder, made, own)
     if isinstance(made, AppSpec):
-        return Target(made, folder)
+        return Target(made, folder, file=own)
     raise CannotRun(f"{reference} returned a {type(made).__name__}, not an AppSpec or a Platform")
+
+
+def _made_by(reference: str, factory: Any) -> Any:
+    if not callable(factory):
+        raise CannotRun(
+            f"{reference} is a {type(factory).__name__}. Name an AppSpec, a Platform, or a "
+            "function that returns one"
+        )
+    try:
+        inspect.signature(factory).bind()
+    except TypeError as exc:
+        raise CannotRun(f"{reference} cannot be called with no arguments: {exc}") from exc
+    except ValueError:
+        pass  # some built-ins have no signature
+    try:
+        return factory()
+    except (Exception, SystemExit) as exc:
+        raise CannotRun(f"{reference} did not load: {type(exc).__name__}: {exc}") from exc
 
 
 def cli_workload(*, attested: bool = False) -> WorkloadIdentity:

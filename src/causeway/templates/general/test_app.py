@@ -67,7 +67,23 @@ def test_a_refund_waits_for_a_person_and_happens_once() -> None:
     approve(run)
     assert resume(run, waiting["action_id"])["status"] == "done"
     assert dispatch(run, "refund_issue", asked, "call-1")["code"] == "duplicate"
-    assert list(shop.refunds.values()) == [Decimal("25")]
+    assert [r.amount for r in shop.refunds.values()] == [Decimal("25")]
+
+
+def test_approved_refunds_never_add_up_to_more_than_was_paid() -> None:
+    """Claim: one order never gives back more than was paid for it.
+
+    Refuted if: a second approved refund of 25 on a order of 40 goes through.
+    Seen failing: with `given` taken out of `Shop.refund` in `facts.py`.
+    """
+    shop = Shop()
+    run = start(shop)
+    for call in ("call-1", "call-2"):
+        waiting = dispatch(run, "refund_issue", ORDER | {"amount": "25"}, call)
+        approve(run)
+        result = resume(run, waiting["action_id"])
+    assert result["status"] != "done"
+    assert [r.amount for r in shop.refunds.values()] == [Decimal("25")]
 
 
 def test_an_order_past_its_return_window_is_refused() -> None:

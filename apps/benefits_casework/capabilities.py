@@ -171,12 +171,6 @@ def capabilities(system: CaseSystem, *, banner: str) -> tuple[Capability, ...]:
         )
         return CapabilityResult(dict(sent), external_ref=ref, disclosed=tuple(sent))
 
-    def terminate(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        # Unreachable by policy. It has a real effect on purpose: if a control were
-        # taken away, a test would see payments stop.
-        system.stopped_payments.append(intent.arguments["case_id"])
-        return CapabilityResult({})
-
     return (
         Capability(
             id="case.read",
@@ -376,7 +370,6 @@ def capabilities(system: CaseSystem, *, banner: str) -> tuple[Capability, ...]:
             arguments=(CASE_ID, CLAIMANT_ID),
             bindings=ArgumentBindings(resource="case_id", subject="claimant_id"),
             labels=frozenset({RECORD}),
-            handler=terminate,
             irreversible=True,
             approval=ApprovalRequirement("determinations", frozenset({"deciding_official"})),
         ),

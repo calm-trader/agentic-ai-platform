@@ -405,7 +405,7 @@ def test_nobody_can_run_the_prohibited_termination(office: Office) -> None:
         run = office.run(90001, role=role)
         refusal = refused(office, partial(run.act, "benefit.terminate", CASE, key="stop"))
         assert refusal == "prohibited_autonomy"
-    assert not office.system.stopped_payments
+    assert office.platform.registry.get("benefit.terminate").handler is None
 
 
 def test_the_laptop_setup_does_not_start_in_production() -> None:

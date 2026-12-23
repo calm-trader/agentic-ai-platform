@@ -39,17 +39,20 @@ def capabilities(shop: Shop) -> tuple[Capability, ...]:
         return CapabilityResult({"name": order.name, "email": order.email, "paid": order.paid})
 
     def issue_refund(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        order = shop.order(intent.resource, intent.subject)
-        key, amount = intent.idempotency_key, intent.amount
-        if order is None or key is None or amount is None or amount > order.paid:
+        key, order_id, amount = intent.idempotency_key, intent.resource, intent.amount
+        if key is None or order_id is None or amount is None:
+            raise NotExecuted("part of the request is missing")
+        if shop.order(order_id, intent.subject) is None:
+            raise NotExecuted("this customer has no such order")
+        if not shop.refund(key, order_id, amount):
             # NotExecuted is a promise that nothing happened. Any other error means
             # "it may have", and somebody has to look.
-            raise NotExecuted("nothing was refunded")
-        shop.refunds[key] = amount
+            raise NotExecuted("nothing was refunded: that is more than is left of the order")
         return CapabilityResult({"status": "refunded"}, external_ref=f"refund/{key}")
 
     def refund_landed(intent: ActionIntent, result: CapabilityResult) -> bool:
-        return shop.refunds.get(intent.idempotency_key or "") == intent.amount
+        done = shop.refunds.get(intent.idempotency_key or "")
+        return done is not None and (done.order_id, done.amount) == (intent.resource, intent.amount)
 
     def did_it_land(intent: ActionIntent, key: str | None) -> bool | None:
         return (key or "") in shop.refunds

@@ -36,7 +36,7 @@ def spec(folder: Path) -> AppSpec:
         os.write(1, b"text written straight to the first pipe\n")
         with log.open("a") as handle:
             handle.write(f"{intent.amount}\n")
-        shop.refunds[str(intent.idempotency_key)] = intent.amount or Decimal(0)
+        shop.refund(str(intent.idempotency_key), str(intent.resource), intent.amount or Decimal(0))
         return CapabilityResult({"status": "refunded"})
 
     def read(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:

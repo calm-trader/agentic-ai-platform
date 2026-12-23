@@ -401,6 +401,11 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     ),
     ("general", "test_a_run_about_one", (SAME_RUN,)),
     (
+        "general",
+        "test_approved_refunds_never",
+        (("facts.py", "or given + amount >", "or amount >"),),
+    ),
+    (
         "financial",
         "test_the_agent_sees_tokens",
         (("capabilities.py", 'OutputSpec("name", "npi")', 'OutputSpec("name")'),),
@@ -417,6 +422,11 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ),
     ),
     ("financial", "test_a_run_about_one", (SAME_RUN,)),
+    (
+        "financial",
+        "test_approved_refunds_never",
+        (("facts.py", "or given + amount >", "or amount >"),),
+    ),
     (
         "healthcare",
         "test_a_nurse_who_does_not",

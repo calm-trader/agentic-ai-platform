@@ -110,12 +110,14 @@ class ConformanceReport:
         lines = [
             f"Conformance of {name}" + (f", profile {self.profile}" if self.profile else ""),
             "=" * 40,
-            f"{len(self.checked())} controls attacked on {len(capabilities)} capabilities: "
-            f"{counts['pass']} hold, {counts['fail']} failed, "
-            f"{counts['not_applicable']} do not apply here.",
+            f"{counts['pass'] + counts['fail']} controls attacked on {len(capabilities)} "
+            f"{'capability' if len(capabilities) == 1 else 'capabilities'}: "
+            f"{counts['pass']} hold, {counts['fail']} failed.",
+            f"{counts['not_applicable']} more were not attacked, because they do not apply here.",
             "Handlers and fact sources were replaced by stand-ins. No real system was touched.",
-            "[2 of 5] after a control: it applies to two of the five capabilities that can run.",
         ]
+        if any(self._reach(check) for check in self.checked()):
+            lines.append("[1 of 3] after a control means: it applies to one capability of three.")
         if counts["fail"]:
             lines += ["", "What failed", "-" * 11, *self._failure_lines()]
         for theme in dict.fromkeys(THEMES.values()):
@@ -152,15 +154,17 @@ class ConformanceReport:
         results = self._of(check.id)
         status = self.status_of(check.id)
         mark = {"pass": "ok  ", "fail": "FAIL", "not_applicable": "n/a "}[str(status)]
-        named = [r for r in results if r.capability is not None]
-        applied = [r for r in named if r.status != "not_applicable"]
-        where = ""
-        if named and applied:
-            where = f"  [{len(applied)} of {len(named)}]" if len(applied) < len(named) else ""
+        where = self._reach(check)
         yield from _wrap(f"{mark} {check.id:<10}  {check.title}{where}", "", hang=" " * 17)
         if status == "not_applicable":
             for detail, _ in _grouped(results):
                 yield from _wrap(detail, " " * 17)
+
+    def _reach(self, check: Check) -> str:
+        """``  [1 of 3]`` when a control applies to some of the capabilities, not to all."""
+        named = [r for r in self._of(check.id) if r.capability is not None]
+        applied = [r for r in named if r.status != "not_applicable"]
+        return f"  [{len(applied)} of {len(named)}]" if 0 < len(applied) < len(named) else ""
 
     def _of(self, check_id: str) -> list[CheckResult]:
         return [result for result in self.results if result.check_id == check_id]

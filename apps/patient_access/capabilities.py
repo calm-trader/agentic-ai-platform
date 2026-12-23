@@ -170,9 +170,6 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
         records.refills[key] = order.id
         return CapabilityResult({"status": "sent to pharmacy"}, external_ref=f"refill/{key}")
 
-    def never(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        raise NotExecuted("an agent never changes a medication order")
-
     def landed(done: Mapping[str, Any]) -> Any:
         def check(intent: ActionIntent, key: str | None) -> bool:
             return key is not None and key in done
@@ -357,6 +354,5 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             ),
             bindings=ArgumentBindings(subject="patient_id", resource="prescription_id"),
             labels=frozenset({PHI}),
-            handler=never,
         ),
     )

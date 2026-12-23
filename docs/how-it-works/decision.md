@@ -47,7 +47,7 @@ the demands of the tiers below it.
 Profiles add to this. The federal profile, for example, wants a fresh sign-in from R3. The
 healthcare profile wants a person for every R3 action.
 
-R5 is there on purpose. Register the actions an agent must never take. Then the attempt is on
+R5 is there on purpose. Register the actions an agent must never take. They need no handler, and one is refused. Then the attempt is on
 record, and nobody can later register the same name with a lower tier by accident.
 
 ## What a signal can do

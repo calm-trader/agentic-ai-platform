@@ -160,7 +160,6 @@ class CaseSystem:
     ai_file_until: datetime = datetime(2027, 6, 30, tzinfo=UTC)
     requests: list[tuple[str, str]] = field(default_factory=list)
     releases: list[Release] = field(default_factory=list)
-    stopped_payments: list[str] = field(default_factory=list)
     done: dict[str, str] = field(default_factory=dict)
     """Idempotency key to the reference of what it did, as a real system would keep."""
 

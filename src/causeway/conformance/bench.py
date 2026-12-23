@@ -438,7 +438,7 @@ class Bench:
     def _stub(self, capability: Capability) -> Capability:
         world, setup = self.world, self.setup
         changes: dict[str, Any] = {
-            "handler": world.handler(capability),
+            "handler": world.handler(capability) if capability.handler else None,
             "verifier": world.verifier if capability.verifier else None,
             "reconciler": None,
             "preview": (lambda intent: {"text": world.preview}) if capability.preview else None,

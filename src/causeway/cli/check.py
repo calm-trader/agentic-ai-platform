@@ -8,7 +8,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Collection, Iterable
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -42,6 +42,11 @@ _TEST: Final = re.compile(r"tests/[A-Za-z0-9_/]+\.py(::[A-Za-z0-9_]+)+")
 """A test named by a control. Strict, because it becomes an argument to pytest."""
 
 
+NOT_TESTED: Final = "not tested for this app"
+"""Every check a control names had nothing to work on. That is not a pass: somebody has to
+confirm that the control does not apply here."""
+
+
 # -- lint -----------------------------------------------------------------------
 
 
@@ -56,8 +61,29 @@ def lint(args: argparse.Namespace) -> Outcome:
 
 def _lint(target: Target | None, paths: Iterable[str]) -> LintReport:
     read = [Path(path) for path in paths] or ([target.folder] if target else [])
-    report = lint_paths(read)
-    return report.merge(lint_app(target.spec, source_paths=read)) if target else report
+    if target is None:
+        return lint_paths(read)
+    try:
+        report = lint_paths(read, extra_outbound=target.spec.extra_outbound)
+        declared = lint_app(target.spec, source_paths=read, entry=target.file)
+    except ValueError as exc:
+        raise CannotRun(str(exc)) from exc
+    return report.merge(declared)
+
+
+def _lint_limits(report: LintReport, spec: AppSpec) -> list[str]:
+    """What the person reading a verdict should know the linter did not look at."""
+    notes = [f"NOT READ {f.path}: {f.message}" for f in report.findings if f.rule == "CWL004"]
+    named = ", ".join(f"{name} ({rule})" for name, rule in sorted(spec.extra_outbound.items()))
+    notes.append(
+        f"in-house clients it looks for, from AppSpec.extra_outbound: {named}"
+        if named
+        else "AppSpec.extra_outbound is empty: calls through an in-house client are not seen"
+    )
+    if not spec.roles:
+        notes.append("AppSpec.roles is empty: a misspelled role in a rule is not seen")
+    notes += [f"waived {w.rule} at {w.path}:{w.line}: {w.reason}" for w in report.waivers]
+    return notes
 
 
 # -- conformance ----------------------------------------------------------------
@@ -131,11 +157,22 @@ def controls(args: argparse.Namespace) -> Outcome:
     lines += ["supported: the code helps, and people do the rest."]
     lines += ["organisation: software cannot do this. None of this is legal advice."]
     failed = _failed(proof)
-    return Outcome(1 if failed else 0, "\n".join(lines), {"controls": data, "ok": not failed})
+    if unproven := _open(proof):
+        lines += ["", f"{len(unproven)} enforced controls were {NOT_TESTED}. Confirm that each"]
+        lines += ["does not apply here."]
+    return Outcome(
+        1 if failed else 0,
+        "\n".join(lines),
+        {"controls": data, "ok": not failed, "open_conditions": unproven},
+    )
 
 
 def _failed(proof: dict[str, str]) -> list[str]:
-    return [f"{name}: {said}" for name, said in proof.items() if said not in ("pass", "not used")]
+    return [f"{name}: {said}" for name, said in proof.items() if said not in ("pass", NOT_TESTED)]
+
+
+def _open(proof: dict[str, str]) -> list[str]:
+    return [f"{name}: {NOT_TESTED}" for name, said in proof.items() if said == NOT_TESTED]
 
 
 def _prove(spec: AppSpec, report: ConformanceReport | None = None) -> dict[str, str]:
@@ -157,17 +194,17 @@ def _prove(spec: AppSpec, report: ConformanceReport | None = None) -> dict[str, 
             elif "fail" in states:
                 found[check] = "fail"
             else:
-                found[check] = "pass" if "pass" in states else "not used"
+                found[check] = "pass" if "pass" in states else NOT_TESTED
     found |= _run_tests(named - ours)
     return {name: _combine(checks, found) for name, checks in claims.items()}
 
 
 def _combine(checks: Iterable[str], found: dict[str, str]) -> str:
     states = {check: found[check] for check in checks}
-    bad = [f"{check} {said}" for check, said in states.items() if said not in ("pass", "not used")]
+    bad = [f"{check} {said}" for check, said in states.items() if said not in ("pass", NOT_TESTED)]
     if bad:
         return "FAIL: " + ", ".join(bad)
-    return "pass" if "pass" in states.values() else "not used"
+    return "pass" if "pass" in states.values() else NOT_TESTED
 
 
 def _run_tests(tests: Collection[str]) -> dict[str, str]:
@@ -385,6 +422,8 @@ class Part:
     state: str
     """``pass``, ``fail``, ``skipped`` or ``could not run``."""
     reasons: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+    """What it did not look at, or took on someone's word. Shown even when it passes."""
 
 
 def gate(args: argparse.Namespace) -> Outcome:
@@ -403,6 +442,7 @@ def gate(args: argparse.Namespace) -> Outcome:
 
     def run_lint() -> list[str]:
         report = _lint(target, args.source)
+        limits.extend(_lint_limits(report, target.spec))
         return [
             f"{f.rule} {f.path}:{f.line}: {f.message}"
             for f in report.findings
@@ -419,7 +459,9 @@ def gate(args: argparse.Namespace) -> Outcome:
         ]
 
     def run_controls() -> list[str]:
-        return _failed(_prove(target.spec, reports[0] if reports else None))
+        proof = _prove(target.spec, reports[0] if reports else None)
+        conditions.extend(_open(proof))
+        return _failed(proof)
 
     def run_policy() -> list[str]:
         folders = [Path(place) for place in args.source] or [target.folder]
@@ -434,6 +476,8 @@ def gate(args: argparse.Namespace) -> Outcome:
         return [] if outcome.code == 0 else [outcome.text]
 
     accepted: list[str] = []
+    limits: list[str] = []
+    conditions: list[str] = []
     work: dict[str, Callable[[], list[str]]] = {
         "lint": run_lint,
         "conformance": run_conform,
@@ -445,15 +489,23 @@ def gate(args: argparse.Namespace) -> Outcome:
         Part(name, "skipped", ("left out with --skip",)) if name in skip else _part(name, check)
         for name, check in work.items()
     ]
+    parts = [replace(p, notes=tuple(limits)) if p.name == "lint" else p for p in parts]
     states = {part.state for part in parts}
     code = 2 if "could not run" in states else 1 if "fail" in states else 0
     verdict = "PASS" if code == 0 else "FAIL"
     lines = [f"{verdict} {target.spec.name}, profile {target.spec.profile.id}"]
+    if missed := sum(note.startswith("NOT READ") for note in limits):
+        lines[0] += f" (lint left {missed} unread, listed below)"
     for part in parts:
         lines.append(f"  {part.state:14}{part.name}")
         lines += [f"      {reason}" for reason in part.reasons[:20]]
         if len(part.reasons) > 20:
             lines.append(f"      and {len(part.reasons) - 20} more")
+        lines += [f"      note: {note}" for note in part.notes]
+    if conditions:
+        lines[0] += f"; open conditions: {len(conditions)}"
+        lines.append("  open: a person has to confirm that these do not apply here")
+        lines += [f"      {item}" for item in conditions]
     if accepted:
         lines.append(f"  policy widening accepted, because: {args.accept_widening}")
         lines += [f"      {item}" for item in accepted]
@@ -461,7 +513,16 @@ def gate(args: argparse.Namespace) -> Outcome:
         "ok": code == 0,
         "app": target.spec.name,
         "profile": f"{target.spec.profile.id}@{target.spec.profile.version}",
-        "parts": [{"name": p.name, "state": p.state, "reasons": list(p.reasons)} for p in parts],
+        "parts": [
+            {
+                "name": p.name,
+                "state": p.state,
+                "reasons": list(p.reasons),
+                "notes": list(p.notes),
+            }
+            for p in parts
+        ],
+        "open_conditions": conditions,
         "accepted_widening": {"because": args.accept_widening, "changes": accepted},
     }
     return Outcome(code, "\n".join(lines), data)

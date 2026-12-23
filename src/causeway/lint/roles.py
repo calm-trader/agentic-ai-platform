@@ -9,7 +9,7 @@ as outside, so a failure here shows up as an extra finding.
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from enum import StrEnum
 
 from .catalogue import rule_for
@@ -20,6 +20,12 @@ _HANDLER_POSITION = 7
 """Where ``handler`` sits when ``Capability`` is called with positional arguments."""
 
 _READ_VERBS = ("get", "head", "options", "list", "describe", "read", "select", "query", "fetch")
+_QUIET = ("close", "aclose", "quit", "ping", "rollback", "disconnect", "settimeout", "__e")
+"""Housekeeping on a connection, which leaves nothing behind in the other system."""
+_SQL_WRITES = (
+    *("INSERT ", "UPDATE ", "DELETE ", "MERGE ", "DROP ", "CREATE ", "ALTER ", "TRUNCATE "),
+    *("CALL ", "EXEC ", "EXECUTE ", "GRANT ", "REPLACE "),
+)
 _CLIENT_MAKERS = frozenset(
     {"client", "resource", "connect", "create_engine", "create_async_engine", "session", "from_url"}
     | {"create_pool", "engine_from_config", "from_env", "from_service_account_json", "build"}
@@ -254,8 +260,7 @@ class Roles:
                 and not makes_client(value)
             ):
                 return True
-            # A client passed in without a type: judge by the verb.
-            if value.startswith("?") and "." in value and last(value) in _SENDING:
+            if self._sends_blind(value):
                 return True
         return any(self.reaches(f) or self._sends(f) for f in self.targets(call))
 
@@ -271,18 +276,60 @@ class Roles:
 
     def may_change(self, call: ast.Call) -> bool:
         """Like ``touches_outside``, but a plain read leaves nothing behind."""
-        if not self.touches_outside(call):
-            return False
-        if self.targets(call):
-            below = {f for t in self.targets(call) for f in self._reach({t}, nested=False)}
-            return any(self.may_change(c) for f in below for c in self._calls[f] if c is not call)
-        verb = last(next(iter(sorted(self.values(call.func))), ""))
-        if verb.startswith(_READ_VERBS):
-            return False
+        if self._changes(call):
+            return True
+        below = self._reach(set(self.targets(call)), nested=False)
+        return any(self._changes(c) for f in below for c in self._calls[f])
+
+    def changes(self, functions: Iterable[Function]) -> tuple[Function, ast.Call, str] | None:
+        """The first call at or below ``functions`` that may change another system."""
+        for function in sorted(self._reach(set(functions)), key=lambda f: f.ref):
+            for call in self._calls[function]:
+                if name := self._changes(call):
+                    return function, call, name
+        return None
+
+    def _changes(self, call: ast.Call) -> str:
+        """The outside name this one call may change something through, or nothing."""
+        for value in sorted(self.values(call.func)):
+            listed = rule_for(value, self.project.outbound) is not None
+            if listed and (is_harmless(value) or makes_client(value)):
+                continue
+            if (listed or self._sends_blind(value)) and self._writes(value, call):
+                return value
+        # ``pool.submit(requests.post, url)`` runs it as surely as a call does.
+        for given in (*call.args, *(k.value for k in call.keywords)):
+            if not isinstance(given, (ast.Name, ast.Attribute)):
+                continue
+            for value in sorted(self.values(given)):
+                if (
+                    rule_for(value, self.project.outbound) is not None
+                    and "." in value
+                    and not value.endswith("()")
+                    and not is_harmless(value)
+                    and not makes_client(value)
+                    and not last(value).isupper()
+                    and not last(value).startswith((*_READ_VERBS, *_QUIET))
+                ):
+                    return value
+        return ""
+
+    @staticmethod
+    def _sends_blind(value: str) -> bool:
+        """A client passed in without a type: judge by the verb."""
+        return value.startswith("?") and "." in value and last(value) in _SENDING
+
+    def _writes(self, value: str, call: ast.Call) -> bool:
         first = call.args[0] if call.args else None
-        if isinstance(first, ast.Constant) and isinstance(first.value, str):
-            return not first.value.lstrip().upper().startswith("SELECT")
-        return True
+        text = None
+        if first is not None:
+            text = self.project.text(first, self.project.scope_at[call])
+        said = (text or "").strip().upper()
+        if last(value).startswith((*_READ_VERBS, *_QUIET)):
+            return said.startswith(_SQL_WRITES)  # ``client.query("DELETE ...")``
+        if said in ("GET", "HEAD", "OPTIONS"):
+            return False  # ``requests.request("GET", url)``
+        return not (said.startswith("SELECT") and ";" not in said.rstrip("; \n"))
 
 
 def argument(call: ast.Call, name: str, position: int | None) -> ast.expr | None:

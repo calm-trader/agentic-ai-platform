@@ -7,7 +7,8 @@ asks for it by name.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from typing import Any
 import pytest
 
 from causeway.lint import declarations
+from causeway.stores import SqliteStore
 from guard_kit import Desk, WatchedMemory, WatchedSqlite
 
 
@@ -31,6 +33,13 @@ def store(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
     made = WatchedMemory() if request.param == "memory" else WatchedSqlite(tmp_path / "s.db")
     with made:
         yield made
+
+
+@pytest.fixture
+def open_store() -> Iterator[Callable[[Path], SqliteStore]]:
+    """Opens store files, as a new process would, and closes them all when the test ends."""
+    with ExitStack() as stack:
+        yield lambda path: stack.enter_context(SqliteStore(path))
 
 
 @pytest.fixture

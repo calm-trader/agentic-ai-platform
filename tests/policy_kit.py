@@ -68,7 +68,7 @@ def capability(tier: RiskTier = RiskTier.R2_REVERSIBLE_WRITE, **changes: Any) ->
         "summary": "Do one thing",
         "risk_tier": tier,
         "arguments": (),
-        "handler": _handler,
+        "handler": None if tier is RiskTier.R5_PROHIBITED else _handler,
         "verifier": lambda intent, result: True,
         "irreversible": False,
         "compensation_capability": "undo" if tier.has_side_effect else None,

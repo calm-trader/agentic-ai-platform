@@ -14,7 +14,9 @@ Exit codes: 0 the story is complete, 1 something is unknown or broken, 2 not che
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +53,14 @@ def main() -> int:
     platform = load(args.platform) if args.platform else None
     if platform is not None and not isinstance(platform, Platform):
         raise CannotCheck(f"{args.platform} did not return a Platform")
-    store: Store = platform.store if platform is not None else opened(args.store)
+    if platform is not None:
+        return told(args, platform, platform.store)
+    with closing(opened(args.store)) as store:
+        return told(args, None, store)
+
+
+def told(args: argparse.Namespace, platform: Platform | None, store: Store) -> int:
+    """What happened, from one store."""
     broken = damage(store)
     everything = store.events()
     run_id = args.run or run_of(everything, args.action)
@@ -87,7 +96,7 @@ def main() -> int:
     return finish("Incident replay", findings, as_json=args.json, notes=notes)
 
 
-def opened(path: Path) -> Store:
+def opened(path: Path) -> SqliteStore:
     """An existing store. Opening a wrong path would create an empty one."""
     if not path.is_file():
         raise CannotCheck(f"there is no store at {path}")

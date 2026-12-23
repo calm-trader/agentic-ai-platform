@@ -108,7 +108,7 @@ def test_two_ids_that_would_share_a_name_are_refused() -> None:
 def test_a_prohibited_capability_is_not_offered_and_still_refused() -> None:
     app = build()
     reader, refunder = app.capabilities
-    prohibited = replace(refunder, risk_tier=RiskTier.R5_PROHIBITED)
+    prohibited = replace(refunder, risk_tier=RiskTier.R5_PROHIBITED, handler=None)
     assert [t.capability for t in export_tools([reader, prohibited])] == ["order.read"]
     run = start(replace(app, capabilities=(reader, prohibited)))
     result = dispatch(run, "refund_issue", REFUND, "c1")
@@ -185,7 +185,7 @@ def test_the_same_call_id_has_one_effect() -> None:
     approve(run)
     assert resume(run, waiting["action_id"])["status"] == "done"
     assert dispatch(run, "refund_issue", REFUND, "c1")["code"] == "duplicate"
-    assert list(shop.refunds.values()) == [Decimal("25")]
+    assert [r.amount for r in shop.refunds.values()] == [Decimal("25")]
 
 
 def test_a_model_may_do_other_things_while_it_waits() -> None:

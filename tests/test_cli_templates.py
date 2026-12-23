@@ -1,0 +1,44 @@
+"""The starters are copied into real projects, so what they do wrong is copied too."""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from threading import Barrier
+
+import pytest
+
+from causeway.templates.financial.facts import Bank
+from causeway.templates.general.facts import Shop
+
+
+@pytest.mark.parametrize(("made", "item", "paid"), [(Shop, "ORD-1001", 40), (Bank, "FEE-1001", 35)])
+def test_refunds_at_the_same_moment_share_one_balance(
+    made: Callable[[], Shop | Bank], item: str, paid: int
+) -> None:
+    before = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for _ in range(20):
+            system, ready = made(), Barrier(8)
+
+            def pay(key: int, system: Shop | Bank = system, ready: Barrier = ready) -> bool:
+                ready.wait()
+                return system.refund(str(key), item, Decimal(paid) / 5)
+
+            with ThreadPoolExecutor(8) as pool:
+                assert sum(pool.map(pay, range(8))) == 5
+            assert sum(r.amount for r in system.refunds.values()) == paid
+    finally:
+        sys.setswitchinterval(before)
+
+
+def test_the_same_request_again_is_not_a_second_refund() -> None:
+    shop = Shop()
+    assert shop.refund("k", "ORD-1001", Decimal(25))
+    assert shop.refund("k", "ORD-1001", Decimal(25))
+    assert not shop.refund("k", "ORD-1001", Decimal(10))
+    assert not shop.refund("other", "ORD-1001", Decimal(-5))
+    assert [r.amount for r in shop.refunds.values()] == [Decimal(25)]

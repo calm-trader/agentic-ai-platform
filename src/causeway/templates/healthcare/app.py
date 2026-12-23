@@ -47,9 +47,11 @@ def build(clinic: Clinic | None = None) -> AppSpec:
         capabilities=capabilities(clinic),
         domain_packs=(load_pack(Path(__file__).with_name("policy.json")),),
         fact_providers=(ClinicFacts(clinic),),
+        # Every role your sign-in gives. The linter finds a rule that names another one.
+        roles=frozenset({"charge_nurse", "nurse"}),
         # One call of each that works. The conformance suite starts here and attacks.
         samples=(
-            Sample("visit.read", patient, nurse, PURPOSE, "PT-1001"),
-            Sample("patient.send_message", message, nurse, PURPOSE, "PT-1001"),
+            Sample("visit.read", patient, nurse, PURPOSE),
+            Sample("patient.send_message", message, nurse, PURPOSE),
         ),
     )
