@@ -25,7 +25,8 @@ from ..contracts.identity import DataClass
 from ..contracts.labels import Fallback, LabelScheme
 from ..contracts.purpose import PurposeRegistry
 from ..errors import ConfigurationError, ContractViolation
-from ..protect.vault import WITHHELD, TokenVault
+from ..protect.vault import WITHHELD, Path, TokenVault
+from ..registry.models import ModelCard
 from .access import EnvelopeCheck, class_within, open_envelope
 
 SHARED = "*"
@@ -51,7 +52,7 @@ class Chunk:
     subject: str | None = None
     """The one person the text is about, when it is about one."""
     resource: str | None = None
-    """The account, claim, deal or case it belongs to."""
+    """The account, claim, deal or case it belongs to. Only a run that names it gets it."""
     label: str | None = None
     """The kind of protected data it holds."""
     purposes: frozenset[str] = field(default_factory=frozenset)
@@ -116,15 +117,22 @@ class RetrievalResult:
         """The result as an uncleared model may see it, with provenance attached.
 
         Labelled text becomes a token. Without a vault there is nothing to issue one,
-        so labelled text is left out.
+        so labelled text is left out. The query is the agent's own words, so a value in it
+        that the agent was never shown stays as it is. A token would confirm the guess.
         """
         state, labels = self.labelled_state()
         if vault is not None:
-            return vault.protect_tree(state, labels)
+            shown: dict[str, Any] = vault.view(state, labels, written=is_query).data
+            return shown
         for source, chunk in zip(state["sources"], self.chunks, strict=True):
             if chunk.label is not None:
                 source["text"] = WITHHELD
         return state
+
+
+def is_query(path: Path) -> bool:
+    """Which part of ``labelled_state`` the agent wrote. For ``TokenVault.view``."""
+    return path == ("query",)
 
 
 class RetrievalGateway:
@@ -186,12 +194,14 @@ class RetrievalGateway:
         allowed_labels: frozenset[str] = frozenset(),
         limit: int = 5,
         now: datetime | None = None,
+        reader: ModelCard | None = None,
     ) -> RetrievalResult:
         """Search the chunks this run may see.
 
         Tenant, person, purpose, subject and scope come from ``delegation``, never from
         the caller. ``allowed_labels`` adds labelled chunks, for a capability that was
-        authorized to read them; the default finds none.
+        authorized to read them; the default finds none. ``reader`` is the model that gets
+        the text, and leaves out every class that its card does not allow.
         """
         if limit < 1:
             raise ContractViolation("a query needs a limit of at least one")
@@ -208,7 +218,7 @@ class RetrievalGateway:
             # Another tenant's chunk is not "withheld". It does not exist for this run.
             if chunk.tenant not in (SHARED, body.tenant):
                 continue
-            if self._permitted(chunk, body, allowed_labels):
+            if self._permitted(chunk, body, allowed_labels) and _may_read(reader, chunk):
                 visible.append(chunk)
             elif self._countable(chunk):
                 withheld += 1
@@ -246,12 +256,11 @@ class RetrievalGateway:
         if chunk.subject is not None and chunk.subject != body.subject:
             return False
         resources = body.constraints.resources
-        if resources is None:
-            return True
-        if chunk.resource is None:
-            # Reference material belongs to no resource. A record without one is a gap.
-            return chunk.label is None and chunk.subject is None
-        return chunk.resource in resources
+        if chunk.resource is not None:
+            # The same for a case or an account: a run that names none gets none.
+            return resources is not None and chunk.resource in resources
+        # Reference material belongs to no resource. A record without one is a gap.
+        return resources is None or (chunk.label is None and chunk.subject is None)
 
     def _ceiling(self, chunk: Chunk) -> DataClass:
         """The class an envelope that names none may reach.
@@ -272,3 +281,14 @@ class RetrievalGateway:
         return (
             chunk.label is None or self._labels.get(chunk.label).fallback is not Fallback.WITHHOLD
         )
+
+
+def _may_read(reader: ModelCard | None, chunk: Chunk) -> bool:
+    """Whether the model's card allows the class. What is public may go wherever internal
+    material may."""
+    if reader is None:
+        return True
+    labels = frozenset({chunk.label}) if chunk.label is not None else frozenset[str]()
+    return reader.allows_class(chunk.classification, labels) or (
+        chunk.classification is DataClass.PUBLIC and reader.allows_class(DataClass.INTERNAL, labels)
+    )

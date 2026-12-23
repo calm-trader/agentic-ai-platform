@@ -44,7 +44,7 @@ from ..gateway.model_gateway import RunContext
 from ..gateway.transaction_guard import public_code
 from ..judgment.counting import CountingJudge
 from ..knowledge.memory import MemoryEntry, MemoryScope
-from ..knowledge.retrieval import RetrievalResult
+from ..knowledge.retrieval import RetrievalResult, is_query
 from ..runtime.budgets import BudgetLedger
 from ..runtime.workflow import ENDED, RunState, RunStatus
 from ..verify.falsify import FalsificationReport, FalsificationSuite
@@ -61,7 +61,7 @@ JUDGMENT_COST = Decimal("0.0002")
 class AgentRun:
     """One run, for one person, for one purpose."""
 
-    platform: Platform
+    platform: Platform = field(repr=False)
     delegation: SignedDelegation
     budget: BudgetLedger
     parent_run_id: str | None = None
@@ -369,6 +369,8 @@ class AgentRun:
             state = RunState.from_json(raw)
         self.pending = None
         self.platform.guard.end_run(self.run_id, tenant=self.tenant)
+        with suppress(StoreUnavailable):  # they are gone, and only the record is missing
+            self.platform.memory.forget_run(delegation=self.delegation)
         ends = (events.RUN_FINISHED, events.RUN_FAILED)
         if not any(event.event_type in ends for event in store.events(run_id=self.run_id)):
             self.record(
@@ -493,39 +495,53 @@ class AgentRun:
         back in clear, so a label is refused unless the agent's model is cleared for it,
         and the run is marked as having read it. To read protected data that the model may
         not see, use a capability: its output comes back as tokens.
+
+        A document whose class is not on the card of the app's ``agent_model`` is left out.
+        Without an ``agent_model`` your own code is the reader. Either way the run has read
+        that class from here on, and no model with a lower card gets anything from it.
         """
         self._check_switches("retrieve")
+        vault = self.platform.guard.vault(self.run_id)
+        # For the record. A card code in it may not be kept there either.
+        asked = vault.view({"query": query}, {}, written=is_query, to_agent=False).data["query"]
+        if matched := vault.take_silent_matches():
+            self.platform.store.append(
+                events.hidden_value_written(self.platform.signer, self.delegation.body, matched)
+            )
         refused = sorted(allowed_labels - self.platform.guard.agent_clear_labels)
         if refused:
             self.record(
                 events.RETRIEVAL_PERFORMED,
                 {"returned": 0},
-                protected={"query": query, "refused_labels": refused},
+                protected={"query": asked, "refused_labels": refused},
                 domain=EventDomain.RETRIEVAL,
             )
             raise PolicyDenied(
                 "the agent's model is not cleared for that label",
                 reason_code="label_not_cleared",
             )
+        agent_model = self.platform.spec.agent_model
         result = self.platform.retrieval.query(
             query,
             delegation=self.delegation,
             allowed_labels=allowed_labels,
             limit=limit,
             now=self.platform.clock(),
+            reader=self.platform.models.card(agent_model) if agent_model else None,
         )
         # Before the text is handed out. From here on it may be in anything the agent
         # writes, so the vault has to know it and the run has to carry the labels.
-        vault = self.platform.guard.vault(self.run_id)
-        shown = vault.view(*result.labelled_state(), clear=allowed_labels)
+        shown = vault.view(*result.labelled_state(), clear=allowed_labels, written=is_query)
         self.platform.store.add_run_labels(self.run_id, shown.clear)
         for chunk in result.chunks:
             vault.note_shown(chunk.text)
+            if chunk.label is None:
+                vault.note_class(chunk.classification)
         self.budget.charge_retrieval(len(result.chunks))
         self.record(
             events.RETRIEVAL_PERFORMED,
             {"returned": len(result.chunks), "withheld": result.withheld},
-            protected={"query": query, "citations": list(result.citations)},
+            protected={"query": asked, "citations": list(result.citations)},
             domain=EventDomain.RETRIEVAL,
         )
         return result
