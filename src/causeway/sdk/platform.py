@@ -36,6 +36,7 @@ from ..knowledge.memory import MemoryPlane
 from ..knowledge.retrieval import RetrievalGateway
 from ..policy.engine import PolicyEngine
 from ..policy.pack import compose
+from ..policy.reads import reads_asked_for_a_key
 from ..registry.capability import CapabilityRegistry
 from ..registry.models import ModelCard, ModelCatalog, ModelStatus
 from ..runtime.budgets import BudgetLedger, RunBudget
@@ -110,6 +111,13 @@ class Platform:
         active_store = store or MemoryStore(clock=clock)
 
         problems = _spec_problems(spec, registry, directory, pack_facts=pack.fact_names())
+        problems += [
+            f"{read}: a read never has an idempotency key, so require_idempotency_key "
+            f"refuses it every time; {change}"
+            for read, change in reads_asked_for_a_key(
+                spec.capabilities, (profile.guardrails, *spec.domain_packs), profile.labels
+            )
+        ]
         if environment == PRODUCTION:
             problems += _production_problems(
                 spec, active_store, active_signer, models, judge_model_id
