@@ -205,6 +205,9 @@ def _prove(
     ours = {check for check in named if check.startswith("CW-")}
     if ours:
         report = report or _conform(app, ours, opener)
+    elif report is None and any(claim.facts for claim in claims):
+        # Only the ordinary calls, for the facts they ask for. The gate has them already.
+        report = _conform(app, ())
     found = _run_tests(named - ours)
     proof = {}
     for claim in claims:

@@ -22,7 +22,8 @@ class StoreToCheck(SqlStore):
     def __init__(self, path: Path) -> None:
         if not path.is_file():
             raise CannotRun(f"there is no store at {path}")
-        self._path = path.absolute()
+        # The log lies beside the file itself, and not beside a link to it.
+        self._path = path.resolve()
         super().__init__()
 
     @property
