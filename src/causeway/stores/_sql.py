@@ -51,6 +51,7 @@ from ..errors import (
 )
 from ..evidence import events as names
 from ..evidence.chain import EMPTY, check_link, event_from_json, protected_digest
+from ..ids import new_id
 from . import _redact, _rules, codec
 
 SCHEMA_VERSION: Final = 4
@@ -201,6 +202,7 @@ The platform's own events are not a run, so there only the event itself is held.
 _DEFAULT_RETENTION: Final = "default_retention"
 _RETENTION_DAYS: Final = "retention_days"
 _LONGEST_WINDOW: Final = "longest_limit_window_us"
+_NOT_CLEAN: Final = "disposed_text_left"
 
 
 def utc_now() -> datetime:
@@ -236,7 +238,11 @@ class SqlStore:
         raise NotImplementedError
 
     def _erase_leftovers(self, db: sqlite3.Connection) -> None:
-        """Remove copies of deleted rows that the database engine still keeps."""
+        """Remove copies of deleted rows that the database engine still keeps.
+
+        The setting ``_NOT_CLEAN`` is there until that is done. It is written together with
+        the disposal, so a process that dies or exits in between leaves the work to the next.
+        """
 
     # -- connection and transactions ------------------------------------------
 
@@ -869,6 +875,10 @@ class SqlStore:
                         ),
                         by_store=True,
                     )
+            if total:
+                # A new value each time: whoever cleaned up after the last disposal then
+                # cannot take away the mark of this one.
+                self._set(db, _NOT_CLEAN, new_id("dsp"))
         if total:
             with self._lock:
                 if self._db is not None:

@@ -158,8 +158,8 @@ The store learns the days when a platform starts on it.
 
 Run it when nothing reads the store for long, such as a backup, an export or a check of the chain. The
 deleted text leaves the SQLite file only when such a read has ended. If it lasts longer than half a
-minute, `dispose` gives a `RuntimeWarning`, and the first write after the read finishes the work. A copy
-of the file made before that still has the text.
+minute, `dispose` gives a `RuntimeWarning`, and the first write after the read finishes the work, whichever
+process writes. A copy of the file made before that still has the text.
 
 ## After an incident
 

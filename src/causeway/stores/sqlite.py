@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..errors import ConfigurationError, StoreUnavailable
-from ._sql import APPLICATION_ID, SCHEMA_VERSION, SqlStore, utc_now
+from ._sql import _NOT_CLEAN, APPLICATION_ID, SCHEMA_VERSION, SqlStore, utc_now
 
 LOCK_TIMEOUT_SECONDS = 30.0
 
@@ -36,7 +36,6 @@ class SqliteStore(SqlStore):
             raise ConfigurationError("SqliteStore needs a file; use MemoryStore for memory")
         self._path = Path(path).absolute()
         self._inherited: list[sqlite3.Connection] = []
-        self._unclean = True  # a process that died may have left a log with disposed text
         super().__init__(clock=clock)
 
     @property
@@ -136,12 +135,12 @@ class SqliteStore(SqlStore):
 
     def _erase_leftovers(self, db: sqlite3.Connection) -> None:
         # The main file still holds the old pages until the log is folded back. This waits
-        # for readers. If one takes longer, each later write tries again.
-        self._unclean = not self._fold_log(db)
-        if self._unclean:
+        # for readers. If one takes longer, each later write of any process tries again.
+        mark = self._setting(db, _NOT_CLEAN)
+        if mark is not None and not self._clean(db, mark):
             warnings.warn(
                 "disposed, and the old text is still in the file, because something is reading "
-                "it; it goes with the first write after that",
+                "it; it goes with the first write after that, by any process",
                 RuntimeWarning,
                 stacklevel=3,
             )
@@ -154,16 +153,26 @@ class SqliteStore(SqlStore):
         except sqlite3.Error:
             return False
 
+    def _clean(self, db: sqlite3.Connection, mark: str) -> bool:
+        """Fold the log, and take away the mark that asked for it. Says whether that worked."""
+        if not self._fold_log(db):
+            return False
+        # Another process may be writing. Its own write then does this again.
+        with suppress(sqlite3.Error):
+            db.execute("DELETE FROM settings WHERE name = ? AND value = ?", (_NOT_CLEAN, mark))
+        return True
+
     @contextmanager
     def _transaction(self, mode: str = "IMMEDIATE") -> Iterator[sqlite3.Connection]:
         with super()._transaction(mode) as db:
             yield db
-        if self._unclean and mode == "IMMEDIATE":
+            mark = self._setting(db, _NOT_CLEAN) if mode == "IMMEDIATE" else None
+        if mark is not None:
             with self._lock:
                 if self._db is not None and not self._db.in_transaction:
                     self._db.execute("PRAGMA busy_timeout = 0")
                     try:
-                        self._unclean = not self._fold_log(self._db)
+                        self._clean(self._db, mark)
                     finally:
                         wait = int(LOCK_TIMEOUT_SECONDS * 1000)
                         self._db.execute(f"PRAGMA busy_timeout = {wait}")

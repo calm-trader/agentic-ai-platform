@@ -583,6 +583,32 @@ def test_text_that_a_reader_kept_in_the_file_goes_with_the_next_write(
         reader.close()
 
 
+def test_the_next_write_of_another_process_finishes_what_a_disposal_job_left(
+    tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job that disposes is warned and exits. The worker that stays has to finish it."""
+    monkeypatch.setattr("causeway.stores.sqlite.LOCK_TIMEOUT_SECONDS", 0.2)
+    path = tmp_path / "s.db"
+    log = Path(f"{path}-wal")
+    with SqliteStore(path, clock=clock) as worker:
+        worker.use_default_retention("std")
+        worker.append(replace(draft("app.note"), protected={"text": CANARY}))
+        worker.append(draft("app.note"))
+        reader = sqlite3.connect(path, isolation_level=None)
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM events").fetchone()
+        with SqliteStore(path, clock=clock) as job, pytest.warns(RuntimeWarning, match="still in"):
+            assert dispose(job) == 1
+        reader.execute("COMMIT")
+        reader.close()
+        assert _copies(path) + _copies(log)
+        worker.append(draft("app.note"))
+        assert not _copies(path) + _copies(log)
+        # Done once. Later writes do not pay for it again.
+        monkeypatch.setattr(SqliteStore, "_fold_log", lambda *_: pytest.fail("folded again"))
+        worker.append(draft("app.note"))
+
+
 def test_a_log_that_came_with_a_copy_is_made_private(tmp_path: Path, clock: Clock) -> None:
     with SqliteStore(tmp_path / "live.db", clock=clock) as live:
         live.append(draft("app.note"))
