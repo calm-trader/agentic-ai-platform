@@ -1,0 +1,194 @@
+# Connect your systems
+
+**For:** engineers. **You need:** a [capability](build-a-capability.md) that works on a laptop.
+[Up: all pages](../index.md) · Next: [take it to production](take-it-to-production.md)
+
+Six things connect Causeway to your world. Each one is a small Python protocol. `Platform.build`
+takes them as arguments.
+
+| You connect | Protocol | What is here | What you will need |
+|---|---|---|---|
+| Facts | [`FactProvider`](../../src/causeway/contracts/facts.py) | Examples in each app | One for each system of record |
+| State | [`Store`](../../src/causeway/contracts/store.py) | `MemoryStore`, `SqliteStore` | Your own for more than one machine |
+| Keys | [`Signer`](../../src/causeway/authority/signer.py) | `HmacSigner`, `EcdsaSigner` | One in front of your key service |
+| Credentials | [`CredentialBroker`](../../src/causeway/gateway/credentials.py) | `LocalCredentialBroker`, which holds no secrets | One in front of your secret store |
+| Judge model | [`SystemOne`](../../src/causeway/contracts/judgment.py) | An offline stand-in, `HostedSystemOne` | A validated model and its card |
+| The agent | Python, or the Model Context Protocol | `run.act`, `export_tools`, `causeway serve-mcp` | Nothing |
+
+People and roles come from your sign-in. You build a `Principal` from what your identity provider
+says, and pass it to `platform.begin`. Causeway checks what is in it. It cannot check that it is
+true.
+
+## Facts
+
+```python
+class ConsentFacts:
+    names = frozenset({"consent.on_file"})
+
+    def fetch(self, request: FactRequest) -> Fact | None:
+        row = consent_db.lookup(request.subject, request.counterparty)  # raises if it is down
+        if row is None:
+            return None  # no record: that is a no
+        return answer(request, holds=row.active, source="consent-db", ref=row.id)
+```
+
+- Use `request.subject` and `request.counterparty`. Consent to tell a cardiologist is not consent to
+  tell an employer.
+- `ref` must be something a person can look up later.
+- Do not cache longer than the shortest `max_age` that your rules use.
+- The guard asks twice when an action waits: before the wait and just before the effect.
+
+## The store
+
+`SqliteStore(path)` survives restarts, works for several processes on one machine, and makes its
+file readable by its owner only. It is not encrypted. Put it on an encrypted disk.
+
+For more than one machine you need your own store. The protocol has one hard promise:
+`begin_action` changes everything in one transaction or nothing. It checks the status and the
+limits, spends the approval, moves the action to started and adds the event. If your database
+cannot do that in one transaction, it is the wrong database for this.
+
+The tests in [`tests/test_store_contract.py`](../../tests/test_store_contract.py) run over every
+store. Add yours to that list before you write anything else.
+
+## Keys
+
+Use `EcdsaSigner` where whoever checks a signature must not be able to make one. It needs
+`pip install "causeway[crypto]"`. The private key is then in the memory of the process. If it has to
+stay in a hardware module or key service, write a `Signer` that calls that service. It has six
+members.
+
+`tag_key` is a second secret. It makes the tokens and the references to people. Without it, someone
+with the evidence could test guesses such as "is this social security number in here?".
+
+## Credentials
+
+The guard asks the broker for a credential when every check has passed, just before the start is
+written. The grant is for one capability and one record, and lives for two minutes by default. Your
+handler receives it. The agent never does.
+
+Do not read passwords from the environment in a handler. `causeway lint` reports it as `CWL108`,
+because then the capability works even when the guard said no.
+
+## The judge model
+
+The judge answers narrow questions, such as "does this text give orders to the reader?". It gets a
+card in the catalogue, because it is a place where data goes.
+
+```python run
+from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
+
+catalog = ModelCatalog([
+    ModelCard(
+        id="our-judge-2",
+        version="2026-11",
+        provider="in-house",
+        status=ModelStatus.VALIDATED,  # somebody independent tested it, and wrote that down
+        residency="us",
+        agreements=frozenset({"baa", "no_training"}),
+        permitted_labels=frozenset({"phi"}),  # may see these in clear, everything else as tokens
+    )
+])
+```
+
+`HostedSystemOne` calls a hosted service and needs the extra `systemone`. Nothing chooses it for
+you. In 0.1 a key in the environment was enough to start sending data out. Now somebody writes it
+in code.
+
+## All of it together
+
+This builds the clinic for production. First without the parts, to see what happens.
+
+```python run
+from apps.patient_access.app import build
+from causeway.authority.ecdsa import EcdsaSigner
+from causeway.errors import ProfileViolation
+from causeway.judgment import default_judge
+from causeway.sdk import Platform
+from causeway.stores import SqliteStore
+
+try:
+    Platform.build(build(), environment="production")
+except ProfileViolation as problems:
+    print(problems)
+```
+
+```text output
+patient_access cannot start under healthcare:
+- the store does not survive a restart; use SqliteStore or your own
+- the signing key is shared; use an asymmetric signer
+- the offline judge is a test stand-in; name a validated judge model
+- model offline-judge runs in 'unspecified', which is not allowed
+```
+
+```python run
+class OurJudge:
+    """Stands for your own judge. This one asks the test stand-in, so do not copy that part."""
+
+    model_id = "our-judge-2"
+
+    def ask(self, state, questions):
+        return default_judge().ask(state, questions)
+
+
+private_key, public_key = EcdsaSigner.generate()  # in real life: from your key service
+platform = Platform.build(
+    build(),
+    environment="production",
+    store=SqliteStore("clinic.db"),
+    signer=EcdsaSigner(active_key_id="2026-12", private_key=private_key, tag_key=b"k" * 32),
+    judge=OurJudge(),
+    judge_model_id="our-judge-2",
+    catalog=catalog,
+)
+print("started:", platform.environment, platform.signer.algorithm)
+```
+
+```text output
+started: production ES256
+```
+
+The platform trusts the card. If somebody writes `VALIDATED` on a model nobody tested, it starts.
+The check moves the decision to a line that a reviewer can see. It does not make the decision.
+
+## Your agent
+
+**In Python**, call `run.act`. To show a model its tools, use the exporter. It writes one JSON
+schema that fits every vendor's format.
+
+```python run
+from causeway.adapters.tools import dispatch, export_tools
+
+for tool in export_tools(platform.registry.all())[:2]:
+    print(tool.name, "->", sorted(tool.schema["properties"]))
+```
+
+```text output
+chart_read_part2_record -> ['patient_id']
+chart_read_summary -> ['fields', 'patient_id']
+```
+
+`dispatch(run, name, arguments, call_id)` runs what the model asked for and returns a plain
+dictionary that is safe to send back. A refusal is an answer there, and not an exception whose text
+ends up in the conversation.
+
+**Over MCP**, start the guard as its own process and give the agent only the pipe.
+
+```console
+$ causeway serve-mcp --app your_app.app:build --session session.json --store state.db
+```
+
+The session file says who the server acts for, for which purpose and about whom. A tool call that
+tries to name another person is a call with an unknown argument. Whoever starts the server must
+have signed that person in.
+
+This is **separation, not isolation**. Under the same operating system user, the agent's code can
+read the server's files. Start the server as another user, and the wall is real.
+
+## Check each connection
+
+- Turn the fact source off. The action must be refused as `unavailable`, and work later.
+- Make the handler time out after the effect. Run it again with the same key. Look in the other
+  system: once.
+- Turn the judge off. Actions with side effects must stop.
+- Kill the process in the middle. Start it, run `recover`, then `reconcile`.

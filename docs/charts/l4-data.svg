@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1012" viewBox="0 0 720 1012" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>How can an agent use a number it never sees?</title>
+<desc>A record value is replaced by a token before the model sees it. The model writes the token. The guard puts the value back, checks labels, and passes it to the handler and the reviewer. Open evidence holds neither.</desc>
+<rect x="1" y="1" width="718" height="1010" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<rect x="372" y="74" width="320" height="226" rx="12" fill="#d9e9fb" fill-opacity="0.28" stroke="#1d5fa8" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="372" y="332" width="320" height="244" rx="12" fill="#e8dffb" fill-opacity="0.28" stroke="#6d43c4" stroke-width="1.6" stroke-dasharray="3 5"/>
+<path d="M28 942h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M178.0 160.0L178.0 189.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="178.0,196.0 182.5,186.0 173.5,186.0" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 288.0L178.0 321.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="178.0,328.0 182.5,318.0 173.5,318.0" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 420.0L178.0 453.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="178.0,460.0 182.5,450.0 173.5,450.0" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 552.0L178.0 585.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="178.0,592.0 182.5,582.0 173.5,582.0" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 684.0L178.0 713.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="178.0,720.0 182.5,710.0 173.5,710.0" fill="#1f2328"/>
+<path data-arrow="1" d="M102.0 812.0L102.0 843.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="102.0,850.0 106.5,840.0 97.5,840.0" fill="#1f2328"/>
+<path data-arrow="1" d="M264.0 812.0L264.0 843.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="264.0,850.0 268.5,840.0 259.5,840.0" fill="#1f2328"/>
+<path data-arrow="1" d="M330.0 744.0L532.0 744.0L532.0 687.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="532.0,680.0 527.5,690.0 536.5,690.0" fill="#b3261e"/>
+<path data-arrow="1" d="M330.0 786.0L350.0 786.0L350.0 850.0L363.0 850.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="370.0,850.0 360.0,845.5 360.0,854.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">How can an agent use a number it never sees?</text>
+<g data-shape="28,74,300,84" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="74" width="300" height="84" rx="4"/><path d="M28 85h300"/><circle cx="37" cy="79.7" r="1.3"/><circle cx="44" cy="79.7" r="1.3"/></g>
+<text x="178" y="117.03" font-size="16" fill="#1f2328" data-in="28,74,300,84" font-weight="650" text-anchor="middle">Case file</text>
+<text x="178" y="136.85" font-size="15" fill="#1f2328" data-in="28,74,300,84" text-anchor="middle">SSN  900-12-3456</text>
+<g data-shape="28,198,300,88" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="198" width="300" height="88" rx="4"/><rect x="28" y="198" width="7" height="88" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="237.53" font-size="16" fill="#1f2328" data-in="28,198,300,88" font-weight="650">Swap the value for a token</text>
+<text x="46" y="257.35" font-size="15" fill="#1f2328" data-in="28,198,300,88">the label says this is an SSN</text>
+<g data-shape="28,330,300,88" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="42,330 314,330 328,374 314,418 42,418 28,374"/></g>
+<text x="178" y="369.53" font-size="16" fill="#1f2328" data-in="28,330,300,88" font-weight="650" text-anchor="middle">Agent sees</text>
+<text x="178" y="389.35" font-size="15" fill="#1f2328" data-in="28,330,300,88" text-anchor="middle">[SSN:kfbdpalmcg]</text>
+<g data-shape="28,462,300,88" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="42,462 314,462 328,506 314,550 42,550 28,506"/></g>
+<text x="178" y="491.78" font-size="16" fill="#1f2328" data-in="28,462,300,88" font-weight="650" text-anchor="middle">Agent writes</text>
+<text x="178" y="511.6" font-size="15" fill="#1f2328" data-in="28,462,300,88" text-anchor="middle">&quot;Send [SSN:kfbdpalmcg]</text>
+<text x="178" y="531.1" font-size="15" fill="#1f2328" data-in="28,462,300,88" text-anchor="middle">to the agency&quot;</text>
+<g data-shape="28,594,300,88" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="594" width="300" height="88" rx="4"/><rect x="28" y="594" width="7" height="88" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="623.78" font-size="16" fill="#1f2328" data-in="28,594,300,88" font-weight="650">Put the value back</text>
+<text x="46" y="643.6" font-size="15" fill="#1f2328" data-in="28,594,300,88">before any limit, rule</text>
+<text x="46" y="663.1" font-size="15" fill="#1f2328" data-in="28,594,300,88">or reviewer looks</text>
+<g data-shape="28,722,300,88" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="722" width="300" height="88" rx="4"/><rect x="28" y="722" width="7" height="88" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="761.53" font-size="16" fill="#1f2328" data-in="28,722,300,88" font-weight="650">May it go there?</text>
+<text x="46" y="781.35" font-size="15" fill="#1f2328" data-in="28,722,300,88">this action must accept this label</text>
+<g data-shape="28,852,148,68" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="852" width="148" height="68" rx="4"/><path d="M28 863h148"/><circle cx="37" cy="857.7" r="1.3"/><circle cx="44" cy="857.7" r="1.3"/></g>
+<text x="102" y="887.03" font-size="16" fill="#1f2328" data-in="28,852,148,68" font-weight="650" text-anchor="middle">Agency</text>
+<text x="102" y="906.85" font-size="15" fill="#1f2328" data-in="28,852,148,68" text-anchor="middle">real value</text>
+<g data-shape="188,852,160,68" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="188" y="852" width="160" height="68" rx="28"/><circle cx="213" cy="879" r="5.5" fill="#a8690f" stroke="none"/><path d="M203 899a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="228" y="881.53" font-size="16" fill="#1f2328" data-in="218,852,126,68" font-weight="650">Reviewer</text>
+<text x="228" y="901.35" font-size="15" fill="#1f2328" data-in="218,852,126,68">real value</text>
+<text x="386" y="98" font-size="15" fill="#1d5fa8" font-weight="650">Tokens</text>
+<text x="388" y="124" font-size="15" fill="#1f2328">The same value gives the same token,</text>
+<text x="388" y="143.8" font-size="15" fill="#1f2328">so the agent can tell that two fields</text>
+<text x="388" y="163.6" font-size="15" fill="#1f2328">match.</text>
+<text x="388" y="193.4" font-size="15" fill="#1f2328">A token from another run, or one the</text>
+<text x="388" y="213.2" font-size="15" fill="#1f2328">model made up, is refused.</text>
+<text x="388" y="243" font-size="15" fill="#1f2328">For some labels even the token says too</text>
+<text x="388" y="262.8" font-size="15" fill="#1f2328">much. Then it is just [withheld].</text>
+<text x="386" y="356" font-size="15" fill="#6d43c4" font-weight="650">If a model is cleared to see it</text>
+<text x="388" y="382" font-size="15" fill="#1f2328">Then the run is marked: it has seen this</text>
+<text x="388" y="401.8" font-size="15" fill="#1f2328">label in clear.</text>
+<text x="388" y="431.6" font-size="15" fill="#1f2328">From then on it may only send to places</text>
+<text x="388" y="451.4" font-size="15" fill="#1f2328">that accept the label. A model can</text>
+<text x="388" y="471.2" font-size="15" fill="#1f2328">restate what it read in words no pattern</text>
+<text x="388" y="491" font-size="15" fill="#1f2328">finds.</text>
+<text x="388" y="520.8" font-size="15" fill="#1f2328">The mark never comes off.</text>
+<g data-shape="372,604,320,74" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="384,604 680,604 692,616 692,666 680,678 384,678 372,666 372,616"/></g>
+<text x="532" y="636.53" font-size="16" fill="#1f2328" data-in="372,604,320,74" font-weight="650" text-anchor="middle">Wrong place</text>
+<text x="532" y="656.35" font-size="15" fill="#1f2328" data-in="372,604,320,74" text-anchor="middle">label not accepted, or the run is marked</text>
+<g data-shape="372,780,320,140" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M372 788v124a160 8 0 0 0 320 0v-124a160 8 0 0 0 -320 0a160 8 0 0 0 320 0"/></g>
+<text x="532" y="834.03" font-size="16" fill="#1f2328" data-in="372,780,320,140" font-weight="650" text-anchor="middle">Evidence</text>
+<text x="532" y="853.85" font-size="15" fill="#1f2328" data-in="372,780,320,140" text-anchor="middle">Open part: no value and no token.</text>
+<text x="532" y="873.35" font-size="15" fill="#1f2328" data-in="372,780,320,140" text-anchor="middle">Protected part: the value. Every</text>
+<text x="532" y="892.85" font-size="15" fill="#1f2328" data-in="372,780,320,140" text-anchor="middle">read of it is recorded.</text>
+<text x="28" y="970" font-size="16" fill="#1f2328" font-weight="650">Patterns such as SSN and card number are a backstop.</text>
+<text x="28" y="991" font-size="16" fill="#1f2328" font-weight="650">The label from the source system is the real control.</text>
+</svg>

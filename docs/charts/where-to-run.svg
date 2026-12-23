@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="666" viewBox="0 0 720 666" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What is contained, and what does that depend on?</title>
+<desc>Two ways to deploy. With agent and guard in one process a hijacked model is contained and hostile code is not. With the guard in its own process under its own operating system user, both are.</desc>
+<rect x="1" y="1" width="718" height="664" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<rect x="28" y="104" width="322" height="292" rx="12" fill="#fbdcd8" fill-opacity="0.28" stroke="#b3261e" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="370" y="104" width="322" height="100" rx="12" fill="#e8dffb" fill-opacity="0.28" stroke="#6d43c4" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="370" y="230" width="322" height="166" rx="12" fill="#d9e9fb" fill-opacity="0.28" stroke="#1d5fa8" stroke-width="1.6" stroke-dasharray="3 5"/>
+<path d="M28 442h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 480h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 518h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 556h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 596h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M130.0 204.0L130.0 243.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="130.0,250.0 134.5,240.0 125.5,240.0" fill="#1f2328"/>
+<path data-arrow="1" d="M236.0 204.0L236.0 243.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="236.0,250.0 240.5,240.0 231.5,240.0" fill="#b3261e"/>
+<path data-arrow="1" d="M189.0 306.0L189.0 321.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="189.0,328.0 193.5,318.0 184.5,318.0" fill="#1f2328"/>
+<path data-arrow="1" d="M410.0 194.0L410.0 251.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="410.0,258.0 414.5,248.0 405.5,248.0" fill="#1f2328"/>
+<path data-arrow="1" d="M531.0 310.0L531.0 323.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="531.0,330.0 535.5,320.0 526.5,320.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What is contained, and what does that depend on?</text>
+<text x="189" y="88" font-size="18" fill="#1f2328" font-weight="650" text-anchor="middle">Same process</text>
+<text x="531" y="88" font-size="18" fill="#1f2328" font-weight="650" text-anchor="middle">Guard under its own identity</text>
+<text x="42" y="128" font-size="15" fill="#b3261e" font-weight="650">One process, one user</text>
+<g data-shape="46,142,286,60" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="60,142 318,142 332,172 318,202 60,202 46,172"/></g>
+<text x="189" y="177.28" font-size="16" fill="#1f2328" data-in="46,142,286,60" font-weight="650" text-anchor="middle">Agent code and model</text>
+<text x="120" y="232" font-size="15" fill="#4b535d" text-anchor="end">asks</text>
+<text x="248" y="222" font-size="15" fill="#b3261e">could also</text>
+<text x="248" y="241.2" font-size="15" fill="#b3261e">reach in</text>
+<g data-shape="46,252,286,52" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="46" y="252" width="286" height="52" rx="4"/><rect x="46" y="252" width="7" height="52" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="189" y="283.28" font-size="16" fill="#1f2328" data-in="46,252,286,52" font-weight="650" text-anchor="middle">Guard, keys, store</text>
+<g data-shape="46,330,286,52" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="46" y="330" width="286" height="52" rx="4"/><path d="M46 341h286"/><circle cx="55" cy="335.7" r="1.3"/><circle cx="62" cy="335.7" r="1.3"/></g>
+<text x="189" y="366.78" font-size="16" fill="#1f2328" data-in="46,330,286,52" font-weight="650" text-anchor="middle">Your systems</text>
+<text x="384" y="128" font-size="15" fill="#6d43c4" font-weight="650">Agent&#x27;s process and user</text>
+<g data-shape="388,138,286,54" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="402,138 660,138 674,165 660,192 402,192 388,165"/></g>
+<text x="531" y="170.28" font-size="16" fill="#1f2328" data-in="388,138,286,54" font-weight="650" text-anchor="middle">Agent code and model</text>
+<text x="424" y="222" font-size="15" fill="#4b535d">can ask, and nothing else</text>
+<text x="676" y="252" font-size="15" fill="#1d5fa8" font-weight="650" text-anchor="end">Guard&#x27;s process and user</text>
+<g data-shape="388,260,286,48" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="388" y="260" width="286" height="48" rx="4"/><rect x="388" y="260" width="7" height="48" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="531" y="289.28" font-size="16" fill="#1f2328" data-in="388,260,286,48" font-weight="650" text-anchor="middle">Guard, keys, store</text>
+<g data-shape="388,332,286,50" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="388" y="332" width="286" height="50" rx="4"/><path d="M388 343h286"/><circle cx="397" cy="337.7" r="1.3"/><circle cx="404" cy="337.7" r="1.3"/></g>
+<text x="531" y="367.78" font-size="16" fill="#1f2328" data-in="388,332,286,50" font-weight="650" text-anchor="middle">Your systems</text>
+<text x="286" y="430" font-size="15" fill="#4b535d" font-weight="650">Same process</text>
+<text x="500" y="430" font-size="15" fill="#4b535d" font-weight="650">Own identity</text>
+<text x="28" y="464" font-size="15" fill="#1f2328">A model fooled by a document</text>
+<text x="286" y="464" font-size="16" fill="#1f2328" font-weight="650">contained</text>
+<text x="500" y="464" font-size="16" fill="#1f2328" font-weight="650">contained</text>
+<text x="28" y="502" font-size="15" fill="#1f2328">Hostile code in the agent</text>
+<text x="286" y="502" font-size="16" fill="#b3261e" font-weight="650">NOT contained</text>
+<text x="500" y="502" font-size="16" fill="#1f2328" font-weight="650">contained</text>
+<text x="28" y="540" font-size="15" fill="#1f2328">Hostile code in the guard</text>
+<text x="286" y="540" font-size="16" fill="#b3261e" font-weight="650">NOT contained</text>
+<text x="500" y="540" font-size="16" fill="#b3261e" font-weight="650">NOT contained</text>
+<text x="28" y="578" font-size="15" fill="#1f2328">Someone who edits the store</text>
+<text x="286" y="578" font-size="16" fill="#1f2328" font-weight="650">can be found</text>
+<text x="500" y="578" font-size="16" fill="#1f2328" font-weight="650">can be found</text>
+<text x="28" y="624" font-size="16" fill="#1f2328" font-weight="650">The tool server gives you two processes. Only</text>
+<text x="28" y="645" font-size="16" fill="#1f2328" font-weight="650">your deployment can give them two identities.</text>
+</svg>

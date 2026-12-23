@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1684" viewBox="0 0 720 1684" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What happens to one action, from proposal to receipt?</title>
+<desc>Eleven questions in order. Seven lead from the proposal to permission. Then a person may take hours. Four more lead from permission to a recorded effect. Each lists the guard&#x27;s step names and what stops there.</desc>
+<rect x="1" y="1" width="718" height="1682" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 1635h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M240.0 140.0L240.0 153.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="240.0,160.0 244.5,150.0 235.5,150.0" fill="#1f2328"/>
+<path data-arrow="1" d="M454.0 217.5L483.0 217.5" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="490.0,217.5 480.0,213.0 480.0,222.0" fill="#b3261e"/>
+<path data-arrow="1" d="M240.0 275.0L240.0 288.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,295.0 244.5,285.0 235.5,285.0" fill="#1f2328"/>
+<path data-arrow="1" d="M454.0 352.5L483.0 352.5" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="490.0,352.5 480.0,348.0 480.0,357.0" fill="#b3261e"/>
+<path data-arrow="1" d="M240.0 410.0L240.0 423.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,430.0 244.5,420.0 235.5,420.0" fill="#1f2328"/>
+<path data-arrow="1" d="M454.0 469.0L483.0 469.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="490.0,469.0 480.0,464.5 480.0,473.5" fill="#b3261e"/>
+<path data-arrow="1" d="M240.0 508.0L240.0 521.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,528.0 244.5,518.0 235.5,518.0" fill="#1f2328"/>
+<path data-arrow="1" d="M454.0 567.0L483.0 567.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="490.0,567.0 480.0,562.5 480.0,571.5" fill="#b3261e"/>
+<path data-arrow="1" d="M240.0 606.0L240.0 619.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,626.0 244.5,616.0 235.5,616.0" fill="#1f2328"/>
+<path data-arrow="1" d="M454.0 683.5L483.0 683.5" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="490.0,683.5 480.0,679.0 480.0,688.0" fill="#b3261e"/>
+<path data-arrow="1" d="M240.0 741.0L240.0 754.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,761.0 244.5,751.0 235.5,751.0" fill="#1f2328"/>
+<path data-arrow="1" d="M454.0 810.0L483.0 810.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="490.0,810.0 480.0,805.5 480.0,814.5" fill="#b3261e"/>
+<path data-arrow="1" d="M240.0 859.0L240.0 872.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,879.0 244.5,869.0 235.5,869.0" fill="#1f2328"/>
+<path data-arrow="1" d="M454.0 918.0L483.0 918.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="490.0,918.0 480.0,913.5 480.0,922.5" fill="#b3261e"/>
+<path data-arrow="1" d="M240.0 957.0L240.0 972.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,979.0 244.5,969.0 235.5,969.0" fill="#1f2328"/>
+<path data-arrow="1" d="M240.0 1057.0L240.0 1070.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,1077.0 244.5,1067.0 235.5,1067.0" fill="#1f2328"/>
+<path data-arrow="1" d="M454.0 1124.5L483.0 1124.5" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="490.0,1124.5 480.0,1120.0 480.0,1129.0" fill="#b3261e"/>
+<path data-arrow="1" d="M240.0 1172.0L240.0 1185.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,1192.0 244.5,1182.0 235.5,1182.0" fill="#1f2328"/>
+<path data-arrow="1" d="M454.0 1249.5L483.0 1249.5" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="490.0,1249.5 480.0,1245.0 480.0,1254.0" fill="#b3261e"/>
+<path data-arrow="1" d="M240.0 1307.0L240.0 1334.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,1341.0 244.5,1331.0 235.5,1331.0" fill="#1f2328"/>
+<path data-arrow="1" d="M240.0 1321.0L240.0 1334.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,1341.0 244.5,1331.0 235.5,1331.0" fill="#1f2328"/>
+<path data-arrow="1" d="M240.0 1419.0L240.0 1432.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="240.0,1439.0 244.5,1429.0 235.5,1429.0" fill="#1f2328"/>
+<path data-arrow="1" d="M140.0 1517.0L140.0 1538.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="140.0,1545.0 144.5,1535.0 135.5,1535.0" fill="#1f2328"/>
+<path data-arrow="1" d="M340.0 1517.0L340.0 1531.0L552.0 1531.0L552.0 1538.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="552.0,1545.0 556.5,1535.0 547.5,1535.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What happens to one action, from proposal to receipt?</text>
+<text x="28" y="76" font-size="15" fill="#4b535d">Small grey names are the steps in the code.</text>
+<g data-shape="120,92,240,46" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="134,92 346,92 360,115 346,138 134,138 120,115"/></g>
+<text x="240" y="120.28" font-size="16" fill="#1f2328" data-in="120,92,240,46" font-weight="650" text-anchor="middle">Agent proposes</text>
+<g data-shape="28,162,424,111" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="162" width="424" height="111" rx="4"/><rect x="28" y="162" width="7" height="111" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="186.38" font-size="16" fill="#1f2328" data-in="28,162,424,111" font-weight="650">1. Who is asking, and for what?</text>
+<text x="46" y="206.2" font-size="15" fill="#1f2328" data-in="28,162,424,111">The envelope is signed, live,</text>
+<text x="46" y="225.7" font-size="15" fill="#1f2328" data-in="28,162,424,111">and names this one capability.</text>
+<text x="46" y="243.24" font-size="13" fill="#4b535d" data-in="28,162,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">verify_delegation  find_capability</text>
+<text x="46" y="260.14" font-size="13" fill="#4b535d" data-in="28,162,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">check_switches</text>
+<g data-shape="492,189.5,200,56" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="504,189.5 680,189.5 692,201.5 692,233.5 680,245.5 504,245.5 492,233.5 492,201.5"/></g>
+<text x="592" y="212.7" font-size="15" fill="#1f2328" data-in="492,189.5,200,56" text-anchor="middle">Forged, expired</text>
+<text x="592" y="232.2" font-size="15" fill="#1f2328" data-in="492,189.5,200,56" text-anchor="middle">or switched off</text>
+<g data-shape="28,297,424,111" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="297" width="424" height="111" rx="4"/><rect x="28" y="297" width="7" height="111" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="321.38" font-size="16" fill="#1f2328" data-in="28,297,424,111" font-weight="650">2. What exactly would happen?</text>
+<text x="46" y="341.2" font-size="15" fill="#1f2328" data-in="28,297,424,111">Tokens become real values. Amount, person</text>
+<text x="46" y="360.7" font-size="15" fill="#1f2328" data-in="28,297,424,111">and recipient are read from the arguments.</text>
+<text x="46" y="378.24" font-size="13" fill="#4b535d" data-in="28,297,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">resolve_tokens  normalise_arguments</text>
+<text x="46" y="395.14" font-size="13" fill="#4b535d" data-in="28,297,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">derive_intent  match_subject</text>
+<g data-shape="492,324.5,200,56" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="504,324.5 680,324.5 692,336.5 692,368.5 680,380.5 504,380.5 492,368.5 492,336.5"/></g>
+<text x="592" y="347.7" font-size="15" fill="#1f2328" data-in="492,324.5,200,56" text-anchor="middle">Unknown token,</text>
+<text x="592" y="367.2" font-size="15" fill="#1f2328" data-in="492,324.5,200,56" text-anchor="middle">or another patient</text>
+<g data-shape="28,432,424,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="432" width="424" height="74" rx="4"/><rect x="28" y="432" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="456.08" font-size="16" fill="#1f2328" data-in="28,432,424,74" font-weight="650">3. May this data go there?</text>
+<text x="46" y="475.9" font-size="15" fill="#1f2328" data-in="28,432,424,74">Labels are compared with what the action accepts.</text>
+<text x="46" y="493.44" font-size="13" fill="#4b535d" data-in="28,432,424,74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">check_labels</text>
+<g data-shape="492,441,200,56" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="504,441 680,441 692,453 692,485 680,497 504,497 492,485 492,453"/></g>
+<text x="592" y="473.95" font-size="15" fill="#1f2328" data-in="492,441,200,56" text-anchor="middle">Protected data leaving</text>
+<g data-shape="28,530,424,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="530" width="424" height="74" rx="4"/><rect x="28" y="530" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="554.08" font-size="16" fill="#1f2328" data-in="28,530,424,74" font-weight="650">4. Has it been asked before?</text>
+<text x="46" y="573.9" font-size="15" fill="#1f2328" data-in="28,530,424,74">The same key never acts twice. The proposal is stored.</text>
+<text x="46" y="591.44" font-size="13" fill="#4b535d" data-in="28,530,424,74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">require_key  answer_repeat  open_action</text>
+<g data-shape="492,539,200,56" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="504,539 680,539 692,551 692,583 680,595 504,595 492,583 492,551"/></g>
+<text x="592" y="562.2" font-size="15" fill="#1f2328" data-in="492,539,200,56" text-anchor="middle">Key used for</text>
+<text x="592" y="581.7" font-size="15" fill="#1f2328" data-in="492,539,200,56" text-anchor="middle">something else</text>
+<g data-shape="28,628,424,111" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="628" width="424" height="111" rx="4"/><rect x="28" y="628" width="7" height="111" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="652.38" font-size="16" fill="#1f2328" data-in="28,628,424,111" font-weight="650">5. Do the rules and the records agree?</text>
+<text x="46" y="672.2" font-size="15" fill="#1f2328" data-in="28,628,424,111">Prohibitions first. Then facts</text>
+<text x="46" y="691.7" font-size="15" fill="#1f2328" data-in="28,628,424,111">are fetched and the rules run.</text>
+<text x="46" y="709.24" font-size="13" fill="#4b535d" data-in="28,628,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">precheck_policy  gather_facts</text>
+<text x="46" y="726.14" font-size="13" fill="#4b535d" data-in="28,628,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">decide_without_model</text>
+<g data-shape="492,655.5,200,56" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="504,655.5 680,655.5 692,667.5 692,699.5 680,711.5 504,711.5 492,699.5 492,667.5"/></g>
+<text x="592" y="678.7" font-size="15" fill="#1f2328" data-in="492,655.5,200,56" text-anchor="middle">No rule, or no</text>
+<text x="592" y="698.2" font-size="15" fill="#1f2328" data-in="492,655.5,200,56" text-anchor="middle">consent on file</text>
+<g data-shape="28,763,424,94" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="763" width="424" height="94" rx="4"/><rect x="28" y="763" width="7" height="94" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="787.33" font-size="16" fill="#1f2328" data-in="28,763,424,94" font-weight="650">6. Does a second model see trickery?</text>
+<text x="46" y="807.15" font-size="15" fill="#1f2328" data-in="28,763,424,94">Asked only now. It can tighten</text>
+<text x="46" y="826.65" font-size="15" fill="#1f2328" data-in="28,763,424,94">the answer, never loosen it.</text>
+<text x="46" y="844.19" font-size="13" fill="#4b535d" data-in="28,763,424,94" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">ask_guardrail_judge  decide_with_signals</text>
+<g data-shape="492,782,200,56" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="504,782 680,782 692,794 692,826 680,838 504,838 492,826 492,794"/></g>
+<text x="592" y="805.2" font-size="15" fill="#1f2328" data-in="492,782,200,56" text-anchor="middle">Hidden instructions,</text>
+<text x="592" y="824.7" font-size="15" fill="#1f2328" data-in="492,782,200,56" text-anchor="middle">or no answer</text>
+<g data-shape="28,881,424,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="881" width="424" height="74" rx="4"/><rect x="28" y="881" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="905.08" font-size="16" fill="#1f2328" data-in="28,881,424,74" font-weight="650">7. Does a person have to agree?</text>
+<text x="46" y="924.9" font-size="15" fill="#1f2328" data-in="28,881,424,74">Other conditions are met first. Then it waits.</text>
+<text x="46" y="942.44" font-size="13" fill="#4b535d" data-in="28,881,424,74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">discharge_obligations  require_approval</text>
+<g data-shape="492,890,200,56" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="504,890 680,890 692,902 692,934 680,946 504,946 492,934 492,902"/></g>
+<text x="592" y="913.2" font-size="15" fill="#1f2328" data-in="492,890,200,56" text-anchor="middle">A condition</text>
+<text x="592" y="932.7" font-size="15" fill="#1f2328" data-in="492,890,200,56" text-anchor="middle">that is not met</text>
+<g data-shape="28,981,424,74" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="981" width="424" height="74" rx="28"/><circle cx="53" cy="1011" r="5.5" fill="#a8690f" stroke="none"/><path d="M43 1031a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="68" y="1003.78" font-size="16" fill="#1f2328" data-in="58,981,390,74" font-weight="650">A reviewer, if the rules ask for one</text>
+<text x="68" y="1023.6" font-size="15" fill="#1f2328" data-in="58,981,390,74">Sees the real values. Can</text>
+<text x="68" y="1043.1" font-size="15" fill="#1f2328" data-in="58,981,390,74">take hours. Silence means no.</text>
+<g data-shape="28,1079,424,91" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="1079" width="424" height="91" rx="4"/><rect x="28" y="1079" width="7" height="91" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="1103.13" font-size="16" fill="#1f2328" data-in="28,1079,424,91" font-weight="650">8. Is it all still true?</text>
+<text x="46" y="1122.95" font-size="15" fill="#1f2328" data-in="28,1079,424,91">Votes, facts, rules and switches are read again.</text>
+<text x="46" y="1140.49" font-size="13" fill="#4b535d" data-in="28,1079,424,91" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">reverify_authority  recheck_approval</text>
+<text x="46" y="1157.39" font-size="13" fill="#4b535d" data-in="28,1079,424,91" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">recheck_world  recheck_switches</text>
+<g data-shape="492,1096.5,200,56" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="504,1096.5 680,1096.5 692,1108.5 692,1140.5 680,1152.5 504,1152.5 492,1140.5 492,1108.5"/></g>
+<text x="592" y="1119.7" font-size="15" fill="#1f2328" data-in="492,1096.5,200,56" text-anchor="middle">Consent withdrawn</text>
+<text x="592" y="1139.2" font-size="15" fill="#1f2328" data-in="492,1096.5,200,56" text-anchor="middle">meanwhile</text>
+<g data-shape="28,1194,424,111" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="1194" width="424" height="111" rx="4"/><rect x="28" y="1194" width="7" height="111" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="1218.38" font-size="16" fill="#1f2328" data-in="28,1194,424,111" font-weight="650">9. Start, in one transaction</text>
+<text x="46" y="1238.2" font-size="15" fill="#1f2328" data-in="28,1194,424,111">The approval is spent, the limit is</text>
+<text x="46" y="1257.7" font-size="15" fill="#1f2328" data-in="28,1194,424,111">taken, and the start is written down.</text>
+<text x="46" y="1275.24" font-size="13" fill="#4b535d" data-in="28,1194,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">mint_credential  open_emergency_review</text>
+<text x="46" y="1292.14" font-size="13" fill="#4b535d" data-in="28,1194,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">commit_start</text>
+<g data-shape="492,1221.5,200,56" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="504,1221.5 680,1221.5 692,1233.5 692,1265.5 680,1277.5 504,1277.5 492,1265.5 492,1233.5"/></g>
+<text x="592" y="1244.7" font-size="15" fill="#1f2328" data-in="492,1221.5,200,56" text-anchor="middle">Limit used up,</text>
+<text x="592" y="1264.2" font-size="15" fill="#1f2328" data-in="492,1221.5,200,56" text-anchor="middle">or already spent</text>
+<text x="256" y="1327" font-size="15" fill="#b3261e" font-weight="650">from here on it may have happened</text>
+<g data-shape="28,1343,424,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="1343" width="424" height="74" rx="4"/><rect x="28" y="1343" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="1367.08" font-size="16" fill="#1f2328" data-in="28,1343,424,74" font-weight="650">10. Do it, then check that it landed</text>
+<text x="46" y="1386.9" font-size="15" fill="#1f2328" data-in="28,1343,424,74">Your handler runs once with a short-lived credential.</text>
+<text x="46" y="1404.44" font-size="13" fill="#4b535d" data-in="28,1343,424,74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">run_handler  verify_effect</text>
+<g data-shape="28,1441,424,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="1441" width="424" height="74" rx="4"/><rect x="28" y="1441" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="1465.08" font-size="16" fill="#1f2328" data-in="28,1441,424,74" font-weight="650">11. Give back little, record all</text>
+<text x="46" y="1484.9" font-size="15" fill="#1f2328" data-in="28,1441,424,74">Only declared fields, with protected values masked.</text>
+<text x="46" y="1502.44" font-size="13" fill="#4b535d" data-in="28,1441,424,74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">release_output  record_outcome</text>
+<g data-shape="28,1547,324,66" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 1547h310l14 14v52h-324z"/><path d="M338 1547v14h14" fill="none"/></g>
+<text x="190" y="1575.53" font-size="16" fill="#1f2328" data-in="28,1547,324,66" font-weight="650" text-anchor="middle">Receipt</text>
+<text x="190" y="1595.35" font-size="15" fill="#1f2328" data-in="28,1547,324,66" text-anchor="middle">it happened, and it was confirmed</text>
+<g data-shape="412,1547,280,66" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="412" y="1547" width="280" height="66" rx="4"/><rect x="412" y="1547" width="7" height="66" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="430" y="1575.53" font-size="16" fill="#1f2328" data-in="412,1547,280,66" font-weight="650">Outcome unknown</text>
+<text x="430" y="1595.35" font-size="15" fill="#1f2328" data-in="412,1547,280,66">recorded as doubt, never retried</text>
+<text x="28" y="1663" font-size="16" fill="#1f2328" font-weight="650">Every red stop means that nothing happened outside.</text>
+</svg>

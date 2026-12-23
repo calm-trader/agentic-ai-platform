@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="706" viewBox="0 0 720 706" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>How does authority shrink on the way to one action?</title>
+<desc>Nested boxes. A nurse&#x27;s rights contain the run, the run contains a helper agent, the helper contains one action. Each is smaller. Attempts to widen are refused.</desc>
+<rect x="1" y="1" width="718" height="704" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<rect x="28" y="62" width="664" height="552" rx="12" fill="#fde8c4" fill-opacity="0.28" stroke="#a8690f" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="56" y="136" width="608" height="460" rx="12" fill="#d9e9fb" fill-opacity="0.28" stroke="#1d5fa8" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="84" y="232" width="552" height="346" rx="12" fill="#e8dffb" fill-opacity="0.28" stroke="#6d43c4" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="112" y="328" width="496" height="116" rx="12" fill="#d9e9fb" fill-opacity="0.28" stroke="#1d5fa8" stroke-width="1.6" stroke-dasharray="3 5"/>
+<path d="M28 636h664" stroke="#cfccc3" stroke-width="1.2"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">How does authority shrink on the way to one action?</text>
+<text x="42" y="86" font-size="15" fill="#a8690f" font-weight="650">What Nurse Tamsin may do at the clinic</text>
+<text x="44" y="112" font-size="15" fill="#4b535d">Set by your own sign-in and roles. Causeway does not decide this.</text>
+<text x="70" y="160" font-size="15" fill="#1d5fa8" font-weight="650">This run: signed, for ten minutes</text>
+<text x="72" y="186" font-size="15" fill="#1f2328">Purpose: treatment.  About: patient PT-1001 only.</text>
+<text x="72" y="205.8" font-size="15" fill="#1f2328">May use: read chart, message patient, request refill.</text>
+<text x="98" y="256" font-size="15" fill="#6d43c4" font-weight="650">A helper agent the run started</text>
+<text x="100" y="282" font-size="15" fill="#1f2328">Purpose: care coordination, which sits under treatment.</text>
+<text x="100" y="301.8" font-size="15" fill="#1f2328">May use: read chart.  Highest risk: read only.</text>
+<text x="126" y="352" font-size="15" fill="#1d5fa8" font-weight="650">One action: used once, then spent</text>
+<text x="128" y="378" font-size="15" fill="#1f2328">Read chart, for PT-1001.</text>
+<text x="128" y="397.8" font-size="15" fill="#1f2328">A second use of the same envelope is refused.</text>
+<g data-shape="112,466,238,92" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="124,466 338,466 350,478 350,546 338,558 124,558 112,546 112,478"/></g>
+<text x="231" y="497.78" font-size="16" fill="#1f2328" data-in="112,466,238,92" font-weight="650" text-anchor="middle">Refused</text>
+<text x="231" y="517.6" font-size="15" fill="#1f2328" data-in="112,466,238,92" text-anchor="middle">&quot;also let me send messages&quot;</text>
+<text x="231" y="537.1" font-size="15" fill="#1f2328" data-in="112,466,238,92" text-anchor="middle">&quot;about another patient&quot;</text>
+<g data-shape="370,466,238,92" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="382,466 596,466 608,478 608,546 596,558 382,558 370,546 370,478"/></g>
+<text x="489" y="497.78" font-size="16" fill="#1f2328" data-in="370,466,238,92" font-weight="650" text-anchor="middle">Refused</text>
+<text x="489" y="517.6" font-size="15" fill="#1f2328" data-in="370,466,238,92" text-anchor="middle">&quot;for billing instead&quot;</text>
+<text x="489" y="537.1" font-size="15" fill="#1f2328" data-in="370,466,238,92" text-anchor="middle">&quot;for one hour longer&quot;</text>
+<text x="28" y="664" font-size="16" fill="#1f2328" font-weight="650">A smaller envelope is made from a bigger one, and only smaller is</text>
+<text x="28" y="685" font-size="16" fill="#1f2328" font-weight="650">possible. A hijacked helper can spend what it holds and nothing more.</text>
+</svg>

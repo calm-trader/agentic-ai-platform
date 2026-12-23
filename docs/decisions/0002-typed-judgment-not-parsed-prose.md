@@ -1,69 +1,42 @@
-# 0002 — Typed System One judgment, not parsed prose
+# 0002 Typed judgments, not parsed prose
 
-**Status:** Accepted · **Date:** 2026-09-18
+**Status:** Accepted. Cost claim corrected in 0.2
+**Date:** 2026-09-18 · [All decisions](README.md)
 
-## Context
+## The problem
 
-The platform needs judgments constantly: is this injection, is this claim supported, which
-capability does this mean, how consequential is this. The default approach is to ask a
-general-purpose model in natural language and parse what comes back.
+The platform needs small judgments all the time. Does this text give orders? Is this claim supported?
+The common way is to ask a general model in words and to parse the answer. That has two faults at a
+gate. The model can return a value that does not exist. And doubt arrives as a sentence, which no
+rule can compare with a limit.
 
-That has three problems that matter at an enforcement boundary.
+## The decision
 
-1. **The answer space is open.** Even with a JSON schema, a model can return a capability
-   name, a destination or an approver that does not exist. The schema constrains the shape;
-   the platform still has to validate every value.
-2. **Uncertainty is prose.** "This seems likely, though it's hard to be sure" cannot be
-   thresholded. A system that wants to route genuinely uncertain cases to humans needs a
-   number.
-3. **Decomposition is expensive.** Twenty narrow questions is the right design and twenty
-   round-trips is the wrong cost, so teams ask one broad question instead — and a broad
-   question is one a model can be talked out of.
+Use a **System One** model with three kinds of question: `Noul` (is it true, as a probability), `Choice`
+(which of these), and `Score` (which level). The answer is a typed value.
 
-## Decision
+- An answer can only be one of the choices we gave.
+- Doubt is a number, so a rule can use it.
+- Several questions can go in one call.
 
-Use a **System One** judgment plane with three typed primitives: `Noul` (is this true? → a
-calibrated probability), `Choice` (which of these? → one supplied option plus a distribution),
-`Score` (which level? → a weighted position on an ordered rubric).
+A judgment never gives permission. It becomes a [signal](0009-four-inputs-to-a-decision.md).
 
-The platform's reference implementation targets TypeSafe's Jev via the `SystemOne` protocol,
-documented at <https://docs.typesafe.ai/>.
+## Corrected
 
-Three properties follow:
+The 0.1 text said that twenty questions cost about the same as one. Nobody had measured that. They go
+in one call. What the call costs depends on your model, so measure it.
 
-* **Closed answer spaces.** A `Choice` whose options *are* the capability registry cannot name
-  an unregistered capability.
-* **Uncertainty is a number.** `confidence` is a statistic over the distribution the answer
-  already gives you, so policy can gate on it.
-* **Questions batch.** Independent questions about one state evaluate in one call, so twenty
-  falsifiers cost about what one does.
+0.1 also trusted the numbers as they came. Now each answer is checked: a missing one, or one outside its
+range, counts as no answer. For an action with a side effect, no answer is a refusal.
 
-A judgment is never authorization. It produces a named signal; the deterministic policy engine
-decides.
+## Rejected
 
-## Alternatives rejected
+- **Structured output from a general model.** The shape is right, and the values are still invented. The
+  probabilities, if there are any, are not made for comparing with a limit.
+- **One trained classifier for each question.** Better numbers, and each new question becomes a
+  project. Then nobody adds one after an incident.
 
-**Structured output from a general model.** Closer than prose, and the right fallback if no
-System One model is available — but the values are still generated rather than selected, and
-the probabilities, where they exist at all, are not calibrated for thresholding.
+## What it costs
 
-**A fine-tuned classifier per question.** Better calibration, far worse ergonomics: every new
-falsifier becomes a training job, which kills the "suites should grow after every incident"
-property that makes falsification useful.
-
-**Logprob extraction from a chat model.** Workable for binary questions, fragile across model
-versions and providers, and not something to build an enforcement boundary on.
-
-## Consequences
-
-**Good.** Guardrails are cheap enough to run on every consequential action. Confidence
-routing is possible. Judgment calls are recorded as typed values that replay cleanly.
-
-**Costs.**
-
-* A dependency on a judgment provider for production-quality answers. Mitigated by the
-  `SystemOne` protocol and [ADR 0007](0007-offline-judge-by-default.md), but real.
-* Questions must be written narrowly and with explicit criteria. That is a skill, and a badly
-  written falsifier is worse than none because it looks like coverage.
-* Some judgments genuinely need open-ended reasoning. Those belong inside a workflow step
-  using a System Two model, whose output is then a *proposal*, not a signal.
+- You depend on a judge model. The protocol makes it replaceable, not optional.
+- Good questions are hard to write. A bad one looks like a control and is none.

@@ -1,0 +1,80 @@
+# Level 4: delegation
+
+**Level 4 of 4.** One part of [one action](3-one-action.md), in full.
+[Up: all pages](../index.md)
+
+![Four boxes inside each other: what a nurse may do, what this run may do, what a helper agent may do, and one action. Each is smaller than the one around it.](../charts/l4-delegation.svg)
+
+## The envelope
+
+When a run starts, the platform writes and signs a **delegation**. It is an envelope that says: for
+this person, for this purpose, about this patient, with these capabilities, until this time. The
+agent holds it. The agent cannot change it, because the signature would no longer fit.
+
+It lives for ten minutes unless you set another time with `delegation_lifetime`.
+
+## It only shrinks
+
+For each action the platform makes a smaller envelope: this one capability, once. If a run starts a
+helper agent, the helper's envelope is made from the run's, and every part must be equal or
+smaller.
+
+```python run
+from apps.patient_access.app import PHYSICIAN, WORKLOAD, build
+from causeway.errors import AttenuationViolation
+from causeway.sdk import Platform
+
+clinic = Platform.build(build())
+run = clinic.begin(
+    principal=PHYSICIAN,
+    workload=WORKLOAD,
+    purpose="treatment",
+    subject="PT-1001",
+    capabilities=frozenset({"chart.read_summary"}),
+)
+helper = run.spawn(
+    capabilities=frozenset({"chart.read_summary"}), purpose="treatment.care_coordination"
+)
+print("helper works for:", helper.delegation.body.purpose)
+
+for wish in (
+    {"capabilities": frozenset({"medication.request_refill"})},
+    {"capabilities": frozenset({"chart.read_summary"}), "purpose": "marketing"},
+):
+    try:
+        run.spawn(**wish)
+    except AttenuationViolation as no:
+        print("refused:", no)
+```
+
+```text output
+helper works for: treatment.care_coordination
+refused: child delegation requests capabilities the parent does not hold: ['medication.request_refill']
+refused: purpose 'marketing' is not a narrowing of 'treatment'
+```
+
+## Purposes form a tree
+
+A purpose can narrow to one below it. `treatment` may become `treatment.referral`. It may not become
+`payment`, although a hospital does both. A new purpose needs a new run, started by a person.
+
+## One run, one person
+
+`subject` ties a run to one patient, customer or claimant. An action about someone else is refused
+with `subject_mismatch`. A write that names nobody is refused with `subject_missing`. Only a plain
+read that returns nothing protected may leave the person out.
+
+## The wait is longer than the envelope
+
+An approval can take hours, and the envelope lives for minutes. So the envelope must have been
+good **when the action was proposed**. After that, the approval carries the authority for this one
+action. In 0.1 an approved action could not finish after ten minutes, because its envelope had
+run out.
+
+To continue a longer piece of work, the same person signs in again and `platform.rejoin` makes a
+new envelope with the old limits. An emergency is not carried over.
+
+## What this gives you
+
+If a helper is taken over, it can spend what its envelope holds, and nothing more. That is only
+true as long as it cannot reach the signing key. See the [threat model](../threat-model.md).

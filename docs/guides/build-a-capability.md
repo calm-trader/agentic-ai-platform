@@ -1,138 +1,313 @@
-# Build a capability
+# Build your first capability
 
-The whole workflow for a domain team, in the order you actually do it. The worked example is
-`capabilities/sparring_partner/`, which is roughly four hundred lines and contains no security
-code.
+**For:** engineers. **You need:** the [quickstart](quickstart.md).
+[Up: all pages](../index.md) · Next: [write a policy pack](write-a-policy-pack.md)
 
-## 1. Write the capability, narrowly
+A **capability** is one action an agent may ask for. This page builds one from nothing: refund the
+fee for a permit. The code on this page runs in order. A test runs it too.
 
-The single most important design decision is how narrow the capability is. `run_sql`,
-`send_email` and `http_post` hand an agent an unbounded blast radius and leave policy nothing
-specific to reason about. `open_model_review_case` and `issue_refund_up_to_approved_bound` are
-small enough to type, tier, bound and verify.
+## 1. Say it in one sentence
 
-```python
-Capability(
-    id="open_model_review_case",
-    version="1.0.0",
-    owner="ml-platform",
-    summary="Open a model review case with the sparring partner's findings",
-    risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
+> Refund one permit fee, up to 200 dollars, to the applicant, if the permit was withdrawn, once a
+> supervisor agrees.
+
+If you need "and" to say what it does, it is two capabilities. If you need "any", stop. Nobody can
+write a rule about "call the payments API".
+
+The sentence already contains everything you will declare: the record, the person, the limit, the
+fact and the approver.
+
+## 2. Start with the other system
+
+Here is a stand-in for it. In real life this is a client for your own system. The only thing to
+notice is the key: the payments system remembers it.
+
+```python run
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+
+
+@dataclass
+class PermitOffice:
+    withdrawn: set[str] = field(default_factory=lambda: {"PER-100"})
+    refunds: dict[str, Decimal] = field(default_factory=dict)  # by idempotency key
+
+    def pay_back(self, key: str, amount: Decimal) -> str:
+        self.refunds[key] = amount
+        return f"payment/{len(self.refunds)}"
+
+
+office = PermitOffice()
+```
+
+## 3. Write four small functions
+
+```python run
+from causeway.contracts.action import ActionIntent, CredentialGrant
+from causeway.errors import NotExecuted
+from causeway.registry.capability import CapabilityResult
+
+
+def refund(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+    """Do it. The guard has already checked everything it was told about."""
+    if intent.resource not in office.withdrawn:
+        raise NotExecuted("the permit is still active")  # a promise: nothing happened
+    reference = office.pay_back(intent.idempotency_key, intent.amount)
+    return CapabilityResult({"status": "refunded"}, external_ref=reference)
+
+
+def refund_is_there(intent: ActionIntent, result: CapabilityResult) -> bool:
+    """Look, after it ran. "No error" is not the same as "it happened"."""
+    return office.refunds.get(intent.idempotency_key) == intent.amount
+
+
+def did_it_land(intent: ActionIntent, key: str | None) -> bool | None:
+    """Answer after a crash or a timeout. Say None if you cannot tell."""
+    return key in office.refunds
+
+
+def show(intent: ActionIntent) -> dict[str, str]:
+    """What the approver must see, read from the system and not from the agent."""
+    return {"permit": intent.resource, "status": "withdrawn, fee paid in March"}
+```
+
+Three rules that matter more than the rest:
+
+- **Use `intent`, not something you looked up elsewhere.** The guard checked what is in `intent`.
+- **Raise `NotExecuted` only when you are sure.** Let every other error through. The guard then
+  records "unknown" and does not try again. [Why](../how-it-works/states.md#how-a-handler-reports-failure).
+- **The verifier asks for this action**, by its key or reference. "There is a refund for this
+  person" may be true because of last week's.
+
+## 4. Declare it
+
+```python run
+from causeway.contracts.human import ApprovalRequirement
+from causeway.contracts.limits import Limit, LimitScope
+from causeway.contracts.risk import RiskTier
+from causeway.registry.capability import (
+    ArgumentBindings,
+    ArgumentSpec,
+    ArgumentType,
+    Capability,
+    OutputSpec,
+)
+
+refund_fee = Capability(
+    id="permit.refund_fee",
+    version="1",
+    owner="Head of Permits",
+    domain="permits",
+    summary="Refund the fee for one withdrawn permit",
+    risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
     arguments=(
-        ArgumentSpec("model_id", ArgumentType.STRING, "Model the case is about", max_length=120),
-        ArgumentSpec("severity", ArgumentType.ENUM, "Rating", choices=("advisory", "concern", "blocking")),
-        ArgumentSpec("findings", ArgumentType.STRING_LIST, "Falsifier ids", required=False),
+        ArgumentSpec("permit", ArgumentType.STRING, "Permit number", pattern=r"PER-\d{3}"),
+        ArgumentSpec("applicant", ArgumentType.STRING, "Applicant", pattern=r"APP-\d{3}"),
+        ArgumentSpec("amount", ArgumentType.DECIMAL, "In dollars"),
     ),
-    handler=_open_case,
-    verifier=_verify_case_exists,             # did the side effect actually land?
-    semantic_validators=(_reject_empty_findings,),
-    compensation_capability="close_model_review_case",
-    approval_queue="ml-platform-reviews",     # a domain queue, never "AI review"
-    rate_limit_per_minute=30,
+    bindings=ArgumentBindings(
+        resource="permit", subject="applicant", amount="amount", fixed_currency="USD"
+    ),
+    outputs=(OutputSpec("status"),),
+    irreversible=True,
+    max_amount=Decimal(200),
+    limits=(Limit(LimitScope.SUBJECT, timedelta(days=30), max_amount=Decimal(300)),),
+    approval=ApprovalRequirement("permits", authority=frozenset({"permit_supervisor"})),
+    handler=refund,
+    verifier=refund_is_there,
+    reconciler=did_it_land,
+    preview=show,
 )
 ```
 
-Four fields carry most of the weight:
+`bindings` is the important part. It tells the guard which argument is the record, the person and
+the amount. Rules and limits then read the value that will really be used. If a value matters and
+you do not bind it, no rule can see it.
 
-* **`risk_tier`** determines the control posture. Be honest: a capability that contacts a
-  customer is R3 even if it feels small.
-* **`verifier`** is what turns "the call returned 200" into "the world changed". Without it, a
-  retry after a timeout has no way to know whether it is creating a duplicate.
-* **`compensation_capability`** declares the rollback. A capability with neither a compensation
-  nor `irreversible=True` has not been thought about.
-* **`semantic_validators`** express what a schema cannot — "a blocking case must list its
-  findings" — and run *before* the action has an identity.
+Some mistakes stop here, when the module loads. A tier R3 action must say who may approve it. An
+action from tier R2 up needs a verifier, and a way to undo it or `irreversible=True`. A bound
+text argument needs a pattern or a list of choices.
 
-## 2. Add a policy rule
+**Choosing the tier.** Ask what the worst result is for the person it lands on. Two R2 actions that
+together do one R3 thing are still R3. [The tiers](../how-it-works/decision.md#risk-tiers).
 
-Packs default-deny, so nothing works until a rule permits it.
+## 5. Answer the fact
 
-```json
-{
-  "id": "ml-engineer-review-cases",
-  "effect": "allow",
-  "capabilities": ["open_model_review_case", "close_model_review_case"],
-  "principal_roles": ["ml-engineer", "ml-platform-agent"],
-  "purposes": ["model_review"],
-  "domains": ["ml-platform"],
-  "max_risk_tier": 2
-}
+```python run
+from causeway.contracts.facts import Fact, FactRequest
+from causeway.gateway.facts import answer
+
+
+class PermitFacts:
+    names = frozenset({"permit.withdrawn"})
+
+    def fetch(self, request: FactRequest) -> Fact | None:
+        return answer(
+            request,
+            holds=request.resource in office.withdrawn,
+            source="permit-office",
+            ref=f"permit/{request.resource}",
+        )
 ```
 
-You do not write the tier's controls here. R2's idempotency and verification obligations come
-from the baseline pack's tier posture, so a new R2 capability inherits them on the day it is
-registered. See [Policy packs](policy-packs.md).
+Return `None` if there is no record. Raise if the system is down. Both are a no for now, and the
+second one may be tried again.
 
-## 3. Write falsifiers for the claims your workflow rests on
+Keep the provider dull. It answers one closed question from one system. Never let it ask a model,
+and never let it read what the agent wrote.
 
-This is the part that takes judgment, and it has [its own guide](write-falsifiers.md).
+## 6. Allow it
 
-## 4. Seat a board
+Nothing works without a rule. In a real application this is a JSON file, so that a risk owner can
+read it. [Write a policy pack](write-a-policy-pack.md) has the details.
 
-Three platform supervisors plus whatever your domain needs:
+```python run
+import json
+from pathlib import Path
 
-```python
-def sparring_board() -> list[Supervisor]:
-    return [
-        SafetySupervisor(),                                       # vetoes from R2
-        FalsificationSupervisor(suite=MODEL_CHANGE_SUITE),
-        GroundednessSupervisor(),
-        RiskSupervisor(),
-        MODEL_RISK_SUPERVISOR,                                    # DomainSupervisor, vetoes from R4
-    ]
+Path("permits.json").write_text(json.dumps({
+    "name": "permits",
+    "version": "1",
+    "kind": "domain",
+    "description": "What the permits assistant may do.",
+    "owns_domains": ["permits"],
+    "rules": [{
+        "id": "clerk-refunds-withdrawn-permits",
+        "effect": "allow",
+        "capabilities": ["permit.refund_fee"],
+        "principal_roles": ["permit_clerk"],
+        "purposes": ["customer_service"],
+        "facts": [{"name": "permit.withdrawn", "max_age_seconds": 300}],
+        "obligations": ["require_human_approval"],
+        "description": "A clerk may ask for a refund when the permit was withdrawn.",
+    }],
+}))
 ```
 
-Set veto authority where you can defend it. "This supervisor can stop an irreversible
-production promotion" is defensible; "this supervisor can block a ticket" is how a team learns
-to route around the board.
+## 7. Put it together and try it
 
-## 5. Draw the workflow
+```python run
+from causeway.contracts.human import DecisionOutcome
+from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
+from causeway.errors import ApprovalRequired, PolicyDenied
+from causeway.policy import load_pack
+from causeway.profiles import load_profile
+from causeway.sdk import AppSpec, Platform, UseCase
+from causeway.sdk.app import Sample
 
-```python
-Step(
-    id="record",
-    handler=_record,
-    edges=frozenset({"escalate", "report"}),
-    has_side_effect=True,                        # runner checkpoints on both sides
-    compensation="close_model_review_case",
+
+def signed_in(name: str, role: str) -> Principal:
+    """In production your identity provider says this."""
+    return Principal(
+        name,
+        PrincipalKind.HUMAN,
+        "example-agency",
+        frozenset({role}),
+        auth_strength=AuthStrength.MULTI_FACTOR,
+        authenticated_at=datetime.now(UTC),
+    )
+
+
+CLERK = signed_in("clerk-1", "permit_clerk")
+GOOD = {"permit": "PER-100", "applicant": "APP-100", "amount": "80"}
+
+app = AppSpec(
+    name="permits",
+    profile=load_profile("general"),
+    use_case=UseCase(
+        id="AI-12",
+        title="Permit fee refunds",
+        owner="Head of Permits",
+        impact="standard",
+        review_by=date(2099, 1, 1),
+    ),
+    capabilities=(refund_fee,),
+    domain_packs=(load_pack("permits.json"),),
+    fact_providers=(PermitFacts(),),
+    samples=(Sample("permit.refund_fee", GOOD, CLERK, "customer_service", "APP-100"),),
 )
+platform = Platform.build(app)
+
+
+def start(applicant: str):
+    return platform.begin(
+        principal=CLERK,
+        workload=WorkloadIdentity("permits", "1", "laptop"),
+        purpose="customer_service",
+        subject=applicant,
+    )
+
+
+def attempt(run, arguments: dict[str, str]) -> str:
+    try:
+        return run.act("permit.refund_fee", arguments, key=arguments["permit"]).external_ref
+    except ApprovalRequired:
+        return "waiting for a supervisor"
+    except PolicyDenied as refusal:
+        why = platform.why(refusal.action_id, reader="clerk-1", reason="trying it out")
+        return f"{refusal} (on record: {why})"
+
+
+run = start("APP-100")
+print("too much:      ", attempt(run, GOOD | {"amount": "900"}))
+print("someone else:  ", attempt(run, GOOD | {"applicant": "APP-200"}))
+print("not withdrawn: ", attempt(run, GOOD | {"permit": "PER-200"}))
+print("a good one:    ", attempt(run, GOOD))
+
+(item,) = platform.approvals.pending()
+platform.approvals.vote(
+    approval_id=item.approval_id,
+    approver=signed_in("supervisor-1", "permit_supervisor"),
+    outcome=DecisionOutcome.APPROVED,
+    packet_digest=item.packet_digest,
+    now=datetime.now(UTC),
+)
+print("after approval:", attempt(run, GOOD))
+print("asked again:   ", attempt(run, GOOD))
+print("refunds made:  ", len(office.refunds))
 ```
 
-Steps take `(run, state)` and return `StepOutcome.go(...)` or `StepOutcome.finish(...)`. A step
-that returns a destination outside its declared edges fails the run.
-
-Write the step body as though the call simply happens. If policy routes it to a human,
-`invoke_tool` raises `ApprovalRequired`, the runner checkpoints and pauses, and `resume()`
-re-enters the same step later. Your idempotency key makes that safe.
-
-## 6. Add sandbox cues so it runs in CI
-
-The offline judge needs to be taught your scenarios — see
-[ADR 0007](../decisions/0007-offline-judge-by-default.md) for why this is the trade, and
-`capabilities/sparring_partner/sandbox.py` for the pattern.
-
-```python
-Cue(when_question="evaluation data overlaps", when_state="random row split", weight=3.6)
-Cue(when_question="evaluation data overlaps", when_state="split by customer", weight=-3.0)
+```text output
+too much:       not_permitted (on record: amount_above_bound)
+someone else:   not_permitted (on record: subject_mismatch)
+not withdrawn:  not_permitted (on record: fact_missing:permit.withdrawn)
+a good one:     waiting for a supervisor
+after approval: payment/1
+asked again:    payment/1
+refunds made:   1
 ```
 
-Write both directions. A cue bank with only positive cues makes every fixture proposal look
-guilty.
+Write these attempts as tests, and check the other system in each of them. "It raised an error" is
+not proof. "No refund was made" is.
 
-## 7. Test the invariants, not the model
+## 8. Let something else attack it
 
-Assert what the platform did: the run paused, exactly one case exists, the prohibited
-capability was refused with this reason code, the chain verifies, the reconstruction has no
-unverified actions. `tests/test_sparring_partner_e2e.py` is the template.
+```python run
+from causeway.conformance import run_conformance
 
-## Checklist before you ship
+report = run_conformance(app)
+print("all controls hold:", report.ok)
+```
 
-- [ ] Every capability declares a tier, and you would defend it to a risk reviewer
-- [ ] Every mutating capability has a verifier and either a compensation or `irreversible=True`
-- [ ] Idempotency keys are deterministic from the run and the subject
-- [ ] Destinations are an allowlist on the capability, not a parameter the model chooses
-- [ ] The prohibited action for your domain is *registered* at R5, so the denial is
-      "prohibited", not "not found"
-- [ ] The workflow's commitment boundary (`irreversible_steps`) is where you expect
-- [ ] Falsifier thresholds and severities were set by someone who owns the risk
-- [ ] Tests assert platform behaviour, not model phrasing
+```text output
+all controls hold: True
+```
+
+It starts from your sample and changes one thing at a time. Then run `causeway lint` over your
+source, and the skill [`causeway-capability-review`](../development-cycle.md) on the
+declaration. The script behind the skill finds shapes. The skill reads what the code means.
+
+## A list to go through
+
+- [ ] One sentence, no "and", no "any"
+- [ ] The tier fits the worst result for the person it lands on
+- [ ] Every value a rule could care about is bound
+- [ ] Every argument has a pattern, choices or a type narrow enough to judge
+- [ ] Protected outputs have a label
+- [ ] A cumulative limit, or ten small ones get past the limit for a large one
+- [ ] The verifier looks for this action
+- [ ] The reconciler can say "I do not know"
+- [ ] The preview comes from the system of record
+- [ ] `writes_facts=True` if it changes something a rule relies on later
+- [ ] A test for the refusal you care about most
