@@ -24,7 +24,6 @@ from causeway.conformance import APP_CHECK, CHECKS, run_conformance
 from causeway.conformance.bench import Case
 from causeway.conformance.catalogue import WIRING_CHECK
 from causeway.conformance.report import NOT_TESTED
-from causeway.contracts.action import ActionIntent
 from causeway.contracts.delegation import Delegation
 from causeway.contracts.facts import FactCondition
 from causeway.contracts.identity import Principal
@@ -157,10 +156,9 @@ def _facts_never_age() -> Iterator[Guard]:
         yield TransactionGuard
 
 
-@contextlib.contextmanager
-def _any_repeat_is_the_same() -> Iterator[Guard]:
-    with mock.patch.object(ActionIntent, "effect_digest", "same"):
-        yield TransactionGuard
+class AnyRepeatIsTheSame(TransactionGuard):
+    def _request_tag(self, attempt: Any) -> str:
+        return "same"
 
 
 @contextlib.contextmanager
@@ -281,7 +279,7 @@ SUBTLE: dict[str, Callable[[], contextlib.AbstractContextManager[Guard]]] = {
     "Conflicting steps are not looked up": _plain(NobodyConflicts),
     "Votes count without checking their signature": _unsigned_votes_count,
     "The idempotency key is used as the caller typed it": _plain(PlainKeys),
-    "A repeat is not compared with the first call": _any_repeat_is_the_same,
+    "A repeat is not compared with the first call": _plain(AnyRepeatIsTheSame),
     "A repeat from another run gets the first run's output": _plain(SharesResults),
     "Output is returned whole": _plain(WholeOutput),
     "Permitted output is returned in clear": _plain(ClearOutput),

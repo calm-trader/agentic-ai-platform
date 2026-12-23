@@ -73,8 +73,9 @@ class ActionIntent:
     def effect_digest(self) -> str:
         """What the action would do, ignoring which attempt it is.
 
-        Two attempts under one idempotency key must agree on this. It is unsalted,
-        so it lives in the action table and is never written to the open ledger.
+        It holds the real values and is unsalted, so never write it to the open ledger,
+        and never let an agent learn whether two of them are equal. The guard compares
+        repeats by ``ActionRecord.request_tag`` instead.
         """
         return digest(self._effect())
 

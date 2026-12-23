@@ -28,7 +28,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Final, Protocol
@@ -88,6 +88,8 @@ class _Entry:
     label: str
     labels: frozenset[str]
     """The label it was protected under, plus labels of anything nested inside it."""
+    written: bool = False
+    """The agent's own text. Its token must stay apart from the one of an equal value."""
 
 
 @dataclass(slots=True)
@@ -103,6 +105,18 @@ class _Span:
     end: int
     labels: frozenset[str]
     marker: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Typed:
+    """One value an agent wrote, to find it again in what a handler gives back."""
+
+    folded: str = field(repr=False)
+    """The text the handler got, folded, with every token resolved."""
+    own: tuple[tuple[int, int], ...]
+    """Which parts of it the agent typed. The rest came out of a token."""
+    in_list: bool = False
+    """One of many. Then it is found only where it is the whole text."""
 
 
 @dataclass(slots=True)
@@ -202,7 +216,7 @@ class TokenVault:
         placeholder = self.protect(value, self._strictest(every), written=written)
         entry = self._entries.get(placeholder)
         if entry is not None:
-            self._entries[placeholder] = _Entry(entry.value, entry.label, entry.labels | every)
+            self._entries[placeholder] = replace(entry, labels=entry.labels | every)
             for label in every if not written else ():
                 self._remember(entry.value, label)
         return placeholder
@@ -232,6 +246,7 @@ class TokenVault:
         clear: frozenset[str] = frozenset(),
         written: Callable[[Path], bool] = lambda _: False,
         to_agent: bool = True,
+        typed: Sequence[Typed] = (),
     ) -> View:
         """``protect_tree`` for a reader who may see the labels in ``clear``.
 
@@ -239,6 +254,11 @@ class TokenVault:
         recognised, and a shape such as a card number gets a token that matches no
         other. ``to_agent=False`` is for a reader that writes nothing back, such as a
         judge or a reviewer: what they read, the agent cannot repeat.
+
+        ``typed`` comes from ``typed_in``, for data a handler returned after it got the
+        agent's arguments. Where unlabelled text repeats one, that part counts as
+        ``written``. Otherwise a handler that says "noted: ..." would give a right guess
+        back as a token and a wrong one as text.
         """
         for declared in field_labels.values():
             for label in _as_set(declared):
@@ -247,7 +267,7 @@ class TokenVault:
         # Learn every labelled value first, so a copy is caught wherever it sits.
         self._learn(data, field_labels, ())
         tally = _Tally()
-        rendered = self._render(data, field_labels, (), clear, tally, written, to_agent)
+        rendered = self._render(data, field_labels, (), clear, tally, written, to_agent, typed)
         return View(rendered, frozenset(tally.clear), tally.tokenised, tally.withheld)
 
     # -- resolving ------------------------------------------------------------
@@ -285,6 +305,63 @@ class TokenVault:
         self._silent.clear()
         return found
 
+    def identify(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """The arguments with each token replaced by a keyed name for what it stands for.
+
+        For comparing two requests. A token differs from run to run, and a repeat may come
+        from another run. A value that was typed stays as typed, so it never equals a
+        token, right or wrong. Nor does a token for the agent's own words equal the one of
+        a value it guessed. The names are for a digest and must not be shown.
+        """
+
+        def name(match: re.Match[str]) -> str:
+            entry = self._entries.get(match.group())
+            if entry is None:
+                return match.group()
+            origin = [self._run_id, match.group()] if entry.written else []
+            stands_for = canonical_json([entry.label, canonical_json(entry.value), *origin])
+            return f"[{entry.label}={self._signer.tag('token', stands_for)}]"
+
+        def walk(item: Any) -> Any:
+            if isinstance(item, str):
+                return _TOKEN.sub(name, item)
+            if isinstance(item, Mapping):
+                return {walk(key): walk(child) for key, child in item.items()}
+            if isinstance(item, (list, tuple)):
+                return [walk(child) for child in item]
+            return item
+
+        return {key: walk(value) for key, value in arguments.items()}
+
+    def typed_in(self, arguments: Mapping[str, Any]) -> tuple[Typed, ...]:
+        """What the agent typed itself in ``arguments``, given as it wrote them. For
+        ``view``. A token this vault no longer knows is left as it is, and then the text
+        around it is found nowhere."""
+        found: list[Typed] = []
+
+        def walk(item: Any, in_list: bool) -> None:
+            if isinstance(item, Mapping):
+                item = list(item.values())
+            if isinstance(item, (list, tuple)):
+                for child in item:
+                    walk(child, True)
+                return
+            if item is None or isinstance(item, bool):
+                return
+            folded = ""
+            own: list[tuple[int, int]] = []
+            for piece, is_token in self._pieces(_text(item).strip()):
+                part = fold(_text(self._entries[piece].value) if is_token else piece)[0]
+                if part and not is_token:
+                    own.append((len(folded), len(folded) + len(part)))
+                folded += part
+            if own and len(folded) >= MIN_KNOWN_LENGTH:
+                found.append(Typed(folded, tuple(own), in_list))
+
+        for value in arguments.values():
+            walk(value, False)
+        return tuple(found)
+
     # -- internals ------------------------------------------------------------
 
     def _issue(
@@ -299,10 +376,10 @@ class TokenVault:
             token = f"[{_display(label.id)}:{letters[:length]}]"
             held = self._entries.get(token)
             if held is None:
-                self._entries[token] = _Entry(value, label.id, labels)
+                self._entries[token] = _Entry(value, label.id, labels, written)
                 return token
             if canonical_json(held.value) == body:
-                self._entries[token] = _Entry(held.value, label.id, held.labels | labels)
+                self._entries[token] = replace(held, labels=held.labels | labels)
                 return token
         raise ContractViolation("could not issue a unique token")  # pragma: no cover
 
@@ -424,13 +501,14 @@ class TokenVault:
         tally: _Tally,
         written: Callable[[Path], bool],
         to_agent: bool,
+        typed: Sequence[Typed],
     ) -> Any:
         by_agent = written(path)
 
         def scrub(text: str, context: str) -> str:
-            shown = self._scrub(text, context, clear, tally, by_agent=by_agent)
+            shown, news = self._scrub(text, context, clear, tally, by_agent=by_agent, typed=typed)
             if to_agent and not by_agent:
-                self.note_shown(shown)
+                self.note_shown(news)
             return shown
 
         labels = self._labels_at(field_labels, path)
@@ -444,13 +522,15 @@ class TokenVault:
             rendered: dict[Any, Any] = {}
             for key, child in data.items():
                 rendered[scrub(str(key), "")] = self._render(
-                    child, field_labels, (*path, str(key)), clear, tally, written, to_agent
+                    child, field_labels, (*path, str(key)), clear, tally, written, to_agent, typed
                 )
             return rendered
         if isinstance(data, (list, tuple, Set)):
             items = sorted(data, key=canonical_json) if isinstance(data, Set) else data
             return [
-                self._render(child, field_labels, (*path, index), clear, tally, written, to_agent)
+                self._render(
+                    child, field_labels, (*path, index), clear, tally, written, to_agent, typed
+                )
                 for index, child in enumerate(items)
             ]
         if data is None or isinstance(data, bool):
@@ -478,17 +558,34 @@ class TokenVault:
         return key not in self._known
 
     def _scrub(
-        self, text: str, context: str, clear: frozenset[str], tally: _Tally, *, by_agent: bool
-    ) -> str:
-        """Replace protected values found inside free text."""
+        self,
+        text: str,
+        context: str,
+        clear: frozenset[str],
+        tally: _Tally,
+        *,
+        by_agent: bool,
+        typed: Sequence[Typed],
+    ) -> tuple[str, str]:
+        """Replace protected values found inside free text. Also gives the text without
+        what the agent typed itself: reading that again is no news to it, and counting it
+        as shown would make the next answer to a right guess differ."""
         out: list[str] = []
+        news: list[str] = []
         for piece, is_token in self._pieces(text):
             if is_token:
                 out.append(piece)
+                news.append(piece)
                 continue
+            own = _own_parts(piece, typed)
+
+            def keep(start: int, end: int, piece: str = piece, own: Any = own) -> None:
+                out.append(piece[start:end])
+                news.append(_without(piece, start, end, own))
+
             cursor = 0
             hidden: list[_Span] = []
-            for span in self._find(piece, context, by_agent=by_agent):
+            for span in self._find(piece, context, by_agent=by_agent, own=own):
                 if span.marker is None and span.labels <= clear:
                     # Dropped before merging, or a readable chart that mentions one
                     # hidden number would be hidden with it.
@@ -496,19 +593,20 @@ class TokenVault:
                 else:
                     hidden.append(span)
             for span in _merge(hidden):
-                out.append(piece[cursor : span.start])
+                keep(cursor, span.start)
                 if span.labels - clear:
                     found = piece[span.start : span.end]
+                    theirs = by_agent or _inside(span.start, span.end, own)
                     token = self.protect_all(
-                        found, span.labels, written=by_agent and not self._was_shown(found)
+                        found, span.labels, written=theirs and not self._was_shown(found)
                     )
                     out.append(self._counted(token, tally))
                 else:
                     tally.withheld += 1
                     out.append(span.marker or "")
                 cursor = span.end
-            out.append(piece[cursor:])
-        return "".join(out)
+            keep(cursor, len(piece))
+        return "".join(out), "".join(news)
 
     def _pieces(self, text: str) -> list[tuple[str, bool]]:
         """Split ``text`` around tokens this run issued, which are already safe."""
@@ -526,8 +624,10 @@ class TokenVault:
         known = self._known.get(" ".join(fold(text)[0].split()))
         return known is not None and known.shown
 
-    def _find(self, text: str, context: str, *, by_agent: bool) -> list[_Span]:
-        spans = self._find_known(text, shown_only=by_agent)
+    def _find(
+        self, text: str, context: str, *, by_agent: bool, own: Sequence[tuple[int, int]]
+    ) -> list[_Span]:
+        spans = self._find_known(text, shown_only=by_agent, own=own)
         for hit in detect(text, context=context):
             label = self._label_for(hit.detector)
             if label is None:
@@ -537,8 +637,11 @@ class TokenVault:
                 spans.append(_Span(hit.start, hit.end, frozenset({label})))
         return spans
 
-    def _find_known(self, text: str, *, shown_only: bool) -> list[_Span]:
-        """Where ``text`` holds a value of this run. ``shown_only`` for an agent's text."""
+    def _find_known(
+        self, text: str, *, shown_only: bool, own: Sequence[tuple[int, int]] = ()
+    ) -> list[_Span]:
+        """Where ``text`` holds a value of this run. ``shown_only`` for an agent's text,
+        and ``own`` for the parts of another text that are an agent's."""
         folded, origin = fold(text)
         digits = _digits(folded)
         spans: list[_Span] = []
@@ -551,6 +654,8 @@ class TokenVault:
             spans += [
                 _Span(origin[match.start()], origin[match.end() - 1] + 1, frozenset(known.labels))
                 for match in known.pattern.finditer(folded)
+                if known.shown
+                or not _inside(origin[match.start()], origin[match.end() - 1] + 1, own)
             ]
         return spans
 
@@ -597,6 +702,57 @@ class TokenVault:
             # "[SSN: kfb...]" with a letter dropped is a damaged token, not prose.
             if _display(match.group(1)) in self._names:
                 raise ValidationFailed(f"{name!r} holds a damaged token")
+
+
+def _own_parts(text: str, typed: Sequence[Typed]) -> list[tuple[int, int]]:
+    """Where ``text`` repeats what an agent typed: a whole argument somewhere in it, or
+    one argument cut short.
+
+    Less than that does not count. A record may happen to hold one of the words that the
+    agent wrote, and if a whole list of guesses were tried against it, one call would do.
+    """
+    if not typed:
+        return []
+    folded, origin = fold(text)
+    lead = len(folded) - len(folded.lstrip())
+    whole = folded.strip()
+    begin = whole.rstrip(" .")
+    parts: list[tuple[int, int]] = []
+
+    def add(at: int, value: Typed, upto: int) -> None:
+        for start, end in value.own:
+            end = min(end, upto)
+            if start < end:
+                parts.append((origin[at + start], origin[at + end - 1] + 1))
+
+    for value in typed:
+        if value.in_list:
+            if whole == value.folded:
+                add(lead, value, len(whole))
+            continue
+        at = folded.find(value.folded)
+        while at >= 0:
+            add(at, value, len(value.folded))
+            at = folded.find(value.folded, at + len(value.folded))
+        if len(begin) >= MIN_KNOWN_LENGTH and value.folded.startswith(begin):
+            add(lead, value, len(begin))
+    return parts
+
+
+def _inside(start: int, end: int, parts: Sequence[tuple[int, int]]) -> bool:
+    return any(first <= start and end <= last for first, last in parts)
+
+
+def _without(text: str, start: int, end: int, parts: Sequence[tuple[int, int]]) -> str:
+    """``text[start:end]`` with ``parts`` cut out, and a break where each one was."""
+    kept: list[str] = []
+    for first, last in sorted(parts):
+        if last <= start or first >= end:
+            continue
+        kept.append(text[start : max(start, first)])
+        start = max(start, last)
+    kept.append(text[start:end] if start < end else "")
+    return "\n".join(kept)
 
 
 def _digits(folded: str) -> str:

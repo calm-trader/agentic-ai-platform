@@ -39,6 +39,8 @@ def action(record: ActionRecord, *, action_digest: str) -> ActionRecord:
         signals={},
         obligations=frozenset(),
         agent_note="",
+        request_tag="",
+        written={},
         reason_code="",
         receipt=None
         if record.receipt is None

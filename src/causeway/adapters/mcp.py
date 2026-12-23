@@ -33,7 +33,6 @@ import json
 import os
 import sys
 from collections.abc import Mapping
-from contextlib import suppress
 from decimal import Decimal
 from typing import IO, TYPE_CHECKING, Any, Final
 
@@ -272,8 +271,8 @@ class McpServer:
         capability = self._capabilities.get(name)
         try:
             if capability is not None:
-                with suppress(CausewayError):  # so that "10" and "10.00" are one payment
-                    arguments = capability.normalise(arguments)
+                # So that "10" and "10.00" are one payment, also next to a token.
+                arguments = capability.as_written(arguments)
             return f"action:{digest([name, arguments])}"
         except (TypeError, ValueError, RecursionError):
             return "unreadable"  # dispatch refuses the same arguments for the same reason

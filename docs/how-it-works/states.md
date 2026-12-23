@@ -31,6 +31,11 @@ again, or a new one?
   nothing landed, and trying again is safe.
 - A proposal that nobody is working on lets go of its key after five minutes. If its process was only
   slow, that process finds the action closed and cannot start it.
+- The same request means the same words. `40` and `40.00` are one amount. A token and the value behind it are
+  two requests, or a repeat would tell the agent whether it guessed the value. A new version of the capability
+  does not make an old request new. An action that was waiting for a person then goes `stale`.
+- A read has no key and is never answered from memory. If the same run repeats a read that waits for a person,
+  that read continues, with every check.
 - `unknown` holds its key. In 0.1 a timeout freed it, and the retry paid twice.
 - A key belongs to one person and one capability, so nobody can block a colleague's payment by using the key
   first. It also means that a colleague with the same key starts a second action.

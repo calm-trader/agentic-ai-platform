@@ -376,6 +376,31 @@ class Capability:
             validator(normalised)
         return normalised
 
+    def as_written(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """The arguments in one spelling each, to tell a repeat from a new request.
+
+        It checks nothing and never raises for a bad value. A token usually fails the
+        value's own pattern, so each argument is taken alone: one that cannot be
+        normalised is only trimmed, and the others still are. No semantic validator runs,
+        because it would be handed the token and may fail on it in any way it likes.
+        """
+        specs = {spec.name: spec for spec in self.arguments}
+        spelled: dict[str, Any] = {}
+        for name, value in arguments.items():
+            try:
+                spelled[name] = specs[name].normalise(value)
+            except (KeyError, ValidationFailed):
+                spelled[name] = _trimmed(value)
+        return spelled
+
+
+def _trimmed(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value):
+        return sorted({item.strip() for item in value})
+    return value
+
 
 def _declared(value: Any) -> Any:
     """A declaration as plain data, the same in every process."""

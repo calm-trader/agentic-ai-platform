@@ -166,6 +166,13 @@ class ActionRecord:
     run it or take its digest. A repeat of its key is a duplicate, and that is all."""
     action_digest: str = ""
     """Set when redacted, because the intent can no longer produce it."""
+    request_tag: str = ""
+    """Keyed digest of what the agent wrote: capability, purpose and arguments, with each
+    token as a token. A repeat is compared by this and never by the real values, or a
+    typed guess under a used key would be told right from wrong."""
+    written: Mapping[str, Any] = field(default_factory=dict)
+    """The arguments as the agent wrote them, tokens and all. Says later which words in
+    an output are the agent's own."""
     resource_tag: str = ""
     """Keyed stand-in for the resource. It survives disposal, so whoever set up a payee
     is still known as such when the payee's name is gone."""
@@ -365,6 +372,18 @@ class Store(Protocol):
         A run that has ended stays ended. Once the stored ``status`` is one of
         ``ENDED_RUNS``, any later save raises ``ContractViolation``, checked in the same
         transaction, so a process that did not hear about the end cannot undo it.
+        """
+        ...
+
+    def swap_run(
+        self, run_id: str, state: Mapping[str, Any], *, was: Mapping[str, Any] | None
+    ) -> bool:
+        """``save_run``, but only if the stored checkpoint still equals ``was``, checked in
+        the same transaction. ``None`` means that there is none yet.
+
+        ``False`` means that somebody else saved first, and nothing was changed: load it
+        again. Two servers that count one budget need this, or each would write its own
+        number over the other's. Raises for an ended run, as ``save_run`` does.
         """
         ...
 

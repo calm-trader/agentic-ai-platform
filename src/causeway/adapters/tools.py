@@ -308,6 +308,8 @@ def _turned_away(run: AgentRun, reason_code: str, name: str, code: PublicCode) -
     except BudgetExhausted as spent:
         run.reject(spent.reason_code, name, code=PublicCode.LIMIT_REACHED)
         return _refused(PublicCode.LIMIT_REACHED)
+    except PolicyDenied as refusal:
+        return _refused(refusal.public_code)  # the run has ended
     except CausewayError:
         return _refused(PublicCode.UNAVAILABLE)
     return _refused(code)

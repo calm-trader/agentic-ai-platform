@@ -81,7 +81,7 @@ These stay open after everything above works. Somebody in your organisation shou
 
 ## Guessing a hidden value
 
-The guard does not tell an agent that a guess is right. Six limits remain:
+The guard does not tell an agent that a guess is right. Eight limits remain:
 
 1. **Guessing is not prevented. Only the guard's confirmation is.** Your own systems can still confirm. If a
    capability, a fact or a rule gives a different result depending on the hidden value, an agent can learn
@@ -96,6 +96,14 @@ The guard does not tell an agent that a guess is right. Six limits remain:
    user or from its training, the guard does not know that.
 6. **`run.ask` takes the agent's words as yours.** If your workflow puts text that the agent wrote into its
    state, a right guess there marks the run and a wrong one does not. A later refusal shows which.
+7. **An output without a label is judged by its words.** When a handler repeats an argument in such an
+   output, the guard takes the repeated part as the agent's own words and leaves it as typed. It cannot see
+   where a text came from. If a record holds exactly what the agent typed as a whole argument, and the field
+   has no label, that part comes back in clear, where another guess would have left a token. And if a
+   handler puts two arguments together, or changes the words, a right guess can still become a token. Give a
+   label to every field that comes out of a record.
+8. **A labelled output that repeats an argument** gives an equal value the same token, as in point 4. Do not
+   put a label on a field that only repeats what the agent wrote.
 
 ## What we did not look at
 

@@ -12,6 +12,7 @@ while the handler used the arguments.
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -44,7 +45,6 @@ from ..gateway.transaction_guard import public_code
 from ..judgment.counting import CountingJudge
 from ..knowledge.memory import MemoryEntry, MemoryScope
 from ..knowledge.retrieval import RetrievalResult
-from ..registry.capability import ArgumentSpec, ArgumentType
 from ..runtime.budgets import BudgetLedger
 from ..runtime.workflow import ENDED, RunState, RunStatus
 from ..verify.falsify import FalsificationReport, FalsificationSuite
@@ -167,19 +167,10 @@ class AgentRun:
 
     def _asked(self, capability_id: str, arguments: Mapping[str, Any], key: str | None) -> str:
         """What a call asks for, so that a step can be held to it. 40 and 40.00 are one."""
-        plain = dict(arguments)
-        for spec in self._numbers(capability_id):
-            if spec.name in plain:
-                # A bad number stays as it is. The guard refuses it and says so on file.
-                with suppress(CausewayError):
-                    plain[spec.name] = spec.normalise(plain[spec.name])
-        return digest({"capability": capability_id, "arguments": plain, "key": key})
-
-    def _numbers(self, capability_id: str) -> list[ArgumentSpec]:
-        if capability_id not in self.platform.registry.ids():
-            return []
-        specs = self.platform.registry.get(capability_id).arguments
-        return [spec for spec in specs if spec.type is ArgumentType.DECIMAL]
+        registry = self.platform.registry
+        if registry.has(capability_id):
+            arguments = registry.get(capability_id).as_written(arguments)
+        return digest({"capability": capability_id, "arguments": arguments, "key": key})
 
     def _pending_id(self) -> str:
         if self.pending is None:
@@ -298,21 +289,51 @@ class AgentRun:
 
     def keep_budget(self) -> None:
         """Store what this run uses as it goes, for a run without a workflow that must
-        survive a restart. Picks up what an earlier process used under the same run id."""
+        survive a restart. Picks up what an earlier process used under the same run id, and
+        shares one ceiling with any other process that holds it now."""
         store = self.platform.store
         raw = store.load_run(self.run_id)
         if raw is not None:
             self.budget.restore(raw["budget"])
             self.budget.resume()
-        state = self._without_workflow() if raw is None else RunState.from_json(raw)
-        if state.status in ENDED:
-            return  # the guard refuses whatever comes
+            if raw["status"] in ENDED:
+                return  # the guard refuses whatever comes
+        counted = self.budget.snapshot() if raw is None else raw["budget"]
+
+        lock = threading.Lock()
 
         def keep() -> None:
-            state.budget = self.budget.snapshot()
-            store.save_run(self.run_id, state.as_json())
+            # Another server may hold the same run. So what this one used since it last
+            # looked is added to what is on file, and the sum is what gets checked.
+            nonlocal counted
+            with lock:
+                while True:
+                    mine = self.budget.snapshot()
+                    raw = self._unless_ended()
+                    state = self._without_workflow() if raw is None else RunState.from_json(raw)
+                    if raw is None:
+                        state.budget = mine
+                    else:
+                        state.budget = self.budget.shared(raw["budget"], mine, counted)
+                    try:
+                        saved = store.swap_run(self.run_id, state.as_json(), was=raw)
+                    except ContractViolation:
+                        self._unless_ended()  # it ended just now, and this says so
+                        raise
+                    if saved:
+                        break
+                counted = state.budget
+                self.budget.catch_up(counted, mine)
 
         self.budget.keep = keep
+
+    def _unless_ended(self) -> Mapping[str, Any] | None:
+        """What is on file for this run. An ended run is refused like any other action of
+        one: nothing was tried, so nobody has to look whether it happened."""
+        raw = self.platform.store.load_run(self.run_id)
+        if raw is not None and raw["status"] in ENDED:
+            raise PolicyDenied("this run has ended", reason_code="run_ended")
+        return raw
 
     def _without_workflow(self) -> RunState:
         return RunState(

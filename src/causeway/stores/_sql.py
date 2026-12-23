@@ -1059,13 +1059,37 @@ class SqlStore:
         """Checkpoint a run. Contract types and Decimals come back as they were."""
         text = codec.dumps(dict(state))
         with self._transaction() as db:
-            row = db.execute("SELECT state FROM runs WHERE run_id = ?", (run_id,)).fetchone()
-            if row is not None and codec.loads(row[0], dict).get("status") in ENDED_RUNS:
-                raise ContractViolation(f"run {run_id} has ended")
-            db.execute(
-                "INSERT OR REPLACE INTO runs VALUES (?, ?, ?)",
-                (run_id, to_rfc3339(self._clock()), text),
-            )
+            self._run_going(db, run_id)
+            self._put_run(db, run_id, text)
+
+    def swap_run(
+        self, run_id: str, state: Mapping[str, Any], *, was: Mapping[str, Any] | None
+    ) -> bool:
+        """Checkpoint a run unless somebody else did since. See ``Store.swap_run``."""
+        text = codec.dumps(dict(state))
+        expected = None if was is None else codec.dumps(dict(was))
+        with self._transaction() as db:
+            stored = self._run_going(db, run_id)
+            if stored != expected:
+                return False
+            self._put_run(db, run_id, text)
+        return True
+
+    @staticmethod
+    def _run_going(db: sqlite3.Connection, run_id: str) -> str | None:
+        """The stored checkpoint, if any. Refuses for a run that has ended."""
+        row = db.execute("SELECT state FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        if codec.loads(row[0], dict).get("status") in ENDED_RUNS:
+            raise ContractViolation(f"run {run_id} has ended")
+        return str(row[0])
+
+    def _put_run(self, db: sqlite3.Connection, run_id: str, text: str) -> None:
+        db.execute(
+            "INSERT OR REPLACE INTO runs VALUES (?, ?, ?)",
+            (run_id, to_rfc3339(self._clock()), text),
+        )
 
     def load_run(self, run_id: str) -> Mapping[str, Any] | None:
         """Load the last checkpoint."""

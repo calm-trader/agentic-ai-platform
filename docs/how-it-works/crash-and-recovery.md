@@ -73,7 +73,8 @@ def live() -> Platform:
 
 You may rotate the signing key. Keep `tag_key` the same for as long as a request could be repeated.
 
-A run's budget is stored before each piece of work is charged, so a restart does not refill it. A workflow
+A run's budget is stored before each piece of work is charged, so a restart does not refill it. Two tool servers on
+one session file share one budget, because each adds what it used to the number in the store. A workflow
 step that is run again must ask for the action it was waiting for. If it does not, the run fails with
 `left_waiting` and the action is closed.
 

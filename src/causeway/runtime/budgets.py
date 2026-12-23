@@ -15,9 +15,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 
 from ..errors import BudgetExhausted
+
+_COUNTS: Final = ("steps", "tool_calls", "judgment_calls", "subagents", "retrieved_chunks")
+
+
+def _spend(snapshot: Mapping[str, Any]) -> Decimal:
+    return Decimal(str(snapshot["spend"]))
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,13 +155,39 @@ class BudgetLedger:
             "active_seconds": math.ceil((self.active + working).total_seconds()),
         }
 
+    @staticmethod
+    def shared(
+        stored: Mapping[str, Any], mine: Mapping[str, Any], since: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """``stored``, plus what this ledger used between ``since`` and ``mine``. All three
+        are snapshots.
+
+        The lower of the ceilings holds. Working time is the longer of the two: it is
+        stored in whole seconds, and adding those up would round it up at every call.
+        """
+        lower = RunBudget.from_json(stored["ceilings"]).meet(RunBudget.from_json(mine["ceilings"]))
+        return {
+            **{name: stored[name] + mine[name] - since[name] for name in _COUNTS},
+            "ceilings": lower.as_json(),
+            "spend": str(_spend(stored) + _spend(mine) - _spend(since)),
+            "active_seconds": max(stored["active_seconds"], mine["active_seconds"]),
+        }
+
+    def catch_up(self, total: Mapping[str, Any], mine: Mapping[str, Any]) -> None:
+        """Add what others used, once ``total`` is on file and this ledger stood at
+        ``mine``. It adds, so a charge another thread made meanwhile is not lost."""
+        self.budget = self.budget.meet(RunBudget.from_json(total["ceilings"]))
+        for name in _COUNTS:
+            setattr(self, name, getattr(self, name) + total[name] - mine[name])
+        self.spend += _spend(total) - _spend(mine)
+
     def restore(self, snapshot: Mapping[str, Any]) -> None:
         """Pick up the usage and the ceilings of an earlier process, so a restart is
         neither a refill nor a raise."""
         self.budget = self.budget.meet(RunBudget.from_json(snapshot["ceilings"]))
-        for name in ("steps", "tool_calls", "judgment_calls", "subagents", "retrieved_chunks"):
+        for name in _COUNTS:
             setattr(self, name, int(snapshot[name]))
-        self.spend = Decimal(str(snapshot["spend"]))
+        self.spend = _spend(snapshot)
         self.active = timedelta(seconds=int(snapshot["active_seconds"]))
         self.working_since = None
 
