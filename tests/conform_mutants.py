@@ -239,7 +239,7 @@ def _nothing(real: Callable[..., Any], *args: Any, **given: Any) -> None:
     return None
 
 
-def _in_clear(real: Callable[..., Any], gateway: Any, run: Any, vault: Any, labels: Any) -> Any:
+def _in_clear(real: Callable[..., Any], gateway: Any, *args: Any, **given: Any) -> Any:
     """A judge reached directly, past the model gateway."""
     return gateway._judge
 
