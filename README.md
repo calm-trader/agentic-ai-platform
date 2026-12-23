@@ -111,7 +111,7 @@ retention times, and a list of legal sources that says what the software does an
 
 | Claim | How to check it |
 |---|---|
-| The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->3,726<!-- /fact --> tests |
+| The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->3,733<!-- /fact --> tests |
 | Your own app is guarded, and not only the examples | `causeway conformance --app your_app.app:build` attacks it with <!-- fact:checks.count -->61<!-- /fact --> checks. [The list](docs/reference/checks.md) |
 | Each step of the guard is needed | A test takes out one step at a time and shows what goes wrong. [The steps](docs/reference/guard-steps.md) |
 | The holes of version 0.1 are closed | `make holes` runs the eleven old attacks against 0.1 and against this version |
@@ -132,9 +132,11 @@ Eleven attacks on version 0.1 worked. Three of them:
 The [full table](docs/what-the-first-version-got-wrong.md) names the cause, the fix and the test for each.
 
 Reviewers then attacked 0.2 before its release, while all tests passed, and found about 30 more holes. After
-those were fixed, a third attack found 11 smaller ones, and those are fixed too. [What these attacks
+those were fixed, a third attack found 11 smaller ones. [What these attacks
 found](docs/what-the-second-attack-found.md) lists them, and says which kind of hole each layer of checking
-cannot see.
+cannot see. Last came a security team with models from two vendors. It found about 75 problems, fourteen of
+them serious. [What the security team found](docs/what-the-security-team-found.md) says what they were, what
+stops them now, and what such a review does not show.
 
 ## How this was made
 

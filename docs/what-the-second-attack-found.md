@@ -155,4 +155,5 @@ Four of these are not ways in: the read that never finished, the yes that could 
 and the ended run. There the guard blocked honest work or gave a wrong answer. People switch off a guard that
 stops good work, so we count them as holes too.
 
-A fourth round was not run. If you find a hole, please send a small failing example.
+We took this short list as a sign that little was left. It was not:
+[what the security team found](what-the-security-team-found.md).

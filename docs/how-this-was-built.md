@@ -15,6 +15,7 @@ result. This page says who did what, what each check found, and what nobody has 
 - Then one framework for three named industries: healthcare, banking and government.
 - Agent skills that test each stage of the work, and charts at several levels of detail.
 - Two teams of agents from two vendors, and a third model that answers design questions.
+- A security team with models from two vendors, after the work was thought to be finished.
 - Pushes go to one work branch, which this person allowed. Merging is this person's decision.
 
 <!-- OWNER-ACCOUNT: the owner's own words about these choices go here. -->
@@ -28,7 +29,8 @@ result. This page says who did what, what each check found, and what nobody has 
 | An adviser | Another model, which built nothing. It answered design questions and read the new code for holes |
 | Builder agents | Each owned some files in its own copy of the repository: policy, store, data protection, linter, the three industries, the sparring partner, command line, conformance, skills, tests, these pages |
 | Reviewer agents | Had not seen the work. One attacked the guard, one attacked data and evidence, one read and built as a newcomer, one compared each legal citation with its source |
-| Codex | A second vendor's agent. It reviewed the code and the pages, and built an app from the guides |
+| Codex | A second vendor's agent. It reviewed the code and the pages, and built an app from the guides. Later it was half of the security team |
+| Security team | Ten Claude Fable agents, nine to attack and check, and four Codex agents. They changed nothing, and others wrote the fixes |
 
 In the git history, version 0.1 is one commit of 18 September 2026. The commits of 0.2 begin on 22 December
 2026, and most of them name Claude Opus 5.6 as co-author. The history does not show how long the agents
@@ -47,6 +49,7 @@ it had tried.
 | Tests, a mutation study, the conformance suite, the linter | Mistakes during the build. None of the holes in the next row |
 | [Reviewer agents and Codex](what-the-second-attack-found.md), on the finished code | About 30 holes, while every test passed. Also a guide that paid a refund to the wrong person |
 | [A third attack](what-the-second-attack-found.md#the-third-attack), by one more agent, after the fixes | 11 findings, none critical. In four of them the guard blocked honest work or gave a wrong answer |
+| [A security team](what-the-security-team-found.md) from two vendors, after that | About 75 problems, fourteen of them serious. A second look at the fixes found 41 smaller ones |
 | The newcomer | Guides that left out what a real application needs, and claims on these pages that were not true |
 | The comparison of citations | Wrong or outdated entries in the profiles. An agent did this and not a lawyer |
 

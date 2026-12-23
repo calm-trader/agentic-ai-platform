@@ -2,7 +2,8 @@
 
 **For:** security, privacy and risk. **Status:** written by the team that built it, and reviewed by
 other AI agents and models. No outside firm has tested it. [What the last attack
-found](what-the-second-attack-found.md).
+found](what-the-second-attack-found.md), and [the security team after
+it](what-the-security-team-found.md).
 [Up: all pages](index.md) · [How this was built](how-this-was-built.md)
 
 ![Two ways to run the guard. In one process, a fooled model is contained and hostile code is not. In its own process under its own user, both are. Hostile code in the guard is contained in neither.](charts/where-to-run.svg)
