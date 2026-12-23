@@ -40,7 +40,6 @@ from itertools import accumulate
 from typing import Any, Final, Protocol
 
 from ..canonical import CanonicalEncodingError, canonical_json
-from ..contracts.identity import DataClass
 from ..contracts.labels import DataLabel, Fallback, LabelScheme
 from ..errors import ContractViolation, ValidationFailed
 from .detect import detect, detector_labels, fold
@@ -231,7 +230,6 @@ class TokenVault:
         self._known: dict[str, _Known] = {}
         self._composed: dict[str, str] = {}
         """Sentences ``resolve_tree`` completed, to the same sentence with its tokens."""
-        self._data_class = DataClass.PUBLIC
         self._names: dict[str, str] = {}
         for label in labels.all():
             name = _display(label.id)
@@ -248,16 +246,6 @@ class TokenVault:
     def run_id(self) -> str:
         """The run whose tokens these are."""
         return self._run_id
-
-    @property
-    def data_class(self) -> DataClass:
-        """The highest class of an unlabelled document this run has read. Kept next to the
-        tokens, so like them it is gone after a restart."""
-        return self._data_class
-
-    def note_class(self, data_class: DataClass) -> None:
-        """Remember the class of a document that was handed out. It never goes down."""
-        self._data_class = max(self._data_class, data_class, key=lambda item: item.rank)
 
     # -- protecting -----------------------------------------------------------
 

@@ -8,6 +8,7 @@ from decimal import Decimal
 from functools import partial
 from typing import Any
 
+from ..contracts.identity import DataClass
 from ..contracts.store import ActionRecord, ActionStatus, Store
 from ..errors import ContractViolation, DigestMismatch, ReplayDetected, StoreUnavailable
 from ..evidence import events
@@ -238,17 +239,23 @@ def _protected(place: Place) -> str:
     if first.protected_digest == second.protected_digest:
         fail("equal details have equal digests, so a short value can be guessed")
     ref = first.protected_ref or fail("an event with protected detail has no reference to it")
-    stranger = replace(make.AUDITOR, tenant="tenant-2")
-    for what, reader, reason in (
-        ("a read without a reason", make.AUDITOR, " "),
-        ("a read by somebody of another tenant", stranger, "audit"),
+    refused(
+        store,
+        "a read without a reason",
+        partial(store.protected, ref, reader=make.AUDITOR, reason=" "),
+        ContractViolation,
+    )
+    stranger = replace(make.AUDITOR, id="auditor-2", tenant="tenant-2")
+    with suppress(ContractViolation):
+        store.protected(ref, reader=stranger, reason="audit")
+        fail("a read by somebody of another tenant was accepted")
+    tried = store.events()[-1]
+    if (tried.event_type, tried.actor, tried.tenant) != (
+        events.POLICY_DENIED,
+        "auditor-2",
+        make.TENANT,
     ):
-        refused(
-            store,
-            what,
-            partial(store.protected, ref, reader=reader, reason=reason),
-            ContractViolation,
-        )
+        fail("a read by somebody of another tenant was refused and left no event")
     if store.protected(ref, reader=make.AUDITOR, reason="case 7") != {"note": "synthetic-detail"}:
         fail("protected detail does not come back as it was stored")
     read = store.events()[-1]
@@ -304,6 +311,20 @@ def _shared_state(place: Place) -> str:
             fail("a label added at the same moment as another was lost")
     if one.add_run_labels("run-other", frozenset()):
         fail("one run has the labels of another")
+    for number, (left, right) in enumerate(both(place)):
+        run_id = f"run-{number}"
+        low, high = DataClass.CONFIDENTIAL, DataClass.REGULATED
+        winners(
+            "two classes for one run",
+            [
+                partial(until_free, partial(left.raise_run_class, run_id, high)),
+                partial(until_free, partial(right.raise_run_class, run_id, low)),
+            ],
+        )
+        if {left.raise_run_class(run_id), right.raise_run_class(run_id, low)} != {high}:
+            fail("a run forgot the highest class it has read")
+    if one.raise_run_class("run-other") is not DataClass.PUBLIC:
+        fail("one run has the class of another")
     return "a switch worked across connections, and no label was lost"
 
 
@@ -320,6 +341,7 @@ def _restart(place: Place) -> str:
     state = {"step": 3, "total": Decimal("1.10"), "at": item.created_at}
     store.save_run(make.RUN, state)
     store.add_run_labels(make.RUN, frozenset({"account"}))
+    store.raise_run_class(make.RUN, DataClass.RESTRICTED)
     before = store.events()
     store = place.restart()
     kept = {
@@ -329,6 +351,7 @@ def _restart(place: Place) -> str:
         "a switch": store.switched_off(["all"]) == "all",
         "a checkpoint with its types": store.load_run(make.RUN) == state,
         "the labels of a run": store.add_run_labels(make.RUN, frozenset()) == {"account"},
+        "the class a run has read": store.raise_run_class(make.RUN) is DataClass.RESTRICTED,
         "the events": store.events() == before,
     }
     if lost := [what for what, there in kept.items() if not there]:

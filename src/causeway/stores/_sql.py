@@ -28,7 +28,7 @@ from typing import Any, Final, Self
 from ..canonical import canonical_json, to_rfc3339
 from ..contracts.evidence import EventDomain, EvidenceEvent
 from ..contracts.human import ApprovalItem, Vote
-from ..contracts.identity import Principal, check_reader
+from ..contracts.identity import DataClass, Principal, check_reader
 from ..contracts.limits import LimitCheck
 from ..contracts.store import (
     COUNTS_TOWARD_LIMITS,
@@ -54,7 +54,7 @@ from ..evidence.chain import EMPTY, check_link, event_from_json, protected_diges
 from ..ids import new_id
 from . import _redact, _rules, codec
 
-SCHEMA_VERSION: Final = 4
+SCHEMA_VERSION: Final = 5
 APPLICATION_ID: Final = 0x43575331
 """Marks the file as a Causeway store, so another program's file is refused."""
 
@@ -181,6 +181,7 @@ SCHEMA: Final = (
         PRIMARY KEY (run_id, label)
     )
     """,
+    "CREATE TABLE run_classes (run_id TEXT PRIMARY KEY, data_class TEXT NOT NULL)",
     "CREATE TABLE switches (scope TEXT PRIMARY KEY)",
 )
 
@@ -786,36 +787,50 @@ class SqlStore:
             if row is None:
                 raise ContractViolation("there is no protected detail with that reference")
             source = _event(row)
-            if source.tenant != reader.tenant:
-                raise ContractViolation("that protected detail belongs to another tenant")
-            stored = db.execute(
-                "SELECT salt, payload FROM protected WHERE ref = ?", (ref,)
-            ).fetchone()
-            if stored is None:
-                raise ContractViolation("that protected detail has been disposed of")
-            payload = _plain(stored[1])
-            if protected_digest(payload, stored[0]) != source.protected_digest:
-                raise EvidenceChainBroken("that protected detail was changed")
-            self._append(
-                db,
-                EventDraft(
-                    domain=EventDomain.HUMAN,
-                    event_type=names.PROTECTED_READ,
-                    run_id=source.run_id,
-                    tenant=source.tenant,
-                    actor=reader.id,
-                    payload={
-                        "ref": ref,
-                        "source_event_type": source.event_type,
-                        "source_sequence": source.sequence,
-                    },
-                    protected={"reason": reason},
-                    action_id=source.action_id,
-                    subject_ref=source.subject_ref,
-                    retention_class=source.retention_class,
-                ),
-                by_store=True,
-            )
+            foreign = source.tenant != reader.tenant
+            if foreign:
+                draft = names.reader_refused(
+                    reader, run_id=source.run_id, tenant=source.tenant, ref=ref
+                )
+                self._append(db, draft)
+            else:
+                payload = self._read_protected(db, source, reader, reason)
+        if foreign:  # out here, so that the record of it is kept
+            raise ContractViolation("that protected detail belongs to another tenant")
+        return payload
+
+    def _read_protected(
+        self, db: sqlite3.Connection, source: EvidenceEvent, reader: Principal, reason: str
+    ) -> Mapping[str, Any]:
+        ref = source.protected_ref
+        stored = db.execute(
+            "SELECT salt, payload FROM protected WHERE ref = ?", (ref,)
+        ).fetchone()
+        if stored is None:
+            raise ContractViolation("that protected detail has been disposed of")
+        payload = _plain(stored[1])
+        if protected_digest(payload, stored[0]) != source.protected_digest:
+            raise EvidenceChainBroken("that protected detail was changed")
+        self._append(
+            db,
+            EventDraft(
+                domain=EventDomain.HUMAN,
+                event_type=names.PROTECTED_READ,
+                run_id=source.run_id,
+                tenant=source.tenant,
+                actor=reader.id,
+                payload={
+                    "ref": ref,
+                    "source_event_type": source.event_type,
+                    "source_sequence": source.sequence,
+                },
+                protected={"reason": reason},
+                action_id=source.action_id,
+                subject_ref=source.subject_ref,
+                retention_class=source.retention_class,
+            ),
+            by_store=True,
+        )
         return payload
 
     def dispose(self, *, before: datetime, retention_class: str, authority: str) -> int:
@@ -1181,6 +1196,23 @@ class SqlStore:
             )
             rows = db.execute("SELECT label FROM run_labels WHERE run_id = ?", (run_id,)).fetchall()
         return frozenset(row[0] for row in rows)
+
+    def raise_run_class(
+        self, run_id: str, data_class: DataClass = DataClass.PUBLIC
+    ) -> DataClass:
+        """The highest class this run has read, once ``data_class`` counts too. Only grows."""
+        asking = data_class is DataClass.PUBLIC
+        with self._reading() if asking else self._transaction() as db:
+            row = db.execute(
+                "SELECT data_class FROM run_classes WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            held = DataClass.PUBLIC if row is None else DataClass(row[0])
+            if data_class.rank <= held.rank:
+                return held
+            db.execute(
+                "INSERT OR REPLACE INTO run_classes VALUES (?, ?)", (run_id, data_class.value)
+            )
+        return data_class
 
     def set_switch(self, scope: str, *, off: bool, by: str, reason: str) -> None:
         """Turn ``scope`` off or on again. See ``Store.set_switch``."""

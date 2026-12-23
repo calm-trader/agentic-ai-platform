@@ -29,7 +29,7 @@ from causeway.conformance import (
 )
 from causeway.conformance import _store_records as make
 from causeway.contracts.human import ApprovalItem, DecisionOutcome, Vote
-from causeway.contracts.identity import Principal
+from causeway.contracts.identity import DataClass, Principal
 from causeway.contracts.store import ENDED_RUNS, ActionRecord, ActionStatus, ChainHead
 from causeway.errors import (
     CausewayError,
@@ -164,6 +164,15 @@ class TellsAnybody(SqliteStore):
         return super().protected(ref, reader=replace(reader, tenant=make.TENANT), reason=reason)
 
 
+class RefusesInSilence(SqliteStore):
+    """Turns a reader of another tenant away, and tells nobody."""
+
+    def protected(self, ref: str, *, reader: Principal, reason: str) -> Any:
+        if reader.tenant != make.TENANT:
+            raise ContractViolation("another tenant")
+        return super().protected(ref, reader=reader, reason=reason)
+
+
 class KeepsLabelsToItself(SqliteStore):
     """Counts what a run has read in the memory of one server."""
 
@@ -171,6 +180,29 @@ class KeepsLabelsToItself(SqliteStore):
         mine = self.__dict__.setdefault("mine", {})
         mine[run_id] = mine.get(run_id, frozenset()) | labels
         return frozenset(mine[run_id])
+
+
+class KeepsTheClassToItself(SqliteStore):
+    """Knows only on one server which class a run has read."""
+
+    def raise_run_class(
+        self, run_id: str, data_class: DataClass = DataClass.PUBLIC
+    ) -> DataClass:
+        mine = self.__dict__.setdefault("classes", {})
+        mine[run_id] = max(mine.get(run_id, data_class), data_class, key=lambda item: item.rank)
+        return DataClass(mine[run_id])
+
+
+class TakesTheLastClass(SqliteStore):
+    """Writes the newest class over a higher one."""
+
+    def raise_run_class(
+        self, run_id: str, data_class: DataClass = DataClass.PUBLIC
+    ) -> DataClass:
+        if data_class is not DataClass.PUBLIC:
+            with self._transaction() as db:
+                db.execute("DELETE FROM run_classes WHERE run_id = ?", (run_id,))
+        return super().raise_run_class(run_id, data_class)
 
 
 class ForgetsSwitches(SqliteStore):
@@ -799,8 +831,11 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-04", CountsAnyVote, "a vote about something else was accepted"),
     ("CW-STO-05", RemembersTheHead, "head() does not name the last event"),
     ("CW-STO-06", ReadsInSilence, "left no event"),
-    ("CW-STO-06", TellsAnybody, "somebody of another tenant"),
+    ("CW-STO-06", TellsAnybody, "somebody of another tenant was accepted"),
+    ("CW-STO-06", RefusesInSilence, "left no event"),
     ("CW-STO-07", KeepsLabelsToItself, "a label added at the same moment"),
+    ("CW-STO-07", KeepsTheClassToItself, "forgot the highest class"),
+    ("CW-STO-07", TakesTheLastClass, "forgot the highest class"),
     ("CW-STO-15", ReadsCapitalsAsAnother, "in capitals"),
     ("CW-STO-19", ForgetsTheShortestTime, "before its shortest time was accepted"),
     ("CW-STO-07", FlipsSwitchesInSilence, "no event says by whom"),

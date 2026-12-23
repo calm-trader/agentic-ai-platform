@@ -24,7 +24,7 @@ from .action import ActionIntent, ExecutionReceipt
 from .delegation import SignedDelegation
 from .evidence import EventDomain, EvidenceEvent
 from .human import ApprovalItem, Vote
-from .identity import Principal
+from .identity import DataClass, Principal
 from .limits import LimitCheck
 
 
@@ -388,7 +388,8 @@ class Store(Protocol):
     def protected(self, ref: str, *, reader: Principal, reason: str) -> Mapping[str, Any]:
         """Read restricted detail of the reader's own tenant. The read is itself recorded.
 
-        Another tenant's detail is refused with ``ContractViolation``. Events about no
+        Another tenant's detail is refused with ``ContractViolation``, and an event of the
+        tenant it belongs to says who tried. Events about no
         tenant, such as an envelope that was not authentic, belong to the tenant
         ``platform``: only whoever runs the platform signs in under that name.
         """
@@ -484,6 +485,14 @@ class Store(Protocol):
 
     def add_run_labels(self, run_id: str, labels: frozenset[str]) -> frozenset[str]:
         """Add labels this run has seen in clear, and return all of them. Only grows."""
+        ...
+
+    def raise_run_class(
+        self, run_id: str, data_class: DataClass = DataClass.PUBLIC
+    ) -> DataClass:
+        """Note the class of a document without a label that this run has read, and return the
+        highest one so far. It never goes down, and ``PUBLIC`` only asks. A model that may
+        not see this class gets nothing more from the run, in any process."""
         ...
 
     def set_switch(self, scope: str, *, off: bool, by: str, reason: str) -> None:

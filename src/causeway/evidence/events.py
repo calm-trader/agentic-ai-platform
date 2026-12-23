@@ -27,12 +27,14 @@ from typing import TYPE_CHECKING, Any, Final
 
 from ..canonical import canonical_json, one_spelling
 from ..contracts.evidence import EventDomain
+from ..contracts.policy import PublicCode
 from ..contracts.store import EventDraft
 from ..errors import ContractViolation
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..authority.signer import Signer
     from ..contracts.delegation import Delegation
+    from ..contracts.identity import Principal
 
 PLATFORM: Final = "platform"
 """Run and tenant id on events that belong to the deployment, not to one run."""
@@ -358,6 +360,26 @@ def subject_ref(signer: Signer, *, tenant: str, subject: str) -> str:
     if "|" in tenant or "|" in subject:
         return signer.tag("subject", f"||{json.dumps([tenant, subject])}")
     return signer.tag("subject", f"{tenant}|{subject}")
+
+
+def reader_refused(reader: Principal, *, run_id: str, tenant: str, **what: str) -> EventDraft:
+    """Somebody asked to read what belongs to another tenant. Its owner sees who tried.
+
+    Without the action's id in the open: ``why`` answers why that was refused.
+    """
+    return EventDraft(
+        domain=EventDomain.HUMAN,
+        event_type=POLICY_DENIED,
+        run_id=run_id,
+        tenant=tenant,
+        actor=reader.id,
+        payload={"public_code": PublicCode.NOT_PERMITTED.value, "retryable": False},
+        protected={
+            "reason_code": "reader_of_another_tenant",
+            "reader_tenant": reader.tenant,
+            **what,
+        },
+    )
 
 
 def hidden_value_written(

@@ -590,7 +590,7 @@ class AgentRun:
         for chunk in result.chunks:
             vault.note_shown(chunk.text)
             if chunk.label is None:
-                vault.note_class(chunk.classification)
+                self.platform.store.raise_run_class(self.run_id, chunk.classification)
         self.budget.charge_retrieval(len(result.chunks))
         self.record(
             events.RETRIEVAL_PERFORMED,

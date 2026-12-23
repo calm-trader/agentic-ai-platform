@@ -44,7 +44,7 @@ from ..contracts.identity import (
     check_principal,
     check_reader,
 )
-from ..contracts.policy import PolicyDecision, PublicCode
+from ..contracts.policy import PolicyDecision
 from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
 from ..errors import ContractViolation, ReplayDetected, SignatureInvalid
@@ -329,19 +329,8 @@ class HumanDecisionService:
         if reader.tenant == item.tenant:
             return
         self._store.append(
-            EventDraft(
-                domain=EventDomain.HUMAN,
-                event_type=events.POLICY_DENIED,
-                run_id=item.run_id,
-                tenant=item.tenant,
-                actor=reader.id,
-                payload={"public_code": PublicCode.NOT_PERMITTED.value, "retryable": False},
-                # Without the action's id in the open: ``why`` answers why that was refused.
-                protected={
-                    "reason_code": "reader_of_another_tenant",
-                    "approval_id": item.approval_id,
-                    "reader_tenant": reader.tenant,
-                },
+            events.reader_refused(
+                reader, run_id=item.run_id, tenant=item.tenant, approval_id=item.approval_id
             )
         )
         raise ContractViolation("this approval belongs to another tenant")

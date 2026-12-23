@@ -122,7 +122,7 @@ build a control on it.
 | Part | Holds | Who can read it |
 |---|---|---|
 | Open | Ids, codes, counts, times. A fixed list for each kind of event | Whoever can read the store |
-| Protected | Arguments, exact reasons, facts, results | `store.protected()` asks who signed in and why, and refuses another tenant. Each read is an event |
+| Protected | Arguments, exact reasons, facts, results | `store.protected()` asks who signed in and why, and refuses another tenant. Each read is an event, and so is a refusal for another tenant |
 | Approval packet | What the approver is shown, in clear | `platform.approvals.look()` asks the same, and refuses another tenant. Each look is an event, and nobody can vote without one |
 
 The queue, `platform.approvals.pending(reader=...)`, shows no values, and only the reader's own tenant.
@@ -141,9 +141,10 @@ the run, like any other clear value.
 - A document about a person or a case goes only to a run that names this person or case.
 - A document whose class is not on the card of your app's `agent_model` is left out. If the app names no such
   model, your own code is the reader and gets it.
-- After that, no model whose card is lower gets anything from this run. The run forgets the class when the
-  process restarts. It does not forget a label, so use one where that matters.
+- After that, no model whose card is lower gets anything from this run. The store keeps the class next to
+  the labels of the run, so this also holds after a restart and in another process.
 
-`run.remember` keys every note to its tenant and its run, person or case. It refuses a card security code.
+`run.remember` keys every note to its tenant and its run, person or case. The note keeps the labels and the
+class of what its run has read, and a run that reads the note has read them too. It refuses a card security code.
 Working notes go when the run ends. The memory in this repository lives in the process. For real use,
 connect your own.

@@ -72,6 +72,7 @@ class FakeStore:
 
     drafts: list[EventDraft] = field(default_factory=list)
     run_labels: dict[str, frozenset[str]] = field(default_factory=dict)
+    run_classes: dict[str, DataClass] = field(default_factory=dict)
     off: set[str] = field(default_factory=set)
     broken: bool = False
 
@@ -87,6 +88,13 @@ class FakeStore:
     def add_run_labels(self, run_id: str, labels: frozenset[str]) -> frozenset[str]:
         self.run_labels[run_id] = self.run_labels.get(run_id, frozenset()) | labels
         return self.run_labels[run_id]
+
+    def raise_run_class(
+        self, run_id: str, data_class: DataClass = DataClass.PUBLIC
+    ) -> DataClass:
+        held = self.run_classes.get(run_id, DataClass.PUBLIC)
+        self.run_classes[run_id] = max(held, data_class, key=lambda item: item.rank)
+        return self.run_classes[run_id]
 
     def switched_off(self, scopes: Sequence[str]) -> str | None:
         return next((scope for scope in scopes if scope in self.off), None)

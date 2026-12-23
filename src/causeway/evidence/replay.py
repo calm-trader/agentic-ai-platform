@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any, Final
 
 from ..contracts.evidence import EventDomain, EvidenceEvent
-from ..contracts.identity import Principal, check_principal
+from ..contracts.identity import Principal, check_reader
 from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
 from ..errors import ContractViolation, EvidenceChainBroken
@@ -183,7 +183,7 @@ def forensic_package(
     A package from a broken chain is still made, and says so. An investigator needs
     it most then.
     """
-    check_principal(reader)
+    check_reader(reader)
     if not reason.strip():
         raise ContractViolation("a forensic package needs a reader and a reason")
     error: str | None = None
@@ -196,6 +196,7 @@ def forensic_package(
     if not run_events:
         raise ContractViolation(f"there is no evidence for run {run_id!r}")
     if run_events[0].tenant != reader.tenant:
+        store.append(names.reader_refused(reader, run_id=run_id, tenant=run_events[0].tenant))
         raise ContractViolation("this run belongs to another tenant")
     store.append(
         EventDraft(

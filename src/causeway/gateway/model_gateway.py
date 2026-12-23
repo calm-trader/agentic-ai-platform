@@ -283,7 +283,9 @@ class ModelGateway:
     ) -> _Outbound:
         """Steps 1 to 4: check, mask, and raise the mark. Raises without sending."""
         try:
-            card = self._choose(run, model_id, fallback=fallback, read=vault.data_class)
+            card = self._choose(
+                run, model_id, fallback=fallback, read=self._store.raise_run_class(run.run_id)
+            )
         except ModelRefused as exc:
             self._record_refusal(run, model_id, exc.reason_code, exc.detail)
             raise

@@ -24,6 +24,11 @@ exactly, so "Kim" and "kim" are two people here, and one of them could approve w
 id, a tenant or a role is refused if it has white space around it, holds a character that nobody can see, or
 is not in Unicode's composed form (NFC).
 
+**Never give a customer the tenant name `platform`.** It is kept for the people who run the platform.
+`platform.begin` refuses it, but the calls that read evidence do not: whoever signs in under that name reads
+the events that belong to no tenant, such as the reason for a switch. That reason can be about any of your
+tenants. So let your sign-in give this name to operators only, and refuse it where customers choose a name.
+
 ## Facts
 
 ```python
@@ -61,6 +66,9 @@ back with a no before that. The new vote is added beside the old one, and `appro
 `Vote.bars` says whether an old vote is in the way. Look at the old votes in the transaction that writes the
 new one. A unique key on person and approval is too strict. With `cast_before`, also refuse a vote whose
 person has voted since the caller looked.
+
+What a run has read may only grow: `add_run_labels` and `raise_run_class` lose nothing when two processes
+write at the same moment, and each sees what the other wrote.
 
 **Test it before you use it.** Write one function that takes a name and opens the store of that name:
 empty the first time, the same data every time after. `run_store_contract` attacks what it opens. It

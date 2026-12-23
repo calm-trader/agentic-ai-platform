@@ -81,6 +81,9 @@ class MemoryEntry:
     shapes: frozenset[str] = frozenset()
     """Labels of what the detectors found in the text, such as an email address. They tie
     the entry to its subject like ``labels``. When it is read only the shapes are masked."""
+    data_class: DataClass = DataClass.PUBLIC
+    """The highest class of a document without a label that the writing run had read. A run
+    that reads the entry has read that class too."""
     subject: str | None = None
     confidence: float = 1.0
     expires_at: datetime | None = None
@@ -138,7 +141,8 @@ class MemoryPlane:
         """Store an entry for its owner.
 
         The entry's labels are those given, those of any token in the text, and
-        everything the run has read in clear, because the text may restate it. Without
+        everything the run has read in clear, because the text may restate it. The class of
+        the documents it has read goes along for the same reason. Without
         that, a note would carry protected data out of one run and into another with
         nothing to show for it. ``ttl`` can shorten the scope's lifetime, not extend it.
         """
@@ -180,6 +184,7 @@ class MemoryPlane:
             provenance=provenance,
             labels=carried,
             shapes=frozenset(filter(None, shapes)),
+            data_class=self._evidence().raise_run_class(body.run_id),
             subject=body.subject,
             confidence=confidence,
             expires_at=moment + lifetime if lifetime is not None else None,
@@ -218,6 +223,7 @@ class MemoryPlane:
         self._record(body, MEMORY_READ, scope, found, {"key": key})
         if entry is None:
             return None
+        self._evidence().raise_run_class(body.run_id, entry.data_class)
         return _shown(entry, vault)
 
     def forget(
