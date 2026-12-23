@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 
 from ..authority.signer import Signer
@@ -67,6 +68,12 @@ class Tally:
     votes: tuple[Vote, ...]
 
 
+def _money(amount: Decimal) -> str:
+    """An amount as people write it: ``40.00`` for 40, and never rounded."""
+    whole, _, rest = f"{amount:f}".partition(".")
+    return f"{whole}.{rest.ljust(2, '0')}"
+
+
 class HumanDecisionService:
     """Opens review items, takes votes, and counts them."""
 
@@ -96,8 +103,12 @@ class HumanDecisionService:
         excluded: frozenset[str] = frozenset(),
         after_the_fact: bool = False,
         expires_at: datetime | None = None,
+        approval_id: str | None = None,
     ) -> ApprovalItem:
-        """Open one item for one action. The packet is rendered here, from the action."""
+        """Open one item for one action. The packet is rendered here, from the action.
+
+        With an ``approval_id``, a second item under the same id is refused.
+        """
         requirement = capability.approval or FALLBACK_REQUIREMENT
         packet = EvidencePacket(
             title=capability.summary,
@@ -111,7 +122,7 @@ class HumanDecisionService:
             subject=intent.subject,
             destination=intent.destination,
             amount_display=(
-                f"{intent.amount} {intent.currency}" if intent.amount is not None else None
+                f"{_money(intent.amount)} {intent.currency}" if intent.amount is not None else None
             ),
             facts=tuple(f"{f.name}: {f.holds} ({f.source} {f.ref})" for f in decision.facts),
             signals=tuple(f"{k}={v:.2f}" for k, v in sorted(decision.signals.items())),
@@ -120,7 +131,7 @@ class HumanDecisionService:
             agent_note=agent_note,
         )
         item = ApprovalItem(
-            approval_id=new_approval_id(),
+            approval_id=approval_id or new_approval_id(),
             action_id=intent.action_id,
             action_digest=intent.digest,
             packet_digest=packet.digest,

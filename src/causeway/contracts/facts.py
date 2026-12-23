@@ -104,7 +104,13 @@ class FactCondition:
 
 @runtime_checkable
 class FactProvider(Protocol):
-    """An adapter over one system of record."""
+    """An adapter over one system of record.
+
+    Stamp ``Fact.observed_at`` with ``request.at``, or with an earlier time when the
+    record was really read earlier. ``causeway.gateway.facts.answer`` stamps it for you.
+    Your own clock is usually a little later than ``request.at``, and a fact from after
+    the request is refused, always and without a retry.
+    """
 
     @property
     def names(self) -> frozenset[str]:

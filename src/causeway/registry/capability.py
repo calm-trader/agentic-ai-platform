@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
-from typing import Any
+from typing import Any, Final
 
 from ..canonical import digest
 from ..contracts.action import ActionIntent, CredentialGrant
@@ -44,6 +44,27 @@ class ArgumentType(StrEnum):
     BOOLEAN = "boolean"
     ENUM = "enum"
     STRING_LIST = "string_list"
+
+
+MAX_DECIMAL_PLACES: Final = 64
+"""On either side of the point. Beyond it a short text such as ``1E+999999`` would unfold
+into a million digits."""
+
+
+def _plain(amount: Decimal, name: str) -> Decimal:
+    """The one spelling of a number: 40, 40.00 and 4E+1 all become ``Decimal("40")``.
+
+    Works on the text, because ``Decimal.normalize`` rounds to the context's precision.
+    """
+    exponent = amount.as_tuple().exponent
+    if not isinstance(exponent, int) or not (
+        exponent >= -MAX_DECIMAL_PLACES and amount.adjusted() <= MAX_DECIMAL_PLACES
+    ):
+        raise ValidationFailed(f"{name!r} is out of range")
+    if amount == 0:
+        return Decimal(0)
+    text = f"{amount:f}"
+    return Decimal(text.rstrip("0").rstrip(".") if "." in text else text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,7 +111,7 @@ class ArgumentSpec:
                     raise ValidationFailed(f"{self.name!r} must be a decimal") from exc
                 if not amount.is_finite():
                     raise ValidationFailed(f"{self.name!r} must be finite")
-                return amount
+                return _plain(amount, self.name)
             case ArgumentType.BOOLEAN:
                 if not isinstance(value, bool):
                     raise ValidationFailed(f"{self.name!r} must be a boolean")

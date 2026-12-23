@@ -20,10 +20,11 @@ import pytest
 from causeway.contracts.action import ResultClass
 from causeway.contracts.delegation import BreakGlass
 from causeway.contracts.store import ActionStatus
-from causeway.errors import ApprovalRequired, CausewayError
+from causeway.errors import ApprovalRequired, CausewayError, PolicyDenied
 from causeway.evidence import events
 from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS
 from causeway.policy.pack import Rule, RuleEffect
+from causeway.sdk import AgentRun
 from causeway.stores import codec
 from guard_kit import (
     LEND,
@@ -398,3 +399,53 @@ def test_an_emergency_is_reviewed_even_when_nobody_knows_how_it_ended(desk: Desk
     (item,) = desk.store.approvals()
     assert item.after_the_fact and item.expires_at == flood.review_by
     assert desk.status(item.action_id) is ActionStatus.UNKNOWN
+
+
+def emergency(desk: Desk) -> tuple[AgentRun, ApprovalRequired]:
+    desk.library.facts["member_in_good_standing"] = False
+    flood = BreakGlass("cellar is flooding", "clerk-ines", NOW + timedelta(days=1))
+    return desk.approved(run=desk.run(emergency=flood))
+
+
+def reviews(desk: Desk) -> list[str]:
+    return [i.approval_id for i in desk.store.approvals() if i.after_the_fact]
+
+
+@pytest.mark.parametrize("how", ["fail_before", "fail_after"])
+@pytest.mark.parametrize("turn", [1, 2, 3])
+def test_one_emergency_has_one_review_however_often_it_is_tried(
+    desk: Desk, how: str, turn: int
+) -> None:
+    """The review, its event and the start are three writes, and each may fail first."""
+    _, pause = emergency(desk)
+    setattr(desk.store, how, desk.store.writes + turn)
+    with pytest.raises(PolicyDenied):
+        desk.resume(pause)
+    desk.store.heal()
+    if desk.status(pause.action_id) is ActionStatus.WAITING:
+        assert desk.resume(pause).verified is True
+    assert len(reviews(desk)) == 1
+    (event,) = desk.events(events.EMERGENCY_REVIEW_OPENED)
+    assert event.payload["approval_id"] == reviews(desk)[0]
+    (start,) = desk.events(events.ACTION_STARTED)
+    detail = desk.store.protected(start.protected_ref or "", reader="auditor", reason="test")
+    assert detail["waived_facts"] == ["member_in_good_standing"]
+
+
+def test_two_emergencies_have_two_reviews(desk: Desk) -> None:
+    run, pause = emergency(desk)
+    desk.resume(pause)
+    run.pending = None
+    run.act("lend_tool", LEND, key="k-2")
+    assert len(set(reviews(desk))) == 2
+
+
+def test_the_review_cannot_stand_in_for_the_approval(desk: Desk) -> None:
+    """Its id can be worked out from the action's. That must not help anybody."""
+    desk.library.facts["member_in_good_standing"] = False
+    flood = BreakGlass("cellar is flooding", "clerk-ines", NOW + timedelta(days=1))
+    run, pause = desk.waiting(run=desk.run(emergency=flood))
+    assert pause.approval_id != f"apr_{pause.action_id.removeprefix('act_')}"
+    with pytest.raises(ApprovalRequired):
+        run.act("refund_deposit", REFUND, key="k-1")
+    assert reviews(desk) == [] and not desk.library.landed

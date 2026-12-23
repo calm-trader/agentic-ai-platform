@@ -1,4 +1,4 @@
-"""The declaration rules, CWL201 to CWL213, over a built ``AppSpec``.
+"""The declaration rules, CWL201 to CWL214, over a built ``AppSpec``.
 
 These read what the team declared. Registration already refuses what is wrong in
 every deployment. The rules here catch what is legal but weak.
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..contracts.risk import RiskTier
+from ..policy.reads import reads_asked_for_a_key
 from ..registry.capability import ArgumentSpec, ArgumentType, Capability
 from .catalogue import finding
 from .project import Project
@@ -127,6 +128,12 @@ def _capability(spec: AppSpec, capability: Capability) -> list[_Problem]:
     tier = capability.risk_tier
     prohibited = tier is RiskTier.R5_PROHIBITED
     out.extend(_generic(capability))
+    out.extend(
+        ("CWL214", change, None)
+        for _, change in reads_asked_for_a_key(
+            (capability,), (spec.profile.guardrails, *spec.domain_packs), spec.profile.labels
+        )
+    )
     if prohibited:
         return out  # it can never run, so the rest would be noise
     if tier >= RiskTier.R3_CUSTOMER_IMPACT:
