@@ -57,7 +57,7 @@ Our tests started with an empty store and ran for a second.
 | What happened | Fixed by |
 |---|---|
 | The tool server died after a letter was sent. The client asked again with the same key, and a second letter went out | A store that outlives the process needs a key that does too, and a session needs an id. [Tests](../tests/test_adapters_mcp.py) |
-| Old records were deleted on schedule. With them went the memory of who set up a payee, and that person could now pay it | A keyed stand-in for the payee survives the deletion. [Tests](../tests/test_store_disposal.py) |
+| Old records were deleted on schedule. With them went the memory of who set up a payee, and that person could now pay it | A keyed stand-in for the payee survives the deletion. [Test](../tests/test_app_client_service.py) |
 | An emergency review that was one second late could never be entered | A late answer counts and is marked late. The promised date is at most seven days away. [Tests](../tests/test_guard_steps.py) |
 
 *What would have found it:* run each promise across a restart, with the start command from our own guide. And

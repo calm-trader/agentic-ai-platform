@@ -154,6 +154,27 @@ def test_the_person_who_set_up_the_payee_cannot_approve_its_wire() -> None:
     assert not desk.bank.wires
 
 
+def test_deleting_old_records_does_not_forget_who_set_up_the_payee() -> None:
+    """Six years on the records go. The person who set up the payee still cannot pay it."""
+    desk = Desk()
+    both = ("payee-operator", "wire-operator")
+    desk.set_up_payee(desk.staff("wanda", *both), "pye-mill")
+    desk.clock.forward(days=6 * 365)
+    gone = desk.platform.store.dispose(
+        before=desk.clock() - timedelta(days=5 * 365),
+        retention_class="bsa_5y",
+        authority="schedule",
+    )
+    assert gone
+    with pytest.raises(PolicyDenied) as refused:
+        waiting = desk.propose_wire(desk.staff("wanda", *both), "pye-mill", "20000", "w")
+        desk.approve(waiting.approval_id, *desk.approvers())
+        desk.go(waiting)
+    why = desk.platform.why(str(refused.value.action_id), reader="auditor", reason="test")
+    assert why == "separation_of_duties"
+    assert not desk.bank.wires
+
+
 @pytest.mark.parametrize("amount", ["0", "-20000", "0.005", "50000.01", "NaN"])
 def test_amounts_that_no_wire_may_have(amount: str) -> None:
     desk = Desk()
