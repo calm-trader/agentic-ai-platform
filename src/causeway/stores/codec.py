@@ -10,8 +10,7 @@ It is not pickle. A tag can only name a dataclass or enum defined in
 ``causeway.contracts``, so reading a tampered file can at worst build a wrong
 record. It can never run code.
 
-Strings are kept as they came. The canonical encoder normalises them when a digest
-is taken, so storing the original does not change any digest.
+Strings are kept as they came, letter for letter, and a digest covers them the same way.
 """
 
 from __future__ import annotations

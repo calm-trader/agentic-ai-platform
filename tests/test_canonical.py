@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 
-from causeway.canonical import CanonicalEncodingError, canonical_json, digest
+from causeway.canonical import CanonicalEncodingError, canonical_json, digest, one_spelling
 
 
 def test_key_order_does_not_change_the_digest() -> None:
@@ -25,12 +25,14 @@ def test_decimals_are_encoded_as_strings() -> None:
     assert canonical_json({"amount": Decimal("10.10")}) == '{"amount":"10.10"}'
 
 
-def test_unicode_is_normalised() -> None:
-    """Visually identical strings must produce identical digests."""
+def test_two_spellings_of_one_accent_are_two_texts() -> None:
+    """Access checks tell them apart, so one signature may not stand for both."""
     composed = "café"  # e with acute
     decomposed = "café"  # e + combining acute
     assert composed != decomposed
-    assert digest({"name": composed}) == digest({"name": decomposed})
+    assert digest({"name": composed}) != digest({"name": decomposed})
+    assert digest({composed: 1, decomposed: 2}) != digest({composed: 2})  # nor is one lost
+    assert one_spelling(composed) == one_spelling(decomposed)
 
 
 def test_naive_datetimes_are_refused() -> None:
