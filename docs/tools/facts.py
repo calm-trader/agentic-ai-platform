@@ -37,13 +37,15 @@ from collections.abc import Callable, Collection, Iterator, Sequence
 from functools import partial
 from pathlib import Path
 
-from causeway.contracts.identity import DataClass
-from causeway.contracts.labels import Fallback
-from causeway.contracts.policy import Obligation
-from causeway.policy.pack import PackKind, RuleEffect
-from causeway.profiles import ControlStatus, Coverage
-
 ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]  # this checkout, not an installed one
+
+from causeway.contracts.identity import DataClass  # noqa: E402
+from causeway.contracts.labels import Fallback  # noqa: E402
+from causeway.contracts.policy import Obligation  # noqa: E402
+from causeway.policy.pack import PackKind, RuleEffect  # noqa: E402
+from causeway.profiles import ControlStatus, Coverage  # noqa: E402
+
 DOCS = ROOT / "docs"
 
 FACT = re.compile(r"(<!-- fact:([\w.-]+) -->)(.*?)(<!-- /fact -->)", re.S)
@@ -773,7 +775,6 @@ def pages() -> Iterator[Path]:
 
 def main(arguments: list[str]) -> int:
     """Write the values, or only report the pages that are out of date."""
-    sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
     check, names = "--check" in arguments, [a for a in arguments if not a.startswith("-")]
     stale = []
     for page in pages():

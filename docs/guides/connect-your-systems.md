@@ -42,9 +42,11 @@ class ConsentFacts:
 `SqliteStore(path)` survives restarts, works for several processes on one machine, and makes its file
 readable by its owner only. It is not encrypted. Put it on an encrypted disk.
 
-For [more than one machine](../decisions/0018-one-machine.md) you need your own store. `begin_action` must
-change everything in one transaction or nothing: it checks the status and the limits, spends the approval,
-moves the action to started and adds the event. A database that cannot do this will not work here.
+For [more than one machine](../decisions/0018-one-machine.md) you need your own store. `begin_action`
+must change everything in one transaction or nothing. Inside it, everything that can change after the
+decision is read again: the votes, the kill switches, the end of the run, conflicting steps, the limits and
+the time. Then it spends the approval, moves the action to started and adds the event. A database that
+cannot do this will not work here.
 
 The tests in [`tests/test_store_contract.py`](../../tests/test_store_contract.py) run over every store. Add
 yours to that list before you write anything else.

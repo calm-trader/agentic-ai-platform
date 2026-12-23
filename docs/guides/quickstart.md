@@ -137,7 +137,9 @@ try:
 except ApprovalRequired as pause:
     waiting = pause
 
-item, _, _ = platform.store.approval(waiting.approval_id)
+item = platform.approvals.look(
+    waiting.approval_id, reader="approver-1", reason="to decide the refund"
+)
 print("shown to the approver:", item.packet.amount_display, "for", item.packet.subject)
 print("facts:", *item.packet.facts)
 ```
@@ -147,8 +149,9 @@ shown to the approver: 25.00 USD for CUS-1001
 facts: order.in_return_window: True (shop order/ORD-1001)
 ```
 
-A second person decides. They must hold the role `refund_approver`, must have signed in with two factors,
-and must not be the person who asked. `packet_digest` proves which screen they looked at.
+A second person decides. They must hold the role `refund_approver`, must have signed in with two factors, and
+must not be the person who asked. `look` records that this person opened the packet, and why. A vote without
+it is refused, and so is a vote with another `packet_digest`.
 
 ```python run
 platform.approvals.vote(

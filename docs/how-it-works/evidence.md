@@ -80,6 +80,8 @@ its own demands, and the chain on its own meets neither of its two options.
 |---|---|
 | What happened in one run | `reconstruct(store, run_id)` |
 | A package for an investigator or auditor | `forensic_package(store, run_id, reader=..., reason=...)` |
+| What an approver was shown, with a record that you looked | `platform.approvals.look(approval_id, reader=..., reason=...)` |
+| Whose agents wrote protected values that nobody had shown them | `hidden_values_written(store)` |
 | Who touched this person's data | `history_for(store, subject_ref)` |
 | Why an action was refused | `platform.why(action_id, reader=..., reason=...)` |
 | Whether the record is whole, without the platform | [Three files and one command](../guides/hand-evidence-to-an-auditor.md) |

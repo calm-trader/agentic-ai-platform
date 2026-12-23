@@ -41,7 +41,7 @@ clinic.store.set_hold(
 
 # 4. Find out.
 story = reconstruct(clinic.store, run.run_id)
-print("actions that ran, or may have:", len(story.possible_side_effects))
+print("changes made, or possibly made:", len(story.possible_side_effects))
 for event in story.timeline:
     print(" ", event.event_type)
 ```
@@ -68,6 +68,7 @@ is an event, with who and why.
 | Did the payment go out? | `platform.store.action(action_id).status`. If it is `unknown`, ask with `reconcile` |
 | Why was it refused? | `platform.why(action_id, reader=..., reason=...)` |
 | What was put before the approver? | `platform.approvals.look(approval_id, reader=..., reason=...)`. Opening it is on record. Who opened it before is in the events of the run |
+| Is somebody guessing at hidden values? | `hidden_values_written(store)`. One or two are often a value that the user typed |
 | Who touched this person's data? | `history_for(store, subject_ref)` |
 | A record an auditor can check alone | [Hand evidence to an auditor](hand-evidence-to-an-auditor.md) |
 | Everything for an investigator | `forensic_package(store, run_id, reader=..., reason=...)` |
@@ -102,8 +103,9 @@ needs work.
 | When | What |
 |---|---|
 | Every hour, or more often | Take an anchor and send it to another place. How often is how much you can lose |
+| Every hour | `platform.guard.sweep()`, which closes approvals that nobody answered. Starting a run does it too |
 | Every day | Unknown and unverified actions. Emergency reviews that are open |
-| Every week | Refusals by reason. Approvals per person. Approvals that ran out without an answer |
+| Every week | Hidden values written, by person. Refusals by reason. Approvals per person. Approvals that ran out without an answer |
 | Every quarter | Check an old anchor. Use a switch in a drill. Read twenty approvals with the people who gave them |
 | At `review_by` | Decide if the use case should go on. In production the platform does not start after that date |
 

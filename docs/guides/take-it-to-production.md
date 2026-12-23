@@ -99,5 +99,6 @@ A pipeline needs little:
 - Memory and the document search are simple versions that live in the process.
 - Checking the chain and the anchor reads all events. On a large store, do it on a copy or for an exported
   file.
-- There is no screen for approvers. Build one from `platform.approvals.pending()` and the packet, in the
-  tool that your people already use.
+- There is no screen for approvers. Build one in the tool that your people already use.
+  `platform.approvals.pending()` lists the queue without its content. `platform.approvals.look(...)` opens one
+  packet and records who did. Never read packets from the store, because that leaves no record.

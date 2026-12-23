@@ -47,7 +47,9 @@ desk = clinic.begin(
 try:
     desk.act("records.release_to_third_party", RELEASE_ARGUMENTS, key="release-1")
 except ApprovalRequired as pause:
-    item, _, _ = clinic.store.approval(pause.approval_id)
+    item = clinic.approvals.look(
+        pause.approval_id, reader="officer-1", reason="to decide the release"
+    )
     print("waiting for:", *item.requirement.authority)
     for name, text in item.packet.preview.items():
         print("  the officer sees", name, "=", text)
