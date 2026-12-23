@@ -119,8 +119,13 @@ def _callbacks(spec: AppSpec) -> Iterator[tuple[Capability | None, str, list[Cod
             callback = getattr(capability, role)
             if callback is not None:
                 yield capability, f"{capability.id}: its {role}", codes(callback)
+        for number, validator in enumerate(capability.semantic_validators, start=1):
+            yield capability, f"{capability.id}: its validator {number}", codes(validator)
     for provider in spec.fact_providers:
         yield None, f"fact provider {type(provider).__name__}", codes(provider.fetch)
+    for workflow in spec.workflows:
+        for step in workflow.steps:
+            yield None, f"workflow {workflow.id}: its step {step.id}", codes(step.handler)
 
 
 # -- app code that was not read ------------------------------------------------

@@ -253,6 +253,30 @@ def test_a_factory_in_a_sub_package_does_not_hide_the_rest(tmp_path: Path) -> No
     assert run(tmp_path, "lint", "payer", app="payer.wiring.main:build")["ok"]
 
 
+def test_a_workflow_step_and_a_validator_have_to_be_read(tmp_path: Path) -> None:
+    package = app(tmp_path, LOOK)
+    (tmp_path / "house.py").write_text(
+        f"import requests\n\n\ndef check(arguments):\n    {POST}\n\n\n"
+        f"def step(run, state):\n    {POST}\n"
+    )
+    (package / "full.py").write_text(
+        "from dataclasses import replace\nimport house\n"
+        "from causeway.runtime.workflow import Step, Workflow\nfrom .app import READ, build\n\n"
+        "def full():\n"
+        "    checked = replace(READ, semantic_validators=(house.check,))\n"
+        "    flow = Workflow('w', '1', 'a', (Step('a', house.step, terminal=True),))\n"
+        "    return replace(build(), capabilities=(checked,), workflows=(flow,))\n"
+    )
+    found = run(tmp_path, "lint", app="payer.full:full")["findings"]
+    said = [f["message"] for f in found if f["rule"] == "CWL005"]
+    assert len(said) == 2
+    assert "its validator 1 is in house.py, which was not read" in str(said)
+    assert "workflow w: its step a is in house.py, which was not read" in str(said)
+    read = run(tmp_path, "lint", "payer", "house.py", app="payer.full:full")["findings"]
+    assert "CWL101" in {f["rule"] for f in read}
+    assert "its validator" not in str(read) and "its step" not in str(read)
+
+
 def test_the_file_of_the_factory_has_to_be_read(tmp_path: Path) -> None:
     app(tmp_path, LOOK)
     wired(tmp_path, f"import requests\nfrom ..app import build\n\n\ndef pay():\n    {POST}\n")
