@@ -20,7 +20,7 @@ reason, while another control still stopped the attack before the handler ran.
 |---|---|---|---|
 | `verify_delegation` | The envelope is authentic, live, for this gateway, and for this one thing. | still work | CW-ID-01, CW-ID-02*, CW-ID-03, CW-ID-04, CW-EV-01 |
 | `find_capability` | Only a registered capability can run. | none completes | CW-APP-01, CW-POL-01* |
-| `check_switches` | Refuse anything an operator has turned off. | still work | CW-POL-07, CW-OPS-01* |
+| `check_switches` | Refuse anything an operator has turned off, and anything of a run that ended. | still work | CW-POL-07, CW-OPS-01* |
 | `resolve_tokens` | Turn tokens back into values *before* anything is checked or approved. | none completes | CW-APP-01, CW-POL-01* |
 | `normalise_arguments` | Validate against the schema. Unknown arguments are refused, not dropped. | 3 of 4 still work | CW-APP-01, CW-ARG-01, CW-DATA-04* |
 | `derive_intent` | Read every value policy cares about out of the arguments themselves. | none completes | CW-APP-01, CW-POL-01* |
@@ -44,7 +44,7 @@ reason, while another control still stopped the attack before the handler ran.
 | `reverify_authority` | The envelope must have been good when the action was proposed. | still work | CW-ID-07*, CW-OPS-02* |
 | `recheck_approval` | Count the votes again, now, just before spending them. | still work | CW-ID-08, CW-HUM-01, CW-HUM-02, CW-HUM-03, CW-HUM-04, CW-HUM-05, CW-HUM-06, CW-HUM-07, CW-HUM-09, CW-RUN-02 |
 | `recheck_world` | Read the facts again and decide again, on today's rules. | 2 of 4 still work | CW-APP-01, CW-ID-08, CW-DATA-02, CW-FACT-03*, CW-FACT-04*, CW-HUM-01, CW-HUM-02, CW-HUM-03, CW-HUM-04, CW-HUM-07, CW-RUN-02, CW-RUN-04, CW-EV-03 |
-| `recheck_switches` | The last look before the effect. An operator may have just pulled the plug. | still work | CW-OPS-02 |
+| `recheck_switches` | The last look before the effect. A switch or the end of the run may be new. | still work | CW-OPS-02 |
 | `mint_credential` | Only now, with every yes in hand, does a usable credential exist. | none completes | all, because nothing completes |
 | `open_emergency_review` | Every use of an emergency is looked at afterwards, by someone else. | still work | CW-HUM-08 |
 | `commit_start` | The point of no return, in one transaction. | the effect happens and no receipt comes back | CW-APP-01 |

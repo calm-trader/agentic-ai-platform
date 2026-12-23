@@ -1113,8 +1113,7 @@ class TransactionGuard:
             raise PolicyDenied("this run has ended", reason_code="run_ended")
 
     def _recheck_switches(self, attempt: Attempt) -> None:
-        """The last look before the effect. An operator may have just pulled the plug, or
-        somebody ended the run."""
+        """The last look before the effect. A switch or the end of the run may be new."""
         self._check_switches(attempt)
 
     def _mint_credential(self, attempt: Attempt) -> None:
