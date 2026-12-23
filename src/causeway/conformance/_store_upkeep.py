@@ -293,6 +293,15 @@ def _disposal(place: Place) -> str:
         ContractViolation,
         about=[limited],
     )
+    for days, why in ((2, "before its shortest time"), (None, "that nobody gave a time")):
+        store.use_default_retention("standard", days={"standard": days})
+        refused(
+            store,
+            f"a disposal of a class {why}",
+            lambda: dispose(before=make.now() - timedelta(days=1, hours=1)),
+            ContractViolation,
+            about=[limited],
+        )
     chain_length(store)
     return "content went and ids stayed, holds and limits were kept, and the chain holds"
 

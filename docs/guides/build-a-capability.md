@@ -178,6 +178,18 @@ Some mistakes stop here, when the module loads. A tier R3 action must say who ma
 action from tier R2 up needs a verifier, and a way to undo it or `irreversible=True`. A bound
 text argument needs a pattern or a list of choices.
 
+A pattern reads `\d`, `\w` and `\s` as ASCII only, and a bound id takes ASCII only. Otherwise one person
+written in the digits of another script would have a second limit. If your ids really hold other letters,
+set `any_script=True` on the argument. Digits of other scripts and look-alike forms are still refused.
+For limits and separation of duties, the letters a to z in upper and lower case are one id. Other letters
+are not folded.
+
+A total is kept for each currency, because euros and dollars do not add up. So if a capability takes more
+than one currency, each amount limit names its own, as in `Limit(..., max_amount=Decimal(300),
+currency="EUR")`, and every currency needs one. A person can then reach each of those limits. To bound
+them together, add a limit with `max_count`: it counts over all currencies. `max_amount` on the
+capability is one number for whatever currency is used.
+
 **Choosing the tier.** Ask what the worst result is for the person it lands on. Two R2 actions that
 together do one R3 thing are still R3. [The tiers](../how-it-works/decision.md#risk-tiers).
 

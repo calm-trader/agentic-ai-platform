@@ -76,7 +76,7 @@ careless change to the guard looks like.
 | Votes count without checking their signature | CW-HUM-07 |
 | The idempotency key is used as the caller typed it | CW-RUN-10 |
 | A repeat is not compared with the first call | CW-RUN-03 |
-| A repeat from another run gets the first run's output | CW-RUN-09 |
+| A repeat from another run gets the first run's output | CW-RUN-02, CW-RUN-07, CW-RUN-09 |
 | Output is returned whole | CW-DATA-05, CW-DATA-06 |
 | Permitted output is returned in clear | CW-DATA-06 |
 | What the run has read is not checked before sending | CW-DATA-04 |

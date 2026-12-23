@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -95,7 +96,7 @@ SCHEMA: Final = (
     "CREATE INDEX actions_window ON actions (tenant, capability, started_at)",
     "CREATE INDEX actions_status ON actions (status)",
     "CREATE INDEX actions_run ON actions (run_id)",
-    "CREATE INDEX actions_resource ON actions (resource)",
+    "CREATE INDEX actions_resource ON actions (resource COLLATE NOCASE)",
     "CREATE INDEX actions_resource_tag ON actions (resource_tag)",
     """
     CREATE TABLE nonces (
@@ -197,6 +198,7 @@ _HELD_RUNS: Final = f"""(
 The platform's own events are not a run, so there only the event itself is held."""
 
 _DEFAULT_RETENTION: Final = "default_retention"
+_RETENTION_DAYS: Final = "retention_days"
 _LONGEST_WINDOW: Final = "longest_limit_window_us"
 
 
@@ -486,7 +488,7 @@ class SqlStore:
         marks = ", ".join("?" * len(capabilities))
         did = (
             "SELECT action_id, principal_id FROM actions WHERE tenant = ? AND action_id <> ?"
-            f" AND (resource = ? OR resource_tag = ?) AND capability IN ({marks})"
+            f" AND (resource = ? COLLATE NOCASE OR resource_tag = ?) AND capability IN ({marks})"
             f" AND status NOT IN ({_sql_set(_rules.CAME_TO_NOTHING)})"
         )
         values = (
@@ -533,13 +535,14 @@ class SqlStore:
         """Amount in the check's currency, and number of actions in any currency.
 
         A count is not per currency, or paying in a second currency would double it.
+        An id in capitals is the same id, because most systems of record see it so.
         There is no upper bound on time: an action started by a machine whose clock
         runs ahead still counts.
         """
         column = _rules.SCOPE_FIELD[check.limit.scope]
         rows = db.execute(
             "SELECT currency, amount FROM actions WHERE tenant = ? AND capability = ?"
-            f" AND {column} = ? AND status IN ({_sql_set(COUNTS_TOWARD_LIMITS)})"
+            f" AND {column} = ? COLLATE NOCASE AND status IN ({_sql_set(COUNTS_TOWARD_LIMITS)})"
             " AND started_at > ?",
             (check.tenant, check.capability, check.key, to_rfc3339(now - check.limit.window)),
         ).fetchall()
@@ -808,6 +811,10 @@ class SqlStore:
             window = timedelta(microseconds=int(self._setting(db, _LONGEST_WINDOW) or 0))
             if window and before > self._clock() - window:
                 raise ContractViolation("the cutoff is inside a limit's window; use an earlier one")
+            if (days := self._setting(db, _RETENTION_DAYS)) is not None:
+                _rules.check_kept_long_enough(
+                    retention_class, _plain(days), before=before, now=self._clock()
+                )
             removed: dict[str, dict[str, list[str]]] = {}
 
             def note(tenant: str, kind: str, item: str) -> None:
@@ -932,8 +939,11 @@ class SqlStore:
         db.executemany("DELETE FROM runs WHERE run_id = ?", [(run_id,) for _, run_id in rows])
         return rows
 
-    def use_default_retention(self, class_id: str) -> None:
-        """Set the class for events and actions that no rule gave one.
+    def use_default_retention(
+        self, class_id: str, *, days: Mapping[str, int | None] | None = None
+    ) -> None:
+        """Set the class for events and actions that no rule gave one, and with ``days``
+        the shortest time of every class. See ``Store.use_default_retention``.
 
         Kept in the database, so every process that opens the file agrees. It applies
         from now on: an event's class is part of its hash and cannot be changed.
@@ -941,6 +951,10 @@ class SqlStore:
         names.check_identifier("retention class", class_id)
         with self._transaction() as db:
             self._set(db, _DEFAULT_RETENTION, class_id)
+            if days is not None:
+                # Another application may share this store and know other classes.
+                known = _plain(self._setting(db, _RETENTION_DAYS) or "{}")
+                self._set(db, _RETENTION_DAYS, canonical_json({**known, **days}))
 
     def set_hold(
         self,
@@ -1122,8 +1136,9 @@ class SqlStore:
                     run_id=names.PLATFORM,
                     tenant=names.PLATFORM,
                     actor=by,
-                    payload={"scope": scope, "off": off},
-                    protected={"reason": reason},
+                    # An open field holds no spaces, so the exact name is with the reason.
+                    payload={"scope": re.sub(r"\s", "_", scope), "off": off},
+                    protected={"reason": reason, "scope": scope},
                 ),
                 by_store=True,
             )

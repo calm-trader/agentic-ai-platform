@@ -33,10 +33,18 @@ class Limit:
     window: timedelta
     max_amount: Decimal | None = None
     max_count: int | None = None
+    currency: str | None = None
+    """The currency of ``max_amount``. Needed when the capability takes more than one, and
+    then each of them needs a limit."""
 
     def __post_init__(self) -> None:
         if self.max_amount is None and self.max_count is None:
             raise ConfigurationError("a limit must bound an amount, a count, or both")
+        if self.currency is not None and (self.max_amount is None or self.max_count is not None):
+            raise ConfigurationError(
+                "a currency belongs to an amount; a count is over all currencies, so give it a "
+                "limit of its own"
+            )
         if self.window <= timedelta(0):
             raise ConfigurationError("a window without length limits nothing")
         if self.max_count is not None and self.max_count <= 0:

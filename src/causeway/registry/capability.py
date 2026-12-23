@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 from decimal import Decimal, InvalidOperation
@@ -79,7 +80,12 @@ class ArgumentSpec:
     max_length: int | None = None
     pattern: str | None = None
     """Full-match regular expression. Required on any argument that is bound to a
-    subject, resource or destination, so prose cannot travel in an identifier."""
+    subject, resource or destination, so prose cannot travel in an identifier.
+    ``\\d``, ``\\w`` and ``\\s`` mean ASCII only, as they do in the schema a model gets."""
+    any_script: bool = False
+    """Let the pattern take letters of every script, such as names. Without it an argument
+    that is bound to a subject, resource or destination takes ASCII only: a second way to
+    write an id would be a second person to a limit."""
     accepts_labels: frozenset[str] = frozenset()
     """Labels of protected data that may appear here. Anything else is refused."""
     free_text: bool = False
@@ -138,7 +144,8 @@ class ArgumentSpec:
         text = value.strip()
         if self.max_length is not None and len(text) > self.max_length:
             raise ValidationFailed(f"{self.name!r} exceeds its {self.max_length}-character limit")
-        if self.pattern is not None and re.fullmatch(self.pattern, text) is None:
+        flags = 0 if self.any_script else re.ASCII
+        if self.pattern is not None and re.fullmatch(self.pattern, text, flags) is None:
             raise ValidationFailed(f"{self.name!r} does not have the expected form")
         return text
 
@@ -299,6 +306,9 @@ class Capability:
                     f"{self.bindings.currency!r} carries the currency, so it needs choices, each "
                     "spelled once; or set currencies, or a fixed currency"
                 )
+            problems += self._limits_by_currency(frozenset(allowed))
+        elif self.bindings.fixed_currency:
+            problems += self._limits_by_currency(frozenset({self.bindings.fixed_currency}))
         if self.destinations is not None and self.bindings.destination is None:
             problems.append("destinations are bounded but no argument is bound to them")
         for limit in self.limits:
@@ -329,6 +339,28 @@ class Capability:
                 problems.append("async callbacks are not supported; a coroutine is always truthy")
         if problems:
             raise ConfigurationError(f"capability {self.id!r}: " + "; ".join(problems))
+
+    def _limits_by_currency(self, allowed: frozenset[str]) -> list[str]:
+        """What is wrong with the amount limits, given the currencies this may use.
+
+        Amounts in two currencies cannot be added up. So one limit of 100 for five
+        currencies would be 100 in each of them, and nobody would have said so.
+        """
+        problems: list[str] = []
+        covered: dict[LimitScope, set[str]] = {}
+        for limit in self.limits:
+            if limit.max_amount is None:
+                continue
+            if limit.currency is None and len(allowed) > 1:
+                problems.append(f"a {limit.scope.value} amount limit must name its currency")
+            elif limit.currency is not None and limit.currency not in allowed:
+                problems.append(f"a limit is in {limit.currency!r}, which this does not use")
+            elif limit.currency is not None:
+                covered.setdefault(limit.scope, set()).add(limit.currency)
+        for scope, named in covered.items():
+            if missing := sorted(allowed - named):
+                problems.append(f"no {scope.value} amount limit covers {missing}")
+        return problems
 
     @property
     def registry_key(self) -> str:
@@ -371,6 +403,10 @@ class Capability:
                     raise ValidationFailed(f"{self.id}: missing required argument {name!r}")
                 continue
             normalised[name] = spec.normalise(arguments[name])
+        for role in ("subject", "resource", "destination"):
+            name = getattr(self.bindings, role)
+            if name is not None and specs[name].type is ArgumentType.STRING:
+                _spelled_once(specs[name], normalised[name])
 
         for validator in self.semantic_validators:
             validator(normalised)
@@ -392,6 +428,20 @@ class Capability:
             except (KeyError, ValidationFailed):
                 spelled[name] = _trimmed(value)
         return spelled
+
+
+def _spelled_once(spec: ArgumentSpec, text: str) -> None:
+    """Refuse an id in another spelling: wide letters, digits of another script, an accent
+    apart from its letter, or something that cannot be seen. Limits, separation of duties
+    and the history of a person go by the exact text, and the other system may not."""
+    if text.isascii():
+        return
+    odd = any(
+        unicodedata.category(char) in ("Cc", "Cf") or (char.isdigit() and not char.isascii())
+        for char in text
+    )
+    if odd or not spec.any_script or unicodedata.normalize("NFKC", text) != text:
+        raise ValidationFailed(f"{spec.name!r} is not in its plain spelling")
 
 
 def _trimmed(value: Any) -> Any:

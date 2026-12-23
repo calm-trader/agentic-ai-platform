@@ -299,7 +299,8 @@ class Store(Protocol):
 
         A limit counts every action in ``COUNTS_TOWARD_LIMITS`` that started inside the
         window or later, because another machine's clock may run ahead. Its amounts are
-        exact and in one currency. Its number is over all currencies.
+        exact and in one currency. Its number is over all currencies. An id counts whether
+        it is written in capitals or not, and so it does in ``people_behind``.
         """
         ...
 
@@ -382,13 +383,21 @@ class Store(Protocol):
         disposal is visible and the chain still verifies. Skips anything on hold,
         anything not settled, and an emergency nobody has reviewed. Refuses a cutoff
         inside the longest limit window, because blank amounts would create headroom.
+        Once ``use_default_retention`` was given days, it also refuses a cutoff inside the
+        shortest time of the class, and any class that has none.
         ``written`` and ``request_tag`` go too: both come from what the agent wrote.
         Returns how many things were removed.
         """
         ...
 
-    def use_default_retention(self, class_id: str) -> None:
-        """Set the class for events and actions that no rule gave one."""
+    def use_default_retention(
+        self, class_id: str, *, days: Mapping[str, int | None] | None = None
+    ) -> None:
+        """Set the class for events and actions that no rule gave one.
+
+        ``days`` gives the shortest time of every class, and ``None`` for one that nobody
+        decided. ``dispose`` holds to it. Classes that are left out stay as they were.
+        """
         ...
 
     def set_hold(

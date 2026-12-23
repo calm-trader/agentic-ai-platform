@@ -213,7 +213,7 @@ def _text_schema(spec: ArgumentSpec, text: list[str], *, tokens: bool) -> dict[s
     if spec.max_length is not None:
         schema["maxLength"] = spec.max_length
     if spec.pattern is not None:
-        if _PYTHON_ONLY.search(spec.pattern):
+        if spec.any_script or _PYTHON_ONLY.search(spec.pattern):
             text.append(f"It must match the Python pattern {spec.pattern}")
         else:
             # The guard matches the whole value; JSON Schema matches anywhere in it.

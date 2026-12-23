@@ -6,6 +6,9 @@ whole database, so a place nobody thought of would show.
 
 from __future__ import annotations
 
+import sqlite3
+import stat
+import subprocess
 from collections.abc import Iterator
 from dataclasses import fields, replace
 from datetime import datetime, timedelta
@@ -516,3 +519,68 @@ def test_a_run_that_can_go_on_keeps_its_state(store: AnyStore, status: str) -> N
     store.save_run("run-1", {**state, "status": "cancelled"})
     assert dispose(store) == 1
     assert store.load_run("run-1") is None
+
+
+# -- the shortest time of a class ------------------------------------------------
+
+
+def test_a_class_is_kept_for_its_shortest_time(store: AnyStore, clock: Clock) -> None:
+    store.use_default_retention("std", days={"std": 30, "open": None})
+    store.append(draft("app.note"))
+    clock.now = NOW + timedelta(days=30, hours=1)
+    with pytest.raises(ContractViolation, match="kept for 30 days"):
+        dispose(store, before=clock.now - timedelta(days=29))
+    for kind in ("open", "stdd"):
+        with pytest.raises(ContractViolation, match="nobody has said"):
+            dispose(store, kind, before=NOW)
+    # Another application on this store, with classes of its own, takes nothing away.
+    store.use_default_retention("other", days={"other": 1})
+    with pytest.raises(ContractViolation, match="kept for 30 days"):
+        dispose(store, before=clock.now)
+    dispose(store, before=clock.now - timedelta(days=30))
+
+
+# -- what is left in the files -----------------------------------------------------
+
+
+def _copies(path: Path) -> int:
+    # In another process: opening the file in this one would drop SQLite's locks.
+    found = subprocess.run(["grep", "-aoc", CANARY, str(path)], capture_output=True, text=True)
+    return int(found.stdout or 0)
+
+
+def test_text_that_a_reader_kept_in_the_file_goes_with_the_next_write(
+    tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("causeway.stores.sqlite.LOCK_TIMEOUT_SECONDS", 0.2)
+    path = tmp_path / "s.db"
+    with SqliteStore(path, clock=clock) as first:
+        first.use_default_retention("std")
+        first.append(replace(draft("app.note"), protected={"text": CANARY}))
+    with SqliteStore(path, clock=clock) as store:
+        reader = sqlite3.connect(path, isolation_level=None)
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM events").fetchone()
+        with pytest.warns(RuntimeWarning, match="still in the file"):
+            assert dispose(store) == 1
+        assert _copies(path)
+        store.append(draft("app.note"))  # not stopped by the reader
+        assert _copies(path)
+        reader.execute("COMMIT")
+        store.append(draft("app.note"))
+        assert not _copies(path)
+        assert not _copies(Path(f"{path}-wal"))
+        reader.close()
+
+
+def test_a_log_that_came_with_a_copy_is_made_private(tmp_path: Path, clock: Clock) -> None:
+    with SqliteStore(tmp_path / "live.db", clock=clock) as live:
+        live.append(draft("app.note"))
+        for end in ("", "-wal", "-shm"):
+            copy = tmp_path / f"copy.db{end}"
+            subprocess.run(["cp", str(tmp_path / f"live.db{end}"), str(copy)], check=True)
+            copy.chmod(0o644)
+    with SqliteStore(tmp_path / "copy.db", clock=clock) as store:
+        store.append(draft("app.note"))
+        modes = {stat.S_IMODE(part.stat().st_mode) for part in tmp_path.glob("copy.db*")}
+        assert modes == {0o600}

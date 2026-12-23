@@ -519,6 +519,26 @@ class DisposesOfEveryClass(SqliteStore):
         return removed + super().dispose(retention_class=retention_class, **how)
 
 
+class ReadsCapitalsAsAnother(SqliteStore):
+    """Compares ids letter by letter."""
+
+    @staticmethod
+    def _spent(db: Any, check: Any, now: Any) -> Any:
+        same = db.execute(
+            "SELECT 1 FROM actions WHERE started_at IS NOT NULL"
+            " AND ? IN (principal_id, subject, resource, tenant)",
+            (check.key,),
+        ).fetchone()
+        return SqliteStore._spent(db, check, now) if same else (Decimal(0), 0)
+
+
+class ForgetsTheShortestTime(SqliteStore):
+    """Takes the days of a class and does nothing with them."""
+
+    def use_default_retention(self, class_id: str, *, days: Any = None) -> None:
+        super().use_default_retention(class_id)
+
+
 class KeepsTheRun(SqliteStore):
     """Blanks the action and forgets that the run's checkpoint has the same text."""
 
@@ -732,6 +752,8 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-05", RemembersTheHead, "head() does not name the last event"),
     ("CW-STO-06", ReadsInSilence, "left no event"),
     ("CW-STO-07", KeepsLabelsToItself, "a label added at the same moment"),
+    ("CW-STO-15", ReadsCapitalsAsAnother, "in capitals"),
+    ("CW-STO-19", ForgetsTheShortestTime, "before its shortest time was accepted"),
     ("CW-STO-07", FlipsSwitchesInSilence, "no event says by whom"),
     ("CW-STO-08", ForgetsSwitches, "a switch"),
     ("CW-STO-09", ChecksTheEventAfterwards, "left something behind"),

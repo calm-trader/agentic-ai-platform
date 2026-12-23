@@ -275,6 +275,10 @@ def _shared_state(place: Place) -> str:
     change = one.events()[-1:]
     if [(item.event_type, item.actor) for item in change] != [(events.SWITCH_CHANGED, "on-call")]:
         fail("a switch was changed and no event says by whom")
+    named = "tenant:Two Words"
+    one.set_switch(named, off=True, by="on-call", reason="drill")
+    if two.switched_off([named]) != named:
+        fail("a tenant whose id has a space cannot be stopped")
     one.set_switch("all", off=True, by="on-call", reason="drill")
     if [two.switched_off(order) for order in (scopes, scopes[::-1])] != ["all", scopes[1]]:
         fail("switched_off does not name the first of the scopes that is off")

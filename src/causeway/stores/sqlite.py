@@ -12,8 +12,9 @@ import sqlite3
 import stat
 import threading
 import time
-from collections.abc import Callable
-from contextlib import suppress
+import warnings
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -35,6 +36,7 @@ class SqliteStore(SqlStore):
             raise ConfigurationError("SqliteStore needs a file; use MemoryStore for memory")
         self._path = Path(path).absolute()
         self._inherited: list[sqlite3.Connection] = []
+        self._unclean = True  # a process that died may have left a log with disposed text
         super().__init__(clock=clock)
 
     @property
@@ -77,8 +79,12 @@ class SqliteStore(SqlStore):
         try:
             os.close(os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600))
         except FileExistsError:
-            if stat.S_IMODE(self._path.stat().st_mode) & 0o077:
-                self._path.chmod(0o600)
+            # A copy that was put back may bring its log along, and SQLite goes on using it.
+            for end in ("", "-wal", "-shm", "-journal"):
+                part = Path(f"{self._path}{end}")
+                with suppress(FileNotFoundError):  # another process may just have closed it
+                    if stat.S_IMODE(part.stat().st_mode) & 0o077:
+                        part.chmod(0o600)
 
     def _prepare(self, db: sqlite3.Connection) -> None:
         db.execute("BEGIN IMMEDIATE")
@@ -129,7 +135,35 @@ class SqliteStore(SqlStore):
         self._pid = os.getpid()
 
     def _erase_leftovers(self, db: sqlite3.Connection) -> None:
-        # The log still holds the old pages until it is folded back and cut. A reader
-        # can delay that; the next checkpoint then does it.
-        with suppress(sqlite3.Error):
-            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        # The main file still holds the old pages until the log is folded back. This waits
+        # for readers. If one takes longer, each later write tries again.
+        self._unclean = not self._fold_log(db)
+        if self._unclean:
+            warnings.warn(
+                "disposed, and the old text is still in the file, because something is reading "
+                "it; it goes with the first write after that",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+
+    @staticmethod
+    def _fold_log(db: sqlite3.Connection) -> bool:
+        """Move the log into the main file and cut it. Says whether that worked."""
+        try:
+            return bool(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0)
+        except sqlite3.Error:
+            return False
+
+    @contextmanager
+    def _transaction(self, mode: str = "IMMEDIATE") -> Iterator[sqlite3.Connection]:
+        with super()._transaction(mode) as db:
+            yield db
+        if self._unclean and mode == "IMMEDIATE":
+            with self._lock:
+                if self._db is not None and not self._db.in_transaction:
+                    self._db.execute("PRAGMA busy_timeout = 0")
+                    try:
+                        self._unclean = not self._fold_log(self._db)
+                    finally:
+                        wait = int(LOCK_TIMEOUT_SECONDS * 1000)
+                        self._db.execute(f"PRAGMA busy_timeout = {wait}")

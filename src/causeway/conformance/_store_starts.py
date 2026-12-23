@@ -552,6 +552,10 @@ def _limits(place: Place) -> str:
             ContractViolation,
             about=[item],
         )
+    for scope in (LimitScope.SUBJECT, LimitScope.RESOURCE):  # the agent writes these
+        paid(principal_id="clerk-case", **{scopes[scope]: "Case-1a"})
+        item = make.proposed(store, **{scopes[scope]: "CASE-1A"})
+        over(f"per {scope} in capitals", item, make.limit(item, scope, max_count=1))
     for wrong in ({"amount": None, "currency": None}, {"amount": amount(-20)}):
         item = make.proposed(store, principal_id="clerk-lie", **wrong)
         refused(

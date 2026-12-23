@@ -9,6 +9,7 @@ from collections.abc import Callable
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -231,9 +232,18 @@ def disposal(case: Case) -> str:
     require(kept_for, "the action has no retention class, so nobody knows when it may go")
     bench.world.clock.now += timedelta(days=36500)
     before = len(store.events())
-    removed = store.dispose(
-        before=bench.world.clock.now, retention_class=str(kept_for), authority="conformance"
-    )
+    profile = bench.platform.spec.profile
+    dispose = partial(store.dispose, retention_class=str(kept_for), authority="conformance")
+    days = profile.retention_days.get(str(kept_for))
+    try:
+        dispose(before=bench.world.clock.now - timedelta(days=(days or 1) - 1))
+    except ContractViolation:
+        pass
+    else:
+        fail(f"content of {kept_for!r} could be disposed of before its shortest time")
+    if days is None:  # nobody decided, so decide here to see the rest
+        store.use_default_retention(profile.default_retention, days={str(kept_for): 1})
+    removed = dispose(before=bench.world.clock.now - timedelta(days=days or 1))
     require(removed > 0, f"nothing kept under {kept_for!r} could be disposed of")
     require(store.action(str(gone.action_id)).redacted, "the content outlived its period")
     require(not store.action(str(held.action_id)).redacted, "content under a legal hold is gone")

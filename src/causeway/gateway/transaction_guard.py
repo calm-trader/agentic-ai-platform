@@ -1630,6 +1630,8 @@ class TransactionGuard:
         }
         checks = []
         for limit in capability.limits:
+            if limit.currency not in (None, intent.currency):
+                continue  # registration saw to it that this currency has its own
             key = keys[limit.scope]
             if key is None:
                 raise LimitReached("a limited value is missing, so the limit cannot be checked")

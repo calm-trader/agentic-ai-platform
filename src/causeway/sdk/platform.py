@@ -8,6 +8,7 @@ at start-up is a failed deploy. The same problem found later is an incident.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -70,6 +71,7 @@ class Platform:
     issuer: DelegationIssuer
     verifier: DelegationVerifier
     models: ModelGateway
+    catalog: ModelCatalog
     approvals: HumanDecisionService
     guard: TransactionGuard
     retrieval: RetrievalGateway
@@ -152,7 +154,9 @@ class Platform:
             purposes=purposes,
             retention_days=profile.retention_days,
         )
-        active_store.use_default_retention(profile.default_retention)
+        active_store.use_default_retention(
+            profile.default_retention, days=profile.retention_days
+        )
         verifier = DelegationVerifier(active_signer)
         gateway = ModelGateway(
             models,
@@ -198,6 +202,7 @@ class Platform:
             ),
             verifier=verifier,
             models=gateway,
+            catalog=models,
             approvals=approvals,
             guard=guard,
             retrieval=RetrievalGateway(spec.knowledge, labels=profile.labels, purposes=purposes),
@@ -381,6 +386,29 @@ class Platform:
         )
         run.budget.restore(raw["budget"])
         return run
+
+    def set_switch(self, scope: str, *, off: bool, by: str, reason: str) -> None:
+        """Turn a stop switch off or on, and check that it names something.
+
+        ``Store.set_switch`` takes any name. This refuses to stop a capability, domain or
+        model this application does not have, because a misspelt switch stops nothing. For a
+        tenant that never did anything here it warns: it may be right to stop one early.
+        """
+        kind, _, name = scope.partition(":")
+        known = {
+            "capability": self.registry.ids(),
+            "domain": {capability.domain for capability in self.registry.all()},
+            "model": {card.id for card in self.catalog.all()},
+        }
+        if off and kind in known and name not in known[kind]:
+            raise ContractViolation(f"there is no {kind} {name!r} here, so this would stop nothing")
+        self.store.set_switch(scope, off=off, by=by, reason=reason)
+        if off and kind == "tenant" and all(e.tenant != name for e in self.store.events()):
+            warnings.warn(
+                f"{scope!r} is off, and no tenant {name!r} was ever seen here; check the spelling",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
     def why(self, action_id: str, *, reader: str, reason: str) -> str:
         """The exact reason an action was refused, for an operator who may know it.

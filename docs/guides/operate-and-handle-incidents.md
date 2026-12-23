@@ -26,7 +26,7 @@ run = clinic.begin(
 run.act("chart.read_summary", {"patient_id": "PT-1001"})
 
 # 1. Stop. Scopes: all, tenant:x, domain:x, capability:x, model:x
-clinic.store.set_switch(
+clinic.set_switch(
     "capability:chart.read_summary", off=True, by="on-call-3", reason="Incident 42"
 )
 try:
@@ -57,6 +57,10 @@ changes made, or possibly made: 0
   policy.denied
   hold.set
 ```
+
+`Platform.set_switch` refuses a capability, domain or model that this application does not have, and
+warns about a tenant it has never seen. `store.set_switch` takes any name, for a tool without the
+application, and a misspelt name there stops nothing.
 
 A switch works at once, also for actions that are already waiting for a person. It is read for the last
 time in the transaction that starts an action. An action that has started is not called back: look at
@@ -147,6 +151,15 @@ needs. It skips anything on hold, anything not settled, runs that nobody ended, 
 without a review. So end a run when its work is over. The chain
 stays whole and shows that something was removed, when, and on whose authority. Causeway does not
 run this for you. Your records schedule decides.
+
+A class is kept for at least the `days` in its profile. An earlier cutoff is refused, and so is any
+disposal of a class whose `days` are `null`: decide first, write it in the profile and start again.
+The store learns the days when a platform starts on it.
+
+Run it when nothing reads the store for long, such as a backup, an export or a check of the chain. The
+deleted text leaves the SQLite file only when such a read has ended. If it lasts longer than half a
+minute, `dispose` gives a `RuntimeWarning`, and the first write after the read finishes the work. A copy
+of the file made before that still has the text.
 
 ## After an incident
 

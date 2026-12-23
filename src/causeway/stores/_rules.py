@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, Decimal, localcontext
 from typing import Any, Final
 
@@ -58,7 +58,8 @@ SCOPE_FIELD: Final[Mapping[LimitScope, str]] = {
     LimitScope.TENANT: "tenant",
 }
 
-_SWITCH = re.compile(r"all|(tenant|domain|capability|model):\S+")
+_SWITCH = re.compile(r"all|(domain|capability|model):\S+|tenant:.*\S.*", re.DOTALL)
+"""A tenant's id comes from outside and may hold a space."""
 
 
 def moved(
@@ -272,6 +273,20 @@ def check_headroom(check: LimitCheck, spent: Decimal, count: int) -> None:
         and total((spent, check.amount)) > limit.max_amount
     ):
         raise LimitReached(f"the {limit.scope} amount limit is reached")
+
+
+def check_kept_long_enough(
+    retention_class: str, days: Mapping[str, Any], *, before: datetime, now: datetime
+) -> None:
+    """Refuse to dispose of a class before its shortest time is over, or without one."""
+    if days.get(retention_class) is None:
+        raise ContractViolation(
+            f"nobody has said how long {retention_class!r} is kept, so nothing of it is disposed of"
+        )
+    if before > now - timedelta(days=days[retention_class]):
+        raise ContractViolation(
+            f"{retention_class!r} is kept for {days[retention_class]} days; use an earlier cutoff"
+        )
 
 
 def check_switch(scope: str) -> None:

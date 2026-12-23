@@ -20,7 +20,7 @@ from causeway.registry.capability import (
     CapabilityResult,
 )
 from causeway.stores import MemoryStore
-from guard_kit import REFUND, Desk
+from guard_kit import LEND, REFUND, Desk
 
 
 @pytest.mark.parametrize(
@@ -34,6 +34,8 @@ from guard_kit import REFUND, Desk
         {"max_amount": Decimal("-5")},
         {"max_amount": Decimal("NaN")},
         {"max_amount": Decimal("10"), "max_count": 0},
+        {"max_count": 2, "currency": "EUR"},
+        {"max_amount": Decimal("10"), "max_count": 2, "currency": "EUR"},
     ],
 )
 def test_a_limit_that_limits_nothing_is_refused(values: dict[str, Any]) -> None:
@@ -80,11 +82,66 @@ def test_a_currency_comes_from_a_closed_list(currency: ArgumentSpec) -> None:
 
 
 def test_a_closed_list_of_currencies_is_accepted() -> None:
-    pays(named(ArgumentType.ENUM, "USD", "EUR"))
+    each = tuple(per_day("100", currency) for currency in ("USD", "EUR"))
+    pays(named(ArgumentType.ENUM, "USD", "EUR"), limits=each)
     with pytest.raises(ConfigurationError, match="carries the currency"):
         pays(named(ArgumentType.STRING), currencies=frozenset({"USD", "Usd"}))
     # Policy compares a stated currency with this list exactly, so it is a closed list too.
-    pays(named(ArgumentType.STRING), currencies=frozenset({"USD", "EUR"}))
+    pays(named(ArgumentType.STRING), currencies=frozenset({"USD", "EUR"}), limits=each)
+
+
+def per_day(amount: str, currency: str | None = None) -> Limit:
+    return Limit(
+        LimitScope.PRINCIPAL, timedelta(days=1), max_amount=Decimal(amount), currency=currency
+    )
+
+
+@pytest.mark.parametrize(
+    ("limits", "why"),
+    [
+        ((per_day("100"),), "must name its currency"),
+        ((per_day("100", "USD"),), "covers \\['EUR'\\]"),
+        ((per_day("1", "USD"), per_day("1", "EUR"), per_day("1", "GBP")), "does not use"),
+    ],
+)
+def test_one_amount_limit_is_not_a_limit_in_each_currency(
+    limits: tuple[Limit, ...], why: str
+) -> None:
+    with pytest.raises(ConfigurationError, match=why):
+        pays(named(ArgumentType.ENUM, "USD", "EUR"), limits=limits)
+
+
+def test_each_currency_has_the_limit_that_names_it() -> None:
+    def change(item: Capability) -> Capability:
+        if item.id != "lend_tool":
+            return item
+        limits = tuple(
+            Limit(LimitScope.SUBJECT, timedelta(days=1), max_amount=Decimal(top), currency=name)
+            for name, top in (("EUR", 100), ("USD", 10))
+        )
+        return replace(
+            item,
+            arguments=(
+                *item.arguments,
+                ArgumentSpec("amount", ArgumentType.DECIMAL, "Deposit"),
+                named(ArgumentType.ENUM, "EUR", "USD"),
+            ),
+            bindings=replace(item.bindings, amount="amount", currency="currency"),
+            limits=limits,
+        )
+
+    desk = Desk(MemoryStore(), change=change)
+    run = desk.run()
+
+    def pay(amount: str, currency: str) -> Any:
+        given = {**LEND, "amount": amount, "currency": currency}
+        return run.act("lend_tool", given, key=f"{amount}-{currency}")
+
+    pay("90", "EUR")
+    pay("9", "USD")
+    assert desk.refused(lambda: pay("11", "EUR")) == "limit_reached"
+    assert desk.refused(lambda: pay("2", "USD")) == "limit_reached"
+    pay("10", "EUR")
 
 
 def test_nobody_is_asked_to_approve_what_the_limit_will_refuse() -> None:

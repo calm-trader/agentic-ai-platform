@@ -161,7 +161,7 @@ def test_deleting_old_records_does_not_forget_who_set_up_the_payee() -> None:
     desk.set_up_payee(desk.staff("wanda", *both), "pye-mill")
     desk.clock.forward(days=6 * 365)
     gone = desk.platform.store.dispose(
-        before=desk.clock() - timedelta(days=5 * 365),
+        before=desk.clock() - timedelta(days=5 * 365 + 2),
         retention_class="bsa_5y",
         authority="schedule",
     )
