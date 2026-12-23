@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ElementTree
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -101,9 +101,12 @@ def main() -> int:
 
     stops: list[Finding] = []
     asked: list[Condition] = []
+    earlier = results(args.results, release)
+    excepted = exceptions(earlier)
     for part in (
-        linted(spec),
-        stages(spec, release, args.results),
+        linted(spec, {(item["waiver"], item["reason"]) for item in excepted}),
+        irreversible(excepted, spec.use_case.owner),
+        stages(spec, earlier),
         wired(spec, args.production, release),
     ):
         for item in part:
@@ -138,8 +141,11 @@ def main() -> int:
 # -- the parts of the evidence -------------------------------------------------
 
 
-def linted(spec: AppSpec) -> Iterator[Finding | Condition]:
-    """The linter. Errors stop the release. Someone answers for each waiver."""
+def linted(spec: AppSpec, excepted: Collection[tuple[str, str]]) -> Iterator[Finding | Condition]:
+    """The linter. Errors stop the release. Someone answers for each waiver.
+
+    A waiver behind an exception in the intake is listed as that exception, and not twice.
+    """
     sources = sources_of(spec, ())
     result = lint_paths(sources).merge(lint_app(spec, source_paths=sources))
     for item in result.findings:
@@ -147,10 +153,48 @@ def linted(spec: AppSpec) -> Iterator[Finding | Condition]:
             yield Finding(item.rule, f"{item.path}:{item.line}", item.message, item.fix)
     for waiver in result.waivers:
         place = f"{Path(waiver.path).name}:{waiver.line}"
+        if waiver.rule == "CWL203" and (place, waiver.reason) in excepted:
+            continue
         yield Condition(f"waiver:{waiver.rule}:{place}", waiver.reason, spec.use_case.owner)
 
 
-def stages(spec: AppSpec, release: str, folder: Path | None) -> Iterator[Finding | Condition]:
+def results(folder: Path | None, release: str) -> dict[str, list[dict[str, Any]]]:
+    """What the earlier checks printed, by check. ``current`` says it is about this release."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for file in sorted(folder.glob("*.json")) if folder else ():
+        try:
+            result = json.loads(file.read_text(encoding="utf-8"))
+            current = result.get("release") == release
+            found.setdefault(result["check"], []).append(result | {"current": current})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise CannotCheck(f"{file} is not a result of a Causeway skill") from exc
+    return found
+
+
+def exceptions(found: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, str]]:
+    """Writes the intake lets stay below tier 3 although nobody can undo them."""
+    return [
+        item
+        for result in found.get("Design intake", [])
+        if result["current"]
+        for item in (result.get("data") or {}).get("exceptions", [])
+    ]
+
+
+def irreversible(excepted: Iterable[Mapping[str, str]], owner: str) -> Iterator[Condition]:
+    """Each exception, as something the owner looks at again for this release."""
+    for item in excepted:
+        yield Condition(
+            f"exception:{item['capability']}@{item['version']}",
+            "It cannot be undone and is below tier 3. In the intake this is acknowledged by a "
+            f"named owner, {item['acknowledged_by']}: {item['reason']}",
+            owner,
+        )
+
+
+def stages(
+    spec: AppSpec, found: Mapping[str, list[dict[str, Any]]]
+) -> Iterator[Finding | Condition]:
     """The earlier stages, each with a result for exactly this release."""
     wanted = ["Design intake", "Policy review", "Falsify"]
     wanted += [
@@ -158,15 +202,8 @@ def stages(spec: AppSpec, release: str, folder: Path | None) -> Iterator[Finding
         for c in spec.capabilities
         if c.risk_tier is not RiskTier.R5_PROHIBITED
     ]
-    found: dict[str, Any] = {}
-    for file in sorted(folder.glob("*.json")) if folder else ():
-        try:
-            result = json.loads(file.read_text(encoding="utf-8"))
-            found.setdefault(result["check"], []).append(result)
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise CannotCheck(f"{file} is not a result of a Causeway skill") from exc
     for name in wanted:
-        current = [r for r in found.get(name, []) if r.get("release") == release]
+        current = [r for r in found.get(name, []) if r["current"]]
         if any(result["verdict"] != "passed" for result in current):
             yield Finding("STAGE", name, "its check is blocked", "Settle its findings first.")
         elif not current:
@@ -368,8 +405,11 @@ def report(
         for stop in stops:
             print(f"STOPS {stop.code} {stop.where}: {stop.problem}\n    fix: {stop.fix}")
         for item in conditions:
-            open_ = f"OPEN, signs: {item.signs}"
-            state = f"signed by {item.signed_by}" if item.signed_by else open_
+            # Nothing here is signed with a key, and for an exception the difference matters.
+            named = item.item.startswith("exception:")
+            verb, asks = ("acknowledged", "acknowledges") if named else ("signed", "signs")
+            open_ = f"OPEN, {asks}: {item.signs}"
+            state = f"{verb} by {item.signed_by}" if item.signed_by else open_
             print(f"CONDITION {item.item} ({state})\n    {item.what}")
         print("\nControls")
         for row in table:
