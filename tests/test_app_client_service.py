@@ -303,7 +303,6 @@ SECRET = "7-3-9-1"
 """Spelled with dashes so that a random hash in the database cannot match it."""
 
 
-
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -315,9 +314,11 @@ SECRET = "7-3-9-1"
         statement(**{f"cvv{SECRET}": "x"}),
     ],
 )
-def test_a_card_code_reaches_no_disk(arguments: dict[str, Any], tmp_path: Path) -> None:
+def test_a_card_code_reaches_no_disk(
+    arguments: dict[str, Any], tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
     """Read the raw database files, so no table can be forgotten."""
-    desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
+    desk = Desk(store=open_store(tmp_path / "bank.db"))
     with pytest.raises(PolicyDenied):
         dispute_run(desk).act(DISPUTE, arguments, key="k")
     assert not desk.bank.disputes
@@ -325,9 +326,11 @@ def test_a_card_code_reaches_no_disk(arguments: dict[str, Any], tmp_path: Path) 
     assert b"larkfield" in stored and SECRET.encode() not in stored
 
 
-def test_a_card_code_in_the_agents_note_reaches_no_disk(tmp_path: Path) -> None:
+def test_a_card_code_in_the_agents_note_reaches_no_disk(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
     """The note is masked, not refused: it is only a comment beside the action."""
-    desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
+    desk = Desk(store=open_store(tmp_path / "bank.db"))
     dispute_run(desk).act(DISPUTE, statement(), key="k", note=f"cvv {SECRET}")
     stored = b"".join(path.read_bytes() for path in tmp_path.iterdir())
     assert b"cvv" in stored and SECRET.encode() not in stored
@@ -488,9 +491,11 @@ def test_a_credit_card_dispute_skips_the_credit() -> None:
     assert not desk.bank.credits
 
 
-def test_the_journey_survives_a_restart_while_it_waits(tmp_path: Path) -> None:
+def test_the_journey_survives_a_restart_while_it_waits(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
     signer = HmacSigner()
-    before = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=signer)
+    before = Desk(store=open_store(tmp_path / "bank.db"), signer=signer)
     dora = before.staff("dora", "dispute-agent")
     run = before.run(dora, "dispute_resolution", CUSTOMER)
     state = start_dispute(
@@ -501,7 +506,7 @@ def test_the_journey_survives_a_restart_while_it_waits(tmp_path: Path) -> None:
         statement="Not me.",
     )
     assert "180" not in str(state.data)  # the agent holds a token, not the amount
-    after = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=signer, existing=before.bank)
+    after = Desk(store=open_store(tmp_path / "bank.db"), signer=signer, existing=before.bank)
     after.platform.guard.recover()
     for name, role in (("max", "dispute-manager"), ("rhea", "registered-principal")):
         assert state.status is RunStatus.WAITING, state.error
@@ -536,8 +541,6 @@ def test_production_refuses_the_laptop_defaults() -> None:
         Platform.build(build(), environment="production")
     for word in ("store", "signing key", "offline judge"):
         assert word in str(caught.value)
-
-
 
 
 def test_the_linter_finds_nothing_that_is_not_waived_with_a_reason() -> None:

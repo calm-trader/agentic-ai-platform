@@ -169,7 +169,7 @@ def test_the_same_call_id_has_one_effect() -> None:
     approve(run)
     assert resume(run, waiting["action_id"])["status"] == "done"
     assert dispatch(run, "refund_issue", REFUND, "c1")["code"] == "duplicate"
-    assert list(shop.refunds.values()) == [Decimal("25")]
+    assert [r.amount for r in shop.refunds.values()] == [Decimal("25")]
 
 
 def test_a_model_may_do_other_things_while_it_waits() -> None:

@@ -97,14 +97,14 @@ It reads code, it does not run it. Even with a clean report, a handler declared 
 
 - call a client library that is in neither list, or a client object whose type is not written down,
   under a verb the linter does not know, such as `core.refund(...)`;
-- change your own system in memory, in a file, or through an ORM object's `save()`;
-- send a `GET` that changes something on the other side, or run a `SELECT` that calls a function
+- change your own system in memory, in a file, or through the save method of an ORM object;
+- send a read request that changes something on the other side, or run a `SELECT` that calls a function
   with an effect;
 - take money under a name that does not sound like money, take it as text, or take no amount at all
   and pay the whole sum.
 
 `CWL215` looks at handlers. It does not look at verifiers, reconcilers, previews or fact providers.
-It also reports a search that is sent as a `POST`. Say that in a waiver.
+It also reports a search that is sent as a write request. Say that in a waiver.
 
 A deny list of names is a net for mistakes and shortcuts. It does not stop someone who writes code
 to get past it. Credentials that only the guard holds, network rules and separate processes do. See

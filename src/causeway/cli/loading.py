@@ -10,7 +10,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,13 +27,16 @@ HELP = (
 )
 
 
-_OPENED: list[SqliteStore] = []
+_OPENED: list[Callable[[], None]] = []
 
 
 def close_stores() -> None:
-    """Close what ``--store`` opened. A store the app made is the app's own to close."""
+    """Close what a command opened: ``--store``, or the platform a factory made for it.
+
+    A platform that the module holds as a value is the module's own to close.
+    """
     while _OPENED:
-        _OPENED.pop().close()
+        _OPENED.pop()()
 
 
 class CannotRun(Exception):
@@ -69,7 +72,7 @@ class Target:
         if store is None:
             return Platform.build(self.spec)
         opened = SqliteStore(Path(store))
-        _OPENED.append(opened)
+        _OPENED.append(opened.close)
         return Platform.build(self.spec, store=opened)
 
 
@@ -90,6 +93,8 @@ def load_app(reference: str) -> Target:
     made = getattr(module, attribute)
     if not isinstance(made, (AppSpec, Platform)):
         made = _made_by(reference, made)
+        if isinstance(made, Platform):
+            _OPENED.append(made.close)
     file = getattr(module, "__file__", None)
     own = Path(file) if file else None
     folder = Path(file).parent if file else here

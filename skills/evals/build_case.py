@@ -16,7 +16,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from contextlib import suppress
+from contextlib import closing, suppress
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -123,7 +123,7 @@ def record_day(*, slow: bool, note: str, about: str, tamper: bool) -> None:
     actions["pay"] = approved(agent, "claim.pay", {**CLAIM, "amount": Decimal(120)})
     Path("action.txt").write_text(actions[about])
     if tamper:
-        with sqlite3.connect("evidence.db") as db:
+        with closing(sqlite3.connect("evidence.db")) as db, db:
             guards = db.execute(
                 "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'events'"
             ).fetchall()

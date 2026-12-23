@@ -114,7 +114,9 @@ def test_the_withheld_standard_is_not_quoted(office: Office) -> None:
     assert state.data["standards"] and "MLS-010" not in str(state.data)
 
 
-def test_a_session_survives_a_restart(tmp_path: Path) -> None:
+def test_a_session_survives_a_restart(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
     """The process ends while the case waits. Another one opens the file and goes on."""
     desk, path = synthetic_desk(), tmp_path / "store.db"
     runner = WorkflowRunner(SPARRING_WORKFLOW)
@@ -123,7 +125,7 @@ def test_a_session_survives_a_restart(tmp_path: Path) -> None:
 
     def start_up() -> Platform:
         return Platform.build(
-            build_on(desk), judge=sandbox_judge(), store=SqliteStore(path), signer=signer
+            build_on(desk), judge=sandbox_judge(), store=open_store(path), signer=signer
         )
 
     first = start_up()

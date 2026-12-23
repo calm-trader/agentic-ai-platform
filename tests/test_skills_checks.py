@@ -570,9 +570,11 @@ def incident(tmp_path: Path) -> tuple[Path, str]:
     return folder, found[0]
 
 
-def test_reading_protected_detail_needs_a_reader_and_a_reason(incident: tuple[Path, str]) -> None:
+def test_reading_protected_detail_needs_a_reader_and_a_reason(
+    incident: tuple[Path, str], open_store: Callable[[Path], SqliteStore]
+) -> None:
     folder, action = incident
-    store = SqliteStore(folder / "evidence.db")
+    store = open_store(folder / "evidence.db")
     before = store.head()
     base = ("--store", "evidence.db", "--action", action, "--protected")
     blank = ("--reader", " ", "--reason", "x")
@@ -589,10 +591,10 @@ def test_reading_protected_detail_needs_a_reader_and_a_reason(incident: tuple[Pa
 
 
 def test_the_open_story_shows_no_protected_value_and_changes_nothing(
-    incident: tuple[Path, str],
+    incident: tuple[Path, str], open_store: Callable[[Path], SqliteStore]
 ) -> None:
     folder, action = incident
-    store = SqliteStore(folder / "evidence.db")
+    store = open_store(folder / "evidence.db")
     before = store.head()
     answer = replay(folder, "--store", "evidence.db", "--action", action)
     assert store.head() == before

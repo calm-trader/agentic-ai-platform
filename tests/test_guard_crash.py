@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,9 @@ HERE = Path(__file__).parent
 S = ActionStatus
 
 
-def crash(folder: Path, moment: str, journey: str) -> Desk:
+def crash(
+    folder: Path, moment: str, journey: str, open_store: Callable[[Path], SqliteStore]
+) -> Desk:
     """Let a child die at ``moment``, then open what it left in this process."""
     path = os.pathsep.join([str(HERE), str(HERE.parent / "src")])
     done = subprocess.run(
@@ -34,7 +37,7 @@ def crash(folder: Path, moment: str, journey: str) -> Desk:
         check=False,
     )
     assert done.returncode == -signal.SIGKILL, done.stderr
-    return Desk(SqliteStore(folder / "store.db"), ToolLibrary(folder / "landed.jsonl"))
+    return Desk(open_store(folder / "store.db"), ToolLibrary(folder / "landed.jsonl"))
 
 
 @pytest.mark.parametrize(
@@ -45,8 +48,10 @@ def crash(folder: Path, moment: str, journey: str) -> Desk:
         ("after the effect", S.STARTED, 1),
     ],
 )
-def test_killed_while_lending(tmp_path: Path, moment: str, left: S, landed: int) -> None:
-    desk = crash(tmp_path, moment, "lend")
+def test_killed_while_lending(
+    tmp_path: Path, moment: str, left: S, landed: int, open_store: Callable[[Path], SqliteStore]
+) -> None:
+    desk = crash(tmp_path, moment, "lend", open_store)
     (record,) = desk.store.actions()
     action_id = record.intent.action_id
     assert (record.status, desk.library.did("lend_tool")) == (left, landed)
@@ -76,17 +81,21 @@ def test_killed_while_lending(tmp_path: Path, moment: str, left: S, landed: int)
     desk.store.verify()
 
 
-def test_killed_with_an_approval_on_file(tmp_path: Path) -> None:
+def test_killed_with_an_approval_on_file(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
     """Nothing was running. The approval is as good in the next process."""
-    desk = crash(tmp_path, "waiting", "refund")
+    desk = crash(tmp_path, "waiting", "refund", open_store)
     (record,) = desk.store.actions()
     assert record.status is S.WAITING and desk.guard.recover() == ()
     receipt = desk.guard.resume(record.intent.action_id, run_id="run_crash")
     assert receipt.verified is True and desk.library.did("refund_deposit") == 1
 
 
-def test_an_approval_spent_by_a_dead_process_stays_spent(tmp_path: Path) -> None:
-    desk = crash(tmp_path, "before the effect", "refund")
+def test_an_approval_spent_by_a_dead_process_stays_spent(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
+    desk = crash(tmp_path, "before the effect", "refund", open_store)
     (record,) = desk.guard.recover()
     with pytest.raises(NotExecuted):
         desk.guard.reconcile(record.intent.action_id)
@@ -97,8 +106,10 @@ def test_an_approval_spent_by_a_dead_process_stays_spent(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize("moment", ["judging", "after the effect"])
-def test_a_killed_workflow_continues_where_it_was(tmp_path: Path, moment: str) -> None:
-    desk = crash(tmp_path, moment, "workflow")
+def test_a_killed_workflow_continues_where_it_was(
+    tmp_path: Path, moment: str, open_store: Callable[[Path], SqliteStore]
+) -> None:
+    desk = crash(tmp_path, moment, "workflow", open_store)
     unknown = desk.guard.recover()
     runner = WorkflowRunner(LENDING)
 

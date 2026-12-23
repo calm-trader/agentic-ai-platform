@@ -327,8 +327,8 @@ def _unattended(spec: AppSpec, capability: Capability) -> list[_Problem]:
 
 def _idle_thresholds(spec: AppSpec, where: str) -> Iterator[Finding]:
     """CWL217. A rule that asks for a person above an amount, where one is always asked."""
-    packs = (spec.profile.guardrails, *spec.domain_packs)
     for pack in spec.domain_packs:
+        packs = (spec.profile.guardrails, *spec.domain_packs)
         for rule in pack.rules:
             other = rule.min_auth_strength or rule.facts or rule.retention_class
             if (

@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -238,7 +239,7 @@ def test_simulate_writes_nothing_to_a_live_store(
         "from causeway.templates.general.app import build\n"
         "from causeway.sdk.platform import Platform\n"
         "from causeway.stores import SqliteStore\n"
-        f"live = Platform.build(build(), store=SqliteStore({str(path)!r}))\n"
+        f"def live(): return Platform.build(build(), store=SqliteStore({str(path)!r}))\n"
     )
     ask = ("policy", "simulate", "--app", "live_app:live", "refund.issue")
     assert run("capabilities", "--app", "live_app:live")[0] == 0  # opened, before the count
@@ -250,7 +251,7 @@ def test_simulate_writes_nothing_to_a_live_store(
 
 
 def _rows(path: Path) -> dict[str, list[Any]]:
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         names = [n for (n,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
         return {name: db.execute(f"SELECT * FROM {name}").fetchall() for name in names}
 
@@ -521,7 +522,7 @@ def test_export_writes_over_nothing_and_exports_nothing_broken(run: Run, tmp_pat
     assert run(*export, "--store", str(path))[0] == 2
     assert out.read_text() == "earlier evidence"
     out.unlink()
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         triggers = db.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall()
         for (name,) in triggers:  # whoever holds the file can take the guard off it
             db.execute(f"DROP TRIGGER {name}")

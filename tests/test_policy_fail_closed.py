@@ -182,7 +182,7 @@ def test_denied_actions_never_reach_a_handler() -> None:
         capability(id="close_model_review_case", domain="ml-platform", handler=handler,
                    compensation_capability="open_model_review_case"),
         replace(PROMOTE, handler=handler),
-        replace(DELETE, handler=handler, compensation_capability=None),
+        replace(DELETE, compensation_capability=None),
     )
     platform = Platform.build(
         AppSpec(
