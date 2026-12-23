@@ -140,7 +140,6 @@ def test_every_chart_is_used_and_every_page_can_be_reached() -> None:
 @pytest.mark.parametrize("page", PAGES, ids=name_of)
 def test_named_checks_and_rules_exist(page: Path) -> None:
     from causeway.conformance.catalogue import CHECKS
-
     from causeway.lint.catalogue import RULES
 
     known = {check.id for check in (CHECKS.values() if isinstance(CHECKS, dict) else CHECKS)}
