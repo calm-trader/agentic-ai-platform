@@ -22,20 +22,20 @@ from ..contracts.evidence import EventDomain
 from ..contracts.identity import Principal, WorkloadIdentity
 from ..contracts.judgment import SystemOne
 from ..contracts.risk import RiskTier
-from ..contracts.store import Store
+from ..contracts.store import EventDraft, Store
 from ..errors import ConfigurationError, ContractViolation, ProfileViolation
 from ..evidence import events
 from ..gateway.credentials import CredentialBroker
 from ..gateway.facts import FactDirectory
 from ..gateway.model_gateway import ModelGateway
-from ..gateway.transaction_guard import TransactionGuard
+from ..gateway.transaction_guard import SWEEP_EVERY, TransactionGuard
 from ..human.decisions import HumanDecisionService
 from ..ids import new_run_id
 from ..judgment import default_judge
 from ..knowledge.memory import MemoryPlane
 from ..knowledge.retrieval import RetrievalGateway
 from ..policy.engine import PolicyEngine
-from ..policy.pack import compose
+from ..policy.pack import PolicyPack, compose
 from ..policy.reads import reads_asked_for_a_key
 from ..registry.capability import CapabilityRegistry
 from ..registry.models import ModelCard, ModelCatalog, ModelStatus
@@ -161,7 +161,7 @@ class Platform:
             audience=AUDIENCE,
             clock=clock,
         )
-        return Platform(
+        platform = Platform(
             spec=spec,
             environment=environment,
             store=active_store,
@@ -182,6 +182,45 @@ class Platform:
             memory=MemoryPlane(store=active_store, labels=profile.labels),
             clock=clock,
         )
+        platform._record_start(pack, judge_offline=judge_model_id == OFFLINE_JUDGE_ID)
+        return platform
+
+    def _record_start(self, pack: PolicyPack, *, judge_offline: bool) -> None:
+        """Write down what is in force from now on, for whoever asks later.
+
+        Refuses to start when a pack was changed and kept its version. There is no list
+        of exceptions, because production has none: it meets the profile or does not start.
+        """
+        spec = self.spec
+        packs = [f"{part.label}={part.artifact_digest}" for part in pack.parts]
+        try:
+            self.store.append(
+                EventDraft(
+                    domain=EventDomain.POLICY,
+                    event_type=events.PLATFORM_STARTED,
+                    run_id=events.PLATFORM,
+                    tenant=events.PLATFORM,
+                    actor="platform",
+                    payload={
+                        "app": spec.name,
+                        "use_case_id": spec.use_case.id,
+                        "profile": spec.profile.id,
+                        "profile_version": spec.profile.version,
+                        "environment": self.environment,
+                        "policy_version": pack.label,
+                        "policy_digest": pack.artifact_digest,
+                        "policy_packs": packs,
+                        "registry_digest": self.registry.digest,
+                        "capability_count": len(self.registry.ids()),
+                        "store_durable": self.store.durable,
+                        "signer_algorithm": self.signer.algorithm,
+                        "default_retention": spec.profile.default_retention,
+                        "judge_offline": judge_offline,
+                    },
+                )
+            )
+        except ContractViolation as exc:
+            raise ConfigurationError(f"{spec.name} cannot start: {exc}") from None
 
     def begin(
         self,
@@ -201,7 +240,10 @@ class Platform:
         ``capabilities`` is the ceiling for the run and everything it spawns.
         ``subject`` ties the run to one patient, customer or claimant; leave it out
         only when the work is about nobody in particular.
+
+        Also closes approvals that lapsed, of any run; see ``TransactionGuard.sweep``.
         """
+        self.guard.sweep(every=SWEEP_EVERY)
         ceiling = self.registry.ids() if capabilities is None else capabilities
         unknown = sorted(ceiling - self.registry.ids())
         if unknown:

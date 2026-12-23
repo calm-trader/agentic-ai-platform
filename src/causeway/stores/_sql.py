@@ -609,8 +609,14 @@ class SqlStore:
     # -- evidence -------------------------------------------------------------
 
     def append(self, event: EventDraft) -> EvidenceEvent:
-        """Append one event to the chain."""
+        """Append one event to the chain. See ``Store.append`` for a platform's start."""
         with self._transaction() as db:
+            if event.event_type == names.PLATFORM_STARTED:
+                earlier = db.execute(
+                    "SELECT payload FROM events WHERE run_id = ? AND event_type = ?",
+                    (names.PLATFORM, names.PLATFORM_STARTED),
+                )
+                _rules.check_packs(event, (codec.loads(row[0], dict) for row in earlier))
             return self._append(db, event)
 
     def events(

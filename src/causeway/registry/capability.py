@@ -20,7 +20,7 @@ from __future__ import annotations
 import inspect
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Any, Final
@@ -361,6 +361,22 @@ class Capability:
         return normalised
 
 
+def _declared(value: Any) -> Any:
+    """A declaration as plain data, the same in every process."""
+    if is_dataclass(value) and not isinstance(value, type):
+        return {item.name: _declared(getattr(value, item.name)) for item in fields(value)}
+    if isinstance(value, Mapping):
+        return {str(key): _declared(item) for key, item in value.items()}
+    if isinstance(value, frozenset | set):
+        return sorted(str(item) for item in value)
+    if isinstance(value, tuple | list):
+        return [_declared(item) for item in value]
+    if callable(value):
+        named = value if hasattr(value, "__qualname__") else type(value)
+        return f"{named.__module__}.{named.__qualname__}"
+    return value if value is None or isinstance(value, bool | int) else str(value)
+
+
 class CapabilityRegistry:
     """The control-plane registry of capabilities the platform will execute."""
 
@@ -414,6 +430,15 @@ class CapabilityRegistry:
     def ids(self) -> frozenset[str]:
         """The set of registered capability identifiers."""
         return frozenset(self._by_id)
+
+    @property
+    def digest(self) -> str:
+        """Identifies everything declared here, for the record of what was in force.
+
+        A callback counts by its name, so a change inside a handler does not show. The
+        version of the capability is there for that.
+        """
+        return digest([_declared(self._by_id[key]) for key in sorted(self._by_id)])
 
     def routing_criteria(self) -> dict[str, str | None]:
         """Capability summaries shaped as ``Choice`` criteria.

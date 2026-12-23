@@ -12,7 +12,7 @@ from typing import Any, Final
 from ..contracts.action import ActionIntent
 from ..contracts.human import ApprovalItem
 from ..contracts.limits import LimitCheck, LimitScope
-from ..contracts.store import TRANSITIONS, ActionRecord, ActionStatus
+from ..contracts.store import TRANSITIONS, ActionRecord, ActionStatus, EventDraft
 from ..errors import ContractViolation, DigestMismatch, LimitReached, ReplayDetected
 
 MUTABLE: Final = frozenset(
@@ -96,6 +96,25 @@ def check_approval(record: ActionRecord, item: ApprovalItem | None, *, spent: bo
         or item.action_digest != record.intent.digest
     ):
         raise DigestMismatch(f"approval {item.approval_id} is for a different action")
+
+
+def check_packs(event: EventDraft, earlier: Iterable[Mapping[str, Any]]) -> None:
+    """Refuse a start whose policy pack is on record with the same label and other rules.
+
+    Every decision names its pack by label. If one label could mean two sets of rules,
+    nobody could say later which of them was in force.
+    """
+    known = {
+        label: found
+        for payload in earlier
+        for label, _, found in (entry.rpartition("=") for entry in payload.get("policy_packs", ()))
+    }
+    for entry in event.payload.get("policy_packs", ()):
+        label, _, given = entry.rpartition("=")
+        if known.get(label, given) != given:
+            raise ContractViolation(
+                f"policy pack {label} was changed; a changed pack needs a new version"
+            )
 
 
 def check_votable(item: ApprovalItem, record: ActionRecord) -> None:
