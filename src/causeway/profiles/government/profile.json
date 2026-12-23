@@ -205,10 +205,10 @@
     {
       "id": "transitory",
       "title": "Drafts and scratch prompts nobody relied on",
-      "minimum": "When no longer needed, under 180 days",
+      "minimum": "When no longer needed. Usually under 180 days",
       "days": 180,
       "source": "GRS 5.2 item 010",
-      "note": "Not for anything that shows how a decision was made."
+      "note": "The 180 days are our choice, not a limit in the schedule. Not for anything that shows how a decision was made."
     }
   ],
   "default_retention": "adjudication_record",

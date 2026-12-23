@@ -137,13 +137,13 @@ organisation must do, with a link to the source.
 | 45 CFR 164.522 | in force | supported | none |
 | 45 CFR 164.528 | in force | supported | `CW-EV-04` |
 | 45 CFR 164.308(b), 164.502(e), 164.504(e) | in force | supported | `CW-DATA-07` |
-| 45 CFR 164.312(a)(1), (a)(2)(i), 164.312(d) | in force | enforced | `CW-REG-01`, `CW-ID-01`, `CW-ID-02`, `CW-ID-04`, `CW-ID-05` |
-| 45 CFR 164.312(a)(2)(ii) | in force | enforced | `CW-HUM-08` |
+| 45 CFR 164.312(a)(1), (a)(2)(i), 164.312(d) | in force | supported | `CW-REG-01`, `CW-ID-01`, `CW-ID-02`, `CW-ID-04`, `CW-ID-05` |
+| 45 CFR 164.312(a)(2)(ii) | in force | supported | `CW-HUM-08` |
 | 45 CFR 164.312(b), 164.308(a)(1)(ii)(D) | in force | supported | `CW-EV-01`, `CW-EV-02`, `CW-EV-03` |
-| 45 CFR 164.312(a)(2)(iv), 164.312(e)(1) | in force | organisation | none |
+| 45 CFR 164.312(a)(2)(iv), 164.312(e)(1), (e)(2)(ii) | in force | organisation | none |
 | 45 CFR 164.316(b)(2)(i), 164.530(j)(2) | in force | supported | `CW-EV-05` |
 | 42 CFR 482.24(b)(1); HHS HIPAA FAQ | in force | organisation | none |
-| 42 CFR 482.24(c)(2) | in force | enforced | `CW-POL-01`, `CW-HUM-01`, `CW-HUM-03` |
+| 42 CFR 482.24(c)(2) | in force | supported | `CW-POL-01`, `CW-HUM-01`, `CW-HUM-03` |
 | 42 CFR 2.13(a), 2.31, 2.33 | in force | enforced | `CW-FACT-01` |
 | 42 CFR 2.12(d)(1), 2.13(a) | in force | supported | none |
 | 42 CFR 2.32, 2.51 | in force | supported | `CW-HUM-08` |

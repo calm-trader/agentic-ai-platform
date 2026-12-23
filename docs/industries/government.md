@@ -128,11 +128,11 @@ organisation must do, with a link to the source.
 | Source | Status | Coverage | Shown by |
 | --- | --- | --- | --- |
 | OMB M-25-21 (3 April 2025), Appendix, sections 4(a), 4(b)(i)-(ii), 5 and 6(m) | in force | supported | `CW-FACT-01`, `CW-FACT-04` |
-| OMB M-25-21 (3 April 2025), Appendix, section 4(b)(iii) | in force | supported | `CW-EV-01`, `CW-OPS-01` |
-| OMB M-25-21 (3 April 2025), Appendix, sections 4(b)(iv)-(v) | in force | enforced | `CW-HUM-01`, `CW-HUM-02`, `CW-HUM-03`, `CW-HUM-06`, `CW-HUM-07`, `CW-OPS-02` |
+| OMB M-25-21 (3 April 2025), Appendix, sections 4(b)(iii)-(v) | in force | supported | `CW-EV-01`, `CW-HUM-01`, `CW-HUM-02`, `CW-HUM-03`, `CW-HUM-06`, `CW-HUM-07`, `CW-OPS-01`, `CW-OPS-02` |
 | OMB M-25-21 (3 April 2025), Appendix, section 4(b)(vi) | in force | supported | `CW-FACT-01` |
 | OMB M-25-21 (3 April 2025), Appendix, section 3(b)(v) | in force | organisation | none |
 | OMB M-25-22 (3 April 2025), section 3(e)(iv) | in force | supported | none |
+| OMB M-26-04 (11 December 2025), Appendix A, sections 1.A and 2.A | in force | organisation | none |
 | 5 USC 552a(b) | in force | enforced | `CW-FACT-01`, `CW-FACT-04`, `CW-POL-06`, `CW-HUM-01` |
 | 5 USC 552a(a)(7) and (b)(3); OMB Circular A-108, section 6(k) | in force | supported | `CW-POL-06`, `CW-FACT-01` |
 | 5 USC 552a(c) | in force | supported | `CW-EV-04`, `CW-FACT-01` |
@@ -141,7 +141,7 @@ organisation must do, with a link to the source.
 | 5 USC 555(e); Goldberg v. Kelly, 397 U.S. 254, 267-271 (1970) | in force | supported | `CW-FACT-01`, `CW-FACT-04`, `CW-HUM-01`, `CW-POL-01` |
 | 29 USC 794(a); OMB M-25-21 (3 April 2025), Appendix, sections 4(b)(ii)-(iii) | in force | supported | `CW-DATA-03`, `CW-DATA-05` |
 | 32 CFR 2002.14, 2002.16 and 2002.20; CUI Registry | in force | supported | `CW-DATA-03`, `CW-DATA-04` |
-| ISOO Notice 2026-01 (30 March 2026), sections 6 to 8 | guidance | enforced | `CW-DATA-06`, `CW-DATA-07` |
+| ISOO Notice 2026-01 (30 March 2026), sections 6 to 8 | guidance | supported | `CW-DATA-06`, `CW-DATA-07` |
 | NIST SP 800-53 Rev. 5, Release 5.2.0, AC-3 and AC-6 | in force | enforced | `CW-REG-01`, `CW-ID-01`, `CW-ID-02`, `CW-ID-04`, `CW-ID-08`, `CW-POL-01` |
 | NIST SP 800-53 Rev. 5, Release 5.2.0, AC-5 and AC-3(2) | in force | supported | `CW-HUM-02`, `CW-HUM-04`, `CW-HUM-05` |
 | NIST SP 800-53 Rev. 5, Release 5.2.0, AU-3, AU-3(3) and AU-12 | in force | enforced | `CW-EV-01`, `CW-EV-03`, `CW-RUN-06` |
@@ -149,7 +149,7 @@ organisation must do, with a link to the source.
 | NIST SP 800-53 Rev. 5, Release 5.2.0, SI-10 | in force | enforced | `CW-ARG-01`, `CW-ARG-02`, `CW-POL-03`, `CW-POL-04` |
 | OMB M-26-14 (22 May 2026) | in force | supported | `CW-EV-01`, `CW-EV-02` |
 | OMB M-26-05 (23 January 2026) | in force | organisation | none |
-| FedRAMP Consolidated Rules for 2026 | final, not in effect yet | organisation | none |
+| FedRAMP Consolidated Rules for 2026 | in force | organisation | none |
 | NIST SP 800-53 Rev. 5, Release 5.2.0, SC-13; FIPS 140-3 | in force | organisation | none |
 | NARA AC 11.2026 (21 August 2026) and the guidance it introduces, Parts I and II | guidance | supported | `CW-EV-05` |
 
