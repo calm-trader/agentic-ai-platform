@@ -84,6 +84,8 @@ name.
 - **A guess can still be confirmed from outside the guard.** The guard no longer says if a guess at
   a hidden value is right. Any capability, fact or rule whose result depends on that value still
   does. Do not give an agent a lookup by the thing you hide from it.
+- **`run.ask` takes the agent's words as yours.** If your workflow puts text the agent wrote into its
+  state, a right guess there marks the run and a wrong one does not. A later refusal shows which.
 - **Matching is exact.** A shown value in other words, or spelled another way, passes in free text.
   The mark on the run is the control there, and it is only as good as the label on what was read.
 - **A run and the runs it starts are one reader.** What a helper was shown counts as shown to all.
