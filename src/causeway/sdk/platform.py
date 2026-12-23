@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Self
 
 from ..authority.issuer import DelegationIssuer
 from ..authority.signer import HmacSigner, Signer
@@ -182,6 +182,18 @@ class Platform:
             memory=MemoryPlane(store=active_store, labels=profile.labels),
             clock=clock,
         )
+
+    def close(self) -> None:
+        """Close the store. Use the platform in a ``with`` block and this happens by itself."""
+        close = getattr(self.store, "close", None)  # a store of your own may have none
+        if close is not None:
+            close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
     def begin(
         self,

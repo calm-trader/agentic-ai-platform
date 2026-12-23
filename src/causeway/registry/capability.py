@@ -228,7 +228,8 @@ class Capability:
     """What a reviewer sees as the title. Written here, never by the agent."""
     risk_tier: RiskTier
     arguments: tuple[ArgumentSpec, ...]
-    handler: Handler
+    handler: Handler | None = None
+    """What does it. Every capability has one, except R5: that never runs, so it has none."""
     bindings: ArgumentBindings = field(default_factory=ArgumentBindings)
     outputs: tuple[OutputSpec, ...] = ()
     labels: frozenset[str] = frozenset()
@@ -297,6 +298,11 @@ class Capability:
                 problems.append(f"a {limit.scope.value} limit needs a {limit.scope.value} binding")
         if self.conflicts_with and self.bindings.resource is None:
             problems.append("separation of duties needs a resource binding")
+        if self.risk_tier is RiskTier.R5_PROHIBITED:
+            if self.handler is not None:
+                problems.append("R5 never runs, so it takes no handler")
+        elif self.handler is None:
+            problems.append("a handler is missing; only R5 has none")
         if self.risk_tier.has_side_effect and self.risk_tier is not RiskTier.R5_PROHIBITED:
             if self.verifier is None:
                 problems.append("a side effect needs a verifier")

@@ -41,6 +41,11 @@ _TEST: Final = re.compile(r"tests/[A-Za-z0-9_/]+\.py(::[A-Za-z0-9_]+)+")
 """A test named by a control. Strict, because it becomes an argument to pytest."""
 
 
+NOT_TESTED: Final = "not tested for this app"
+"""Every check a control names had nothing to work on. That is not a pass: somebody has to
+confirm that the control does not apply here."""
+
+
 # -- lint -----------------------------------------------------------------------
 
 
@@ -150,11 +155,22 @@ def controls(args: argparse.Namespace) -> Outcome:
     lines += ["supported: the code helps, and people do the rest."]
     lines += ["organisation: software cannot do this. None of this is legal advice."]
     failed = _failed(proof)
-    return Outcome(1 if failed else 0, "\n".join(lines), {"controls": data, "ok": not failed})
+    if unproven := _open(proof):
+        lines += ["", f"{len(unproven)} enforced controls were {NOT_TESTED}. Confirm that each"]
+        lines += ["does not apply here."]
+    return Outcome(
+        1 if failed else 0,
+        "\n".join(lines),
+        {"controls": data, "ok": not failed, "open_conditions": unproven},
+    )
 
 
 def _failed(proof: dict[str, str]) -> list[str]:
-    return [f"{name}: {said}" for name, said in proof.items() if said not in ("pass", "not used")]
+    return [f"{name}: {said}" for name, said in proof.items() if said not in ("pass", NOT_TESTED)]
+
+
+def _open(proof: dict[str, str]) -> list[str]:
+    return [f"{name}: {NOT_TESTED}" for name, said in proof.items() if said == NOT_TESTED]
 
 
 def _prove(spec: AppSpec, report: ConformanceReport | None = None) -> dict[str, str]:
@@ -176,17 +192,17 @@ def _prove(spec: AppSpec, report: ConformanceReport | None = None) -> dict[str, 
             elif "fail" in states:
                 found[check] = "fail"
             else:
-                found[check] = "pass" if "pass" in states else "not used"
+                found[check] = "pass" if "pass" in states else NOT_TESTED
     found |= _run_tests(named - ours)
     return {name: _combine(checks, found) for name, checks in claims.items()}
 
 
 def _combine(checks: Iterable[str], found: dict[str, str]) -> str:
     states = {check: found[check] for check in checks}
-    bad = [f"{check} {said}" for check, said in states.items() if said not in ("pass", "not used")]
+    bad = [f"{check} {said}" for check, said in states.items() if said not in ("pass", NOT_TESTED)]
     if bad:
         return "FAIL: " + ", ".join(bad)
-    return "pass" if "pass" in states.values() else "not used"
+    return "pass" if "pass" in states.values() else NOT_TESTED
 
 
 def _run_tests(tests: Collection[str]) -> dict[str, str]:
@@ -440,7 +456,9 @@ def gate(args: argparse.Namespace) -> Outcome:
         ]
 
     def run_controls() -> list[str]:
-        return _failed(_prove(target.spec, reports[0] if reports else None))
+        proof = _prove(target.spec, reports[0] if reports else None)
+        conditions.extend(_open(proof))
+        return _failed(proof)
 
     def run_policy() -> list[str]:
         folders = [Path(place) for place in args.source] or [target.folder]
@@ -456,6 +474,7 @@ def gate(args: argparse.Namespace) -> Outcome:
 
     accepted: list[str] = []
     limits: list[str] = []
+    conditions: list[str] = []
     work: dict[str, Callable[[], list[str]]] = {
         "lint": run_lint,
         "conformance": run_conform,
@@ -480,6 +499,10 @@ def gate(args: argparse.Namespace) -> Outcome:
         if len(part.reasons) > 20:
             lines.append(f"      and {len(part.reasons) - 20} more")
         lines += [f"      note: {note}" for note in part.notes]
+    if conditions:
+        lines[0] += f"; open conditions: {len(conditions)}"
+        lines.append("  open: a person has to confirm that these do not apply here")
+        lines += [f"      {item}" for item in conditions]
     if accepted:
         lines.append(f"  policy widening accepted, because: {args.accept_widening}")
         lines += [f"      {item}" for item in accepted]
@@ -496,6 +519,7 @@ def gate(args: argparse.Namespace) -> Outcome:
             }
             for p in parts
         ],
+        "open_conditions": conditions,
         "accepted_widening": {"because": args.accept_widening, "changes": accepted},
     }
     return Outcome(code, "\n".join(lines), data)

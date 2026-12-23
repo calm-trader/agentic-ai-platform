@@ -93,6 +93,8 @@ def sources_of(spec: AppSpec, given: Sequence[str]) -> list[str]:
         return list(given)
     found = set()
     for capability in spec.capabilities:
+        if capability.handler is None:  # R5: there is nothing to read
+            continue
         file = sys.modules[capability.handler.__module__].__file__
         if file:
             found.add(str(Path(file).parent))

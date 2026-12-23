@@ -110,10 +110,10 @@ class ConformanceReport:
         lines = [
             f"Conformance of {name}" + (f", profile {self.profile}" if self.profile else ""),
             "=" * 40,
-            f"{len(self.checked())} controls attacked on {len(capabilities)} "
+            f"{counts['pass'] + counts['fail']} controls attacked on {len(capabilities)} "
             f"{'capability' if len(capabilities) == 1 else 'capabilities'}: "
-            f"{counts['pass']} hold, {counts['fail']} failed, "
-            f"{counts['not_applicable']} do not apply here.",
+            f"{counts['pass']} hold, {counts['fail']} failed.",
+            f"{counts['not_applicable']} more were not attacked, because they do not apply here.",
             "Handlers and fact sources were replaced by stand-ins. No real system was touched.",
         ]
         if any(self._reach(check) for check in self.checked()):

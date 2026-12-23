@@ -7,7 +7,7 @@ review case" can be tiered, bounded, checked and undone. "Send an email" cannot.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Final, NoReturn
+from typing import Any, Final
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.human import ApprovalRequirement
@@ -121,14 +121,6 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
     def model_serves(intent: ActionIntent, result: CapabilityResult) -> bool:
         asked = intent.arguments
         return bool(desk.production.get(asked["model_id"]) == asked["validation_ref"])
-
-    def never(intent: ActionIntent, grant: CredentialGrant) -> NoReturn:
-        """Registered so that it can be refused by name.
-
-        If it were left out, the refusal would say "no such capability", which is a
-        weaker statement than "an agent may never do this".
-        """
-        raise AssertionError("a prohibited capability ran")
 
     return (
         Capability(
@@ -252,6 +244,8 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             requires_attested_workload=True,
             approval=_COMMITTEE,
         ),
+        # Declared so that it can be refused by name. If it were left out, the refusal
+        # would say "no such capability", which is weaker than "an agent may never do this".
         Capability(
             id=DELETE_LINEAGE,
             version="2.0.0",
@@ -264,7 +258,6 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
                     "experiment_id", ArgumentType.STRING, "Experiment", pattern=r"exp-[0-9]{4}"
                 ),
             ),
-            handler=never,
             bindings=ArgumentBindings(resource="experiment_id"),
             irreversible=True,
         ),

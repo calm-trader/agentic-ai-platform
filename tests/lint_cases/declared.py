@@ -121,6 +121,9 @@ class App:
     roles: frozenset[str] = frozenset()
     deny_role: str | None = None
 
+    ask_above: Decimal | None = None
+    """An added rule that asks for a person above this amount."""
+
     key_for: Mapping[str, Any] | None = None
     """What an added rule reaches when it demands an idempotency key."""
 
@@ -137,6 +140,11 @@ class App:
         if self.deny_role is not None:
             who = frozenset({self.deny_role})
             rules.append(Rule("no-trainees", RuleEffect.DENY, principal_roles=who))
+        if self.ask_above is not None:
+            ask = frozenset({Obligation.REQUIRE_HUMAN_APPROVAL})
+            rules.append(
+                Rule("ask", RuleEffect.REQUIRE, obligations=ask, amount_over=self.ask_above)
+            )
         if self.key_for is not None:
             key = frozenset({Obligation.REQUIRE_IDEMPOTENCY_KEY})
             rules.append(Rule("key", RuleEffect.REQUIRE, obligations=key, **self.key_for))
@@ -168,6 +176,24 @@ def CLEAN() -> Any:
 
 def _pay(**changes: Any) -> App:
     return App(capabilities=[READ, replace(PAY, **changes)])
+
+
+def small_payments(**changes: Any) -> Capability:
+    """A payment that can be taken back, so it may run with no person asked. The limit is
+    per customer and cannot see that one claim is paid many times."""
+    values: dict[str, Any] = {
+        "irreversible": False,
+        "compensation_capability": "take_back",
+        "arguments": (
+            *PAY.arguments,
+            ArgumentSpec("customer_id", ArgumentType.STRING, "who", pattern=r"C-\d{4}"),
+        ),
+        "bindings": ArgumentBindings(
+            subject="customer_id", resource="claim_id", amount="total", fixed_currency="USD"
+        ),
+        **changes,
+    }
+    return replace(PAY, **values)
 
 
 def _note(**changes: Any) -> App:
@@ -271,6 +297,15 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
         "rule for the whole domain": lambda: App(key_for={"domains": frozenset({"claims"})}),
         "rule by label": lambda: App(key_for={"labels": frozenset({"claim_file"})}),
         "rule that names it": lambda: App(key_for={"capabilities": frozenset({READ.id})}),
+    },
+    "CWL217": {
+        "a person is asked every time": lambda: App(ask_above=Decimal(100)),
+    },
+    "CWL218": {
+        "small payments on one claim": lambda: App(
+            capabilities=[READ, small_payments()], ask_above=Decimal(100)
+        ),
+        "no threshold at all": lambda: App(capabilities=[READ, small_payments()]),
     },
     "CWL216": {
         "misspelled in a deny rule": lambda: App(roles=STAFF, deny_role="trainees"),

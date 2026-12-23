@@ -1,4 +1,4 @@
-"""The declaration rules, CWL201 to CWL216, over a built ``AppSpec``.
+"""The declaration rules, CWL201 to CWL218, over a built ``AppSpec``.
 
 These read what the team declared. Registration already refuses what is wrong in
 every deployment. The rules here catch what is legal but weak.
@@ -18,7 +18,10 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..contracts.limits import LimitScope
+from ..contracts.policy import Obligation
 from ..contracts.risk import RiskTier
+from ..policy.people import always_asked, asked_above, reaches
 from ..policy.reads import reads_asked_for_a_key
 from ..registry.capability import ArgumentSpec, ArgumentType, Capability
 from .catalogue import finding
@@ -128,6 +131,7 @@ def lint_app(
         found.extend(unread(spec, places.project, places, entry))
     where = f"app:{spec.name}"
     found.extend(_unknown_roles(spec, where))
+    found.extend(_idle_thresholds(spec, where))
     owner = spec.use_case.owner
     if _is_alias(owner):
         found.append(finding("CWL210", where, 0, f"{owner!r} does not name who answers for this"))
@@ -161,7 +165,8 @@ def _capability(spec: AppSpec, capability: Capability) -> list[_Problem]:
         out.append(("CWL203", f"it cannot be undone but is only {tier.label}", None))
     out.extend(_labels(capability))
     out.extend(_facts(spec, capability))
-    out.extend(_amounts(capability))
+    amounts = _amounts(capability)
+    out.extend(amounts or _unattended(spec, capability))
     out.extend(_patterns(capability))
     out.extend(_authority(spec, capability))
     return out
@@ -280,14 +285,73 @@ def _amounts(capability: Capability) -> list[_Problem]:
         if loose:  # in a read as well: a payment declared as a read takes one
             return [("CWL208", f"{loose[0]!r} looks like money but is not bound", None)]
         return []
-    totals = any(
-        limit.max_amount is not None
-        or (limit.max_count is not None and capability.max_amount is not None)
-        for limit in capability.limits
-    )
-    if totals:
+    if _totals(capability):
         return []
     return [("CWL208", f"many small values of {bound!r} can add up without end", None)]
+
+
+def _totals(capability: Capability) -> frozenset[LimitScope]:
+    """Whose payments are added up: by amount, or by count when each one has a cap."""
+    return frozenset(
+        limit.scope
+        for limit in capability.limits
+        if limit.max_amount is not None
+        or (limit.max_count is not None and capability.max_amount is not None)
+    )
+
+
+def _unattended(spec: AppSpec, capability: Capability) -> list[_Problem]:
+    """CWL218. Many payments below the threshold, on one claim, and nobody is asked.
+
+    A limit per customer or per day does not see that one claim was paid three times over.
+    """
+    bound = capability.bindings
+    if bound.amount is None or not capability.risk_tier.has_side_effect:
+        return []
+    packs = (spec.profile.guardrails, *spec.domain_packs)
+    wanted = LimitScope.RESOURCE if bound.resource else LimitScope.SUBJECT
+    if wanted in _totals(capability) or always_asked(capability, spec.profile.labels, packs):
+        return []
+    above = [rule.amount_over for rule in asked_above(capability, packs) if rule.amount_over]
+    most = min(above, default=capability.max_amount)
+    size = "any amount" if most is None else f"up to {most} at a time"
+    name = bound.resource or bound.subject or "one thing"
+    return [
+        (
+            "CWL218",
+            f"{size} goes out with no person asked, and no limit adds it up per {name}",
+            None,
+        )
+    ]
+
+
+def _idle_thresholds(spec: AppSpec, where: str) -> Iterator[Finding]:
+    """CWL217. A rule that asks for a person above an amount, where one is always asked."""
+    packs = (spec.profile.guardrails, *spec.domain_packs)
+    for pack in spec.domain_packs:
+        for rule in pack.rules:
+            other = rule.min_auth_strength or rule.facts or rule.retention_class
+            if (
+                rule.amount_over is None
+                or not rule.obligations
+                or rule.obligations - {Obligation.REQUIRE_HUMAN_APPROVAL}
+                or other
+                or rule.permitted_fields is not None
+            ):
+                continue  # it does more than ask for a person
+            reached = [
+                c
+                for c in spec.capabilities
+                if c.bindings.amount and c.risk_tier.has_side_effect and reaches(rule, c)
+                if c.risk_tier is not RiskTier.R5_PROHIBITED
+            ]
+            why = [always_asked(c, spec.profile.labels, packs, without=rule) for c in reached]
+            if reached and all(why):
+                message = (
+                    f"rule {rule.id!r} asks for a person above {rule.amount_over}, but "
+                    f"{reached[0].id} always asks one: {why[0][0]}"
+                )
+                yield finding("CWL217", where, 0, message)
 
 
 def _patterns(capability: Capability) -> list[_Problem]:

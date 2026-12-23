@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sqlite3
@@ -20,9 +21,12 @@ from causeway.authority.ecdsa import EcdsaSigner
 from causeway.authority.signer import HmacSigner
 from causeway.cli import main
 from causeway.cli.check import _prove, _run_tests
+from causeway.conformance import run_conformance
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
+from causeway.contracts.policy import Effect
 from causeway.evidence import anchor, export_jsonl, read_anchor, write_anchor
+from causeway.policy.people import always_asked
 from causeway.profiles import Control, ControlStatus, Coverage
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
@@ -164,6 +168,64 @@ def test_simulate_refuses_a_name_nobody_knows(
     assert main(ask) == 2
     shown = capsys.readouterr()
     assert said in shown.err + shown.out
+
+
+def test_simulate_says_why_a_person_is_asked(run: Run) -> None:
+    ask = ("policy", "simulate", "--all-facts", "--app")
+    _, document = run(*ask, APP, "refund.issue")
+    why = document["person_asked_because"]
+    assert why[0] == "it cannot be undone and is R3"
+    assert "rule care-refunds-returns asks for it" in why
+    assert run(*ask, APP, "order.read")[1]["person_asked_because"] == []
+    signal = ("--signal", "injection_probability=0", "--signal", "egress_probability=0")
+    doubted = run(*ask, APP, "order.read", *signal, "--signal", "anomaly=1")[1]
+    assert (doubted["effect"], len(doubted["person_asked_because"])) == ("review", 1)
+
+
+@pytest.mark.parametrize("name", ["client_service", "patient_access", "benefits_casework"])
+def test_the_reasons_agree_with_the_engine(name: str) -> None:
+    """The text is worked out beside the engine, so compare it with what the engine does."""
+    spec = importlib.import_module(f"apps.{name}.app").build()
+    packs = (spec.profile.guardrails, *spec.domain_packs)
+    agreed = 0
+    with Platform.build(spec) as platform:
+        for sample in spec.samples:
+            capability = platform.registry.get(sample.capability)
+            started = platform.begin(
+                principal=sample.principal,
+                workload=WorkloadIdentity("t", "1", "t", attested=True),
+                purpose=sample.purpose,
+                capabilities=frozenset({sample.capability}),
+                subject=sample.subject,
+            )
+            decision = platform.guard.simulate(
+                capability_id=sample.capability,
+                arguments=sample.arguments,
+                delegation=started.delegation,
+                facts=dict.fromkeys(platform.facts.names(), True),
+            )
+            if always_asked(capability, spec.profile.labels, packs):
+                assert decision.effect is Effect.REVIEW, (sample.capability, decision.explanation)
+                agreed += 1
+    assert agreed
+
+
+def test_a_check_that_does_not_apply_is_an_open_condition(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Any check that this app gives nothing to work on."""
+    results = run_conformance(build()).results
+    applied = {r.check_id for r in results if r.status != "not_applicable"}
+    idle = sorted({r.check_id for r in results} - applied)[0]
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setattr(sys.modules[__name__], "IDLE", with_control(idle), raising=False)
+    (tmp_path / "idle_app.py").write_text(f"import {__name__} as t\napp = t.IDLE\n")
+    left_out = ("--skip", "lint", "--skip", "policy", "--skip", "evidence")
+    code, document = run("gate", "--app", "idle_app:app", *left_out)
+    assert code == 0
+    assert "claim: not tested for this app" in document["open_conditions"]
+    _, shown = run("controls", "--app", "idle_app:app", "--run")
+    assert "claim: not tested for this app" in shown["open_conditions"]
 
 
 def test_simulate_writes_nothing_to_a_live_store(

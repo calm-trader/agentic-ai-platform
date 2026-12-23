@@ -153,6 +153,16 @@ RULES: dict[str, RuleInfo] = {
     "CWL216": RuleInfo(
         "rule for a role nobody has", E, "Correct the role, or add it to AppSpec.roles."
     ),
+    "CWL217": RuleInfo(
+        "threshold that changes nothing",
+        W,
+        "Remove amount_over from the rule, or make the action one that can run without a person.",
+    ),
+    "CWL218": RuleInfo(
+        "money paid with no person and no running total",
+        W,
+        "Add a Limit with max_amount for the thing that is paid on, or ask a person every time.",
+    ),
 }
 
 

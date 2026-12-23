@@ -1112,6 +1112,8 @@ class TransactionGuard:
         """Do it. Anything but a clean answer leaves the outcome unknown."""
         if attempt.grant is None:
             raise ContractViolation("no credential was minted")
+        if attempt.cap.handler is None:
+            raise ContractViolation("a prohibited capability has nothing to run")
         try:
             result = attempt.cap.handler(attempt.act, attempt.grant)
             if not isinstance(result, CapabilityResult):

@@ -24,7 +24,7 @@ from ..contracts.identity import AuthStrength
 from ..errors import CausewayError
 from ..templates import available_templates
 from . import act, check, look
-from .loading import HELP, CannotRun, Outcome
+from .loading import HELP, CannotRun, Outcome, close_stores
 
 __all__ = ["build_parser", "main"]
 
@@ -195,6 +195,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except Exception as exc:
         return _could_not_run(f"{type(exc).__name__}: {exc}", as_json=args.json)
+    finally:
+        close_stores()
     if args.json and outcome.data is not None:
         print(json.dumps(outcome.data, indent=2))
     elif outcome.text:

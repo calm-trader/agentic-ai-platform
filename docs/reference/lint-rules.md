@@ -4,7 +4,7 @@
 
 `causeway lint --app your_app.app:build` reads your source code and your declarations. It looks for
 two things: ways around the guard, and declarations too weak to mean anything. There are
-<!-- fact:lint.count -->41<!-- /fact --> rules.
+<!-- fact:lint.count -->43<!-- /fact --> rules.
 
 <!-- fact:lint.table -->
 
@@ -51,6 +51,8 @@ two things: ways around the guard, and declarations too weak to mean anything. T
 | `CWL214` | error | read that must have an idempotency key |
 | `CWL215` | error | read that can change something |
 | `CWL216` | error | rule for a role nobody has |
+| `CWL217` | warning | threshold that changes nothing |
+| `CWL218` | warning | money paid with no person and no running total |
 
 <!-- /fact -->
 

@@ -5,13 +5,24 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.lint_cases.declared import CLEAN, FAULTS, PAY, READ, TODAY, App, pay_and_tell
+from tests.lint_cases.declared import (
+    CLEAN,
+    FAULTS,
+    PAY,
+    READ,
+    TODAY,
+    App,
+    pay_and_tell,
+    small_payments,
+)
 
+from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.risk import RiskTier
 from causeway.lint import RULES, LintReport, Severity, lint_app
 from causeway.lint.declarations import accepts_prose
@@ -82,10 +93,29 @@ def test_a_pattern_that_backtracks_cannot_hang_the_linter() -> None:
 
 
 def test_a_prohibited_capability_is_not_nagged_about() -> None:
-    banned = replace(
-        PAY, id="end_benefits", risk_tier=RiskTier.R5_PROHIBITED, reconciler=None, limits=()
-    )
+    r5 = RiskTier.R5_PROHIBITED
+    banned = replace(PAY, id="end_benefits", risk_tier=r5, handler=None, reconciler=None, limits=())
     app = App([READ, banned], allowed=frozenset({"summarise_claim"}))
+    assert lint_app(app.spec(), today=TODAY).findings == ()
+
+
+@pytest.mark.parametrize(
+    "app",
+    [
+        App([READ, small_payments()], ask_above=Decimal(0)),
+        App(
+            [
+                READ,
+                small_payments(
+                    limits=(Limit(LimitScope.RESOURCE, timedelta(days=30), Decimal(1000)),)
+                ),
+            ],
+            ask_above=Decimal(100),
+        ),
+    ],
+    ids=["asks above nothing", "adds up per claim"],
+)
+def test_payments_that_somebody_or_something_adds_up_are_fine(app: App) -> None:
     assert lint_app(app.spec(), today=TODAY).findings == ()
 
 

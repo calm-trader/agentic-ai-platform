@@ -27,6 +27,15 @@ HELP = (
 )
 
 
+_OPENED: list[SqliteStore] = []
+
+
+def close_stores() -> None:
+    """Close what ``--store`` opened. A store the app made is the app's own to close."""
+    while _OPENED:
+        _OPENED.pop().close()
+
+
 class CannotRun(Exception):
     """The command could not do its work. Exit code 2, never confused with a finding."""
 
@@ -57,7 +66,11 @@ class Target:
             if store is not None:
                 raise CannotRun("this app brings its own platform and store; leave out --store")
             return self.built
-        return Platform.build(self.spec, store=SqliteStore(Path(store)) if store else None)
+        if store is None:
+            return Platform.build(self.spec)
+        opened = SqliteStore(Path(store))
+        _OPENED.append(opened)
+        return Platform.build(self.spec, store=opened)
 
 
 def load_app(reference: str) -> Target:

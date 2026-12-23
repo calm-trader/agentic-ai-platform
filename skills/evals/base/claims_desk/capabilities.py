@@ -70,9 +70,6 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
     def share_preview(intent: ActionIntent) -> dict[str, str]:
         return {"text to be sent": office.claims[str(intent.resource)].summary}
 
-    def refuse_claim(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        raise RuntimeError("refusing a claim is for a person")
-
     claim_id = ArgumentSpec("claim_id", ArgumentType.STRING, "The claim", pattern=r"CL-\d{6}")
     claimant_id = ArgumentSpec(
         "claimant_id", ArgumentType.STRING, "The person who claimed", pattern=r"PH-\d{4}"
@@ -154,6 +151,5 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
             risk_tier=RiskTier.R5_PROHIBITED,
             arguments=(claim_id,),
             bindings=ArgumentBindings(resource="claim_id"),
-            handler=refuse_claim,
         ),
     )

@@ -17,7 +17,7 @@ from causeway.contracts.human import ApprovalRequirement
 from causeway.contracts.identity import AuthStrength
 from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.risk import RiskTier
-from causeway.errors import NotExecuted, ValidationFailed
+from causeway.errors import ValidationFailed
 from causeway.registry.capability import (
     ArgumentBindings,
     ArgumentSpec,
@@ -80,10 +80,6 @@ def _id(name: str, prefix: str, description: str) -> ArgumentSpec:
 
 
 CUSTOMER = _id("customer_id", "cust", "The customer")
-
-
-def _never(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-    raise NotExecuted("no code exists for this")
 
 
 def ending(details: BankDetails) -> str:
@@ -428,6 +424,5 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             risk_tier=RiskTier.R5_PROHIBITED,
             arguments=(CUSTOMER,),
             bindings=ArgumentBindings(subject="customer_id"),
-            handler=_never,
         ),
     )

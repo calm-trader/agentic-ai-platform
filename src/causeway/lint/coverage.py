@@ -223,7 +223,7 @@ def functions_behind(capability: Capability, project: Project) -> list[Function]
     """The project's functions that run when this capability's handler does."""
     wanted = {
         (Path(code.co_filename).resolve(), code.co_name, code.co_firstlineno)
-        for code in codes(capability.handler)
+        for code in codes(capability.handler)  # none for R5
     }
     found = []
     for function in project.functions.values():

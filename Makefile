@@ -21,7 +21,7 @@ demo:  ## Run the sparring partner golden path end to end against the offline ju
 holes:  ## Run the eleven September attacks against 0.1 and this tree
 	PYTHONPATH=src python -m tools.holes
 
-check: lint typecheck test  ## Everything CI runs
+check: lint typecheck test demo holes  ## Everything CI runs, because CI runs this
 
 docs:  ## List the documentation tree
 	@find docs -name '*.md' | sort
