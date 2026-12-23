@@ -451,7 +451,9 @@ def test_a_document_does_not_reach_another_model_whose_card_is_lower() -> None:
     run.ask({"x": "y"}, {"q": Noul("Is it?")})  # the offline judge keeps all in this process
 
 
-def test_the_class_of_a_document_goes_with_the_run_and_with_its_notes(tmp_path: Path) -> None:
+def test_the_class_of_a_document_goes_with_the_run_and_with_its_notes(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
     """In another process, after a restart, and in the next run of the same person."""
     reads_all = agent(DataClass.INTERNAL, DataClass.CONFIDENTIAL)
     cards = (reads_all, replace(agent(DataClass.INTERNAL), id="helper"))
@@ -473,7 +475,7 @@ def test_the_class_of_a_document_goes_with_the_run_and_with_its_notes(tmp_path: 
             *cards,
             knowledge=PAPERS,
             agent_model="agent",
-            store=SqliteStore(tmp_path / "s.db"),
+            store=open_store(tmp_path / "s.db"),
             signer=HmacSigner({"k1": bytes(range(32))}, "k1"),
         )
 
