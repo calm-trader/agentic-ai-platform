@@ -560,8 +560,85 @@ class SaysNothingWhenItKnowsNothing(SqliteStore):
             return None
 
 
+def drops(name: str, empty: Any) -> type[SqliteStore]:
+    """A store with no column for one field of an action."""
+
+    class Drops(SqliteStore):
+        def create_action(self, record: Any, events: Any) -> None:
+            super().create_action(replace(record, **{name: empty}), events)
+
+    return Drops
+
+
+class LosesTheWordsAtTheStart(SqliteStore):
+    """Writes the record anew when it starts, without what the agent wrote."""
+
+    def _save_action(self, db: Any, record: Any) -> Any:
+        return super()._save_action(db, replace(record, written={}))
+
+
+class KeepsWhatWasWritten(SqliteStore):
+    """Blanks the arguments and overlooks the copy in the agent's own words."""
+
+    def dispose(self, **how: Any) -> int:
+        words = {item.intent.action_id: item.written for item in self.actions()}
+        removed = super().dispose(**how)
+        with self._transaction() as db:
+            for action_id, written in words.items():
+                self._save_action(db, replace(self._load_action(db, action_id), written=written))
+        return removed
+
+
+class SwapsWithoutLooking(SqliteStore):
+    """Saves whatever it is given."""
+
+    def swap_run(self, run_id: str, state: Any, *, was: Any) -> bool:
+        self.save_run(run_id, state)
+        return True
+
+
+class SwapsAnythingForNone(SqliteStore):
+    """Takes ``None`` for "I do not care"."""
+
+    def swap_run(self, run_id: str, state: Any, *, was: Any) -> bool:
+        return super().swap_run(run_id, state, was=self.load_run(run_id) if was is None else was)
+
+
+class SavesAndSaysNo(SqliteStore):
+    """Writes first and compares after, without taking it back."""
+
+    def swap_run(self, run_id: str, state: Any, *, was: Any) -> bool:
+        found = self.load_run(run_id)
+        self.save_run(run_id, state)
+        return found == was
+
+
+class SwapsAfterTheEnd(SavesAnyRun):
+    """Compares, and does not ask whether the run is over."""
+
+    def swap_run(self, run_id: str, state: Any, *, was: Any) -> bool:
+        if self.load_run(run_id) != was:
+            return False
+        self.save_run(run_id, state)
+        return True
+
+
+class ComparesAndThenSwaps(SqliteStore):
+    """Compares, and then saves in a transaction of its own."""
+
+    def swap_run(self, run_id: str, state: Any, *, was: Any) -> bool:
+        found = self.load_run(run_id)
+        if found != was and (found or {}).get("status") not in ENDED_RUNS:
+            return False
+        time.sleep(PAUSE)
+        self.save_run(run_id, state)
+        return True
+
+
 BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-01", StoresInTwoSteps, "left something behind"),
+    ("CW-STO-01", drops("written", {}), "does not come back as it was stored"),
+    ("CW-STO-01", drops("request_tag", ""), "does not come back as it was stored"),
     ("CW-STO-02", ChecksKeysOutside, "two live actions with one key"),
     ("CW-STO-03", MovesWhatItFinds, "both moved one action"),
     ("CW-STO-04", CountsAnyVote, "a vote about something else was accepted"),
@@ -572,6 +649,7 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-08", ForgetsSwitches, "a switch"),
     ("CW-STO-09", ChecksTheEventAfterwards, "left something behind"),
     ("CW-STO-09", WritesNoStart, "the evidence does not say so"),
+    ("CW-STO-09", LosesTheWordsAtTheStart, "lost what the agent wrote"),
     ("CW-STO-09", SpendsNothing, "its approval is not spent"),
     ("CW-STO-09", TakesAnyEvent, "the event of another action was accepted"),
     ("CW-STO-09", DropsWhatItDoesNotKnow, "swaps what was judged was accepted"),
@@ -624,8 +702,14 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-19", KeepsTheRun, "is still there"),
     ("CW-STO-19", ForgetsWhoSetItUp, "set up a payee is forgotten"),
     ("CW-STO-19", ForgetsTheWindows, "inside the longest limit window"),
+    ("CW-STO-19", KeepsWhatWasWritten, "still has the arguments as the agent wrote them"),
     ("CW-STO-20", ListsTheNewestFirst, "oldest first"),
     ("CW-STO-20", SaysNothingWhenItKnowsNothing, "an unknown action was accepted"),
+    ("CW-STO-21", SwapsWithoutLooking, "a checkpoint that does not exist was accepted"),
+    ("CW-STO-21", SwapsAnythingForNone, "a first checkpoint where there is one was accepted"),
+    ("CW-STO-21", SavesAndSaysNo, "left something behind"),
+    ("CW-STO-21", SwapsAfterTheEnd, "a swap in a run that is cancelled was accepted"),
+    ("CW-STO-21", ComparesAndThenSwaps, "2 of two connections were told that they saved"),
 )
 """The check, a store with one mistake, and what the check has to say about it."""
 

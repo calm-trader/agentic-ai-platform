@@ -11,7 +11,7 @@ from functools import partial
 from typing import Any
 
 from ..contracts.evidence import EventDomain
-from ..contracts.store import ENDED_RUNS, ActionRecord, ActionStatus, EventDraft
+from ..contracts.store import ENDED_RUNS, ActionRecord, ActionStatus, EventDraft, Store
 from ..errors import ContractViolation, DigestMismatch, ReplayDetected
 from ..evidence import events
 from . import _store_records as make
@@ -191,6 +191,7 @@ def _disposal(place: Place) -> str:
                 **changes,
             ),
             resource_tag="resource-tag",
+            written={"to": CANARY},
         )
         store.create_action(record, [make.proposal(record, subject_ref=about)])
         approval = make.approval(record)
@@ -230,6 +231,8 @@ def _disposal(place: Place) -> str:
     if dispose(before=later) < 1:
         fail("a disposal of what is due says that it removed nothing")
 
+    if store.action(due.intent.action_id).written:
+        fail("a disposed action still has the arguments as the agent wrote them")
     text = repr(_content(place, due))
     if CANARY in text:
         fail("the content of an action, its approval, its evidence or its run is still there")
@@ -343,3 +346,71 @@ def _lists(place: Place) -> str:
     ):
         fail("events() does not find what was recorded about one person, or one run")
     return "every filter found what it should, from another connection"
+
+
+@promise("CW-STO-21", "of two that save from one checkpoint of a run, one is told to load it again")
+def _swap(place: Place) -> str:
+    store, other = place.store, place.second()
+
+    def refused_quietly(what: str, state: dict[str, Any], was: dict[str, Any] | None) -> None:
+        """``False`` and nothing changed. It is an answer here, and not an error."""
+        before = other.load_run("run-1")
+        if store.swap_run("run-1", state, was=was) is not False:
+            fail(f"{what} was accepted")
+        if other.load_run("run-1") != before:
+            fail(f"{what} was refused, but it left something behind")
+
+    first = {"status": "running", "spent": Decimal("1.10"), "at": make.now()}
+    second = {**first, "spent": Decimal("2.20")}
+    refused_quietly("a swap of a checkpoint that does not exist", second, first)
+    if store.swap_run("run-1", first, was=None) is not True or other.load_run("run-1") != first:
+        fail("the first checkpoint of a run was not saved")
+    refused_quietly("a first checkpoint where there is one", second, None)
+    # As a caller has it: loaded, with its types, and in whatever order the keys came.
+    loaded = dict(reversed(list((other.load_run("run-1") or {}).items())))
+    if store.swap_run("run-1", second, was=loaded) is not True or other.load_run("run-1") != second:
+        fail("a swap from the checkpoint that is stored was not saved")
+    refused_quietly("a swap from an older checkpoint", first, first)
+
+    for status in sorted(ENDED_RUNS):
+        run_id, end = f"run-{status}", {"status": status}
+        other.save_run(run_id, end)
+        for was in (end, None):
+            refused(
+                store,
+                f"a swap in a run that is {status}",
+                partial(store.swap_run, run_id, {"status": "running"}, was=was),
+                ContractViolation,
+            )
+        if other.load_run(run_id) != end:
+            fail(f"a run that was {status} was written over")
+
+    for number, (one, two) in enumerate(both(place)):
+        run_id = f"run-raced-{number}"
+        for was in (None, {"by": "nobody"}):
+            if was is not None:
+                run_id += "-again"
+                one.save_run(run_id, was)
+            _race(run_id, was, one, two)
+    return "only the stored checkpoint could be replaced, and one of two rivals did it"
+
+
+def _race(run_id: str, was: dict[str, str] | None, *stores: Store) -> None:
+    """Every store saves from ``was`` at once. The answers must name the one that is stored."""
+    told: dict[str, bool] = {}
+
+    def swap(store: Store, name: str) -> None:
+        told[name] = store.swap_run(run_id, {"by": name}, was=was)
+
+    calls = [
+        partial(until_free, partial(swap, store, f"server-{number}"))
+        for number, store in enumerate(stores)
+    ]
+    for error in together(calls):
+        if error is not None:
+            fail(f"two swaps at once raised {type(error).__name__}: {_plain(error)}")
+    won = [name for name, saved in told.items() if saved]
+    if len(won) != 1:
+        fail(f"{len(won)} of two connections were told that they saved from the same checkpoint")
+    if stores[0].load_run(run_id) != {"by": won[0]}:
+        fail("the checkpoint that is stored is not that of the connection told that it saved")
