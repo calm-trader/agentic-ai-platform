@@ -59,7 +59,8 @@ cannot do this will not work here.
 does the answer to a review after an emergency. A yes stands until it runs out, and its person can take it
 back with a no before that. The new vote is added beside the old one, and `approval` returns both.
 `Vote.bars` says whether an old vote is in the way. Look at the old votes in the transaction that writes the
-new one. A unique key on person and approval is too strict.
+new one. A unique key on person and approval is too strict. With `cast_before`, also refuse a vote whose
+person has voted since the caller looked.
 
 **Test it before you use it.** Write one function that takes a name and opens the store of that name:
 empty the first time, the same data every time after. `run_store_contract` attacks what it opens. It

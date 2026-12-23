@@ -95,6 +95,13 @@ A pipeline needs little:
 - [ ] Approvers were trained, and one of them has already said no
 - [ ] The people affected know how to reach a person
 
+## When you take a newer version
+
+Nothing migrates between versions yet, so start each version with a new store and keep the old one to read.
+If you open an old store all the same, approvals that wait are lost, and a run that was paused may never
+continue: start it again. The history of a person whose id or tenant has a `|` in it begins anew, and a
+model call from before says "may have been shown", because the old record does not say what was sent.
+
 ## What does not scale yet
 
 - The store is SQLite, which means one machine. [What breaks beyond that](../decisions/0018-one-machine.md).
