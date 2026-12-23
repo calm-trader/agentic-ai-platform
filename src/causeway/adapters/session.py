@@ -151,6 +151,8 @@ class SessionRun:
                 'Add "id" to the session file, and a new one for each new conversation'
             )
         self._run = self._begin(run_id)
+        # Or every restart would hand the client a full budget again.
+        self._run.keep_budget()
 
     @property
     def run_id(self) -> str:

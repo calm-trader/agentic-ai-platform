@@ -316,8 +316,9 @@ class Platform:
         """Get a handle on a stored run, with fresh authority, after a pause or restart.
 
         The person must sign in again and must be the person who started it. The
-        purpose, subject, ceiling and constraints come from the store, not from the
-        caller. A declared emergency does not come back: it has to be declared again.
+        purpose, subject, ceiling, constraints and budget come from the store, not from the
+        caller, who can only give a tighter budget. A declared emergency does not come back:
+        it has to be declared again.
         """
         raw = self.store.load_run(run_id)
         if raw is None:
@@ -325,16 +326,19 @@ class Platform:
         owner = raw["owner"]
         if (owner["principal_id"], owner["tenant"]) != (principal.id, principal.tenant):
             raise ContractViolation("only the person who started a run can continue it")
-        return self.begin(
+        stored = RunBudget.from_json(raw["budget"]["ceilings"])
+        run = self.begin(
             principal=principal,
             workload=workload,
             purpose=owner["purpose"],
             capabilities=frozenset(owner["capabilities"]),
             subject=owner["subject"],
             constraints=_stored_constraints(owner["constraints"]),
-            budget=budget,
+            budget=stored.meet(budget) if budget else stored,
             run_id=run_id,
         )
+        run.budget.restore(raw["budget"])
+        return run
 
     def why(self, action_id: str, *, reader: str, reason: str) -> str:
         """The exact reason an action was refused, for an operator who may know it.

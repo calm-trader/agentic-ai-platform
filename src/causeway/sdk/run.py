@@ -41,6 +41,7 @@ from ..errors import (
 from ..evidence import events
 from ..gateway.model_gateway import RunContext
 from ..gateway.transaction_guard import public_code
+from ..judgment.counting import CountingJudge
 from ..knowledge.memory import MemoryEntry, MemoryScope
 from ..knowledge.retrieval import RetrievalResult
 from ..registry.capability import ArgumentSpec, ArgumentType
@@ -287,20 +288,41 @@ class AgentRun:
         or is settled with ``reconcile``. A workflow that was still going is cancelled.
         """
         raw = self.platform.store.load_run(self.run_id)
-        if raw is None:
-            state = RunState(
-                run_id=self.run_id,
-                workflow_id="",
-                workflow_version="",
-                status=RunStatus.COMPLETED,
-                current_step="",
-                owner=self.identity(),
-            )
-        else:
-            state = RunState.from_json(raw)
-            if state.status not in ENDED:
+        state = self._without_workflow() if raw is None else RunState.from_json(raw)
+        if state.status not in ENDED:
+            if state.workflow_id:
                 state.status, state.error = RunStatus.CANCELLED, "cancelled"
+            else:
+                state.status = RunStatus.COMPLETED
         return self.close(state, detail=reason)
+
+    def keep_budget(self) -> None:
+        """Store what this run uses as it goes, for a run without a workflow that must
+        survive a restart. Picks up what an earlier process used under the same run id."""
+        store = self.platform.store
+        raw = store.load_run(self.run_id)
+        if raw is not None:
+            self.budget.restore(raw["budget"])
+            self.budget.resume()
+        state = self._without_workflow() if raw is None else RunState.from_json(raw)
+        if state.status in ENDED:
+            return  # the guard refuses whatever comes
+
+        def keep() -> None:
+            state.budget = self.budget.snapshot()
+            store.save_run(self.run_id, state.as_json())
+
+        self.budget.keep = keep
+
+    def _without_workflow(self) -> RunState:
+        return RunState(
+            run_id=self.run_id,
+            workflow_id="",
+            workflow_version="",
+            status=RunStatus.RUNNING,
+            current_step="",
+            owner=self.identity(),
+        )
 
     def close(self, state: RunState, *, detail: str = "") -> RunState:
         """The one way a run ends. The workflow runner calls it with the final state; you
@@ -314,6 +336,7 @@ class AgentRun:
         if state.status not in ENDED:
             raise ContractViolation("a run is closed with a final status")
         self.budget.pause()
+        self.budget.keep = None
         state.budget = self.budget.snapshot()
         store = self.platform.store
         try:
@@ -341,13 +364,14 @@ class AgentRun:
     # -- judging --------------------------------------------------------------
 
     def judge(self, labels: Mapping[str, frozenset[str]] | None = None) -> SystemOne:
-        """The judgment model, behind the model gateway.
+        """The judgment model, behind the model gateway. Every call is charged to this run
+        before it is made, whoever makes it.
 
         ``labels`` says which protected data sits in which part of the state, so the
         gateway can mask what the model is not cleared for.
         """
         body = self.delegation.body
-        return self.platform.models.judge_for(
+        judge = self.platform.models.judge_for(
             RunContext(
                 run_id=body.run_id,
                 tenant=body.tenant,
@@ -358,6 +382,9 @@ class AgentRun:
             self.platform.guard.vault(body.run_id),
             labels or {},
         )
+        return CountingJudge(
+            judge, charge=lambda questions: self.budget.charge_judgment(cost=JUDGMENT_COST)
+        )
 
     def ask(
         self,
@@ -367,7 +394,6 @@ class AgentRun:
         labels: Mapping[str, frozenset[str]] | None = None,
     ) -> JudgmentResult:
         """Ask a batch of typed questions."""
-        self.budget.charge_judgment(cost=JUDGMENT_COST)
         return self.judge(labels).ask(state, dict(questions))
 
     def falsify(
@@ -380,9 +406,6 @@ class AgentRun:
     ) -> FalsificationReport:
         """Try to break a claim, and record what survived."""
         report = suite.run(self.judge(labels), state, subject=subject)
-        self.budget.charge_judgment(
-            calls=report.judge_calls, cost=JUDGMENT_COST * report.judge_calls
-        )
         self.record(
             events.FALSIFICATION_RUN,
             {
@@ -404,9 +427,6 @@ class AgentRun:
     ) -> BoardDecision:
         """Ask a board of model supervisors, each with a narrow charter."""
         decision = SupervisorBoard(list(supervisors)).deliberate(case, self.judge(labels))
-        self.budget.charge_judgment(
-            calls=decision.judge_calls, cost=JUDGMENT_COST * decision.judge_calls
-        )
         self.record(
             events.BOARD_DELIBERATED,
             {"outcome": decision.outcome.value, "members": len(decision.verdicts)},

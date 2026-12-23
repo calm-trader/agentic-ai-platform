@@ -12,6 +12,7 @@ import pytest
 
 from causeway.contracts.action import ResultClass
 from causeway.contracts.delegation import BreakGlass, Constraints
+from causeway.contracts.judgment import Noul, Question, SystemOne
 from causeway.contracts.risk import RiskTier
 from causeway.contracts.store import ActionStatus
 from causeway.errors import (
@@ -39,6 +40,8 @@ from causeway.runtime.workflow import (
     WorkflowRunner,
 )
 from causeway.sdk import AgentRun
+from causeway.verify.falsify import FalsificationSuite, Falsifier
+from causeway.verify.supervisors import Position, ReviewCase, SupervisorVerdict
 from guard_kit import (
     CLERK,
     LEND,
@@ -784,3 +787,96 @@ def test_a_subagent_cannot_leave_its_action_waiting(desk: Desk) -> None:
     state = WorkflowRunner(workflow(serve, "refund_deposit")).start(desk.run())
     assert (state.status, state.error) == (RunStatus.FAILED, "left_waiting")
     assert desk.platform.approvals.pending() == ()
+
+
+# -- a budget holds across a restart -------------------------------------------------
+
+
+def test_what_a_step_used_is_on_file_before_it_does_the_work(desk: Desk) -> None:
+    """A process that dies in the middle of the work has still paid for it."""
+    seen: list[tuple[str, int]] = []
+
+    def used(name: str) -> None:
+        raw = desk.store.load_run(run.run_id)
+        assert raw is not None
+        seen.append((name, raw["budget"][name]))
+
+    def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        used("steps")
+        run.ask("state", {"q": Noul("Is it so?")})
+        run.act("lend_tool", LEND, key="lend-1")
+        run.spawn(capabilities=frozenset({"lend_tool"}))
+        used("subagents")
+        return StepOutcome.finish()
+
+    run = desk.run()
+    desk.judge.when_asked = lambda: used("judgment_calls")
+    desk.library.before = lambda: used("tool_calls")
+    state = WorkflowRunner(workflow(serve, "lend_tool")).start(run)
+    assert (state.status, state.error) == (RunStatus.COMPLETED, None)
+    # The guardrail judge is the guard's own call, and the run does not pay for that one.
+    assert dict(seen) == {"steps": 1, "judgment_calls": 1, "tool_calls": 1, "subagents": 1}
+
+
+def test_a_restart_neither_refills_nor_raises_a_budget(desk: Desk) -> None:
+    turn: list[int] = []
+
+    class Killed(BaseException):
+        """The process is gone, so nothing after this runs."""
+
+    def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        turn.append(1)
+        for _ in range(2):
+            run.act("read_member", READ)
+        if len(turn) < 3:
+            raise Killed
+        return StepOutcome.finish()
+
+    runner = WorkflowRunner(workflow(serve, "read_member"))
+    run = desk.run(budget=RunBudget(max_tool_calls=5, max_steps=50))
+    with pytest.raises(Killed):
+        runner.start(run)
+    generous = RunBudget(max_tool_calls=1000, max_steps=3)
+    again = desk.platform.rejoin(
+        run.run_id, principal=CLERK, workload=WORKLOAD, budget=generous
+    )
+    assert again.budget.tool_calls == 2
+    assert (again.budget.budget.max_tool_calls, again.budget.budget.max_steps) == (5, 3)
+    with pytest.raises(Killed):
+        runner.resume(again)
+    assert rejoined(desk, run).budget.budget == again.budget.budget
+    # A new handle that was not given the stored ceilings gets them on resume.
+    fresh = desk.run(run_id=run.run_id, budget=generous)
+    state = runner.resume(fresh)
+    assert (state.status, state.error) == (RunStatus.FAILED, "budget_exhausted")
+
+
+def test_every_way_to_the_judge_is_charged_before_the_call(desk: Desk) -> None:
+    question: dict[str, Question] = {"q": Noul("Is it so?")}
+    suite = FalsificationSuite("s", "One way", (Falsifier("f", "It is fine", "Is it so?"),))
+    case = ReviewCase.build(subject={"x": 1}, risk_tier=RiskTier.R3_CUSTOMER_IMPACT)
+
+    class Asks:
+        """A supervisor that puts one question."""
+
+        id, charter, veto_from, weight = "asks", "ask", None, 1.0
+
+        def review(self, case: ReviewCase, judge: SystemOne) -> SupervisorVerdict:
+            judge.ask("state", question)
+            return SupervisorVerdict("asks", "ask", Position.CLEAR, 0.0, 1.0)
+
+    ways: dict[str, Callable[[Any], Any]] = {
+        "ask": lambda run: run.ask("state", question),
+        "judge": lambda run: run.judge().ask("state", question),
+        "falsify": lambda run: run.falsify(suite, "state"),
+        "deliberate": lambda run: run.deliberate(case, [Asks()]),
+    }
+    for name, way in ways.items():
+        run = desk.run(budget=RunBudget(max_judgment_calls=1))
+        way(run)
+        assert (run.budget.judgment_calls, desk.judge.calls) == (1, 1), name
+        assert run.budget.spend > 0
+        with pytest.raises(BudgetExhausted):
+            way(run)
+        assert desk.judge.calls == 1, name
+        desk.judge.calls = 0

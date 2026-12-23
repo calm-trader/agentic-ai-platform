@@ -29,6 +29,8 @@ from ..errors import (
     ContractViolation,
     OutcomeUnknown,
     PolicyDenied,
+    PublicCode,
+    StoreUnavailable,
 )
 from ..evidence import events
 
@@ -249,13 +251,12 @@ class WorkflowRunner:
     def _drive(self, run: AgentRun, state: RunState) -> RunState:
         """Take steps until the graph ends, waits, or something stops it."""
         detail = ""
+        run.budget.keep = lambda: self._checkpoint(run, state)
         for _ in range(self._max_transitions):
             step = self.workflow.step(state.current_step)
             state.history.append(step.id)
-            if not self._save(run, state):
-                return self._stored(run)
             try:
-                run.budget.charge_step()
+                run.budget.charge_step()  # which also saves the state, before the step runs
                 run.budget.check_time()
                 with run.limited_to(step.capabilities):
                     outcome = step.handler(run, state.data)
@@ -333,6 +334,21 @@ class WorkflowRunner:
         if raw is None:
             raise ContractViolation(f"run {run.run_id} was never started")
         return RunState.from_json(raw)
+
+    def _checkpoint(self, run: AgentRun, state: RunState) -> None:
+        """Store the state and what was used, before the work that was just charged for.
+
+        In a step this is a refusal like any other: a run that ended elsewhere does no more
+        work, and one whose store is down waits.
+        """
+        refusal = PolicyDenied("this run has ended", reason_code="run_ended")
+        try:
+            if self._save(run, state):
+                return
+        except StoreUnavailable:
+            refusal = PolicyDenied("the store is down", reason_code="store_unavailable")
+            refusal.public_code, refusal.retryable = PublicCode.UNAVAILABLE, True
+        raise refusal
 
     @staticmethod
     def _save(run: AgentRun, state: RunState) -> bool:

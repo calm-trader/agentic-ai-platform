@@ -449,3 +449,12 @@ def test_a_durable_store_needs_a_session_with_an_id(folder: Path) -> None:
     with pytest.raises(ConfigurationError, match="needs an id"):
         McpServer(reviewer(folder), session)
     McpServer(Platform.build(build()), session)  # in memory nothing outlives the server
+
+
+def test_a_restart_does_not_refill_the_budget(folder: Path) -> None:
+    small = {**SESSION, "max_tool_calls": 2}
+    codes = []
+    for _ in range(3):
+        for client in serve(folder, small):
+            codes.append(client.call("order_read", ORDER).get("code"))
+    assert codes == [None, None, "limit_reached"]
