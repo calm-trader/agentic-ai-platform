@@ -42,7 +42,7 @@ from causeway.evidence import events
 from causeway.sdk.platform import Platform
 from causeway.stores import MemoryStore, SqliteStore, _rules, codec
 
-PAUSE = 0.01
+PAUSE = 0.05  # long enough for the other caller to arrive, also on a busy machine
 """What a network adds between two statements. It makes every race happen here."""
 
 
