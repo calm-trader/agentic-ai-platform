@@ -68,6 +68,12 @@ form is not there. A rule must name each fact that can be skipped, `platform.beg
 called with `emergency=BreakGlass(...)`, and a review by another person opens before the effect.
 Roles and prohibitions are never skipped.
 
+The review goes to the people in the `approval` of the capability, also when the capability is a read that
+never waits for one. Without an `approval` it goes to the queue `platform-review` and the role
+`platform-approver`. The platform does not start when an emergency can reach a capability and nobody could do
+the review: it has no `approval` and `AppSpec.roles` does not list `platform-approver`, or none of the roles
+it names is in your `AppSpec.roles`.
+
 If the action also needs an approval, the packet gives the declared reason and names each fact that was
 skipped. Whoever voted on the action cannot do the review.
 

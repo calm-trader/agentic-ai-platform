@@ -17,9 +17,9 @@ from .pack import PolicyPack, Rule, RuleEffect
 _KEY = Obligation.REQUIRE_IDEMPOTENCY_KEY
 
 
-def _reaches(rule: Rule, capability: Capability, labels: frozenset[str]) -> bool:
+def reaches(rule: Rule, capability: Capability, labels: frozenset[str]) -> bool:
     """Whether some call to ``capability`` could meet this rule."""
-    if rule.effect is RuleEffect.DENY or _KEY not in rule.obligations:
+    if rule.effect is RuleEffect.DENY:
         return False
     if rule.capabilities and capability.id not in rule.capabilities:
         return False
@@ -46,7 +46,7 @@ def reads_asked_for_a_key(
             if _KEY in pack.posture_for(tier).obligations:
                 yield capability.id, f"take it out of the {tier.label} tier in pack {pack.name!r}"
             for rule in pack.rules:
-                if _reaches(rule, capability, labels):
+                if _KEY in rule.obligations and reaches(rule, capability, labels):
                     yield (
                         capability.id,
                         f"limit rule {rule.id!r} in pack {pack.name!r} to writes, "

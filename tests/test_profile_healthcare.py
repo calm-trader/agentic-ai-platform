@@ -17,7 +17,7 @@ import causeway.profiles as profiles
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.delegation import BreakGlass
 from causeway.contracts.facts import Fact, FactRequest
-from causeway.contracts.human import DecisionOutcome
+from causeway.contracts.human import ApprovalRequirement, DecisionOutcome
 from causeway.contracts.risk import RiskTier
 from causeway.errors import ApprovalRequired, PolicyDenied, ProfileViolation
 from causeway.gateway.facts import answer
@@ -75,6 +75,7 @@ def platform(label: str, *facts: str) -> tuple[Platform, list[str]]:
         bindings=ArgumentBindings(subject="patient"),
         outputs=tuple(OutputSpec(name, label) for name in FIELDS),
         labels=frozenset({label}),
+        approval=ApprovalRequirement("probes", frozenset({"platform-approver"})),
         handler=handler,
     )
     pack: PolicyPack = load_pack(

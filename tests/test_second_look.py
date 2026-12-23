@@ -17,7 +17,7 @@ import pytest
 from causeway.authority.signer import HmacSigner
 from causeway.contracts.action import CredentialGrant
 from causeway.contracts.delegation import BreakGlass, Constraints
-from causeway.contracts.human import DecisionOutcome
+from causeway.contracts.human import ApprovalRequirement, DecisionOutcome
 from causeway.contracts.identity import AuthStrength
 from causeway.contracts.policy import Obligation
 from causeway.contracts.risk import RiskTier
@@ -31,6 +31,7 @@ from causeway.errors import (
     KeyConflict,
     NotExecuted,
     PolicyDenied,
+    ProfileViolation,
     StoreUnavailable,
 )
 from causeway.evidence import events
@@ -500,3 +501,63 @@ def test_what_the_run_read_never_makes_an_allow_rule_match() -> None:
         (PERSONAL, frozenset({"secret"}), False),
     ):
         assert allow.matches(RuleQuery(labels=labels, retold=retold, **asked)) is matches
+
+
+# -- E2: a review that somebody can answer ----------------------------------------------
+
+
+def lending(roles: frozenset[str], approval: ApprovalRequirement | None, **rule: Any) -> Any:
+    """The library, whose good-standing check an emergency may skip for ``take_back``."""
+    desk = Desk(WatchedMemory())
+    spec = desk.platform.spec
+    items = tuple(
+        replace(item, approval=approval) if item.id == "take_back" else item
+        for item in spec.capabilities
+    )
+    (pack,) = spec.domain_packs
+    rules = tuple(
+        replace(item, **rule) if item.id == "members-in-good-standing" else item
+        for item in pack.rules
+    )
+    return replace(
+        spec, capabilities=items, roles=roles, domain_packs=(replace(pack, rules=rules),)
+    )
+
+
+LEADS = ApprovalRequirement("desk-leads", frozenset({"lead"}))
+STAFF = frozenset({"clerk", "lead"})
+
+
+@pytest.mark.parametrize(
+    ("roles", "approval"),
+    [
+        (frozenset(), None),
+        (STAFF, None),
+        (STAFF, ApprovalRequirement("desk-leads", frozenset({"laed"}))),
+    ],
+    ids=["nobody named", "roles listed", "misspelled"],
+)
+def test_no_start_when_nobody_could_review_an_emergency(
+    roles: frozenset[str], approval: ApprovalRequirement | None
+) -> None:
+    spec = lending(roles, approval)
+    with pytest.raises(ProfileViolation, match="take_back: an emergency can skip a check"):
+        Platform.build(spec, store=WatchedMemory())
+
+
+@pytest.mark.parametrize(
+    ("roles", "approval", "rule"),
+    [
+        (frozenset(), LEADS, {}),
+        (STAFF, LEADS, {}),
+        (STAFF | {"platform-approver"}, None, {}),
+        (STAFF, None, {"waivable_facts": frozenset()}),
+        (STAFF, None, {"purposes": frozenset({"research"})}),
+        (STAFF, None, {"labels": PERSONAL, "capabilities": frozenset()}),
+    ],
+    ids=["named", "listed", "fallback listed", "none to skip", "other purpose", "other label"],
+)
+def test_an_app_whose_reviews_have_a_reader_starts(
+    roles: frozenset[str], approval: ApprovalRequirement | None, rule: Mapping[str, Any]
+) -> None:
+    Platform.build(lending(roles, approval, **rule), store=WatchedMemory())

@@ -31,7 +31,7 @@ from ..gateway.credentials import CredentialBroker
 from ..gateway.facts import FactDirectory
 from ..gateway.model_gateway import ModelGateway
 from ..gateway.transaction_guard import SWEEP_EVERY, TransactionGuard
-from ..human.decisions import HumanDecisionService, overdue_reviews
+from ..human.decisions import FALLBACK_REQUIREMENT, HumanDecisionService, overdue_reviews
 from ..ids import new_run_id
 from ..judgment import default_judge, is_offline
 from ..knowledge.memory import MemoryPlane
@@ -39,6 +39,7 @@ from ..knowledge.retrieval import RetrievalGateway
 from ..policy.engine import PolicyEngine
 from ..policy.pack import PolicyPack, compose
 from ..policy.reads import reads_asked_for_a_key
+from ..policy.reviews import reviews_for_nobody
 from ..registry.capability import CapabilityRegistry
 from ..registry.models import ModelCard, ModelCatalog, ModelStatus
 from ..runtime.budgets import BudgetLedger, RunBudget
@@ -135,6 +136,14 @@ class Platform:
                 spec.capabilities, (profile.guardrails, *spec.domain_packs), profile.labels
             )
         ]
+        problems += reviews_for_nobody(
+            spec.capabilities,
+            (profile.guardrails, *spec.domain_packs),
+            profile.labels,
+            purposes,
+            roles=spec.roles,
+            fallback=FALLBACK_REQUIREMENT,
+        )
         if judge is None and judge_model_id != OFFLINE_JUDGE_ID:
             problems.append(
                 f"judge_model_id says {judge_model_id!r} and no judge was given, so the test "
