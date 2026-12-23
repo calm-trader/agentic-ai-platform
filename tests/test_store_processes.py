@@ -117,7 +117,7 @@ try:
 except CausewayError as exc:
     print(type(exc).__name__)
 """
-    assert race(code, [(path,), (path,)]) == ["ContractViolation", "won"]
+    assert race(code, [(path,), (path,)]) == ["KeyConflict", "won"]
     with SqliteStore(path) as store:
         assert len(store.actions()) == 1
         assert len(store.events()) == 1
