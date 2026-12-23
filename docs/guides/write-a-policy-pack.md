@@ -60,7 +60,9 @@ wrote permits_app/__init__.py
 wrote permits_app/app.py
 wrote permits_app/capabilities.py
 wrote permits_app/facts.py
+wrote permits_app/intake.toml
 wrote permits_app/policy.json
+wrote permits_app/policy_cases.json
 wrote permits_app/session.json
 wrote permits_app/test_app.py
 
@@ -110,6 +112,13 @@ somebody must agree to it by name. In a pipeline, compare with the version on yo
 
 If the tool cannot tell, it says "widening". It does not see changes outside the pack, such as a
 higher `max_amount` in a capability.
+
+## Keep the cases
+
+`policy_cases.json`, next to the pack, is a table of who should get a yes and who should get a no.
+Someone who does not read code can check it. The skill
+[`causeway-policy-review`](../../skills/causeway-policy-review/SKILL.md) runs the table against the
+pack, and wants at least one yes and one no for each capability.
 
 ## Common mistakes
 

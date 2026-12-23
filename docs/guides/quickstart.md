@@ -52,7 +52,9 @@ wrote refund_helper/__init__.py
 wrote refund_helper/app.py
 wrote refund_helper/capabilities.py
 wrote refund_helper/facts.py
+wrote refund_helper/intake.toml
 wrote refund_helper/policy.json
+wrote refund_helper/policy_cases.json
 wrote refund_helper/session.json
 wrote refund_helper/test_app.py
 
@@ -74,6 +76,9 @@ Read four files in this order. They are the four things you will write for your 
 | `policy.json` | Who may ask for it, for what purpose, and what must be true |
 | `facts.py` | How your system answers "is it true?" |
 | `app.py` | All of it as one value, with one example call for each capability |
+
+Two more files are for the people around you. `intake.toml` is the page your owner agrees to.
+`policy_cases.json` says, one line per case, who gets a yes and who gets a no.
 
 `--profile healthcare`, `financial` or `government` writes a starter for that industry.
 
