@@ -93,7 +93,9 @@ def build_parser() -> argparse.ArgumentParser:
     compare = questions.add_parser(
         "diff", parents=[both], help="exit 1 if the new pack lets more through"
     )
-    compare.add_argument("old", help="a file, or REF:path for a file in git")
+    compare.add_argument(
+        "old", help="a file, or REF:path for a file in git; ./ before a file name with a colon"
+    )
     compare.add_argument("new", help="a file, or REF:path")
     compare.set_defaults(func=check.policy_diff)
 

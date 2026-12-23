@@ -3,7 +3,8 @@
 A reviewer should not have to work out from two JSON files whether a change lets
 more through. ``diff`` labels every change:
 
-* **widening**: some action could now be allowed, or need less, than before;
+* **widening**: some action could now be allowed, or need less, than before, or a caller
+  could learn why it was refused where that was private;
 * **tightening**: some action could now be refused, or need more;
 * **neutral**: no decision changes.
 
@@ -157,6 +158,39 @@ def _rules(old: PolicyPack, new: PolicyPack) -> Changes:
         yield PolicyChange(
             _N, "rules", None, None, "the order changed; it only picks which denial is reported"
         )
+    yield from _overheard(old, new)
+
+
+def _overheard(old: PolicyPack, new: PolicyPack) -> Changes:
+    """Deny rules that tell their reason, and now answer where a private one did.
+
+    The first deny rule that matches is the one a caller hears about. So the order, a new
+    rule in front and a wider rule in front can each end a silence. Facts have no such
+    order: the engine sorts them.
+    """
+    was = {r.id: (n, r) for n, r in enumerate(old.rules) if r.effect is RuleEffect.DENY}
+    now = [r for r in new.rules if r.effect is RuleEffect.DENY]
+    for place, rule in enumerate(now):
+        if not rule.disclose_reason:
+            continue
+        silent = [r.id for r in now[place + 1 :] if not r.disclose_reason and r.id in was]
+        silent = [name for name in silent if not was[name][1].disclose_reason]
+        if rule.id in was:
+            stood, before = was[rule.id]
+            if before.disclose_reason and not any(
+                _reach(name, getattr(before, name), getattr(rule, name))[0]
+                for name in _CONDITIONS
+                if getattr(before, name) != getattr(rule, name)
+            ):
+                silent = [name for name in silent if was[name][0] < stood]
+        if silent:
+            yield PolicyChange(
+                _W,
+                f"rules[{rule.id}]",
+                None,
+                ", ".join(silent),
+                "tells its reason, and now comes before a rule that keeps its own private",
+            )
 
 
 def _added(rule: Rule, path: str) -> PolicyChange:

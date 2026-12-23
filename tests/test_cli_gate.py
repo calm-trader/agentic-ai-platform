@@ -197,6 +197,16 @@ def test_policy_diff_reads_an_old_version_from_git(repo: Path) -> None:
     assert causeway(repo, "policy", "diff", "HEAD:gone.json", new).returncode == 2
 
 
+def test_a_file_named_like_a_git_version_does_not_stand_in_for_it(repo: Path) -> None:
+    old, new = "HEAD:policy.json", "policy.json"
+    folder = repo / "my_app"
+    change_policy(repo, principal_roles=["care_agent", "intern"])
+    (folder / old).write_text((folder / new).read_text())
+    assert causeway(folder, "policy", "diff", old, new).returncode == 1
+    assert causeway(folder, "policy", "diff", f"./{old}", new).returncode == 0
+    assert causeway(folder, "policy", "diff", str(folder / old), new).returncode == 0
+
+
 def test_a_route_around_the_guard_fails_the_gate(repo: Path) -> None:
     (repo / "my_app" / "shortcut.py").write_text(
         "import requests\n\n\ndef pay():\n    requests.post('https://example.com')\n"

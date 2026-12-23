@@ -31,16 +31,21 @@ class Comparison:
 
 
 def compare_files(old: str, new: str) -> tuple[PolicyChange, ...]:
-    """Compare two packs. Each is a file, or ``REF:path`` for a file in git."""
+    """Compare two packs. Each is a file, or ``REF:path`` for a file in git.
+
+    A place with a colon is always git, also when a file has that very name. Otherwise
+    somebody could add a file called ``main:policy.json`` and be compared with that. A path
+    that starts with ``/`` or ``.`` is always a file, because no git reference does.
+    """
     return diff(_read(old), _read(new))
 
 
 def _read(place: str) -> PolicyPack:
-    if Path(place).is_file():
-        return load_pack(Path(place))
     ref, colon, path = place.partition(":")
-    if not colon:
-        raise CannotRun(f"there is no file {place}")
+    if not colon or place.startswith(".") or Path(place).is_absolute():
+        if not Path(place).is_file():
+            raise CannotRun(f"there is no file {place}")
+        return load_pack(Path(place))
     text = _git(Path.cwd(), "show", f"{_commit(Path.cwd(), ref)}:./{path}")
     return load_pack(strict.parse_json(text, place))
 
