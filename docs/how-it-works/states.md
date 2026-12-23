@@ -18,7 +18,7 @@ disagree.
 | `unverified` | The handler said yes. The check afterwards did not | Only by reconciling |
 | `unknown` | It broke off part way. It may have happened | Only by reconciling |
 | `denied` | A rule, a fact, a limit or a person said no. Or the process died before the start | No |
-| `stale` | It was waiting, and then the world changed | No |
+| `stale` | It was waiting. Then the world changed, no answer came in time, or the run ended | No |
 | `not_executed` | It is certain that nothing happened | No |
 
 ## The key

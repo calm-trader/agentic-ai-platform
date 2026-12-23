@@ -58,7 +58,7 @@ administrator of the store cannot write.
 
 ```console run
 $ causeway evidence anchor anchor.json --app live:platform --public-key public.pem
-anchored the chain at event 5 in anchor.json
+anchored the chain at event 7 in anchor.json
 Keep it where nobody who can write the store can reach it. Events after it are not covered until the next anchor.
 ```
 
@@ -69,7 +69,7 @@ as the record proves little.
 
 ```console run
 $ causeway evidence export chain.jsonl --store clinic.db --by records-office --reason "Audit 7"
-wrote 6 events to chain.jsonl, ending in sha256:286b3b635da275c10166285ba033e0afa413ea00abbb7b334443647509800bef
+wrote 8 events to chain.jsonl, ending in sha256:304056b9287caa2abc89ee02c595bae8bafb75895b403ab76638b8cadee96e57
 check it anywhere with: causeway evidence verify chain.jsonl
 Give an anchor and its public key along with it, by another route. Without them the file only shows that it agrees with itself.
 ```
@@ -89,8 +89,8 @@ On another machine, with only Causeway installed and the three files:
 
 ```console run
 $ causeway evidence verify chain.jsonl --anchor anchor.json --public-key public.pem
-intact: 6 events, ending in sha256:286b3b635da275c10166285ba033e0afa413ea00abbb7b334443647509800bef
-it contains the history anchored at event 5
+intact: 8 events, ending in sha256:304056b9287caa2abc89ee02c595bae8bafb75895b403ab76638b8cadee96e57
+it contains the history anchored at event 7
 ```
 
 Now somebody removes the end of the file and repairs its first line, so that the chain looks whole.
@@ -110,7 +110,7 @@ $ causeway evidence verify cut.jsonl
 intact: 3 events, ending in sha256:972bd17e3cef1f0a9b94da74179048dc8496a5013d10d03c1879c313fc81a5b0
 No anchor was given. This shows the events agree with each other, not that none were cut off or that the whole chain was not rebuilt.
 $ causeway evidence verify cut.jsonl --anchor anchor.json --public-key public.pem
-BROKEN cut.jsonl: the chain ends before event 5, which an anchor proves existed
+BROKEN cut.jsonl: the chain ends before event 7, which an anchor proves existed
 ```
 
 Without the anchor nobody would notice. That is why there is one.

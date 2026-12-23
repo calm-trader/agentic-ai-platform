@@ -27,7 +27,7 @@ def test_a_key_used_for_something_else_is_refused(desk: Desk) -> None:
     run = desk.run()
     run.act("lend_tool", LEND, key="k")
     assert desk.refused(lambda: run.act("lend_tool", {**LEND, "tool_id": "T-043"}, key="k")) == (
-        "contract_violation"
+        "idempotency_key_conflict"
     )
     assert desk.library.did("lend_tool") == 1
 

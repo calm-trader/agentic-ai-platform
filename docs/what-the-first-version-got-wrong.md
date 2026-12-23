@@ -80,7 +80,7 @@ except CausewayError as problem:
 ```
 
 ```text output
-['entry_steps', 'commit_steps', 'submit', 'resume', 'simulate', 'recover', 'reconcile', 'vault', 'forget']
+['entry_steps', 'commit_steps', 'submit', 'resume', 'simulate', 'recover', 'sweep', 'reconcile', 'vault', 'end_run']
 capability 'wire.send': a side effect needs a verifier; declare a compensation, or say irreversible=True; R3 and above must name who can approve
 ```
 

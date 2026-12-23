@@ -41,14 +41,14 @@ clinic.store.set_hold(
 
 # 4. Find out.
 story = reconstruct(clinic.store, run.run_id)
-print("actions that ran, or may have:", len(story.possible_side_effects))
+print("changes made, or possibly made:", len(story.possible_side_effects))
 for event in story.timeline:
     print(" ", event.event_type)
 ```
 
 ```text output
 now: not_permitted
-actions that ran, or may have: 1
+changes made, or possibly made: 0
   delegation.minted
   tool.action_proposed
   policy.evaluated
@@ -98,6 +98,7 @@ connection needs work.
 | When | What |
 |---|---|
 | Every hour, or more often | Take an anchor and send it to another place. How often is how much you can lose |
+| Every hour | `platform.guard.sweep()`, which closes approvals nobody answered. Starting a run does it too |
 | Every day | Unknown and unverified actions. Emergency reviews that are open |
 | Every week | Refusals by reason. Approvals per person. Approvals that ran out without an answer |
 | Every quarter | Check an old anchor. Use a switch in a drill. Read twenty approvals with the people who gave them |

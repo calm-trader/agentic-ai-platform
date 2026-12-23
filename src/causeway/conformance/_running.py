@@ -89,7 +89,7 @@ def key_reused(case: Case) -> str:
     bench.must_refuse(
         f"the same key with {how}",
         lambda: bench.submit(other),
-        "contract_violation",
+        "idempotency_key_conflict",
         before="stored",
     )
     return f"the key of a finished action was refused with {how}"
