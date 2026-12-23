@@ -12,17 +12,20 @@ from ..registry.capability import Capability
 from ..sdk.app import AppSpec
 from ..sdk.platform import Platform
 from . import _data, _evidence, _identity, _people, _policy, _running
+from ._wiring import differences
 from .attacks import ATTACKS, Attack
 from .bench import Case, Failed, NotApplicable, _plain
-from .catalogue import APP_CHECK, CHECKS
+from .catalogue import APP_CHECK, CHECKS, WIRING_CHECK
 from .report import NOT_TESTED, CheckResult, ConformanceReport, Status
 
 _MODULES = (_identity, _data, _policy, _people, _running, _evidence)
 """Imported because importing them registers their attacks."""
 
+_ALWAYS = (APP_CHECK, WIRING_CHECK)
+
 
 def run_conformance(
-    spec: AppSpec,
+    app: AppSpec | Platform,
     *,
     only: Collection[str] | None = None,
     guard: type[TransactionGuard] = TransactionGuard,
@@ -33,6 +36,11 @@ def run_conformance(
     attacked. Then each check breaks one thing at a time on a fresh platform. A refusal
     counts only for the right reason and only if no handler ran.
 
+    Hand in the ``Platform`` you start in production, or a factory's result, rather than
+    its ``AppSpec``: only then can the suite say that this platform has the guard, the
+    policy engine and the other parts it attacked. Your platform is only looked at. The
+    attacks run on copies, so nothing is written to your store.
+
     ``only`` limits the run to some check ids. The samples are always checked.
     ``guard`` puts another guard class in the same wiring, which is how the suite's own
     tests show that each check can fail.
@@ -42,6 +50,7 @@ def run_conformance(
     if unknown:
         raise ConfigurationError(f"there are no conformance checks {unknown}")
 
+    spec = app.spec if isinstance(app, Platform) else app
     results: list[CheckResult] = []
 
     def add(check_id: str, capability: str | None, status: Status, detail: str) -> None:
@@ -52,11 +61,13 @@ def run_conformance(
         ranked = sorted(results, key=lambda result: order.index(result.check_id))
         return ConformanceReport(tuple(ranked), app=spec.name, profile=spec.profile.id)
 
-    problem = _build_problem(spec)
+    add(WIRING_CHECK, None, *_wiring(app, guard))
+    # A platform that was handed in has started already, with a catalog of its own.
+    problem = None if isinstance(app, Platform) else _build_problem(spec)
     if problem is not None:
         add(APP_CHECK, None, "fail", problem)
         for check_id in CHECKS:
-            if check_id in wanted and check_id != APP_CHECK:
+            if check_id in wanted and check_id not in _ALWAYS:
                 add(check_id, None, "fail", f"{NOT_TESTED}{problem}")
         return finish()
 
@@ -82,7 +93,7 @@ def run_conformance(
         if _is_prohibited(spec, capability)
     ]
     for check_id in CHECKS:
-        if check_id not in wanted or check_id == APP_CHECK:
+        if check_id not in wanted or check_id in _ALWAYS:
             continue
         for scope, attack in ATTACKS.get(check_id, []):
             if scope == "app":
@@ -97,6 +108,21 @@ def run_conformance(
                 for capability, trouble in broken:
                     add(check_id, capability.id, "fail", f"{NOT_TESTED}{trouble}")
     return finish()
+
+
+def _wiring(app: AppSpec | Platform, guard: type[TransactionGuard]) -> tuple[Status, str]:
+    """Whether the parts that were attacked are the parts that run."""
+    if guard is not TransactionGuard:
+        return "fail", f"the suite was told to attack {guard.__name__}, not the shipped guard"
+    if not isinstance(app, Platform):
+        return "not_applicable", (
+            "an AppSpec was handed in, so the platform that runs was not looked at. Hand in "
+            "the Platform itself to have it compared"
+        )
+    found = differences(app)
+    if found:
+        return "fail", "what runs is not what was tested: " + "; ".join(found)
+    return "pass", "every enforcing part is the shipped one, with the rules of this AppSpec"
 
 
 def _try(attack: Attack, case: Case) -> tuple[Status, str]:

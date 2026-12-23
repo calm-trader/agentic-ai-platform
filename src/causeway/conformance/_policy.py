@@ -274,10 +274,21 @@ def public_reason(case: Case) -> str:
         said = {str(error), getattr(error, "reason_code", "")}
         require(said <= public, "the refusal told the caller more than a public code")
         require(
-            error is not None and error.__cause__ is None and error.__suppress_context__,
-            "the exact reason is chained to the exception and would be printed with it",
+            error is not None and error.__cause__ is None and error.__context__ is None,
+            "the exact reason is chained to the exception, where an error tracker reads it",
         )
-    return "the caller got a public code; the exact reason is in restricted evidence only"
+    broken = case.bench()
+    broken.world.breaks = ValueError("canary-of-the-handler")
+    lost = broken.finish(broken.call())
+    require(lost.kind == "unknown", f"a handler that failed: {lost.says()}")
+    require(
+        lost.error is not None and lost.error.__cause__ is None and lost.error.__context__ is None,
+        "the handler's own error, which may quote a record, is chained to the exception",
+    )
+    return (
+        "the caller got a public code; the exact reason and the handler's error are in "
+        "restricted evidence only"
+    )
 
 
 # -- facts --------------------------------------------------------------------
