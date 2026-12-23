@@ -20,7 +20,7 @@ from typing import Any, Final, Protocol, runtime_checkable
 from ..canonical import canonical_bytes
 from ..errors import ConfigurationError
 
-SIGN_CONTEXTS: Final = frozenset({"delegation", "vote", "anchor", "pack"})
+SIGN_CONTEXTS: Final = frozenset({"delegation", "vote", "anchor"})
 TAG_CONTEXTS: Final = frozenset({"subject", "token", "idempotency"})
 MIN_KEY_BYTES: Final = 32
 """HMAC-SHA256 is only as strong as its key. A pass phrase is not a key."""

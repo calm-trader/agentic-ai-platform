@@ -1,8 +1,9 @@
 """Just-in-time credentials.
 
-An agent never holds a secret. The guard asks for a grant after the action has
-been committed and hands it to the handler, scoped to one capability and one
-resource. The grant carries a reference, so secrets stay out of evidence,
+An agent never holds a secret. The guard asks for a grant once every check has said
+yes, just before it commits the action, so a broker that is down costs nobody their
+approval. The handler gets it only after the start is on record. It is scoped to one
+capability and one resource. The grant carries a reference, so secrets stay out of evidence,
 checkpoints and stack traces.
 """
 

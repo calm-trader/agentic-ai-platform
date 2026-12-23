@@ -37,6 +37,7 @@ PLATFORM: Final = "platform"
 
 # Runs and authority
 PLATFORM_STARTED: Final = "platform.started"
+"""Which profile, policy and capabilities are in force from here on."""
 RUN_STARTED: Final = "run.started"
 RUN_PAUSED: Final = "run.paused"
 RUN_RESUMED: Final = "run.resumed"
@@ -44,7 +45,6 @@ RUN_FINISHED: Final = "run.finished"
 RUN_FAILED: Final = "run.failed"
 DELEGATION_MINTED: Final = "delegation.minted"
 DELEGATION_ATTENUATED: Final = "delegation.attenuated"
-DELEGATION_REJECTED: Final = "delegation.rejected"
 
 # Models and judgment
 MODEL_CALLED: Final = "model.called"
@@ -70,11 +70,12 @@ ACTION_NOT_EXECUTED: Final = "tool.action_not_executed"
 ACTION_RECONCILED: Final = "tool.action_reconciled"
 ACTION_DUPLICATE: Final = "tool.action_duplicate"
 ACTION_STALE: Final = "tool.action_stale"
+"""It waited for a person and can no longer go ahead: the answer never came, the world
+changed, or the run ended. ``why`` tells which."""
 
 # People
 APPROVAL_REQUESTED: Final = "human.approval_requested"
 VOTE_CAST: Final = "human.vote_cast"
-APPROVAL_EXPIRED: Final = "human.approval_expired"
 EMERGENCY_REVIEW_OPENED: Final = "human.emergency_review_opened"
 
 # Knowledge
@@ -218,9 +219,10 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
             "profile_version",
             "environment",
             "policy_version",
+            "policy_digest",
+            "policy_packs",
             "registry_digest",
             "capability_count",
-            "waivers",
             "store_durable",
             "signer_algorithm",
             "default_retention",
@@ -244,7 +246,6 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     RUN_FAILED: _WORKFLOW | _STEPS,
     DELEGATION_MINTED: _DELEGATION,
     DELEGATION_ATTENUATED: _DELEGATION,
-    DELEGATION_REJECTED: frozenset({"capability", "public_code"}),
     MODEL_CALLED: _MODEL,
     MODEL_ANSWERED: _MODEL,
     MODEL_REFUSED: _MODEL | {"public_code"},
@@ -292,10 +293,9 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     ACTION_NOT_EXECUTED: _OUTCOME,
     ACTION_RECONCILED: _OUTCOME | {"landed"},
     ACTION_DUPLICATE: _ACTION | {"original_action_id"},
-    ACTION_STALE: _ACTION | {"public_code"},
+    ACTION_STALE: _ACTION | {"public_code", "retryable"},
     APPROVAL_REQUESTED: _APPROVAL,
     VOTE_CAST: _APPROVAL | {"outcome", "auth_strength", "key_id"},
-    APPROVAL_EXPIRED: _APPROVAL,
     EMERGENCY_REVIEW_OPENED: _APPROVAL | {"review_by"},
     RETRIEVAL_PERFORMED: frozenset(
         {"purpose", "returned", "withheld", "filter_version", "delegation_id", "index_version"}

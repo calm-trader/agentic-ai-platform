@@ -30,6 +30,7 @@ from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, 
 from ..contracts.delegation import SignedDelegation
 from ..contracts.evidence import EventDomain
 from ..contracts.facts import Fact
+from ..contracts.human import DecisionOutcome
 from ..contracts.identity import AuthStrength
 from ..contracts.labels import LabelScheme
 from ..contracts.limits import LimitCheck, LimitScope
@@ -117,6 +118,9 @@ PROPOSAL_LEASE: Final = timedelta(minutes=5)
 A proposal is short-lived: checks, facts and one judgment. One this old was left by a
 process that died or lost its store. If that process is only slow, it still cannot run:
 starting is a compare-and-set, and the action is no longer proposed."""
+
+SWEEP_EVERY: Final = timedelta(minutes=1)
+"""How often starting a run also looks for approvals and proposals that ran out."""
 
 _NEVER_STARTED: Final = frozenset({"proposal_expired", "process_stopped"})
 """Why a proposal was closed without anyone refusing it."""
@@ -225,6 +229,7 @@ class TransactionGuard:
         self._agent_clear_labels = agent_clear_labels
         self._audience = audience
         self._clock = clock
+        self._swept_at: datetime | None = None
         self._vaults: dict[str, TokenVault] = {}
         self._static: dict[Obligation, Callable[[Attempt], None]] = {
             Obligation.REQUIRE_IDEMPOTENCY_KEY: self._need_key,
@@ -402,26 +407,59 @@ class TransactionGuard:
             )
         for record in self._store.actions(status=ActionStatus.PROPOSED):
             self._abandon(record, "process_stopped")
+        self.sweep()
         return tuple(found)
+
+    def sweep(self, *, every: timedelta = timedelta(0)) -> tuple[ActionRecord, ...]:
+        """Close what ran out of time and nobody came back for. Returns what it closed.
+
+        That is an approval whose window has lapsed, and a proposal older than its lease.
+        Without this an unanswered question would leave no end in the evidence. Starting a
+        run calls it, at most once in ``SWEEP_EVERY`` for each process. A deployment that
+        can be quiet for hours should also call it on a timer.
+        """
+        now = self._clock()
+        if self._swept_at is not None and now - self._swept_at < every:
+            return ()
+        self._swept_at = now
+        closed = []
+        for status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
+            for record in self._store.actions(status=status):
+                reason = self._ran_out(record, now)
+                if reason is not None:
+                    # Someone may resume or close it first. Then it is theirs.
+                    with suppress(ContractViolation):
+                        closed.append(self._abandon(record, reason))
+        return tuple(closed)
+
+    def _ran_out(self, record: ActionRecord, now: datetime) -> str | None:
+        """Why time is up for this action, or ``None`` if it is not."""
+        if self._is_stranded(record):
+            return "proposal_expired"
+        if record.status is not ActionStatus.WAITING or record.approval_id is None:
+            return None
+        item, votes, _ = self._store.approval(record.approval_id)
+        if now < item.expires_at:
+            return None
+        # A no that nobody came back for is still a no, not a lapse.
+        denied = any(vote.outcome is DecisionOutcome.DENIED for vote in votes)
+        return "approval_denied" if denied else "approval_expired"
 
     def _abandon(self, record: ActionRecord, reason_code: str) -> ActionRecord:
         """Close an action that has not started. Nothing happened, and closing it frees
         its idempotency key. An approval item closes with it."""
-        ended = reason_code == "run_ended"
-        code = PublicCode.NOT_PERMITTED if ended else PublicCode.UNAVAILABLE
+        again = reason_code in _NEVER_STARTED
+        code = PublicCode.UNAVAILABLE if again else PublicCode.NOT_PERMITTED
+        to = _closed_as(record.status, reason_code)
         return self._store.move_action(
             record.intent.action_id,
             expected=record.status,
-            to=(
-                ActionStatus.STALE
-                if record.status is ActionStatus.WAITING
-                else ActionStatus.DENIED
-            ),
+            to=to,
             events=[
                 self._event(
                     record.intent,
-                    events.POLICY_DENIED,
-                    {"public_code": code.value, "retryable": not ended},
+                    events.ACTION_STALE if to is ActionStatus.STALE else events.POLICY_DENIED,
+                    {"public_code": code.value, "retryable": again},
                     protected={"reason_code": reason_code},
                 )
             ],
@@ -436,9 +474,12 @@ class TransactionGuard:
         )
 
     def _expire(self, record: ActionRecord) -> ActionRecord:
-        """Close a stranded proposal, or find out that it moved on after all."""
+        """Close an action that ran out of time, or find out that it moved on after all."""
+        reason = self._ran_out(record, self._clock())
+        if reason is None:
+            return record
         try:
-            return self._abandon(record, "proposal_expired")
+            return self._abandon(record, reason)
         except ContractViolation:
             return self._store.action(record.intent.action_id)
 
@@ -656,11 +697,15 @@ class TransactionGuard:
         if keep or attempt.status not in (ActionStatus.PROPOSED, ActionStatus.WAITING):
             self._store.append(event)
             return
-        outdated = attempt.status is ActionStatus.WAITING and exc.reason_code != "approval_denied"
+        to = _closed_as(attempt.status, exc.reason_code)
+        if to is ActionStatus.STALE:
+            event = self._event(
+                attempt.act, events.ACTION_STALE, event.payload, protected=event.protected
+            )
         self._store.move_action(
             attempt.action_id,
             expected=attempt.status,
-            to=ActionStatus.STALE if outdated else ActionStatus.DENIED,
+            to=to,
             events=[event],
             reason_code=exc.reason_code,
         )
@@ -822,7 +867,11 @@ class TransactionGuard:
             )
 
         prior = holder(intent.idempotency_key)
-        if prior is not None and self._is_stranded(prior):
+        if prior is not None and (
+            self._is_stranded(prior)
+            # In this run ``resume`` says what became of it.
+            or (prior.intent.run_id != intent.run_id and self._ran_out(prior, attempt.now))
+        ):
             self._expire(prior)
             # Look again: someone else may have taken the key, or moved that action on.
             prior = holder(intent.idempotency_key)
@@ -1541,6 +1590,14 @@ class TransactionGuard:
             ),
             retention_class=retention_class,
         )
+
+
+def _closed_as(status: ActionStatus, reason_code: str) -> ActionStatus:
+    """Denied if someone or something said no to it. Stale if it waited for a person and
+    can no longer go ahead as it was put to them."""
+    if status is ActionStatus.WAITING and reason_code != "approval_denied":
+        return ActionStatus.STALE
+    return ActionStatus.DENIED
 
 
 def _denied(decision: PolicyDecision) -> PolicyDenied:

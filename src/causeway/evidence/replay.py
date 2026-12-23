@@ -7,12 +7,13 @@ what happened?". These three functions are that someone's starting point.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final
 
 from ..contracts.evidence import EventDomain, EvidenceEvent
+from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
 from ..errors import ContractViolation, EvidenceChainBroken
 from . import events as names
@@ -53,8 +54,13 @@ class RunReconstruction:
 
     @property
     def possible_side_effects(self) -> tuple[str, ...]:
-        """Actions that did something or may have. Doubt counts as yes."""
-        return self._with_status(_MAY_HAVE_HAPPENED)
+        """Actions that changed something or may have. Doubt counts as yes. A read
+        changes nothing, so it is not here; ``history_for`` says who read what."""
+        return tuple(
+            key
+            for key in self._with_status(_MAY_HAVE_HAPPENED)
+            if _can_have_side_effect(self.actions[key])
+        )
 
     @property
     def to_reconcile(self) -> tuple[str, ...]:
@@ -81,6 +87,7 @@ def reconstruct(store: Store, run_id: str) -> RunReconstruction:
         "human": run.approvals,
         "policy": run.decisions,
     }
+    started: set[str] = set()
     for event in store.events(run_id=run_id):
         run.timeline.append(event)
         run.tenant = run.tenant or event.tenant
@@ -97,23 +104,45 @@ def reconstruct(store: Store, run_id: str) -> RunReconstruction:
                 run.finished_at = event.recorded_at
                 run.status = str(event.payload.get("status", "finished"))
             case names.RUN_FAILED:
-                run.finished_at, run.status = event.recorded_at, "failed"
+                run.finished_at = event.recorded_at
+                run.status = str(event.payload.get("status", "failed"))
         group = groups.get(event.event_type.split(".", 1)[0])
         if group is not None:
             group.append(entry)
         if event.action_id is not None:
-            _apply_to_action(run.actions.setdefault(event.action_id, {"status": "unknown"}), event)
+            action = run.actions.setdefault(event.action_id, {"status": "unknown"})
+            if event.event_type == names.ACTION_STARTED:
+                started.add(event.action_id)
+            _apply_to_action(action, event, started=event.action_id in started)
     run.principal_id = _principal(store, run.timeline)
     return run
 
 
-def _apply_to_action(action: dict[str, Any], event: EvidenceEvent) -> None:
+def _apply_to_action(action: dict[str, Any], event: EvidenceEvent, *, started: bool) -> None:
     if event.event_type == names.ACTION_RECONCILED:
         action["status"] = "succeeded" if event.payload.get("landed") else "not_executed"
+    elif event.event_type == names.POLICY_DENIED and (
+        started or _outlives_a_refusal(action["status"], event)
+    ):
+        return
     elif event.event_type in _ACTION_STATUS:
         action["status"] = _ACTION_STATUS[event.event_type]
     if event.event_type.startswith("tool."):
         action.update(event.payload)
+
+
+def _outlives_a_refusal(status: str, event: EvidenceEvent) -> bool:
+    """Whether the action stands although an attempt at it was refused.
+
+    An approval survives a fact service that was down. And of two processes that resume
+    one action, the loser records a refusal while the winner has started it.
+    """
+    return status == "stale" or (status == "waiting" and event.payload.get("retryable") is True)
+
+
+def _can_have_side_effect(action: Mapping[str, Any]) -> bool:
+    tier = action.get("risk_tier")
+    return tier is None or RiskTier(tier).has_side_effect
 
 
 _ACCESS_LOG: Final = frozenset({names.PROTECTED_READ, names.EVIDENCE_EXPORTED})

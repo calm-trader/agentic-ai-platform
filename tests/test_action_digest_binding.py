@@ -135,6 +135,7 @@ def test_nobody_can_hand_the_guard_a_decision() -> None:
         "reconcile": {"action_id"},
         "recover": set(),
         "end_run": {"run_id", "tenant"},
+        "sweep": {"every"},
     }
     reads = {"simulate", "vault"}
     public = {
