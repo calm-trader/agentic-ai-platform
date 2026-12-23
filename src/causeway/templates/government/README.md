@@ -31,11 +31,21 @@ checks it, and policy believes it.
 ## Make it yours
 
 1. Put your own system behind `Agency` in `facts.py`. Leave `AgencyFacts` answering yes or no.
+   **Replace `ai_uses` first.** It says that your agency approved this use of AI. That is invented.
+   It has an end date, 90 days after you made this app. From then on every letter is refused and
+   the tests that send one fail, until your own AI use inventory answers.
 2. Add a capability: one narrow action, its arguments, a verifier, a reconciler.
 3. Add the rule that allows it. Without one it is refused.
 4. Add a `Sample` in `app.py`, a test for the refusal you care about most, and run the list above.
 5. Put your own owner, people and capabilities in `intake.toml`, and a yes and a no for each
    capability in `policy_cases.json`.
+
+## Before you add an action that takes something away
+
+The profile asks for a notice with reasons, appeal rights and a checked match when a run is for a decision,
+an appeal, a match or a fraud check. This app runs as service to the claimant, and `claimant_service` asks for
+none of them. A capability that stops, reduces or refuses a benefit must not be allowed here. Allow it only
+under `eligibility_determination` or `continuing_review`. No linter or check finds this mistake for you.
 
 ## Not done yet
 

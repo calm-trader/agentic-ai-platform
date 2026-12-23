@@ -37,9 +37,10 @@ from decimal import Decimal
 from typing import IO, TYPE_CHECKING, Any, Final
 
 from ..canonical import digest
+from ..contracts.risk import RiskTier
 from ..errors import CausewayError, PublicCode
 from .session import Session, SessionRun
-from .tools import ToolResult, dispatch, export_tools
+from .tools import ToolResult, dispatch, export_tools, tool_name, turn_away
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..sdk.platform import Platform
@@ -91,6 +92,12 @@ class McpServer:
         self._capabilities = {
             tool.name: platform.registry.get(tool.capability) for tool in exported
         }
+        self._never = {
+            tool_name(c.id)
+            for c in platform.registry.all()
+            if c.id in held and c.risk_tier is RiskTier.R5_PROHIBITED
+        }
+        """Not listed, because nothing can run them. The guard records why it refuses."""
         self._tools = [
             {
                 "name": tool.name,
@@ -257,10 +264,15 @@ class McpServer:
             run = self._run.current()
         except CausewayError:
             return _tool_result(_over())
-        # Also for an unknown name, so that the attempt is on record.
-        result = dispatch(run, name, arguments, self._key(given, name, arguments))
         if name not in self._capabilities:
+            # Before anything can run. The capability's own id is not a tool name here: an
+            # action under it would have another key, so a retry would do it twice.
+            if name in self._never:
+                dispatch(run, name, arguments, self._key(given, name, arguments))
+            else:
+                turn_away(run, "unknown_tool", name, PublicCode.NOT_PERMITTED)
             raise _Problem(INVALID_PARAMS, "Unknown tool")
+        result = dispatch(run, name, arguments, self._key(given, name, arguments))
         if result["status"] == "needs_approval" and given is None:
             result["next"] = _WAITING
         return _tool_result(result)

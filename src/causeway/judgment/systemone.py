@@ -102,8 +102,8 @@ class HostedSystemOne:
             from typesafe_sdk import TypeSafeClient  # type: ignore[import-not-found]
         except ImportError as exc:  # pragma: no cover - exercised only without the extra
             raise ConfigurationError(
-                "the hosted judgment plane needs the 'systemone' extra: "
-                "pip install 'causeway[systemone]'"
+                "the hosted judgment plane needs the 'systemone' extra. In your copy of the "
+                "Causeway repository: pip install -e '.[systemone]'"
             ) from exc
         self._client = TypeSafeClient(model=model)
 

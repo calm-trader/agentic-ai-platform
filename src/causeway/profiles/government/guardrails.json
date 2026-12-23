@@ -31,21 +31,30 @@
     {
       "id": "gov-no-prohibited-factor-in-decision",
       "effect": "deny",
-      "purposes": ["eligibility_determination", "continuing_review", "appeal_review"],
+      "purposes": ["benefits_administration", "computer_matching", "program_integrity"],
       "labels": ["prohibited_factor"],
       "reason_code": "prohibited_factor",
-      "description": "A trait the program may not consider cannot enter any step of a decision.",
+      "description": "A trait the program may not consider cannot enter any step of a decision. That covers all work under benefits administration, and the choice of whom to match or check.",
       "source": "GOV-DP-02"
     },
     {
       "id": "gov-no-unverified-match-in-decision",
       "effect": "deny",
-      "purposes": ["eligibility_determination", "continuing_review"],
+      "purposes": ["eligibility_determination", "continuing_review", "appeal_review"],
       "labels": ["unverified_match"],
       "risk_tier_at_least": 2,
       "reason_code": "unverified_match",
       "description": "A raw matching result may be read as a lead. It cannot be written into a decision.",
       "source": "GOV-PA-04"
+    },
+    {
+      "id": "gov-no-investigation-detail-to-the-person",
+      "effect": "deny",
+      "purposes": ["claimant_service", "individual_access"],
+      "labels": ["law_enforcement"],
+      "reason_code": "investigation_detail",
+      "description": "An agent that answers a person does not handle detail of an investigation. What may be told is for the records office to decide. The law does not demand this rule. It is our choice.",
+      "source": "GOV-CUI-01"
     },
     {
       "id": "gov-ai-use-authorized",
@@ -66,7 +75,7 @@
     {
       "id": "gov-adverse-determination-due-process",
       "effect": "require",
-      "purposes": ["eligibility_determination", "continuing_review"],
+      "purposes": ["eligibility_determination", "continuing_review", "appeal_review", "computer_matching", "program_integrity"],
       "risk_tier_at_least": 3,
       "obligations": ["require_human_approval", "retain_as_record"],
       "facts": [
@@ -76,7 +85,7 @@
         {"name": "match_contest_period_closed"}
       ],
       "retention_class": "adjudication_record",
-      "description": "In a decision purpose, tier R3 and above means the outcome reaches the person. Nobody loses a benefit without a written notice, reasons, a way to appeal and a person who decides.",
+      "description": "When an agent works on a decision, an appeal, a match or a fraud check, tier R3 and above means the outcome reaches the person. It then needs a written notice, reasons, a way to appeal and a person who decides. Work under claimant_service or benefits_administration is not covered: no rule can tell that a capability there takes a benefit away.",
       "source": "GOV-DP-01"
     },
     {

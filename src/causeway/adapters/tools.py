@@ -238,17 +238,17 @@ def dispatch(
     capability = _held(run, name)
     if capability is None:
         # A tool that does not exist and one this run lacks get the same words.
-        return _turned_away(run, "not_held", name, PublicCode.NOT_PERMITTED)
+        return turn_away(run, "not_held", name, PublicCode.NOT_PERMITTED)
     try:
         if not isinstance(arguments, Mapping):
             raise TypeError("arguments must be an object")
-        digest(arguments)
+        digest([arguments, key])
     except (TypeError, ValueError, RecursionError):
         # Such as half a character, or nesting without end. No store could keep it.
-        return _turned_away(run, "unreadable_arguments", capability.id, PublicCode.INVALID_REQUEST)
+        return turn_away(run, "unreadable_arguments", capability.id, PublicCode.INVALID_REQUEST)
     effect = capability.risk_tier.has_side_effect
     if effect and not key:
-        return _turned_away(
+        return turn_away(
             run, "missing_idempotency_key", capability.id, PublicCode.INVALID_REQUEST
         )
     waiting, run.pending = run.pending, None
@@ -299,7 +299,7 @@ def _held(run: AgentRun, name: str) -> Capability | None:
     return found[0] if len(found) == 1 else None
 
 
-def _turned_away(run: AgentRun, reason_code: str, name: str, code: PublicCode) -> ToolResult:
+def turn_away(run: AgentRun, reason_code: str, name: str, code: PublicCode) -> ToolResult:
     """Refuse a call that never gets to the guard. It costs budget and leaves a record,
     or trying tools until one works would be free and unseen."""
     try:

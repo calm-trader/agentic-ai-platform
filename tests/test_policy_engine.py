@@ -181,8 +181,16 @@ def test_a_run_about_one_subject_reaches_nobody_else() -> None:
     # What comes back counts as much as what goes in. A search by ward returns people.
     search = capability(R1, outputs=(OutputSpec("hits", "health"), OutputSpec("count")))
     refused(case.but(capability=search), "subject_missing")
-    counted = case.but(capability=search, intent={"requested_fields": frozenset({"count"})})
-    assert counted.decide(engine()).effect is Effect.ALLOW
+    # A count of the hits still says something about people: "how many called Robin have it?"
+    for fields in (frozenset({"count"}), frozenset[str]()):
+        refused(
+            case.but(capability=search, intent={"requested_fields": fields}), "subject_missing"
+        )
+    # A run that is about nobody may count, and so may a capability that returns no person.
+    anyone = Case(capability=search, intent={"requested_fields": frozenset({"count"})})
+    assert anyone.decide(engine()).effect is Effect.ALLOW
+    counter = case.but(capability=capability(R1, outputs=(OutputSpec("count"),)))
+    assert counter.decide(engine()).effect is Effect.ALLOW
 
 
 def test_resource_and_data_class_scope() -> None:

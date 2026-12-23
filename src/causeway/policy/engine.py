@@ -123,7 +123,8 @@ def effective_labels(intent: ActionIntent, capability: Capability) -> frozenset[
     """Every label this action touches, for matching rules and obligations.
 
     Taken from the intent, from the capability, and from the outputs that could come
-    back. An output counts unless the request names its fields and leaves it out.
+    back. An output counts unless the request names its fields and leaves it out. Whether
+    the read must name its subject does not depend on that: see ``_check_scope``.
     """
     asked = intent.requested_fields
     returned = frozenset(
@@ -534,8 +535,10 @@ class PolicyEngine:
             if intent.subject is None:
                 # Reading a public form names nobody and touches nobody's data.
                 # A write that names nobody could still be about somebody else.
-                # What comes back counts too: a search by ward returns people.
-                if state.labels or state.capability.risk_tier.has_side_effect:
+                # What could come back counts too, asked for or not: a search by ward finds
+                # people, and a count of the hits answers a question about them.
+                protected = state.labels or any(out.label for out in state.capability.outputs)
+                if protected or state.capability.risk_tier.has_side_effect:
                     raise refuse(
                         Reason.SUBJECT_MISSING, "the run is about one subject; none is named"
                     )

@@ -21,15 +21,15 @@ at once and does not start. What it demands differs:
 | The offline judge | refused | refused | refused | refused |
 | A model that is not validated | refused | refused | refused | refused |
 | A model in another region | allowed | refused unless us | allowed | refused unless us |
-| A model with an agreement missing | allowed | gets tokens only | refused | refused |
+| A model with an agreement missing | allowed | refused | refused | refused |
 | A use case past its review date | refused | refused | refused | refused |
 
 <!-- /fact -->
 
 - **`general` accepts a shared signing key.** Whoever can check a vote could then make one. If votes or
   anchors have to convince somebody outside your team, use `EcdsaSigner` there too.
-- **In `healthcare`, a model without the agreement still starts.** It is never cleared for that label, so it
-  gets a token in place of each such value.
+- **In `healthcare`, too, a model without the agreements does not start.** That holds even when it would only
+  ever get tokens. A model with the agreements still gets tokens until its card clears it for a label.
 - **Only `production` checks this.** The default environment is `sandbox`, and it checks none of the table.
 
 ## What you decide

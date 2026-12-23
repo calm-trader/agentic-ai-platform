@@ -28,7 +28,8 @@ def _library() -> Any:
         )
     except ImportError as exc:
         raise ConfigurationError(
-            "EcdsaSigner needs the 'cryptography' package: pip install 'causeway[crypto]'"
+            "EcdsaSigner needs the 'cryptography' package. In your copy of the Causeway "
+            "repository: pip install -e '.[crypto]'"
         ) from exc
 
 

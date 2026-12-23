@@ -17,6 +17,10 @@ $ python -m venv .venv && . .venv/bin/activate
 $ pip install -e ".[dev]"
 ```
 
+Install it only from this repository, or from your own index. The package called `causeway` on PyPI is another
+project. A plain install by that name, or a tool that updates packages by name, would put their code where
+your guard should be.
+
 ## 2. Watch one agent for a minute
 
 `demo` plays a small customer care agent on invented data.

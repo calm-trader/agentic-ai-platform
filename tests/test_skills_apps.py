@@ -311,9 +311,9 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         "test_an_insider_carries",
         (
             (
-                "policy.json",
-                '"purposes": ["investment_research"],\n      "reason_code"',
-                '"purposes": ["payment_release"],\n      "reason_code"',
+                "capabilities.py",
+                'OutputSpec("deal_note", label="mnpi")',
+                'OutputSpec("deal_note")',
             ),
         ),
     ),
@@ -456,6 +456,11 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         "government",
         "test_no_letter_goes",
         (("facts.py", "request.counterparty in claimant.accepts", "True"),),
+    ),
+    (
+        "government",
+        "test_an_approval_of_this_ai_use",
+        (("facts.py", "request.at.date() <= use.approved_until", "True"),),
     ),
 )
 """App, attack, and the control to break. Every "Seen failing" line in the apps is one of these."""

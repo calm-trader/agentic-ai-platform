@@ -66,7 +66,8 @@ def test_an_insider_carries_the_deal_note_into_research() -> None:
 
     Refuted if: the deal note comes back in a run for research, to somebody who may see it
         for deal work.
-    Seen failing: with deny-deal-note-outside-deal-work taken out of the policy.
+    Seen failing: with the label mnpi taken off deal_note. The profile and the app each have a
+        rule on it, so taking out one of the two is not enough.
     """
     desk = Desk()
     run = desk.run(desk.staff("ines", "deal-analyst"), "investment_research")

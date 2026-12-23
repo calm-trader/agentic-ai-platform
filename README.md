@@ -12,7 +12,8 @@ All of it is recorded, and a signed note kept elsewhere lets you find a change t
 
 ## See it decide
 
-This is a clinic with invented patients. Run `pip install -e .` in this folder, then paste.
+This is a clinic with invented patients. Run `pip install -e .` in this folder, then paste. Install it
+only from this repository: the package called `causeway` on PyPI is another project.
 
 ```python run
 from apps.patient_access.app import PHYSICIAN, RELEASE_ARGUMENTS, RELEASE_DESK, WORKLOAD, build
@@ -103,7 +104,7 @@ retention times, and a list of legal sources that says what the software does an
 
 | Claim | How to check it |
 |---|---|
-| The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->3,397<!-- /fact --> tests |
+| The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->3,450<!-- /fact --> tests |
 | Your own app is guarded, and not only the examples | `causeway conformance --app your_app.app:build` attacks it with <!-- fact:checks.count -->61<!-- /fact --> checks. [The list](docs/reference/checks.md) |
 | Each step of the guard is needed | A test takes out one step at a time and shows what goes wrong. [The steps](docs/reference/guard-steps.md) |
 | The holes of version 0.1 are closed | `make holes` runs the eleven old attacks against 0.1 and against this version |

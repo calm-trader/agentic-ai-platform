@@ -30,7 +30,9 @@ if TYPE_CHECKING:  # pragma: no cover
     from ..sdk.run import AgentRun
 
 DEFAULT_MINUTES: Final = 60
-"""How long one server may act for a person before they have to start it again."""
+"""How long after the sign-in a server may act for a person."""
+
+_CLOCK_SKEW: Final = timedelta(minutes=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +46,9 @@ class Session:
     capabilities: frozenset[str] | None = None
     max_tool_calls: int = RunBudget().max_tool_calls
     lifetime: timedelta = timedelta(minutes=DEFAULT_MINUTES)
+    """Counted from ``principal.authenticated_at``, so starting the server again gives no more
+    time. Without a sign-in time it counts from the start, which only a store in memory
+    accepts."""
     id: str | None = None
     """Names this conversation, and stays the same when the server restarts. A server on a
     durable store refuses to start without it. The same call in the same session happens
@@ -67,12 +72,15 @@ def load_session(path: str | Path) -> Session:
     """Read a session file strictly. An unknown key is refused, not ignored."""
     file = Path(path)
     try:
-        mode = file.stat().st_mode
+        with file.open("rb") as handle:
+            # The open file is checked, so it cannot be swapped between the look and the read.
+            refuse_if_others_can_change(file, os.fstat(handle.fileno()))
+            text = handle.read().decode("utf-8")
     except OSError as exc:
         raise ConfigurationError(f"{file} cannot be read: {exc.strerror}") from exc
-    if os.name == "posix" and stat.S_IMODE(mode) & stat.S_IWOTH:
-        raise ConfigurationError(f"{file} can be changed by anyone on this machine: chmod o-w")
-    with strict.StrictObject(strict.read_json(file), file.name) as obj:
+    except UnicodeDecodeError as exc:
+        raise ConfigurationError(f"{file} is not UTF-8 text") from exc
+    with strict.StrictObject(strict.parse_json(text, str(file)), file.name) as obj:
         return Session(
             id=obj.get("id", strict.text, None),
             principal=obj.need("principal", _principal),
@@ -87,6 +95,31 @@ def load_session(path: str | Path) -> Session:
         )
 
 
+def refuse_if_others_can_change(file: Path, status: os.stat_result) -> None:
+    """Refuse a file that anyone but its owner, the server's user or root, could change.
+
+    Also when they could put another one in its place, which takes only a folder they can
+    write. The folders above that one are not checked.
+    """
+    if os.name != "posix":
+        return
+    trusted, others = {0, os.geteuid()}, stat.S_IWGRP | stat.S_IWOTH
+    if status.st_uid not in trusted:
+        raise ConfigurationError(f"{file} belongs to another user, who can change it")
+    if status.st_mode & others:
+        raise ConfigurationError(f"{file} can be changed by others: chmod go-w {file}")
+    for folder in {file.absolute().parent, file.resolve().parent}:
+        found = folder.stat()
+        if found.st_uid not in trusted:
+            raise ConfigurationError(f"the folder {folder} belongs to another user")
+        # With the sticky bit, as on /tmp, only the owner of a file can replace it.
+        if found.st_mode & others and not found.st_mode & stat.S_ISVTX:
+            raise ConfigurationError(
+                f"others can replace {file}, because they can write in its folder: "
+                f"chmod go-w {folder}"
+            )
+
+
 def _principal(raw: Any, path: str) -> Principal:
     names = strict.set_of(strict.name, allow_empty=True)
     with strict.StrictObject(raw, path) as obj:
@@ -97,7 +130,7 @@ def _principal(raw: Any, path: str) -> Principal:
             roles=obj.need("roles", names),
             entitlements=obj.get("entitlements", names, frozenset()),
             auth_strength=obj.need("auth_strength", _strength),
-            # Left out, there is no sign-in time, and anything needing a fresh one fails.
+            # Left out, anything that needs a fresh sign-in fails, and so does a durable store.
             authenticated_at=obj.get("authenticated_at", _moment, None),
         )
 
@@ -143,7 +176,16 @@ class SessionRun:
     def __init__(self, platform: Platform, session: Session) -> None:
         self._platform = platform
         self._session = session
-        self._ends = platform.clock() + session.lifetime
+        now, signed_in = platform.clock(), session.principal.authenticated_at
+        if signed_in is None and platform.store.durable:
+            raise ConfigurationError(
+                "the store outlives this server, so the session needs the time the person "
+                'signed in, or every restart would give it more time. Add "authenticated_at" '
+                "to the principal in the session file"
+            )
+        if signed_in is not None and signed_in > now + _CLOCK_SKEW:
+            raise ConfigurationError("authenticated_at is in the future")
+        self._ends = (signed_in or now) + session.lifetime
         run_id = session.run_id(platform.signer)
         if run_id is None and platform.store.durable:
             raise ConfigurationError(

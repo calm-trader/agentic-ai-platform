@@ -126,8 +126,9 @@ above all the isolation level. A race that happens once a year can still get pas
 
 ## Keys
 
-Use `EcdsaSigner` where whoever checks a signature must not be able to make one. It needs `pip install
-"causeway[crypto]"`. The private key is then in the memory of the process. If it has to stay in a hardware
+Use `EcdsaSigner` where whoever checks a signature must not be able to make one. It needs the
+`crypto` extra: in your copy of this repository, run `pip install -e ".[crypto]"`. Do not install it by
+name, because the package called `causeway` on PyPI is another project. The private key is then in the memory of the process. If it has to stay in a hardware
 module or key service, write a `Signer` that calls that service. It has six members.
 
 `tag_key` is a second secret. It makes the tokens and the references to people. Without it, someone with the
@@ -269,6 +270,14 @@ factory](../how-it-works/crash-and-recovery.md#two-kinds-of-factory).
 The session file says who the server acts for, for which purpose and about whom. A tool call that tries to
 name another person is a call with an unknown argument. Whoever starts the server must have signed that
 person in.
+
+`authenticated_at` in the file is the time of that sign-in. The session ends an hour after it, or after
+`session_minutes`. A restart does not give more time. After a new sign-in, write the new time into the file
+and start the server again: the conversation goes on. A store that survives a restart does not accept a
+session without it. Remove the file when the person signs out.
+
+The server refuses the file, and the key file, when another user or the group can write it or can write in
+its folder.
 
 It also needs an `id`. Keep it when the server restarts, and the client can repeat a call without a second
 effect. Give each new conversation a new one, because the same call in the same session happens once.

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 import causeway
+import causeway.templates
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.facts import Fact, FactRequest
 from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
@@ -19,7 +20,7 @@ from causeway.contracts.risk import RiskTier
 from causeway.errors import PolicyDenied
 from causeway.gateway.facts import answer
 from causeway.judgment.offline import OfflineSystemOne
-from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect
+from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect, RuleQuery
 from causeway.profiles import load_profile
 from causeway.registry.capability import Capability, CapabilityResult
 from causeway.sdk.app import AppSpec, UseCase
@@ -255,3 +256,39 @@ def test_the_same_note_is_filed_when_the_label_allows_it(label: str, purpose: st
     ran: list[str] = []
     file_note(note_taker(label, ran), purpose)
     assert len(ran) == 1
+
+
+@pytest.mark.parametrize(
+    ("purpose", "held"),
+    [
+        ("eligibility_determination", True),
+        ("continuing_review", True),
+        ("appeal_review", True),
+        ("computer_matching", True),
+        ("program_integrity", True),
+        ("claimant_service", False),
+    ],
+)
+def test_where_the_notice_facts_are_asked(purpose: str, held: bool) -> None:
+    """Anything that reaches the person needs them, except when serving that person. The
+    starter works there, so its README has to say so."""
+    profile = load_profile("government")
+    (rule,) = [
+        r for r in profile.guardrails.rules if r.id == "gov-adverse-determination-due-process"
+    ]
+    purposes = [p.id for p in profile.purposes.all()]
+    line = frozenset(p for p in purposes if profile.purposes.may_narrow(p, purpose))
+    query = RuleQuery(
+        capability="payment.suspend",
+        domain="benefits",
+        roles=frozenset(),
+        purpose=purpose,
+        purpose_line=line,
+        labels=frozenset(),
+        amount=None,
+        risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
+    )
+    assert rule.matches(query) is held
+    if not held:
+        starter = Path(causeway.templates.__file__).parent / "government" / "README.md"
+        assert f"`{purpose}` asks for none of them" in " ".join(starter.read_text().split())

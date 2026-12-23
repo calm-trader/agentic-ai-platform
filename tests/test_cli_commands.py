@@ -27,6 +27,7 @@ from causeway.conformance import run_conformance
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
 from causeway.contracts.policy import Effect
+from causeway.errors import ConfigurationError
 from causeway.evidence import anchor, export_jsonl, read_anchor, write_anchor
 from causeway.policy.people import always_asked
 from causeway.profiles import Control, ControlStatus, Coverage
@@ -732,3 +733,16 @@ def test_a_reader_who_leaves_early_gets_no_traceback(arguments: tuple[str, ...])
     assert "BrokenPipe" not in done.stderr and "Traceback" not in done.stderr
     # Whoever looks at the exit code still learns what the command found.
     assert done.returncode == (2 if "nowhere:build" in arguments else 0)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="these are permissions of a POSIX system")
+def test_a_key_file_that_others_can_replace_is_refused(tmp_path: Path) -> None:
+    folder = tmp_path / "keys"
+    folder.mkdir()
+    key = folder / "state.key"
+    key.write_text("k" * 40)
+    key.chmod(0o600)
+    read_key(key)
+    folder.chmod(0o777)
+    with pytest.raises(ConfigurationError, match="others can replace"):
+        read_key(key)
