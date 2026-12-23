@@ -33,6 +33,9 @@ dependencies = []
 systemone = ["typesafe-sdk>=0.1"]
 # ECDSA P-256 signatures. Needed when whoever verifies must not be able to sign.
 crypto = ["cryptography>=42"]
+# Lowest versions only, here and above. This is a library: an exact version in its metadata
+# would clash with the one an application needs. Our own pipeline installs exact versions
+# with hashes from .github/requirements-dev.txt.
 dev = [
   "pytest>=8.0",
   "mypy>=1.10",
