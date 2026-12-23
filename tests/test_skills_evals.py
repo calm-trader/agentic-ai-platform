@@ -43,6 +43,8 @@ RUN: dict[str, Callable[[Path], Answer]] = {
         "release/results",
         "--signoffs",
         "release/signoffs.json",
+        "--production",
+        "claims_desk.production:desk",
         "--framework-tests",
         str(ROOT),
     ),

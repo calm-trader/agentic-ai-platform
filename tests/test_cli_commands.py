@@ -29,7 +29,13 @@ from causeway.contracts.identity import WorkloadIdentity
 from causeway.contracts.policy import Effect
 from causeway.evidence import anchor, export_jsonl, read_anchor, write_anchor
 from causeway.policy.people import always_asked
-from causeway.profiles import Control, ControlStatus, Coverage
+from causeway.profiles import (
+    Control,
+    ControlStatus,
+    Coverage,
+    available_profiles,
+    load_profile,
+)
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
 from causeway.stores import MemoryStore, SqliteStore
@@ -435,6 +441,26 @@ def test_a_control_is_not_proven_by_the_half_of_its_checks_that_ran() -> None:
     said = _prove(with_control("CW-ID-01", idle))["claim"]
     assert said == f"partly tested, without all of {idle}"
     assert _prove(with_control("CW-ID-01"))["claim"] == "pass"
+
+
+def test_a_claim_about_a_fact_is_not_proven_by_an_app_that_never_asks_for_it() -> None:
+    """The starters release nothing to an outsider, so they say nothing about that consent."""
+    starter = importlib.import_module("causeway.templates.healthcare.app").build()
+    said = _prove(starter)
+    assert said["hipaa.authorization"] == said["part2.consent"] == "not tested for this app"
+    office = importlib.import_module("causeway.templates.government.app").build()
+    assert _prove(office)["GOV-PA-01"] == "not tested for this app"
+    said = _prove(importlib.import_module("apps.patient_access").build())
+    assert said["hipaa.authorization"] == "pass"
+    assert said["part2.consent"].startswith("partly tested, no action here asks for consent.part2_")
+    assert _prove(importlib.import_module("apps.benefits_casework").build())["GOV-PA-01"] == "pass"
+
+
+def test_the_facts_a_control_rests_on_are_facts_its_profile_asks_for() -> None:
+    for name in available_profiles():
+        profile = load_profile(name)
+        for control in profile.controls:
+            assert set(control.facts) <= profile.guardrails.fact_names(), control.id
 
 
 def test_controls_are_proven_on_the_platform_that_was_given(

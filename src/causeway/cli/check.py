@@ -29,6 +29,7 @@ from ..policy import strict
 from ..policy.diff import ChangeKind
 from ..profiles import Coverage
 from ..sdk.app import AppSpec
+from ..sdk.platform import PRODUCTION
 from .loading import CannotRun, Outcome, Target, load_app, load_opener, table
 from .packs import compare_files, compare_with
 from .reading import StoreToCheck, existing_store
@@ -199,36 +200,53 @@ def _prove(
     shipped parts, so on a platform with other parts they prove nothing about it.
     """
     spec = app if isinstance(app, AppSpec) else app.spec
-    claims = {c.id: c.checks for c in spec.profile.controls if c.coverage is Coverage.ENFORCED}
-    named = {check for checks in claims.values() for check in checks}
+    claims = [c for c in spec.profile.controls if c.coverage is Coverage.ENFORCED]
+    named = {check for claim in claims for check in claim.checks}
     ours = {check for check in named if check.startswith("CW-")}
-    found: dict[str, str] = {}
     if ours:
         report = report or _conform(app, ours, opener)
-        from ..conformance.catalogue import WIRING_CHECK
-        from ..conformance.report import NOT_TESTED as UNTRIED
-
-        other_parts = report.status_of(WIRING_CHECK) == "fail"
-        for check in ours:
-            results = [r for r in report.results if r.check_id == check]
-            states = {str(r.status) for r in results}
-            if not states:
-                found[check] = "no such check"
-            elif "fail" in states:
-                found[check] = "fail"
-            elif other_parts:
-                found[check] = f"was tried on other parts than this platform has ({WIRING_CHECK})"
-            elif "pass" not in states:
-                found[check] = NOT_TESTED
-            else:
-                left = any(r.status != "pass" and r.detail.startswith(UNTRIED) for r in results)
-                found[check] = PARTLY if left else "pass"
-    found |= _run_tests(named - ours)
-    return {name: _combine(checks, found) for name, checks in claims.items()}
+    found = _run_tests(named - ours)
+    proof = {}
+    for claim in claims:
+        states = {
+            check: _state(report, check, frozenset(claim.facts))
+            if report and check in ours
+            else found[check]
+            for check in claim.checks
+        }
+        proof[claim.id] = _combine(states)
+        never = set(claim.facts).difference(*(report.facts.values() if report else ()))
+        if never and not _bad(proof[claim.id]) and proof[claim.id] != NOT_TESTED:
+            proof[claim.id] = f"{PARTLY}, no action here asks for {', '.join(sorted(never))}"
+    return proof
 
 
-def _combine(checks: Iterable[str], found: dict[str, str]) -> str:
-    states = {check: found[check] for check in checks}
+def _state(report: ConformanceReport, check: str, facts: frozenset[str]) -> str:
+    """What one conformance check says about a claim that rests on ``facts``."""
+    from ..conformance.catalogue import WIRING_CHECK
+    from ..conformance.report import NOT_TESTED as UNTRIED
+
+    results = [r for r in report.results if r.check_id == check]
+    if not results:
+        return "no such check"
+    if any(r.status == "fail" for r in results):
+        return "fail"
+    if report.status_of(WIRING_CHECK) == "fail":
+        return f"was tried on other parts than this platform has ({WIRING_CHECK})"
+    if facts:
+        # Refusing without some other fact proves nothing about this claim.
+        results = [
+            r
+            for r in results
+            if r.capability is None or facts & report.facts.get(r.capability, frozenset())
+        ]
+    if not any(r.status == "pass" for r in results):
+        return NOT_TESTED
+    left = any(r.status != "pass" and r.detail.startswith(UNTRIED) for r in results)
+    return PARTLY if left else "pass"
+
+
+def _combine(states: dict[str, str]) -> str:
     if bad := [f"{check} {said}" for check, said in states.items() if _bad(said)]:
         return "FAIL: " + ", ".join(bad)
     if set(states.values()) <= {NOT_TESTED}:
@@ -452,6 +470,9 @@ def _anchor_signer(args: argparse.Namespace, target: Target | None, held: Anchor
 # -- the gate -------------------------------------------------------------------
 
 
+PARTS: Final = ("lint", "conformance", "controls", "policy", "evidence")
+
+
 @dataclass(frozen=True, slots=True)
 class Part:
     """One part of the gate and what it said."""
@@ -464,6 +485,18 @@ class Part:
     """What it did not look at, or took on someone's word. Shown even when it passes."""
 
 
+def _platform_notes(target: Target) -> list[str]:
+    """What the attacks do not say about the platform that will run."""
+    built = target.built
+    if built is None:
+        return ["--app gave no Platform, so nothing here looked at the one that will run"]
+    where = f"this platform started as {built.environment}, with {type(built.store).__name__} and "
+    where += f"{built.signer.algorithm} signatures"
+    if built.environment != PRODUCTION:
+        where += ": what the profile asks of production was not checked"
+    return [where]
+
+
 def gate(args: argparse.Namespace) -> Outcome:
     """Everything a release should pass, as one verdict.
 
@@ -473,6 +506,8 @@ def gate(args: argparse.Namespace) -> Outcome:
     skip = set(args.skip)
     if "policy" not in skip and not args.against:
         raise CannotRun("say what to compare policy with: --against REF, or --skip policy")
+    if skip == set(PARTS):
+        raise CannotRun("every part is left out, so there is nothing to give a verdict on")
     if "evidence" not in skip and not (args.file or args.store):
         raise CannotRun("give --evidence FILE or --store FILE to verify, or --skip evidence")
     target = load_app(args.app)
@@ -490,6 +525,10 @@ def gate(args: argparse.Namespace) -> Outcome:
     def run_conform() -> list[str]:
         # The platform itself when there is one, so that a guard put into it is seen.
         reports.append(_conform(target.built or target.spec, None, args.open_store))
+        seen = {r.check_id for r in reports[0].results if r.status == "pass"}
+        idle = sorted({r.check_id for r in reports[0].results if r.status != "fail"} - seen)
+        if idle:
+            notes["conformance"].append(f"had nothing to try in this app: {', '.join(idle)}")
         return [
             f"{r.check_id} {r.capability or 'app'}: {r.detail or r.title}"
             for r in reports[0].failures
@@ -514,10 +553,14 @@ def gate(args: argparse.Namespace) -> Outcome:
 
     def run_evidence() -> list[str]:
         outcome = _verify(args, target)
-        return [] if outcome.code == 0 else [outcome.text]
+        if outcome.code != 0:
+            return [outcome.text]
+        notes["evidence"] = outcome.text.splitlines()
+        return []
 
     accepted: list[str] = []
     limits: list[str] = []
+    notes = {"lint": limits, "conformance": _platform_notes(target)}
     conditions: list[str] = []
     work: dict[str, Callable[[], list[str]]] = {
         "lint": run_lint,
@@ -530,13 +573,19 @@ def gate(args: argparse.Namespace) -> Outcome:
         Part(name, "skipped", ("left out with --skip",)) if name in skip else _part(name, check)
         for name, check in work.items()
     ]
-    parts = [replace(p, notes=tuple(limits)) if p.name == "lint" else p for p in parts]
+    parts = [
+        p if p.name in skip else replace(p, notes=tuple(notes.get(p.name, ()))) for p in parts
+    ]
     states = {part.state for part in parts}
     code = 2 if "could not run" in states else 1 if "fail" in states else 0
     verdict = "PASS" if code == 0 else "FAIL"
     lines = [f"{verdict} {target.spec.name}, profile {target.spec.profile.id}"]
     if missed := sum(note.startswith("NOT READ") for note in limits):
         lines[0] += f" (lint left {missed} unread, listed below)"
+    if skip:
+        lines[0] += f"; left out: {', '.join(p.name for p in parts if p.name in skip)}"
+    if "evidence" not in skip and not args.anchor:
+        lines[0] += "; evidence not held to an anchor"
     for part in parts:
         lines.append(f"  {part.state:14}{part.name}")
         lines += [f"      {reason}" for reason in part.reasons[:20]]
@@ -545,13 +594,14 @@ def gate(args: argparse.Namespace) -> Outcome:
         lines += [f"      note: {note}" for note in part.notes]
     if conditions:
         lines[0] += f"; open conditions: {len(conditions)}"
-        lines.append("  open: a person has to confirm that these do not apply here")
+        lines.append("  open: a person has to confirm that what was not tested does not apply here")
         lines += [f"      {item}" for item in conditions]
     if accepted:
         lines.append(f"  policy widening accepted, because: {args.accept_widening}")
         lines += [f"      {item}" for item in accepted]
     data = {
         "ok": code == 0,
+        "partial": bool(skip),
         "app": target.spec.name,
         "profile": f"{target.spec.profile.id}@{target.spec.profile.version}",
         "parts": [

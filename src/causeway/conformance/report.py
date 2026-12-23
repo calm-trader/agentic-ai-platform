@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import textwrap
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 from .catalogue import APP_CHECK, CHECKS, THEMES, Check
@@ -45,6 +45,9 @@ class ConformanceReport:
     profile: str = ""
     store: StoreReport | None = None
     """What the contract said about a store of your own. ``None`` if none was given."""
+    facts: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    """By capability, the facts policy asked for in its ordinary call. A check on facts says
+    nothing about a fact that is not here."""
 
     @property
     def ok(self) -> bool:

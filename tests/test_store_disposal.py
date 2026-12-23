@@ -460,6 +460,14 @@ def test_a_failed_disposal_removes_nothing(
     assert dump(store) == before
 
 
+def test_a_run_id_with_a_space_can_be_disposed_of(store: AnyStore) -> None:
+    """An app may use the ids of its case system. One of them stopped every later disposal."""
+    store.save_run("case 42", {"status": "completed", "x": 1})
+    dispose(store)
+    assert store.load_run("case 42") is None
+    store.verify()
+
+
 def test_a_run_waits_for_its_last_action(store: AnyStore) -> None:
     add(store, ActionStatus.SUCCEEDED)
     waiting = add(store, ActionStatus.WAITING)

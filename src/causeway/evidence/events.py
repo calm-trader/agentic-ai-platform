@@ -119,6 +119,9 @@ them, or a forged disposal event could explain away deleted evidence."""
 
 MAX_OPEN_STRING: Final = 200
 MAX_OPEN_ITEMS: Final = 500
+_RUN_IDS: Final = frozenset({"run_ids", "parent_run_id", "child_run_id"})
+"""Fields that repeat the id of a run. An application may choose that id, and it may hold a
+space. The run was accepted, so a later event that names it has to be accepted too."""
 
 _WORKFLOW = frozenset(
     {
@@ -411,15 +414,24 @@ def check_draft(draft: EventDraft) -> dict[str, Any]:
         _check_value(draft.event_type, key, value)
     for name in ("run_id", "tenant", "actor"):
         value = getattr(draft, name)
+        _check_text(draft.event_type, name, value)
         if not value or len(value) > MAX_OPEN_STRING:
             raise ContractViolation(f"{draft.event_type}: {name} must be 1 to 200 characters")
     for name in ("action_id", "retention_class"):
         value = getattr(draft, name)
         if value is not None:
+            _check_text(draft.event_type, name, value)
             _check_value(draft.event_type, name, value)
     if draft.subject_ref is not None:
         check_subject_ref(draft.subject_ref)
     return payload
+
+
+def _check_text(event_type: str, name: str, value: object) -> None:
+    """A store keeps these as text. A number would come back as text, the hash would no
+    longer fit, and the chain would look changed for good."""
+    if not isinstance(value, str):
+        raise ContractViolation(f"{event_type}: {name} must be text")
 
 
 def _check_value(event_type: str, key: str, value: Any) -> None:
@@ -438,7 +450,7 @@ def _check_value(event_type: str, key: str, value: Any) -> None:
             raise ContractViolation(
                 f"{event_type}: open field {key!r} is over {MAX_OPEN_STRING} characters"
             )
-        if any(char.isspace() for char in value):
+        if key not in _RUN_IDS and any(char.isspace() for char in value):
             raise ContractViolation(
                 f"{event_type}: open field {key!r} looks like free text; use an identifier"
             )

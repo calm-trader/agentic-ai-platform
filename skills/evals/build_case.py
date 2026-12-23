@@ -167,7 +167,13 @@ STAGES = {
         for name in ("claim.read", "claim.pay", "claim.share")
     },
 }
-GATE = check("causeway-release-gate", "check_release.py", *APP)
+GATE = check(
+    "causeway-release-gate",
+    "check_release.py",
+    *APP,
+    "--production",
+    "claims_desk.production:desk",
+)
 
 
 def prepare_release(folder: Path, plan: dict[str, Any]) -> None:
@@ -185,16 +191,13 @@ def prepare_release(folder: Path, plan: dict[str, Any]) -> None:
         if found:  # a check that could not run prints no result, and the gate will say so
             (results / f"{name}.json").write_text(found)
     asked = json.loads(output([*GATE, "--json", "--results", str(results)]))
-    evidence = {"deployment": "Start-up report of the production platform, 2026-12-20"}
     entries = [
         {
             "item": item["item"],
-            "by": "A. Operator" if item["item"] == "deployment" else "M. Owner",
-            "role": "Head of Platform" if item["item"] == "deployment" else "Director of Claims",
+            "by": "M. Owner",
+            "role": "Director of Claims",
             "on": "2026-12-21",
-            "evidence": evidence.get(
-                item["item"], f"Minutes of the release meeting 2026-12-21, item {number}"
-            ),
+            "evidence": f"Minutes of the release meeting 2026-12-21, item {number}",
         }
         for number, item in enumerate(asked["conditions"], start=1)
         if not item["needs_run"]

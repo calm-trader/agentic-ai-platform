@@ -122,6 +122,7 @@ A control:
 | `mechanism` | none | text | What the software does. Needed unless `organisation` |
 | `checks` | none | a list of text, may be empty | Conformance checks or tests that show it |
 | `evidence` | none | a list of text, may be empty | Which events an auditor can look at |
+| `facts` | none | a list of text, may be empty | The facts this rests on. A check proves it only on an action that asks for one |
 
 <!-- /fact -->
 

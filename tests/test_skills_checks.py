@@ -8,14 +8,19 @@ import re
 import shutil
 import sys
 from collections.abc import Callable, Iterator
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
+from causeway.contracts.labels import LabelScheme
 from causeway.policy import load_pack
 from causeway.profiles import Coverage, load_profile
+from causeway.sdk.app import AppSpec
 from causeway.stores import SqliteStore
+from causeway.templates.general.app import build as starter
 from skills_support import (
     SKILLS,
     Answer,
@@ -534,6 +539,90 @@ def test_changed_code_makes_the_old_results_worthless(tmp_path: Path) -> None:
     assert answer.code == 1
     assert "STAGE Design intake its check is for other code" in problems(answer)
     assert "SIGNOFF" in answer.blocking
+
+
+def test_a_changed_bound_or_profile_is_another_release(
+    release: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound may be set in a file that no handler is in, and a profile is no code."""
+    app = starter()
+    first, *rest = sorted(app.capabilities, key=lambda item: item.max_amount is None)
+    app = replace(app, capabilities=(first, *rest))
+    labels = app.profile.labels
+
+    def with_first(**new: object) -> AppSpec:
+        return replace(app, capabilities=(replace(first, **new), *rest))  # type: ignore[arg-type]
+
+    def with_profile(**new: object) -> AppSpec:
+        return replace(app, profile=replace(app.profile, **new))  # type: ignore[arg-type]
+
+    monkeypatch.syspath_prepend(tmp_path)
+    checks = tmp_path / "team_checks_elsewhere.py"
+    checks.write_text("def fits(arguments):\n    return None\n")
+    fits = importlib.import_module("team_checks_elsewhere").fits
+    elsewhere = with_first(semantic_validators=(fits,))
+    kept_low, kept_high = (partial(fits, most=most) for most in (1, 2))
+    loose = LabelScheme(
+        (replace(label, storable=not label.storable) for label in labels.all()),
+        detectors=labels.detectors,
+    )
+    kept, *others = app.profile.retention
+    needs = app.profile.requirements
+    needs = replace(needs, durable_store=not needs.durable_store)
+    changed = [
+        with_first(max_amount=(first.max_amount or 0) + 1),
+        with_first(limits=()),
+        with_profile(labels=loose),
+        with_profile(labels=LabelScheme(labels.all())),
+        with_profile(requirements=needs),
+        with_profile(retention=(replace(kept, days=(kept.days or 0) + 1), *others)),
+        replace(app, agent_model="another-model"),
+        with_first(semantic_validators=(kept_low,)),
+        with_first(semantic_validators=(kept_high,)),
+        elsewhere,
+    ]
+    ids = [release.release_id(spec) for spec in (app, *changed)]
+    checks.write_text("def fits(arguments):\n    return 'no'\n")
+    ids.append(release.release_id(elsewhere))
+    assert len(set(ids)) == len(ids)
+    again = replace(starter(), capabilities=app.capabilities)
+    assert release.release_id(again) == ids[0]
+
+
+def test_the_same_code_has_the_same_release_id_in_every_process(desk: Path) -> None:
+    ids = {gate(desk, "--print-release").out for _ in range(3)}
+    assert len(ids) == 1 and ids.pop().startswith("sha256:")
+
+
+def test_nobody_can_sign_that_production_starts(release: ModuleType, tmp_path: Path) -> None:
+    (condition,) = release.wired(starter(), None, "r1")
+    entry = {"by": "A", "role": "B", "on": "2026-12-01", "evidence": "File 12"}
+    path = tmp_path / "signoffs.json"
+    signoffs = [{"item": "deployment"} | entry]
+    path.write_text(json.dumps({"release": "r1", "signoffs": signoffs}))
+    conditions, _ = release.signed([condition], path, "r1")
+    assert [item.signed_by for item in conditions] == [""]
+
+
+def test_a_check_on_another_fact_does_not_prove_a_control(release: ModuleType) -> None:
+    control = next(c for c in load_profile("healthcare").controls if c.id == "part2.consent")
+    asked = control.facts[0]
+
+    def said(facts: list[str], status: str = "pass") -> str:
+        results = [
+            {"check": check, "status": status, "capability": "a", "facts": facts}
+            for check in control.checks
+        ]
+        outcomes = release.by_check(results) | release.about(control, results)
+        state: str = release.judged(control, outcomes)
+        return state
+
+    assert said(["some.other"]) == release.NA
+    assert said(["some.other"], "fail") == release.FAIL
+    assert said([asked]) == release.PARTLY
+    assert said(list(control.facts)) == release.PASS
+    (condition,) = release.settle(control, release.PARTLY, "Director")
+    assert condition.item == "applies:part2.consent"
 
 
 def test_a_blocked_stage_stops_the_release(tmp_path: Path) -> None:

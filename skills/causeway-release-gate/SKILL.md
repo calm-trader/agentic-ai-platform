@@ -29,7 +29,8 @@ It needs `check_intake.py` (with `--app`), `check_policy.py`, `run_attacks.py`, 
         --production my_team.app:production --framework-tests ../causeway
 
 `--production` names a function that builds the real platform. That is what checks the store,
-the keys and the models against the profile. `--framework-tests` is a checkout of Causeway of the
+the keys and the models against the profile. Without it the `deployment` item stays open, and nobody
+can sign it away: run the gate where the real platform can start. `--framework-tests` is a checkout of Causeway of the
 same version: some controls are proven by its own tests.
 
 | Exit | Verdict | Means |
@@ -39,7 +40,8 @@ same version: some controls are proven by its own tests.
 | 2 | not checked | the gate could not run. Treat it as no-go. |
 | 3 | GO WITH CONDITIONS | the listed items are open. The named people decide. |
 
-**Not evidenced never counts as passed.** A signature does not replace a check that can run.
+**Not evidenced never counts as passed.** An `applies:` item is a control whose attacks had nothing,
+or not everything, to try on in this app. A person confirms that the rest does not apply. A signature does not replace a check that can run.
 Never describe a missing result as "probably fine", and never round exit 3 up to a go.
 
 ## Read the signatures
@@ -59,7 +61,9 @@ hand it over. `release/signoffs.json` looks like this, with the id from `--print
       {"item": "control:ASI01", "by": "name", "role": "Director of Claims",
        "on": "2026-12-21", "evidence": "where to look it up"}]}
 
-A changed line of code or policy makes a new release id, and they sign again.
+A changed line of code or policy, a changed bound or profile, and another version of Causeway make a
+new release id, and they sign again. The id does not cover other modules your files import, data files,
+or the systems behind the handlers. Say so when one of them changed.
 
 ## Report
 
