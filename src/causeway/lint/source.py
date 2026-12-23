@@ -1,4 +1,4 @@
-"""The source rules, CWL101 to CWL120."""
+"""The source rules, CWL101 to CWL121."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from .catalogue import AUTHORITY_TYPES, DYNAMIC, finding, rule_for
 from .coverage import find_python_files
 from .flow import exits, handles, wraps
-from .project import Function, Module, Project, Values
+from .project import Function, Module, Project, Scope, Values
 from .report import Finding, LintReport, Waiver, sort_findings
 from .roles import (
     Role,
@@ -36,6 +36,14 @@ _STORE_WRITES = frozenset(
     {"create_action", "move_action", "begin_action", "save_approval", "add_vote", "spend"}
 )
 _SUBMITS = frozenset({"submit", "resume", "invoke", "invoke_tool"})
+_RUN_MAKERS = frozenset({"AgentRun", "begin", "rejoin", "spawn", "current"})
+"""What gives an ``AgentRun``: ``platform.begin(...).act`` is an action."""
+_NEW_EACH_TIME = frozenset(
+    {"uuid1", "uuid4", "uuid7", "token_hex", "token_urlsafe", "token_bytes", "urandom"}
+    | {"getrandbits", "random", "randint", "time", "time_ns", "monotonic", "perf_counter"}
+    | {"now", "utcnow", "next"}
+)
+"""Calls that answer differently each time, so a key made from one is a new key."""
 _REFUSALS = frozenset({"ApprovalRequired", "PolicyDenied", "OutcomeUnknown"})
 _BROAD = frozenset({"Exception", "BaseException", "CausewayError"})
 _NEVER_CONNECTED = frozenset(
@@ -129,7 +137,7 @@ class _Checker:
         self._project = project
         self._roles = Roles(project)
         self._found: list[Finding] = []
-        self._submits: dict[Function, bool] = {}
+        self._submits: dict[Function, frozenset[str]] = {}
         self._store_files = self._find_store_files()
 
     def run(self) -> list[Finding]:
@@ -140,6 +148,7 @@ class _Checker:
             if inside:
                 self._swallowed_errors(function)
                 self._unproven(function)
+                self._constant_answer(function)
             else:
                 self._outside(function)
         self._logged_arguments()
@@ -487,23 +496,139 @@ class _Checker:
 
     # --- CWL116-117: refusals ----------------------------------------------
 
-    def _submitting(self, function: Function) -> bool:
-        """Whether calling this function may submit an action."""
+    def _submitting(self, function: Function) -> frozenset[str]:
+        """How calling this function may submit an action. See ``_submit_kinds``."""
         if function not in self._submits:
-            self._submits[function] = False
-            self._submits[function] = any(
-                self._is_submit(call) for call in self._roles.calls(function)
+            self._submits[function] = frozenset()
+            self._submits[function] = frozenset().union(
+                *(self._submit_kinds(call) for call in self._roles.calls(function))
             )
         return self._submits[function]
 
     def _is_submit(self, call: ast.Call) -> bool:
+        return bool(self._submit_kinds(call))
+
+    def _submit_kinds(self, call: ast.Call) -> frozenset[str]:
+        """``guard`` for a call to the guard, ``run`` for one through ``run.act`` or
+        ``dispatch``. The second kind may be repeated under the same key."""
+        found: set[str] = set()
         for value in self._values(call.func):
             if last(value) in _SUBMITS and "." in value and value[0] != "@":
                 owner = value.rsplit(".", 1)[0]
                 word = last(owner).lower().strip("_")
                 if not (word.endswith(("executor", "pool")) or owner.startswith("concurrent.")):
-                    return True
-        return any(self._submitting(target) for target in self._roles.targets(call))
+                    found.add("guard")
+            if self._acts(value, call):
+                found.add("run")
+            if last(value) in ("to_thread", "submit", "run_in_executor"):
+                for given in call.args:  # asyncio.to_thread(run.act, ...)
+                    if isinstance(given, ast.Attribute) and any(
+                        self._acts(inner, call) for inner in self._values(given)
+                    ):
+                        found.add("run")
+        for target in self._roles.targets(call):
+            found |= self._submitting(target)
+        return frozenset(found)
+
+    def _acts(self, value: str, call: ast.Call) -> bool:
+        """Whether ``value`` is ``AgentRun.act`` or the adapters' ``dispatch``."""
+        if is_causeway(value, "dispatch"):
+            return not value.endswith("()")
+        if last(value) != "act" or "." not in value or value.endswith("()"):
+            return False
+        if value in self._project.functions:
+            return False  # the project's own method; what it calls is followed
+        owner = last(value.rsplit(".", 1)[0])
+        if owner in _RUN_MAKERS or owner.lower().split("_")[-1] == "run":
+            return True
+        # Of unknown origin, such as an ``agent`` parameter with no type. Nothing else
+        # called ``act`` takes an idempotency key.
+        return not value.startswith("causeway") and any(k.arg == "key" for k in call.keywords)
+
+    def _dispatches(self, call: ast.Call) -> bool:
+        return any(is_causeway(v, "dispatch") for v in self._values(call.func))
+
+    def _key_of(self, call: ast.Call) -> ast.expr | None:
+        """The idempotency key given to ``run.act`` or ``dispatch``."""
+        return argument(call, "key", 3 if self._dispatches(call) else None)
+
+    def _asked(self, call: ast.Call) -> tuple[str, str]:
+        """The capability and the key of a call, as written."""
+        name, place = ("name", 1) if self._dispatches(call) else ("capability_id", 0)
+        about, key = argument(call, name, place), self._key_of(call)
+        return (ast.dump(about) if about else "", ast.dump(key) if key else "")
+
+    def _is_new(self, expr: ast.AST) -> bool:
+        """Whether ``expr`` holds a call that answers differently each time."""
+        return any(
+            isinstance(n, ast.Call) and any(last(v) in _NEW_EACH_TIME for v in self._values(n.func))
+            for n in ast.walk(expr)
+        )
+
+    def _new_key(self, call: ast.Call, turns: set[str]) -> bool:
+        """Whether running ``call`` again would ask under another key. ``turns`` are the
+        names that change from one time to the next."""
+        if any(k.arg is None for k in call.keywords):
+            return True  # **options may hold any key
+        targets = self._roles.targets(call)
+        if targets:
+            given = [*call.args, *(k.value for k in call.keywords)]
+            return any(_names(g) & turns or self._is_new(g) for g in given) or any(
+                self._new_key(inner, self._turns(target.nodes, set()))
+                for target in targets
+                for inner in self._roles.calls(target)
+                if "run" in self._submit_kinds(inner) and target not in self._roles.targets(inner)
+            )
+        key = self._key_of(call)
+        return key is not None and bool(_names(key) & turns or self._is_new(key))
+
+    def _turns(self, nodes: Iterable[ast.AST], turns: set[str]) -> set[str]:
+        """``turns`` with every name that is counted up or made anew in ``nodes``."""
+        nodes = list(nodes)
+        turns = turns | {n for i in nodes if isinstance(i, ast.AugAssign) for n in _names(i.target)}
+        before = -1
+        while len(turns) > before:
+            before = len(turns)
+            for item in nodes:
+                if isinstance(item, (ast.Assign, ast.NamedExpr)) and (
+                    _names(item.value) & turns or self._is_new(item.value)
+                ):
+                    targets = item.targets if isinstance(item, ast.Assign) else [item.target]
+                    turns = turns.union(*(_names(t) for t in targets))
+        return turns
+
+    def _is_retry(self, call: ast.Call, up: ast.For | ast.AsyncFor | ast.While) -> bool:
+        """Whether a loop round ``call`` asks for the same action under a new key.
+
+        The same key again is safe: the guard answers it from the store. Other arguments
+        make it another action, whatever the key.
+        """
+        turns = self._turns(ast.walk(up), set() if isinstance(up, ast.While) else _names(up.target))
+        work = self._work(up)
+        if self._roles.targets(call):
+            if _names(call) & work:
+                return False
+        else:
+            key = self._key_of(call)
+            given = [call.func, *call.args, *(k.value for k in call.keywords)]
+            if any(_names(g) & (turns | work) for g in given if g is not key):
+                return False
+        return self._new_key(call, turns)
+
+    def _asks_again(self, again: ast.Call, tried: list[ast.Call]) -> bool:
+        """Whether ``again``, in an except clause, repeats one of ``tried`` as a new action."""
+        if "guard" in self._submit_kinds(again):
+            return True
+        for first in tried:
+            if self._roles.targets(again) or self._roles.targets(first):
+                same = ast.dump(again.func) == ast.dump(first.func)
+                other = ast.dump(again) != ast.dump(first)
+            else:
+                (about, key), (about_again, key_again) = self._asked(first), self._asked(again)
+                same, other = about == about_again, key != key_again
+            if same and (other or self._new_key(again, set())):
+                return True
+        return False
 
     def _submits_in(self, function: Function, nodes: Sequence[ast.AST]) -> list[ast.Call]:
         own = set(map(id, function.nodes))
@@ -538,6 +663,8 @@ class _Checker:
                     self._refusal_clauses(function, node, calls)
             if isinstance(node, (ast.With, ast.AsyncWith)):
                 self._suppressed(function, node)
+            if isinstance(node, ast.Call):
+                self._dispatched_again(function, node)
         self._retry_decorator(function)
 
     def _refusal_clauses(
@@ -548,10 +675,15 @@ class _Checker:
             caught = self._caught(clause)
             broad = bool(caught & _BROAD) and not ({"CausewayError"} | _BROAD) & settled
             broad = broad and not settled >= _REFUSALS
+            if caught & _BROAD == {"CausewayError"} and clause.name is not None:
+                # The base class of every refusal, kept, is as good as each of them kept.
+                broad = broad and not handles(clause.body, clause.name)
             named = caught & _REFUSALS - settled
-            unknown = ("OutcomeUnknown" in named) or (broad and "OutcomeUnknown" not in settled)
+            unknown = ("OutcomeUnknown" in named) or (
+                bool(caught & _BROAD) and not (settled & (_BROAD | {"OutcomeUnknown"}))
+            )
             settled |= caught
-            if not broad and not named:
+            if not broad and not named and not unknown:
                 continue
             shown = clause.type if clause.type is not None else clause
             what = ", ".join(sorted(named)) or "every error"
@@ -560,10 +692,13 @@ class _Checker:
                 self._add("CWL116", function, clause, "this hides refusals and unknown outcomes")
             elif named and not broad:
                 kept = clause.name is not None and handles(clause.body, clause.name)
+                kept = kept or self._answered(function, node, clause, named, calls)
                 if (ways - {"raise"}) and not kept:
                     self._add("CWL116", function, shown, f"{what} is caught and dropped")
             if unknown:
-                again = self._submits_in(function, clause.body)
+                again = [
+                    c for c in self._submits_in(function, clause.body) if self._asks_again(c, calls)
+                ]
                 loop = self._repeats(function, node, calls) if ways & {"fall", "continue"} else None
                 if again:
                     self._add("CWL117", function, again[0], "the action is submitted again here")
@@ -573,6 +708,38 @@ class _Checker:
                     )
         if node.finalbody and exits(node.finalbody) & {"return", "break", "continue"}:
             self._add("CWL116", function, node.finalbody[0], "leaving from finally drops the error")
+
+    def _answered(
+        self,
+        function: Function,
+        node: ast.Try | ast.TryStar,
+        clause: ast.ExceptHandler,
+        named: set[str],
+        calls: list[ast.Call],
+    ) -> bool:
+        """Whether a refusal that is not kept by name is dealt with all the same."""
+        if node.orelse and exits(node.orelse) == {"raise"}:
+            return True  # the refusal was expected, and going through is the error
+        if function.node is None and clause.name is not None:
+            # A script that prints the refusal tells the person who runs it.
+            shown = [n for top in clause.body for n in ast.walk(top) if isinstance(n, ast.Call)]
+            if any(clause.name in _names(n) for n in shown):
+                return True
+        if any("guard" in self._submit_kinds(call) for call in calls):
+            return False
+        if named == {"ApprovalRequired"}:
+            # The run remembers what it waits for. The same call again goes on with it.
+            asked = [(ast.dump(c.func), self._asked(c)) for c in calls]
+            return all(
+                any(
+                    (ast.dump(c.func), self._asked(c)) == one and id(c) not in map(id, calls)
+                    for c in self._roles.calls(function)
+                    if c.lineno > clause.lineno
+                )
+                for one in asked
+            )
+        # In a test, asking for a refusal is the point.
+        return function.name.startswith("test_") and function.module.file.name.startswith("test_")
 
     def _repeats(
         self, function: Function, node: ast.AST, calls: list[ast.Call]
@@ -585,13 +752,20 @@ class _Checker:
             up = self._parent(function, up)
         if not isinstance(up, (ast.For, ast.AsyncFor, ast.While)):
             return None
+        fresh = self._work(up)
+        for call in calls:
+            if "guard" in self._submit_kinds(call):
+                if not _names(call) & fresh:
+                    return up
+            elif self._is_retry(call, up):
+                return up
+        return None
+
+    def _work(self, up: ast.For | ast.AsyncFor | ast.While) -> set[str]:
+        """The names that hold the next piece of work each time round the loop."""
         fresh: set[str] = set()
-        if not isinstance(up, ast.While):
-            counting = isinstance(up.iter, ast.Call) and bool(
-                self._values(up.iter.func) & {"builtins.range", "itertools.count"}
-            )
-            if not counting:
-                fresh |= _names(up.target)
+        if not isinstance(up, ast.While) and not self._counts(up.iter):
+            fresh |= _names(up.target)
         takes = {"pop", "popleft", "get", "get_nowait", "next"}
         changed = True
         while changed:
@@ -607,9 +781,29 @@ class _Checker:
                         for target in targets:
                             fresh |= _names(target)
             changed = len(fresh) > before
-        if all(_names(call) & fresh for call in calls):
-            return None
-        return up
+        return fresh
+
+    def _dispatched_again(self, function: Function, call: ast.Call) -> None:
+        """``dispatch`` answers and does not raise, so its retry loop needs no ``except``."""
+        if not self._dispatches(call):
+            return
+        up = self._parent(function, call)
+        while up is not None and not isinstance(up, (ast.For, ast.AsyncFor, ast.While)):
+            if isinstance(up, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Try)):
+                return  # a try is looked at with its clauses
+            up = self._parent(function, up)
+        if up is None or not (isinstance(up, ast.While) or self._counts(up.iter)):
+            return
+        if self._is_retry(call, up):
+            self._add("CWL117", function, call, "the loop sends the same call under a new key")
+
+    def _counts(self, items: ast.expr) -> bool:
+        """Whether a loop over ``items`` counts, and is not a list of work."""
+        if isinstance(items, (ast.Tuple, ast.List)):
+            return all(isinstance(e, ast.Constant) and _is_number(e.value) for e in items.elts)
+        return isinstance(items, ast.Call) and bool(
+            self._values(items.func) & {"builtins.range", "itertools.count"}
+        )
 
     def _suppressed(self, function: Function, node: ast.With | ast.AsyncWith) -> None:
         for item in node.items:
@@ -625,8 +819,16 @@ class _Checker:
                 self._add("CWL118", function, node, "suppress() hides a failed call")
 
     def _retry_decorator(self, function: Function) -> None:
-        if not self._submitting(function):
+        kinds = self._submitting(function)
+        if not kinds:
             return
+        turns = self._turns(function.nodes, set())
+        if "guard" not in kinds and not any(
+            self._new_key(call, turns)
+            for call in self._roles.calls(function)
+            if self._is_submit(call)
+        ):
+            return  # the same key each time
         for expr in getattr(function.node, "decorator_list", []):
             target = expr.func if isinstance(expr, ast.Call) else expr
             if not any(
@@ -794,6 +996,76 @@ class _Checker:
             return not status or (upper and max(numbers) <= 500)
         return True
 
+    # --- CWL121: callbacks that do not look --------------------------------
+
+    def _constant_answer(self, function: Function) -> None:
+        """A verifier or reconciler with one answer for everything.
+
+        "I cannot tell" is honest in a reconciler. "No" is what lets a payment go out
+        twice, so there a call that nobody reads the answer of is no excuse.
+        """
+        roles = self._roles.roles.get(function, set()) & {Role.VERIFIER, Role.RECONCILER}
+        if not roles or function.node is None:
+            return
+        answers = self._answers(function)
+        if answers is None or len(answers) != 1:
+            return
+        (answer,) = answers
+        sure = isinstance(answer, bool)
+        if Role.VERIFIER not in roles and not sure:
+            return
+        never = Role.RECONCILER in roles and answer is False
+        if any(isinstance(n, (ast.Raise, ast.Assert)) for n in function.nodes):
+            return
+        asks = any(
+            isinstance(n, ast.Subscript) or (isinstance(n, ast.Call) and not self._is_log(n))
+            for n in function.nodes
+        )
+        if asks and not never:
+            return  # what it calls may raise, and then the answer is not this one
+        what = "reconciler" if Role.RECONCILER in roles else "verifier"
+        self._add("CWL121", function, function.node, f"this {what} always answers {answer!r}")
+
+    def _answers(self, function: Function) -> set[object] | None:
+        """Every constant ``function`` can return, or ``None`` if one is worked out."""
+        if isinstance(function.node, ast.Lambda):
+            return self._constants(function.node.body, function.scope)
+        found: set[object] = set()
+        for node in function.nodes:
+            if isinstance(node, (ast.Yield, ast.YieldFrom)):
+                return None
+            if isinstance(node, ast.Return):
+                said = self._constants(node.value, function.scope) if node.value else {None}
+                if said is None:
+                    return None
+                found |= said
+        body = getattr(function.node, "body", [])
+        return found | {None} if "fall" in exits(body) else found
+
+    def _constants(self, expr: ast.expr, scope: Scope, depth: int = 0) -> set[object] | None:
+        parts: list[set[object] | None]
+        match expr:
+            case ast.Constant():
+                return {expr.value}
+            case ast.IfExp():
+                parts = [self._constants(e, scope, depth) for e in (expr.body, expr.orelse)]
+            case ast.UnaryOp(op=ast.Not()):
+                said = self._constants(expr.operand, scope, depth)
+                return None if said is None else {not value for value in said}
+            case ast.Name() if depth < 4:
+                bound = scope.find(expr.id) or []
+                parts = [
+                    self._constants(b.expr, b.scope, depth + 1)
+                    if b.kind == "expr" and b.expr is not None and b.scope is not None
+                    else None
+                    for b in bound
+                    if b.kind != "annotation"
+                ]
+            case _:
+                return None
+        known = [part for part in parts if part is not None]
+        return set().union(*known) if parts and len(known) == len(parts) else None
+
     # --- CWL120: arguments in logs -----------------------------------------
 
     def _logged_arguments(self) -> None:
@@ -906,6 +1178,10 @@ class _Checker:
                 if "." in value and owner.endswith(("log", "logger")):
                     return True
         return False
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _names(node: ast.AST) -> set[str]:

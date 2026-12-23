@@ -104,6 +104,11 @@ RULES: dict[str, RuleInfo] = {
         E,
         "Log intent.action_id. The evidence store already holds the arguments, protected.",
     ),
+    "CWL121": RuleInfo(
+        "callback that always gives the same answer",
+        E,
+        "Ask the other system. A reconciler that cannot ask returns None, never False.",
+    ),
     "CWL201": RuleInfo(
         "generic capability", E, "Name one business action, with typed arguments for it alone."
     ),
@@ -162,6 +167,11 @@ RULES: dict[str, RuleInfo] = {
         "money paid with no person and no running total",
         W,
         "Add a Limit with max_amount for the thing that is paid on, or ask a person every time.",
+    ),
+    "CWL219": RuleInfo(
+        "limit that starts again too soon",
+        E,
+        "Give one limit a window of an hour or more. A shorter one can stand beside it.",
     ),
 }
 

@@ -307,6 +307,18 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
         ),
         "no threshold at all": lambda: App(capabilities=[READ, small_payments()]),
     },
+    "CWL219": {
+        "a second on money": lambda: _pay(
+            limits=(Limit(LimitScope.SUBJECT, timedelta(seconds=1), Decimal(1000)),)
+        ),
+        "money, beside a long limit that adds nothing up": lambda: _pay(
+            max_amount=None,
+            limits=(
+                Limit(LimitScope.SUBJECT, timedelta(minutes=59), Decimal(1000)),
+                Limit(LimitScope.SUBJECT, timedelta(days=30), max_count=3),
+            ),
+        ),
+    },
     "CWL216": {
         "misspelled in a deny rule": lambda: App(roles=STAFF, deny_role="trainees"),
     },
