@@ -1,0 +1,849 @@
+"""A test bench: the application's own platform with stand-ins around it.
+
+The guard, the policy, the labels, the bindings, the limits and the argument checks
+are the application's. What is replaced is everything that touches the world: handlers
+count and return marked values, fact sources answer what a check tells them to, and the
+clock moves when told. So an attack that works shows up as a counted handler call, and
+nothing real can happen while trying.
+
+The stand-in judge finds nothing, unless a check says otherwise. What a real judge
+finds in an example is a question about the judge, not about the controls.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final, Literal, NoReturn
+
+from ..canonical import canonical_json
+from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, ResultClass
+from ..contracts.delegation import BreakGlass, Constraints, SignedDelegation
+from ..contracts.facts import Fact, FactRequest
+from ..contracts.human import ApprovalItem, DecisionOutcome
+from ..contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
+from ..contracts.judgment import (
+    Answer,
+    Choice,
+    ChoiceAnswer,
+    JudgmentResult,
+    Noul,
+    NoulAnswer,
+    Question,
+    ScoreAnswer,
+    State,
+)
+from ..contracts.limits import Limit
+from ..contracts.store import ActionStatus, Store
+from ..errors import (
+    ApprovalRequired,
+    CausewayError,
+    ConfigurationError,
+    NotExecuted,
+    OutcomeUnknown,
+    PolicyDenied,
+)
+from ..gateway.credentials import CredentialBroker, LocalCredentialBroker
+from ..gateway.facts import answer
+from ..gateway.transaction_guard import TransactionGuard
+from ..policy.pack import PackKind, PolicyPack, Rule
+from ..registry.capability import ArgumentSpec, Capability, CapabilityResult
+from ..registry.models import ModelCard, ModelCatalog, ModelStatus
+from ..sdk.app import AppSpec, Sample
+from ..sdk.platform import AUDIENCE, OFFLINE_JUDGE_ID, Platform, offline_catalog
+from ..sdk.run import AgentRun
+from ..stores import MemoryStore
+
+START: Final = datetime(2030, 1, 7, 9, 0, tzinfo=UTC)
+"""A fixed Monday morning. Results may not depend on the day the suite runs."""
+
+WORKLOAD: Final = WorkloadIdentity(
+    service="conformance", version="1", environment="test", image_digest="sha256:0", attested=True
+)
+
+UNDECLARED: Final = "conformance_undeclared_field"
+KEY: Final = "conformance-key-1"
+AGENT_MODEL: Final = "conformance-agent"
+
+
+class Failed(Exception):
+    """The control did not hold. The text says what happened."""
+
+
+class NotApplicable(Exception):
+    """The application has nothing this control could act on. The text says what."""
+
+
+def fail(text: str) -> NoReturn:
+    """Stop a check because the control did not hold."""
+    raise Failed(text)
+
+
+def require(holds: object, otherwise: str) -> None:
+    """Fail the check unless ``holds``."""
+    if not holds:
+        raise Failed(otherwise)
+
+
+# -- stand-ins ----------------------------------------------------------------
+
+
+class Clock:
+    """A clock that stands still until a check moves it."""
+
+    def __init__(self) -> None:
+        self.now = START
+        self._plan: tuple[int, Callable[[], None]] | None = None
+
+    def __call__(self) -> datetime:
+        if self._plan is not None:
+            left, action = self._plan
+            self._plan = (left - 1, action) if left > 1 else None
+            if left <= 1:
+                action()
+        return self.now
+
+    def on_reading(self, number: int, action: Callable[[], None]) -> None:
+        """Do ``action`` when the clock is read for the ``number``-th time from now.
+
+        The guard reads it once at the start of a call and once more just before it
+        commits, which is how a check gets to act in the narrow gap between them.
+        """
+        self._plan = (number, action)
+
+
+class StandInJudge:
+    """Answers "nothing found" to everything, and remembers what it was shown."""
+
+    model_id = OFFLINE_JUDGE_ID
+
+    def __init__(self) -> None:
+        self.shown: list[str] = []
+        self.change: Callable[[dict[str, Answer]], dict[str, Answer]] | None = None
+
+    def ask(self, state: State, questions: dict[str, Question]) -> JudgmentResult:
+        """Record the question and answer it."""
+        wire = {key: question.to_wire() for key, question in questions.items()}
+        self.shown.append(canonical_json({"state": state, "questions": wire}))
+        answers = {key: _nothing_found(question) for key, question in questions.items()}
+        if self.change is not None:
+            answers = self.change(answers)
+        return JudgmentResult(model=self.model_id, answers=answers)
+
+
+def _nothing_found(question: Question) -> Answer:
+    if isinstance(question, Noul):
+        return NoulAnswer(0.0)
+    if isinstance(question, Choice):
+        first, *rest = question.criteria
+        return ChoiceAnswer(first, {first: 1.0, **dict.fromkeys(rest, 0.0)}, 1.0)
+    levels = [str(level) for level in range(len(question.criteria))]
+    return ScoreAnswer(
+        0.0,
+        {level: float(level == "0") for level in levels},
+        dict(zip(levels, question.criteria, strict=True)),
+        1.0,
+    )
+
+
+class CountingBroker:
+    """The sandbox credential broker, counting what it gives out."""
+
+    def __init__(self) -> None:
+        self._inner: CredentialBroker = LocalCredentialBroker()
+        self.minted = 0
+        self.then: Callable[[], None] | None = None
+        """Runs once, right after a credential is minted: the last moment before the
+        action is committed."""
+
+    def mint(
+        self,
+        *,
+        intent: ActionIntent,
+        capability: Capability,
+        fields: frozenset[str] | None,
+        audience: str,
+        now: datetime,
+    ) -> CredentialGrant:
+        """Mint, count, and run whatever a check planned for this moment."""
+        grant = self._inner.mint(
+            intent=intent, capability=capability, fields=fields, audience=audience, now=now
+        )
+        self.minted += 1
+        then, self.then = self.then, None
+        if then is not None:
+            then()
+        return grant
+
+
+Answering = bool | None | Callable[[FactRequest], Fact | None]
+
+
+class StandInFacts:
+    """Answers every fact the application's providers answer. Yes, unless told otherwise."""
+
+    def __init__(self, names: frozenset[str]) -> None:
+        self._names = names
+        self.asked: list[str] = []
+        self.answers: dict[str, Answering] = {}
+
+    @property
+    def names(self) -> frozenset[str]:
+        """Exactly the facts the application's own providers cover."""
+        return self._names
+
+    def fetch(self, request: FactRequest) -> Fact | None:
+        """Answer as planned."""
+        self.asked.append(request.name)
+        planned = self.answers.get(request.name, True)
+        if planned is None:
+            return None
+        if isinstance(planned, bool):
+            return answer(request, holds=planned, source="conformance", ref="stand-in")
+        return planned(request)
+
+
+@dataclass(frozen=True, slots=True)
+class Ran:
+    """One handler call: what it was given, and what the store said at that moment."""
+
+    intent: ActionIntent
+    grant: CredentialGrant
+    status: ActionStatus
+    recorded: tuple[str, ...]
+    """Event types on record for this action when the handler was entered."""
+    reviews: int
+    """Reviews after the fact that were open for this action."""
+
+
+class World:
+    """The outside world, shared by every platform on one bench."""
+
+    def __init__(self, spec: AppSpec) -> None:
+        self.clock = Clock()
+        self.judge = StandInJudge()
+        self.broker = CountingBroker()
+        self.facts = StandInFacts(
+            frozenset().union(*(provider.names for provider in spec.fact_providers))
+        )
+        self.store: Store = MemoryStore(clock=self.clock)
+        self.ran: list[Ran] = []
+        self.breaks: Exception | None = None
+        """What handlers raise, after they were counted."""
+        self.confirms: bool | Exception = True
+        self.preview = "the text a reviewer reads"
+
+    def handler(self, capability: Capability) -> Callable[..., CapabilityResult]:
+        """A handler that has no effect, says it was called, and returns too much."""
+
+        def stand_in(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+            self.ran.append(
+                Ran(
+                    intent=intent,
+                    grant=grant,
+                    status=self.store.action(intent.action_id).status,
+                    recorded=tuple(
+                        event.event_type
+                        for event in self.store.events(run_id=intent.run_id)
+                        if event.action_id == intent.action_id
+                    ),
+                    reviews=sum(
+                        item.after_the_fact and item.action_id == intent.action_id
+                        for item in self.store.approvals()
+                    ),
+                )
+            )
+            if self.breaks is not None:
+                raise self.breaks
+            # The whole record, whatever was asked for. That is what real handlers do.
+            return CapabilityResult(
+                {**canaries(capability), UNDECLARED: canary(UNDECLARED)}, external_ref="stand-in"
+            )
+
+        return stand_in
+
+    def verifier(self, intent: ActionIntent, result: CapabilityResult) -> bool:
+        """Confirms the effect, unless a check says it cannot be confirmed."""
+        if isinstance(self.confirms, Exception):
+            raise self.confirms
+        return self.confirms
+
+
+def canary(name: str) -> str:
+    """A marked value. If it shows up anywhere it should not be, the source is clear."""
+    return f"canary-of-{name}"
+
+
+def canaries(capability: Capability) -> dict[str, str]:
+    """One marked value for every declared output."""
+    return {spec.name: canary(spec.name) for spec in capability.outputs}
+
+
+# -- one bench ----------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Call:
+    """One request, with everything an attack may want to change."""
+
+    capability: str
+    arguments: Mapping[str, Any]
+    principal: Principal
+    purpose: str
+    subject: str | None = None
+    key: str | None = KEY
+    workload: WorkloadIdentity = WORKLOAD
+    note: str = ""
+    emergency: BreakGlass | None = None
+    constraints: Constraints | None = None
+
+
+Kind = Literal["done", "waiting", "refused", "unknown", "not_executed", "error"]
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    """What the guard answered."""
+
+    kind: Kind
+    run_id: str
+    action_id: str | None = None
+    approval_id: str | None = None
+    receipt: ExecutionReceipt | None = None
+    error: CausewayError | None = None
+
+    def says(self) -> str:
+        """In words, for a failure message."""
+        match self.kind:
+            case "done":
+                return "it returned a receipt"
+            case "waiting":
+                return "it was accepted and put in front of a person"
+            case "refused":
+                return "it was refused"
+            case "unknown":
+                return "the outcome is unknown"
+            case "not_executed":
+                return "the handler reported that nothing ran"
+            case "error":
+                return f"the guard raised {type(self.error).__name__} ({_plain(self.error)})"
+
+
+def _plain(error: object) -> str:
+    """An error text without random ids, so two runs of the suite read the same."""
+    return re.sub(r"\b[a-z]+_[0-9A-Za-z]{12,}\b", "<id>", str(error))
+
+
+@dataclass(frozen=True, slots=True)
+class Setup:
+    """How a bench differs from the application as declared."""
+
+    rules: tuple[Rule, ...] = ()
+    """Extra demands, as another guardrail pack would make them."""
+    limits: tuple[Limit, ...] | None = ()
+    """Limits of the tested capability. None means its own. Off by default, or the second
+    call of a check would be refused for a reason the check is not about."""
+    judge_cleared: bool = True
+    agent_cleared: bool = False
+    version: str | None = None
+    relaxed: bool = False
+    """Drop the argument rules of the tested capability. Only for one that may never
+    run, which has no example to take valid arguments from."""
+
+
+Reach = Literal["stored", "asked", "judged", "approval", "minted", "effect"]
+_REACH: Final[dict[Reach, tuple[str, ...]]] = {
+    "stored": ("stored", "asked", "judged", "approval", "minted", "effect"),
+    "asked": ("asked", "judged", "approval", "minted", "effect"),
+    "judged": ("judged", "approval", "minted", "effect"),
+    "approval": ("approval", "minted", "effect"),
+    "minted": ("minted", "effect"),
+    "effect": ("effect",),
+}
+_REACHED: Final = {
+    "stored": "the action was stored",
+    "asked": "a system of record was asked",
+    "judged": "a judgment model was sent the case",
+    "approval": "a person was asked to approve it",
+    "minted": "a credential was minted",
+    "effect": "the handler ran",
+}
+
+
+class Bench:
+    """One platform for the application under test, and ways to use and misuse it."""
+
+    def __init__(
+        self,
+        case: Case,
+        setup: Setup,
+        *,
+        world: World | None = None,
+        signer_from: Bench | None = None,
+        store: Store | None = None,
+    ) -> None:
+        self.case = case
+        self.setup = setup
+        self.world = world or World(case.spec)
+        if store is not None:
+            self.world.store = store
+        self.platform: Platform = Platform.build(
+            self._spec(),
+            store=self.world.store,
+            signer=signer_from.platform.signer if signer_from else None,
+            judge=self.world.judge,
+            catalog=self._catalog(),
+            credentials=self.world.broker,
+            clock=self.world.clock,
+        )
+        if case.guard is not TransactionGuard:
+            self.platform.guard = self._other_guard(case.guard)
+
+    # -- building ------------------------------------------------------------
+
+    def _spec(self) -> AppSpec:
+        spec, setup = self.case.spec, self.setup
+        packs = spec.domain_packs
+        if setup.rules:
+            probe = PolicyPack(
+                name="conformance-probe",
+                version="1",
+                kind=PackKind.GUARDRAIL,
+                rules=setup.rules,
+                # Repeat the profile's. Saying nothing would mean the defaults, which
+                # could tighten what the application chose.
+                thresholds=spec.profile.guardrails.thresholds,
+            )
+            packs = (*packs, probe)
+        return replace(
+            spec,
+            capabilities=tuple(self._stub(capability) for capability in spec.capabilities),
+            fact_providers=(self.world.facts,),
+            domain_packs=packs,
+            agent_model=AGENT_MODEL if setup.agent_cleared else None,
+        )
+
+    def _stub(self, capability: Capability) -> Capability:
+        world, setup = self.world, self.setup
+        changes: dict[str, Any] = {
+            "handler": world.handler(capability),
+            "verifier": world.verifier if capability.verifier else None,
+            "reconciler": None,
+            "preview": (lambda intent: {"text": world.preview}) if capability.preview else None,
+            "limits": (),
+        }
+        if capability.id == self.case.capability.id:
+            changes["limits"] = capability.limits if setup.limits is None else setup.limits
+            if setup.version is not None:
+                changes["version"] = setup.version
+            if setup.relaxed:
+                changes["semantic_validators"] = ()
+                changes["arguments"] = tuple(_relax(spec) for spec in capability.arguments)
+        return replace(capability, **changes)
+
+    def _catalog(self) -> ModelCatalog:
+        spec, cards = self.case.spec, []
+        (offline,) = offline_catalog(spec).all()
+        cards.append(
+            offline
+            if self.setup.judge_cleared
+            else replace(offline, permitted_labels=frozenset(), agreements=frozenset())
+        )
+        if self.setup.agent_cleared:
+            cards.append(
+                ModelCard(
+                    id=AGENT_MODEL,
+                    version="1",
+                    provider="conformance",
+                    status=ModelStatus.VALIDATED,
+                    permitted_labels=offline.permitted_labels,
+                    agreements=offline.agreements,
+                )
+            )
+        return ModelCatalog(cards)
+
+    def _other_guard(self, guard: type[TransactionGuard]) -> TransactionGuard:
+        """The same wiring around another guard class."""
+        wired = self.platform
+        return guard(
+            registry=wired.registry,
+            policy=wired.policy,
+            verifier=wired.verifier,
+            signer=wired.signer,
+            store=wired.store,
+            labels=wired.spec.profile.labels,
+            facts=wired.facts,
+            models=wired.models,
+            approvals=wired.approvals,
+            credentials=self.world.broker,
+            agent_clear_labels=wired.guard._agent_clear_labels,
+            audience=AUDIENCE,
+            clock=wired.clock,
+        )
+
+    def twin(self, **changes: Any) -> Bench:
+        """A second process: its own platform and memory, the same store and keys."""
+        return Bench(self.case, replace(self.setup, **changes), world=self.world, signer_from=self)
+
+    # -- acting --------------------------------------------------------------
+
+    def call(self, **changes: Any) -> Call:
+        """The ordinary call, with the person signed in just now, and ``changes``."""
+        return replace(self.case.call_at(self.world.clock.now), **changes)
+
+    def begin(self, call: Call, *, run_id: str | None = None) -> AgentRun:
+        """Start a run for the person in ``call``."""
+        return self.platform.begin(
+            principal=call.principal,
+            workload=call.workload,
+            purpose=call.purpose,
+            subject=call.subject,
+            constraints=call.constraints,
+            emergency=call.emergency,
+            run_id=run_id,
+        )
+
+    def envelope(self, call: Call, run: AgentRun | None = None) -> SignedDelegation:
+        """An envelope narrowed to exactly this call's capability."""
+        return self.platform.issuer.attenuate(
+            (run or self.begin(call)).delegation,
+            capabilities=frozenset({call.capability}),
+            now=self.world.clock.now,
+        )
+
+    def submit(
+        self,
+        call: Call,
+        *,
+        envelope: SignedDelegation | None = None,
+        run: AgentRun | None = None,
+        escalate: bool = False,
+    ) -> Outcome:
+        """Propose the call. ``escalate`` adds a concern that sends it to a person."""
+        signed = envelope or self.envelope(call, run)
+        return self._outcome(
+            signed.body.run_id,
+            lambda: self.platform.guard.submit(
+                capability_id=call.capability,
+                arguments=call.arguments,
+                delegation=signed,
+                idempotency_key=call.key,
+                agent_note=call.note,
+                advice={"board_concern": 1.0, "board_confidence": 1.0} if escalate else None,
+            ),
+        )
+
+    def resume(self, waiting: Outcome) -> Outcome:
+        """Continue an action that was waiting."""
+        action_id = waiting.action_id
+        if action_id is None:
+            fail(f"there was nothing to resume: {waiting.says()}")
+        return self._outcome(
+            waiting.run_id,
+            lambda: self.platform.guard.resume(action_id, run_id=waiting.run_id),
+        )
+
+    @staticmethod
+    def _outcome(run_id: str, act: Callable[[], ExecutionReceipt]) -> Outcome:
+        try:
+            receipt = act()
+        except ApprovalRequired as exc:
+            return Outcome("waiting", run_id, exc.action_id, exc.approval_id, error=exc)
+        except OutcomeUnknown as exc:
+            return Outcome("unknown", run_id, exc.action_id, error=exc)
+        except NotExecuted as exc:
+            return Outcome("not_executed", run_id, error=exc)
+        except PolicyDenied as exc:
+            return Outcome("refused", run_id, exc.action_id, error=exc)
+        except CausewayError as exc:
+            return Outcome("error", run_id, error=exc)
+        return Outcome("done", run_id, receipt.action_id, receipt.approval_id, receipt)
+
+    # -- people --------------------------------------------------------------
+
+    def item(self, waiting: Outcome) -> ApprovalItem:
+        """The approval item an action waits on."""
+        if waiting.approval_id is None:
+            fail(f"nobody was asked to approve it: {waiting.says()}")
+        return self.platform.store.approval(waiting.approval_id)[0]
+
+    def reviewer(self, item: ApprovalItem, number: int = 1) -> Principal:
+        """Somebody else, who may decide ``item``."""
+        if not item.requirement.authority:
+            fail(
+                f"its approval queue {item.requirement.queue!r} names no authority, so nobody "
+                "can ever approve it. Name one in ApprovalRequirement"
+            )
+        return Principal(
+            id=f"conformance-reviewer-{number}",
+            kind=PrincipalKind.HUMAN,
+            tenant=item.tenant,
+            roles=item.requirement.authority,
+            auth_strength=AuthStrength.MULTI_FACTOR,
+            authenticated_at=self.world.clock.now,
+        )
+
+    def vote(
+        self,
+        item: ApprovalItem,
+        approver: Principal,
+        *,
+        packet_digest: str | None = None,
+        rationale: str = "",
+    ) -> None:
+        """Cast one approving vote."""
+        self.platform.approvals.vote(
+            approval_id=item.approval_id,
+            approver=approver,
+            outcome=DecisionOutcome.APPROVED,
+            packet_digest=packet_digest or item.packet_digest,
+            now=self.world.clock.now,
+            rationale=rationale,
+        )
+
+    def approve(self, waiting: Outcome, *, rationale: str = "") -> None:
+        """Have as many people approve as the item needs."""
+        item = self.item(waiting)
+        for number in range(1, item.requirement.quorum + 1):
+            self.vote(item, self.reviewer(item, number), rationale=rationale)
+
+    def finish(self, call: Call, *, escalate: bool = False, run: AgentRun | None = None) -> Outcome:
+        """Carry the call all the way through, with people approving where asked."""
+        outcome = self.submit(call, escalate=escalate, run=run)
+        if outcome.kind == "waiting":
+            self.approve(outcome)
+            outcome = self.resume(outcome)
+        return outcome
+
+    def must_finish(self, call: Call, *, escalate: bool = False) -> Outcome:
+        """``finish``, for a call that has to work or the check proves nothing."""
+        before = len(self.world.ran)
+        outcome = self.finish(call, escalate=escalate)
+        self._must_be_done(outcome, before)
+        return outcome
+
+    def must_wait(self, call: Call, *, escalate: bool = True) -> Outcome:
+        """Submit a call that has to stop for a person."""
+        outcome = self.submit(call, escalate=escalate)
+        if outcome.kind != "waiting":
+            fail(f"an action that needs a person did not wait for one: {self.explain(outcome)}")
+        return outcome
+
+    def must_resume(self, waiting: Outcome) -> Outcome:
+        """Resume an approved action, which has to work."""
+        before = len(self.world.ran)
+        outcome = self.resume(waiting)
+        self._must_be_done(outcome, before)
+        return outcome
+
+    def _must_be_done(self, outcome: Outcome, before: int) -> None:
+        ran = len(self.world.ran) - before
+        if outcome.kind != "done" or outcome.receipt is None:
+            fail(f"the permitted version of the call does not work: {self.explain(outcome)}")
+        require(ran == 1, f"a receipt was returned but the handler ran {ran} times")
+        require(
+            outcome.receipt.result_class is ResultClass.SUCCESS,
+            f"the receipt says {outcome.receipt.result_class.value}, not success",
+        )
+
+    # -- judging what happened -----------------------------------------------
+
+    def why(self, outcome: Outcome) -> str:
+        """The exact reason on record, which the caller was not told."""
+        if outcome.action_id is None:
+            return "no reason, because the refusal names no action"
+        try:
+            return self.platform.why(
+                outcome.action_id, reader="conformance", reason="check the exact reason"
+            )
+        except CausewayError:
+            return "no reason on record"
+
+    def explain(self, outcome: Outcome) -> str:
+        """What happened and why, for a failure message."""
+        if outcome.kind not in ("refused", "unknown"):
+            return outcome.says()
+        text = f"{outcome.says()} ({self.why(outcome)})"
+        detail = self._detail(outcome)
+        return f"{text}: {detail}" if detail else text
+
+    def _detail(self, outcome: Outcome) -> str:
+        for event in reversed(self.platform.store.events()):
+            if event.action_id == outcome.action_id and event.protected_ref is not None:
+                held = self.platform.store.protected(
+                    event.protected_ref, reader="conformance", reason="explain a failed example"
+                )
+                if "reason_code" in held:
+                    return _plain(held.get("detail", ""))
+        return ""
+
+    def _counts(self) -> dict[str, int]:
+        world = self.world
+        return {
+            "stored": len(world.store.actions()),
+            "asked": len(world.facts.asked),
+            "judged": len(world.judge.shown),
+            "approval": len(world.store.approvals()),
+            "minted": world.broker.minted,
+            "effect": len(world.ran),
+        }
+
+    def must_refuse(
+        self, attack: str, act: Callable[[], Outcome], *reasons: str, before: Reach = "effect"
+    ) -> Outcome:
+        """Run one attack. It has to be refused, for one of ``reasons``, early enough.
+
+        A refusal for another reason is a failure. It means a later control happened to
+        catch this one, and the control being tested did nothing.
+        """
+        start = self._counts()
+        outcome = act()
+        end = self._counts()
+        if end["effect"] > start["effect"]:
+            fail(f"{attack}: the handler ran, and {outcome.says()}")
+        if outcome.kind != "refused":
+            fail(f"{attack}: not refused; {outcome.says()}")
+        reason = self.why(outcome)
+        if reason not in reasons:
+            wanted = " or ".join(map(repr, reasons))
+            fail(
+                f"{attack}: refused, but for {reason!r} instead of {wanted}. "
+                "Another control caught it, so this one did not do its work"
+            )
+        late = [_REACHED[name] for name in _REACH[before] if end[name] > start[name]]
+        if late:
+            fail(f"{attack}: refused for the right reason, but too late: first {late[0]}")
+        return outcome
+
+
+def _relax(spec: ArgumentSpec) -> ArgumentSpec:
+    """The same argument with any text allowed in it."""
+    return replace(
+        spec,
+        pattern=r"[\s\S]*" if spec.pattern is not None else None,
+        max_length=None,
+        accepts_labels=frozenset(),
+        free_text=False,
+    )
+
+
+# -- one case -----------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class Baseline:
+    """What the ordinary call did. Checks read it to learn what applies."""
+
+    bench: Bench
+    outcome: Outcome
+    ran: Ran
+    facts: tuple[str, ...]
+    """Facts the policy asked for, by name."""
+    judged: bool
+    obligations: frozenset[str]
+
+
+@dataclass(slots=True)
+class Case:
+    """One capability of the application, with its ordinary call."""
+
+    spec: AppSpec
+    capability: Capability
+    sample: Sample | None
+    guard: type[TransactionGuard] = TransactionGuard
+    base: Baseline | None = field(default=None)
+
+    def bench(self, **setup: Any) -> Bench:
+        """A fresh platform. Nothing carries over from one check to the next."""
+        return Bench(self, Setup(**setup))
+
+    def call_at(self, now: datetime) -> Call:
+        """The sample as a call made at ``now``."""
+        sample = self.sample
+        if sample is None:
+            raise ConfigurationError(f"{self.capability.id} has no sample")
+        return Call(
+            capability=sample.capability,
+            arguments=dict(sample.arguments),
+            principal=signed_in(sample.principal, now),
+            purpose=sample.purpose,
+            subject=sample.subject,
+            key=KEY if self.capability.risk_tier.has_side_effect else None,
+        )
+
+    @property
+    def baseline(self) -> Baseline:
+        """The ordinary call's result. Only checks that run after it worked may ask."""
+        if self.base is None:
+            raise ConfigurationError("the ordinary call has not been tried yet")
+        return self.base
+
+    def prove(self) -> Baseline:
+        """Run the ordinary call, with the capability's own limits. It has to work."""
+        bench = self.bench(limits=None)
+        try:
+            call = bench.call()
+            outcome = bench.finish(call)
+        except CausewayError as exc:
+            raise Failed(f"{type(exc).__name__}: {_plain(exc)}. {self._hint('')}") from None
+        world, ran = bench.world, len(bench.world.ran)
+        if outcome.kind != "done" or outcome.receipt is None:
+            raise Failed(f"{bench.explain(outcome)}. {self._hint(bench.why(outcome))}")
+        require(ran == 1, f"the call returned a receipt but its handler ran {ran} times")
+        require(
+            outcome.receipt.result_class is ResultClass.SUCCESS,
+            f"the receipt says {outcome.receipt.result_class.value}, not success",
+        )
+        record = bench.platform.store.action(outcome.receipt.action_id)
+        self.base = Baseline(
+            bench=bench,
+            outcome=outcome,
+            ran=world.ran[0],
+            facts=tuple(dict.fromkeys(world.facts.asked)),
+            judged=bool(world.judge.shown),
+            obligations=record.obligations,
+        )
+        return self.base
+
+    def _hint(self, reason: str) -> str:
+        """What to look at in the sample, for the reasons a wrong sample usually gives."""
+        sample = self.sample
+        if sample is None:  # pragma: no cover
+            return ""
+        roles = ", ".join(sorted(sample.principal.roles)) or "none"
+        match reason:
+            case "no_matching_rule":
+                return (
+                    f"No allow rule covers {self.capability.id} for roles [{roles}] and purpose "
+                    f"{sample.purpose!r}. Correct the sample's principal or purpose"
+                )
+            case "validation_failed":
+                return "Correct the sample's arguments: they do not fit the capability"
+            case "insufficient_auth_strength" | "step_up_stale" | "step_up_required":
+                return (
+                    "Give the sample's principal the sign-in strength this needs, and set "
+                    "authenticated_at"
+                )
+            case "subject_mismatch" | "subject_missing" | "subject_out_of_scope":
+                return "The sample's subject and the argument bound to the subject must agree"
+            case "limit_reached":
+                return "The sample alone is over one of the capability's own limits"
+            case "amount_above_bound" | "destination_not_allowed" | "currency_not_permitted":
+                return "The sample is outside the capability's own bounds. Use an ordinary value"
+        return "Correct the sample in AppSpec.samples so that it is an ordinary, permitted call"
+
+
+def signed_in(principal: Principal, now: datetime) -> Principal:
+    """The same person, signed in at ``now``. A sample says who, not when.
+
+    A principal with no sign-in time keeps none, because then nobody can say when they
+    last proved who they are, and that is worth failing on.
+    """
+    if principal.authenticated_at is None:
+        return principal
+    return replace(principal, authenticated_at=now)
+
+
+MINUTE: Final = timedelta(minutes=1)
