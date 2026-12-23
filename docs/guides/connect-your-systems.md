@@ -44,9 +44,10 @@ class ConsentFacts:
 file readable by its owner only. It is not encrypted. Put it on an encrypted disk.
 
 For more than one machine you need your own store. The protocol has one hard promise:
-`begin_action` changes everything in one transaction or nothing. It checks the status and the
-limits, spends the approval, moves the action to started and adds the event. If your database
-cannot do that in one transaction, it is the wrong database for this.
+`begin_action` changes everything in one transaction or nothing. Everything that can change after the
+decision is read again inside it: the votes, the kill switches, the end of the run, conflicting
+steps, the limits and the time. Then it spends the approval, moves the action to started and adds the
+event. If your database cannot do that in one transaction, it is the wrong database for this.
 
 The tests in [`tests/test_store_contract.py`](../../tests/test_store_contract.py) run over every
 store. Add yours to that list before you write anything else.
@@ -181,12 +182,12 @@ ends up in the conversation.
 **Over MCP**, start the guard as its own process and give the agent only the pipe.
 
 ```console
-$ causeway serve-mcp --app your_app.app:build --session session.json \
-      --store state.db --key-file state.key
+$ causeway serve-mcp --app your_app.app:build --session session.json
 ```
 
-`state.key` holds 32 or more random characters, readable by its owner only. For production, let `--app`
-return a `Platform` that you built with your own signer, and leave out both options.
+To keep state between starts, add `--store state.db --key-file state.key`. The key file holds 32 or
+more random characters and is readable by its owner only. For production, let `--app` return a
+`Platform` that you built with your own signer, and leave out both options.
 
 The session file says who the server acts for, for which purpose and about whom. A tool call that
 tries to name another person is a call with an unknown argument. Whoever starts the server must

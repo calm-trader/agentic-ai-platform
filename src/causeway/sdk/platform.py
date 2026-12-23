@@ -334,7 +334,11 @@ class Platform:
             for event in self.store.events()
             if event.action_id == action_id and event.protected_ref is not None
         ]
-        for event in reversed(found):
+        # Newest first. But once an action went stale that is how it ended, and a slower
+        # attempt that was refused afterwards does not explain it.
+        for event in sorted(
+            reversed(found), key=lambda item: item.event_type != events.ACTION_STALE
+        ):
             detail = self.store.protected(str(event.protected_ref), reader=reader, reason=reason)
             if "reason_code" in detail:
                 return str(detail["reason_code"])

@@ -35,7 +35,7 @@ from ..contracts.identity import AuthStrength
 from ..contracts.labels import LabelScheme
 from ..contracts.limits import LimitCheck, LimitScope
 from ..contracts.policy import Effect, Obligation, PolicyDecision, PublicCode
-from ..contracts.store import ActionRecord, ActionStatus, EventDraft, Store
+from ..contracts.store import ActionRecord, ActionStatus, EventDraft, StartConditions, Store
 from ..errors import (
     ApprovalRequired,
     AuthorityError,
@@ -129,6 +129,7 @@ _FINAL_ANSWERS: Final[Mapping[str, tuple[type[CausewayError], ...]]] = {
     "answer_repeat": (ApprovalRequired, OutcomeUnknown, NotExecuted, PolicyDenied),
     "require_approval": (ApprovalRequired,),
     "recheck_approval": (ApprovalRequired,),
+    "commit_start": (ApprovalRequired,),
     "run_handler": (OutcomeUnknown, NotExecuted),
     "record_outcome": (OutcomeUnknown,),
 }
@@ -735,17 +736,19 @@ class TransactionGuard:
     def _check_switches(self, attempt: Attempt) -> None:
         """Refuse anything an operator has turned off, and anything of a run that ended."""
         self._check_run(attempt)
-        body = attempt.delegation.body
-        scope = self._store.switched_off(
-            [
-                "all",
-                f"tenant:{body.tenant}",
-                f"domain:{attempt.cap.domain}",
-                f"capability:{attempt.cap.id}",
-            ]
-        )
+        scope = self._store.switched_off(self._switches(attempt))
         if scope is not None:
             raise PolicyDenied(f"{scope} is switched off", reason_code="kill_switch")
+
+    @staticmethod
+    def _switches(attempt: Attempt) -> tuple[str, ...]:
+        """Every switch that stops this action. ``begin_action`` reads them once more."""
+        return (
+            "all",
+            f"tenant:{attempt.delegation.body.tenant}",
+            f"domain:{attempt.cap.domain}",
+            f"capability:{attempt.cap.id}",
+        )
 
     def _verify_delegation(self, attempt: Attempt) -> None:
         """The envelope is authentic, live, for this gateway, and for this one thing."""
@@ -902,6 +905,13 @@ class TransactionGuard:
                 created_at=attempt.now,
                 updated_at=attempt.now,
                 agent_note=attempt.agent_note,
+                resource_tag=(
+                    self._signer.tag(
+                        "subject", canonical_json(["resource", intent.tenant, intent.resource])
+                    )
+                    if intent.resource is not None
+                    else ""
+                ),
             ),
             [
                 self._event(
@@ -1131,18 +1141,24 @@ class TransactionGuard:
     def _commit_start(self, attempt: Attempt) -> None:
         """The point of no return, in one transaction.
 
-        Spends the approval, takes the limit headroom, and writes that the action
-        started, before it does.
+        Checks once more all that may have changed since the decision, spends the approval,
+        takes the limit headroom, and writes that the action started, before it does.
         """
         ruling = attempt.ruling
         if attempt.status is None:
             raise ContractViolation("an action must be stored before it starts")
-        self._store.begin_action(
+        record = self._store.begin_action(
             attempt.action_id,
             expected=attempt.status,
             approval_id=attempt.approval_id,
-            limits=self._limit_checks(attempt.cap, attempt.act),
-            now=attempt.now,
+            conditions=StartConditions(
+                clock=self._clock,
+                switches=self._switches(attempt),
+                conflicts_with=attempt.cap.conflicts_with,
+                limits=tuple(self._limit_checks(attempt.cap, attempt.act)),
+                grant_expires_at=attempt.grant.expires_at if attempt.grant else None,
+                facts_expire_at=self._facts_expire_at(attempt),
+            ),
             event=self._event(
                 attempt.act,
                 events.ACTION_STARTED,
@@ -1158,6 +1174,24 @@ class TransactionGuard:
             retention_class=ruling.retention_class,
         )
         attempt.status = ActionStatus.STARTED
+        attempt.now = record.updated_at
+
+    def _facts_expire_at(self, attempt: Attempt) -> datetime | None:
+        """When the first fact this decision used stops being fresh enough."""
+        ends = []
+        needed = self._policy.required_facts(
+            intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
+        )
+        for condition in needed:
+            fact = attempt.facts.get(condition.name)
+            if fact is None or condition.name in attempt.ruling.waived_facts:
+                continue
+            if fact.expires_at is not None:
+                ends.append(fact.expires_at)
+            if condition.max_age is not None:
+                # Exactly at the limit is still fresh, here as in ``met_by``.
+                ends.append(fact.observed_at + condition.max_age + timedelta(microseconds=1))
+        return min(ends, default=None)
 
     def _check_run(self, attempt: Attempt) -> None:
         """An ended run acts no more, whichever process ended it."""
@@ -1194,6 +1228,9 @@ class TransactionGuard:
         """Do it. Anything but a clean answer leaves the outcome unknown."""
         if attempt.grant is None:
             raise ContractViolation("no credential was minted")
+        if self._clock() >= attempt.grant.expires_at:
+            # The start is on file and nothing was sent, so this much is certain.
+            self._did_not_run(attempt, CredentialUnavailable("the credential ran out"))
         try:
             result = attempt.cap.handler(attempt.act, attempt.grant)
             if not isinstance(result, CapabilityResult):
@@ -1340,21 +1377,7 @@ class TransactionGuard:
 
     def _conflicted(self, attempt: Attempt) -> frozenset[str]:
         """Everyone who asked for, or approved, a conflicting step on this resource."""
-        intent, people = attempt.act, set()
-        if intent.resource is None or not attempt.cap.conflicts_with:
-            return frozenset()
-        for record in self._store.actions(tenant=intent.tenant, resource=intent.resource):
-            if record.intent.capability not in attempt.cap.conflicts_with or record.status in (
-                ActionStatus.DENIED,
-                ActionStatus.NOT_EXECUTED,
-                ActionStatus.STALE,
-            ):
-                continue
-            people.add(record.intent.principal_id)
-            if record.approval_id is not None:
-                _, votes, _ = self._store.approval(record.approval_id)
-                people.update(vote.approver_id for vote in votes)
-        return frozenset(people)
+        return self._store.people_behind(attempt.action_id, attempt.cap.conflicts_with)
 
     # -- helpers --------------------------------------------------------------
 

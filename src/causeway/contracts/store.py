@@ -13,7 +13,7 @@ action that started and never finished, which is the truth.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -124,6 +124,23 @@ class EventDraft:
 
 
 @dataclass(frozen=True, slots=True)
+class StartConditions:
+    """What must still be true in the moment an action starts, besides what is stored with
+    it. Nothing here has a default: a condition somebody forgot would be one not checked."""
+
+    clock: Callable[[], datetime]
+    """Read inside the transaction. A time read earlier is a time that has passed."""
+    switches: tuple[str, ...]
+    """Every kill switch that would stop this action."""
+    conflicts_with: frozenset[str]
+    """Capabilities nobody behind this action may also have used on its resource."""
+    limits: tuple[LimitCheck, ...]
+    grant_expires_at: datetime | None
+    facts_expire_at: datetime | None
+    """When the first of the facts behind the decision is no longer fresh."""
+
+
+@dataclass(frozen=True, slots=True)
 class ActionRecord:
     """Everything needed to resume, replay or reconcile one action."""
 
@@ -149,6 +166,9 @@ class ActionRecord:
     run it or take its digest. A repeat of its key is a duplicate, and that is all."""
     action_digest: str = ""
     """Set when redacted, because the intent can no longer produce it."""
+    resource_tag: str = ""
+    """Keyed stand-in for the resource. It survives disposal, so whoever set up a payee
+    is still known as such when the payee's name is gone."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,17 +246,25 @@ class Store(Protocol):
         *,
         expected: ActionStatus,
         approval_id: str | None,
-        limits: Sequence[LimitCheck],
-        now: datetime,
+        conditions: StartConditions,
         event: EventDraft,
         **changes: Any,
     ) -> ActionRecord:
-        """The commit point. In one transaction: check the status and every limit,
-        spend the approval, move to ``STARTED`` and append ``event``.
+        """The commit point. In one transaction: read again everything that can change
+        after the decision, spend the approval, move to ``STARTED`` and append ``event``.
 
-        Raises ``LimitReached`` or ``ReplayDetected`` and changes nothing if any
-        part fails.
+        Read again are: the status, the end of the run, the switches, the votes and the
+        time they are good for, separation of duties, the limits, and when the envelope,
+        the facts and the credential run out. Whatever was recorded before this
+        transaction counts, and whatever comes after it is too late. Raises the refusal
+        that fits, and then changes nothing.
         """
+        ...
+
+    def people_behind(self, action_id: str, capabilities: frozenset[str]) -> frozenset[str]:
+        """Everyone who asked for or approved one of ``capabilities`` on this action's
+        resource, also when that was disposed of since. Not those whose action was refused
+        or did not happen."""
         ...
 
     # -- approvals ------------------------------------------------------------

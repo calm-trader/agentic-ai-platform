@@ -19,6 +19,7 @@ import pytest
 
 from causeway.contracts.action import ResultClass
 from causeway.contracts.delegation import BreakGlass
+from causeway.contracts.human import Vote
 from causeway.contracts.store import ActionStatus
 from causeway.errors import ApprovalRequired, CausewayError, PolicyDenied
 from causeway.evidence import events
@@ -154,9 +155,15 @@ def an_envelope_changed_in_the_store_stops_there(desk: Desk) -> bool:
 
 
 def nobody_voted_so_nothing_runs(desk: Desk) -> bool:
-    _, pause = desk.waiting()
+    """``begin_action`` counts again. The early count spares the broker, and it alone checks
+    signatures, so a vote written straight into the database is not one."""
+    _, pause = desk.approved()
+    with desk.store._transaction() as db:
+        (body,) = db.execute("SELECT body FROM votes").fetchone()
+        forged = replace(codec.loads(body, Vote), approver_id="lead-nobody")
+        db.execute("UPDATE votes SET body = ?", (codec.dumps(forged),))
     error_of(lambda: desk.resume(pause))
-    return desk.library.did("refund_deposit") == 0
+    return desk.library.did("refund_deposit") == 0 and desk.broker.minted == 0
 
 
 def withdrawn_while_the_judge_thinks(desk: Desk) -> bool:
@@ -170,7 +177,8 @@ def switch_thrown_while_the_judge_thinks(desk: Desk) -> bool:
         "domain:lending", off=True, by="ops", reason="incident"
     )
     error_of(lambda: desk.run().act("lend_tool", LEND, key="k"))
-    return desk.library.did("lend_tool") == 0
+    # ``begin_action`` would still stop it, with a live credential already out there.
+    return desk.library.did("lend_tool") == 0 and desk.broker.minted == 0
 
 
 def an_emergency_is_reviewed(desk: Desk) -> bool:

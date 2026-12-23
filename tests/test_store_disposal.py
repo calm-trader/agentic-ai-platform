@@ -385,9 +385,15 @@ def test_a_hold_that_would_hold_nothing_is_refused(store: AnyStore) -> None:
 # -- what disposal must not make possible -------------------------------------
 
 
+def lasting(item: Any) -> Any:
+    """The same action under an envelope that a test about months does not outlive."""
+    body = replace(item.delegation.body, expires_at=NOW + timedelta(days=400))
+    return replace(item, delegation=replace(item.delegation, body=body))
+
+
 def test_disposal_cannot_create_headroom(store: AnyStore, clock: Clock) -> None:
     def pay(amount: int) -> None:
-        item = record(amount=Decimal(amount))
+        item = lasting(record(amount=Decimal(amount)))
         store.create_action(item, [])
         limit = check(item, window=timedelta(days=30), max_amount=Decimal(100))
         begin(store, item, limits=[limit], now=clock.now)

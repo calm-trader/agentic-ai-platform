@@ -27,7 +27,7 @@ CLIENT = "io.modelcontextprotocol/clientCapabilities"
 META = {VERSION: "2026-07-28", CLIENT: {}}
 ORDER = {"order_id": "ORD-1001", "customer_id": "CUS-1001"}
 REFUND = ORDER | {"amount": "25"}
-SESSION = {
+SESSION: dict[str, Any] = {
     "id": "conversation-1",
     "principal": {
         "id": "agent-1",

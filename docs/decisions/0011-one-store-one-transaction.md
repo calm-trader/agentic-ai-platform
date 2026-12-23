@@ -11,9 +11,10 @@ one approval twice.
 
 ## The decision
 
-One `Store` protocol for all of it. `begin_action` checks the state and the limits, spends the approval,
-moves the action to "started" and adds the event, in one transaction or not at all. And it happens
-**before** the effect.
+One `Store` protocol for all of it. `begin_action` reads again all that can change after the decision:
+the votes, the kill switches, the end of the run, conflicting steps, the limits and the time. It spends
+the approval, moves the action to "started" and adds the event. All of that is one transaction, and it
+happens **before** the effect.
 
 The evidence is in the same store, for the same reason. An event that is written later can be missing.
 
