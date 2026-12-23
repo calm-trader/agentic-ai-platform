@@ -175,6 +175,8 @@ def _overheard(old: PolicyPack, new: PolicyPack) -> Changes:
             continue
         silent = [r.id for r in now[place + 1 :] if not r.disclose_reason and r.id in was]
         silent = [name for name in silent if not was[name][1].disclose_reason]
+        latest = {r.id: r for r in now}
+        silent = [n for n in silent if _meet(rule, was[n][1]) or _meet(rule, latest[n])]
         if rule.id in was:
             stood, before = was[rule.id]
             if before.disclose_reason and not any(
@@ -191,6 +193,18 @@ def _overheard(old: PolicyPack, new: PolicyPack) -> Changes:
                 ", ".join(silent),
                 "tells its reason, and now comes before a rule that keeps its own private",
             )
+
+
+def _meet(one: Rule, other: Rule) -> bool:
+    """Whether one action could match both deny rules. An action has one capability and one
+    domain. It can have several roles and labels, and a purpose counts for its parents."""
+    return all(
+        not mine or not theirs or bool(mine & theirs)
+        for mine, theirs in (
+            (one.capabilities, other.capabilities),
+            (one.domains, other.domains),
+        )
+    )
 
 
 def _added(rule: Rule, path: str) -> PolicyChange:
