@@ -179,7 +179,7 @@ class CapabilityResult:
     verification and reconciliation possible.
     """
 
-    output: dict[str, Any] = field(default_factory=dict)
+    output: dict[str, Any] = field(default_factory=dict, repr=False)
     external_ref: str | None = None
     disclosed: tuple[str, ...] = ()
     """What was sent to someone outside, by category, for the disclosure record. Leave it

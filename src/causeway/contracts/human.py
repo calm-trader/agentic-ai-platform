@@ -64,29 +64,29 @@ class EvidencePacket:
     """The capability's registered summary."""
     capability: str
     risk_tier: RiskTier
-    arguments: Mapping[str, Any]
+    arguments: Mapping[str, Any] = field(repr=False)
     """The real arguments, for a reviewer cleared to see them."""
     purpose: str
     requested_by: str
     policy_rationale: str
-    resource: str | None = None
-    subject: str | None = None
-    destination: str | None = None
-    amount_display: str | None = None
+    resource: str | None = field(default=None, repr=False)
+    subject: str | None = field(default=None, repr=False)
+    destination: str | None = field(default=None, repr=False)
+    amount_display: str | None = field(default=None, repr=False)
     facts: tuple[str, ...] = ()
     waived_facts: tuple[str, ...] = ()
     """Facts the rules ask for and nobody looked up, because of the emergency."""
-    emergency: str | None = None
+    emergency: str | None = field(default=None, repr=False)
     """Why the requester declared an emergency, in their words. ``None`` if they did not."""
     signals: tuple[str, ...] = ()
     releases: tuple[str, ...] = ()
     """The fields this gives out if it is approved. All of them, when the caller named none."""
     rollback: str | None = None
-    preview: Mapping[str, str] = field(default_factory=dict)
+    preview: Mapping[str, str] = field(default_factory=dict, repr=False)
     """The thing being approved, read from its own system: the text of a letter, the
     name behind an account number. If it reads differently when the action is about to
     run, the approval is stale."""
-    agent_note: str = ""
+    agent_note: str = field(default="", repr=False)
     """Written by the agent. Shown separately and marked as unverified."""
     salt: str = field(default_factory=_salt)
     """Random. The digest outlives the packet, and must not be guessable from it."""
@@ -111,7 +111,7 @@ class ApprovalItem:
     requirement: ApprovalRequirement
     requested_at: datetime
     expires_at: datetime
-    packet: EvidencePacket
+    packet: EvidencePacket = field(repr=False)
     excluded: frozenset[str] = frozenset()
     """People who did a conflicting step, such as setting up the payee. They may not
     decide this one, or two people could each do both halves."""
