@@ -149,9 +149,9 @@ shown to the approver: 25.00 USD for CUS-1001
 facts: order.in_return_window: True (shop order/ORD-1001)
 ```
 
-A second person decides. They must hold the role `refund_approver`, must have signed in with two factors, and
-must not be the person who asked. `look` records that this person opened the packet, and why. A vote without
-it is refused, and so is a vote with another `packet_digest`.
+A second person decides. They must hold the role `refund_approver`, must have signed in with two factors,
+and must not be the person who asked. `look` records that this person opened the packet, and why. A vote
+without it is refused, and so is a vote with another `packet_digest`.
 
 ```python run
 platform.approvals.vote(
@@ -217,9 +217,10 @@ Conformance of refund-helper, profile general
 Handlers and fact sources were replaced by stand-ins. No real system was touched.
 ```
 
-`conformance` tries to break each control on your own capabilities. Of 56 controls, 50 were attacked here
-and held. The other 6 had nothing to attack: this app sends no message, for example. The full report gives
-the reason for each. [What each check means](../reference/checks.md).
+`conformance` tries to break each control on your own capabilities. The first number counts all controls.
+Only those that hold or failed were attacked. The rest had nothing to attack: this app sends nothing to a
+destination, for example. The full report gives the reason for each. [What each check
+means](../reference/checks.md).
 
 ## What you do not have yet
 

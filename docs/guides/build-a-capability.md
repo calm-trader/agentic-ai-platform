@@ -424,7 +424,8 @@ Conformance of permits, profile general
 Handlers and fact sources were replaced by stand-ins. No real system was touched.
 ```
 
-Here 50 controls were attacked and held. The other 6 did not apply, and the full report says why for each.
+Only the controls that hold were attacked. The others do not apply to this app, and the full report says why
+for each.
 
 `conformance` starts from your sample and changes one thing at a time. It attacks **the guard around your
 capability**, with stand-ins for your handler and your facts. So it cannot tell you that your fact asks the

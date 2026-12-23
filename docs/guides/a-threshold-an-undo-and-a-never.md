@@ -6,7 +6,7 @@ Look up: [every field of a pack or profile](../reference/profiles.md)
 
 An agent pays supplier invoices. Up to 500 dollars it pays alone. Above that a controller agrees. It can
 ask the bank to recall a payment. It never changes a supplier's bank account. This page builds that in
-one file, `invoices.py`, and shows four places where the first attempt usually goes wrong.
+one file, `invoices.py`, and shows how such a threshold can fail.
 
 ## The records
 

@@ -103,7 +103,7 @@ retention times, and a list of legal sources that says what the software does an
 
 | Claim | How to check it |
 |---|---|
-| The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->2,760<!-- /fact --> tests |
+| The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->2,782<!-- /fact --> tests |
 | Your own app is guarded, and not only the examples | `causeway conformance --app your_app.app:build` attacks it with <!-- fact:checks.count -->56<!-- /fact --> checks. [The list](docs/reference/checks.md) |
 | Each step of the guard is needed | A test takes out one step at a time and shows what goes wrong. [The steps](docs/reference/guard-steps.md) |
 | The holes of version 0.1 are closed | `make holes` runs the eleven old attacks against 0.1 and against this version |
@@ -138,7 +138,7 @@ lawyer has read the legal sources. [How it was built](docs/how-this-was-built.md
 
 | You could use | It gives you | What you would still build |
 |---|---|---|
-| A workflow engine such as Temporal | Work that survives a crash, retries, timers | Who may do it, facts from records, the approver's screen, labels on data. [Why we did not build on one](docs/decisions/0017-not-on-a-workflow-engine.md) |
+| A workflow engine such as Temporal | Work that survives a crash, retries, timers | Who may do it, facts from records, what the approver is shown, labels on data. [Why we did not build on one](docs/decisions/0017-not-on-a-workflow-engine.md) |
 | A policy engine such as OPA | Rules as data, and one answer for each question | Fetching the facts, spending an approval once, limits that add up, the record. [Why](docs/decisions/0008-policy-as-a-signed-artifact.md) |
 | A sandbox | Network and file access that is closed | It cannot tell a refund that is fine from one that is not. Use one as well |
 | Instructions in the prompt | Fewer bad requests | All of the above. The model may ignore them |

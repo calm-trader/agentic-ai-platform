@@ -77,6 +77,17 @@ def test_an_id_may_differ_and_a_word_may_not() -> None:
     assert not facts.same("done act_01ABCDEFG", "refused act_01ABCDEFG")
 
 
+def test_a_field_without_words_or_without_code_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
+    words = dict(facts._FIELDS["label"])
+    monkeypatch.setitem(facts._FIELDS, "label", {**words, "colour": "Not read by anything"})
+    with pytest.raises(RuntimeError, match="colour"):
+        facts._field_table("label")
+    del words["fallback"]
+    monkeypatch.setitem(facts._FIELDS, "label", words)
+    with pytest.raises(KeyError, match="fallback"):
+        facts._field_table("label")
+
+
 def test_charts_are_the_ones_the_script_draws() -> None:
     assert _load("charts").main(["--check"]) == 0
 

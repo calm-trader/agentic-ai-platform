@@ -103,6 +103,7 @@ could end up in the open log. [Every event and its open fields](../reference/eve
 
 ## Memory and retrieval
 
-`run.retrieve` filters by tenant, right, purpose, person and label *before* it searches. So a result count
-cannot hint at a document the person may not see. `run.remember` keys every note to its tenant and its run,
+`run.retrieve` filters by tenant, right, purpose, person and label *before* it searches. So a
+result count cannot hint at a document the person may not see. A document that is handed out in clear marks the
+run, like any other clear value. `run.remember` keys every note to its tenant and its run,
 person or case. The memory in this repository lives in the process. For real use, connect your own.
