@@ -47,6 +47,9 @@ and tells the agent that it was right.
   is cheap. It also punishes an honest agent that repeats what its user wrote.
 - **Rely on a limit (d).** Fifteen tries were enough for a birth date. No useful limit is that low. The
   budget of a run makes it slower and does not stop it.
+- **Compare a repeated request by its real values.** Under a used idempotency key, a right guess was then
+  answered as a repeat and a wrong one as a conflict. So the guard compares what the agent wrote, with each
+  token as a token. A typed value never equals a token, right or wrong.
 - **Give every text a token.** If an agent got a token for its own words, it could compare it with the token
   of the hidden value. So its own text never gets a token that matches one.
 
@@ -55,4 +58,4 @@ and tells the agent that it was right.
 - If a user types a patient's diagnosis into the request, and the agent passes it on, the guard lets it. It
   sees a value it did not show, writes that down, and does nothing.
 - Somebody has to read those records. Nobody is called when they appear.
-- Five limits stay open. They are in the [threat model](../threat-model.md#guessing-a-hidden-value).
+- Eight limits stay open. They are in the [threat model](../threat-model.md#guessing-a-hidden-value).

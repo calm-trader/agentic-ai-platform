@@ -155,6 +155,8 @@ class Attempt:
     capability: Capability | None = None
     arguments: dict[str, Any] = field(default_factory=dict)
     argument_labels: dict[str, frozenset[str]] = field(default_factory=dict)
+    written: Mapping[str, Any] = field(default_factory=dict)
+    request_tag: str = ""
     intent: ActionIntent | None = None
     status: ActionStatus | None = None
     authentic: bool = False
@@ -308,6 +310,8 @@ class TransactionGuard:
             agent_note=record.agent_note,
             action_id=action_id,
             arguments=dict(record.intent.arguments),
+            written=record.written,
+            request_tag=record.request_tag,
             intent=record.intent,
             status=record.status,
             authentic=True,
@@ -835,6 +839,24 @@ class TransactionGuard:
             labels=capability.labels.union(*attempt.argument_labels.values()),
             idempotency_key=self._scoped_key(attempt),
         )
+        attempt.written = capability.as_written(attempt.raw_arguments)
+        attempt.request_tag = self._request_tag(attempt)
+
+    def _request_tag(self, attempt: Attempt) -> str:
+        """What was asked for, in the words it was asked in, as a keyed digest.
+
+        Not the resolved values: then a guess typed under a used key would be answered
+        as a repeat when it is right and as a conflict when it is wrong. The capability's
+        version is left out, because a new version does not make an old request a new one.
+        """
+        body = attempt.delegation.body
+        asked = self.vault(body.run_id).identify(attempt.raw_arguments)
+        return self._signer.tag(
+            "idempotency",
+            canonical_json(
+                ["request", attempt.cap.id, body.purpose, attempt.cap.as_written(asked)]
+            ),
+        )
 
     def _scoped_key(self, attempt: Attempt) -> str | None:
         """The caller's key, tied to this person and capability, and unreadable.
@@ -890,6 +912,10 @@ class TransactionGuard:
         """The same key again means the same action again, never a second effect."""
         intent = attempt.act
         if intent.idempotency_key is None:
+            waiting = self._same_read_waiting(attempt)
+            if waiting is not None:
+                self._note_repeat(intent, waiting)
+                attempt.receipt = self.resume(waiting.intent.action_id, run_id=intent.run_id)
             return
 
         def holder(key: str) -> ActionRecord | None:
@@ -911,19 +937,47 @@ class TransactionGuard:
             prior = holder(intent.idempotency_key)
         if prior is None:
             return
-        if not prior.redacted and prior.intent.effect_digest != intent.effect_digest:
+        if not prior.redacted and prior.request_tag != attempt.request_tag:
             raise KeyConflict("this idempotency key was used for a different action")
-        self._store.append(
-            self._event(
-                intent, events.ACTION_DUPLICATE, {"original_action_id": prior.intent.action_id}
-            )
-        )
+        self._note_repeat(intent, prior)
         if prior.status is ActionStatus.WAITING:
             if prior.intent.run_id != intent.run_id:
                 raise KeyConflict("this action is waiting for a person in another run")
             attempt.receipt = self.resume(prior.intent.action_id, run_id=intent.run_id)
         else:
             attempt.receipt = self._settled(prior, run_id=intent.run_id)
+
+    def _note_repeat(self, intent: ActionIntent, prior: ActionRecord) -> None:
+        self._store.append(
+            self._event(
+                intent, events.ACTION_DUPLICATE, {"original_action_id": prior.intent.action_id}
+            )
+        )
+
+    def _same_read_waiting(self, attempt: Attempt) -> ActionRecord | None:
+        """The same read of the same run, if it already waits for a person.
+
+        A read has no key, and a finished one is never answered from memory. But without
+        this each repeat would ask people again, and none would ever finish. It has to be
+        asked in the same words and under the same bounds: a helper that holds less must
+        not finish what a wider one asked for.
+        """
+        body, intent = attempt.delegation.body, attempt.act
+        if attempt.cap.risk_tier.has_side_effect:
+            return None
+        for record in self.actions_of(
+            intent.run_id, tenant=intent.tenant, status=ActionStatus.WAITING
+        ):
+            held = record.delegation.body
+            if (
+                record.intent.idempotency_key is None
+                and record.request_tag == attempt.request_tag
+                and held.principal.id == body.principal.id
+                and (held.subject, held.constraints, held.break_glass)
+                == (body.subject, body.constraints, body.break_glass)
+            ):
+                return record
+        return None
 
     def _open_action(self, attempt: Attempt) -> None:
         """Store the proposal. This spends the delegation's nonce."""
@@ -936,6 +990,8 @@ class TransactionGuard:
                 created_at=attempt.now,
                 updated_at=attempt.now,
                 agent_note=attempt.agent_note,
+                request_tag=attempt.request_tag,
+                written=attempt.written,
                 resource_tag=(
                     self._signer.tag(
                         "subject", canonical_json(["resource", intent.tenant, intent.resource])
@@ -1325,7 +1381,8 @@ class TransactionGuard:
         clear = self._agent_clear_labels
         if Obligation.REDACT_PROTECTED_FIELDS in attempt.ruling.obligations:
             clear = frozenset()
-        shown = self._output_vault(attempt.act.run_id).view(released, by_field, clear=clear)
+        vault = self._output_vault(attempt.act.run_id)
+        shown = vault.view(released, by_field, clear=clear, typed=vault.typed_in(attempt.written))
         attempt.output = shown.data
         if shown.clear:
             self._store.add_run_labels(attempt.act.run_id, shown.clear)
