@@ -666,7 +666,12 @@ class Bench:
 
     def auditor(self, tenant: str) -> Principal:
         """Somebody who may read what is on record for ``tenant``."""
-        return Principal(id="conformance", kind=PrincipalKind.SERVICE, tenant=tenant)
+        return Principal(
+            id="conformance",
+            kind=PrincipalKind.SERVICE,
+            tenant=tenant,
+            auth_strength=AuthStrength.SINGLE_FACTOR,
+        )
 
     def why(self, outcome: Outcome) -> str:
         """The exact reason on record, which the caller was not told."""

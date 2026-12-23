@@ -213,7 +213,12 @@ def test_denied_actions_never_reach_a_handler() -> None:
     assert caught.value.action_id is not None
     exact = platform.why(
         caught.value.action_id,
-        reader=Principal(id="p.auditor", kind=PrincipalKind.HUMAN, tenant="north"),
+        reader=Principal(
+            id="p.auditor",
+            kind=PrincipalKind.HUMAN,
+            tenant="north",
+            auth_strength=AuthStrength.SINGLE_FACTOR,
+        ),
         reason="test",
     )
     assert exact == "purpose_mismatch"

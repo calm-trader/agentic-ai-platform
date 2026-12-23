@@ -24,14 +24,16 @@ def digests(desk: Desk, arguments: dict[str, Any], key: str) -> tuple[str, str]:
     return intent.effect_digest, intent.digest
 
 
-def test_spelling_does_not_change_the_effect(desk: Desk) -> None:
-    """Order and the way an accent is typed go before the digest is taken."""
+def test_order_does_not_change_the_effect_and_an_accent_does(desk: Desk) -> None:
+    """The order of the arguments goes before the digest is taken. The text stays exact."""
     plain, first = digests(desk, {**LEND, "remark": "caf\u00e9"}, "k-1")
-    spelled = {"remark": "cafe\u0301", "days": 7, "tool_id": "T-042", "member_id": "M-1001"}
+    spelled = {"remark": "caf\u00e9", "days": 7, "tool_id": "T-042", "member_id": "M-1001"}
     same, second = digests(desk, spelled, "k-2")
     assert plain == same
     # Two proposals are still two actions, so one approval cannot serve both.
     assert first != second
+    other, _ = digests(desk, {**LEND, "remark": "cafe\u0301"}, "k-3")
+    assert other != plain
 
 
 @pytest.mark.parametrize("change", [{"days": 8}, {"tool_id": "T-043"}, {"remark": "for Sunday"}])

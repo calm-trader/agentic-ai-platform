@@ -559,10 +559,10 @@ def test_the_store_holds_an_answer_when_two_come_at_once(store: Any) -> None:
     desk, review, _ = in_an_emergency(store, quorum=1)
     add = desk.store.add_vote
 
-    def slow(vote: Any, event: Any) -> None:
+    def slow(vote: Any, **given: Any) -> None:
         desk.store.add_vote = add
         desk.vote(review, SECOND_LEAD, YES)
-        add(vote, event)
+        add(vote, **given)
 
     desk.store.add_vote = slow
     with pytest.raises(ContractViolation):

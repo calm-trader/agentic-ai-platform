@@ -326,7 +326,9 @@ class Store(Protocol):
         """
         ...
 
-    def add_vote(self, vote: Vote, event: EventDraft) -> None:
+    def add_vote(
+        self, vote: Vote, event: EventDraft, *, cast_before: int | None = None
+    ) -> None:
         """Record one vote and its event. One standing vote per person per item.
 
         Refused while an earlier vote of the same person ``stands`` at the new one's
@@ -337,13 +339,18 @@ class Store(Protocol):
         An item closes with its action. Once that is neither proposed nor waiting, a
         vote is refused. A review after the fact stays open until it is answered, and then
         any further vote is refused with ``ContractViolation``. Read that in the same
-        transaction too, or a late no could turn an answer around.
+        transaction too, or a late no could turn an answer around. A review whose action
+        was called off before it started closes with it: nothing ran.
+
+        ``cast_before`` is how many votes the caller found of this person on this item. If
+        there are more by now, the vote is refused with ``ReplayDetected``. Whoever opened the
+        packet once would otherwise vote twice when both come at the same moment.
         """
         ...
 
     def approvals(self, *, queue: str | None = None) -> tuple[ApprovalItem, ...]:
         """Items somebody can still decide, oldest first. Not those closed with their
-        action."""
+        action, which for a review after the fact means: refused or stale, so never started."""
         ...
 
     # -- evidence -------------------------------------------------------------
@@ -402,12 +409,20 @@ class Store(Protocol):
         ...
 
     def use_default_retention(
-        self, class_id: str, *, days: Mapping[str, int | None] | None = None
+        self,
+        class_id: str,
+        *,
+        days: Mapping[str, int | None] | None = None,
+        start: EventDraft | None = None,
     ) -> None:
         """Set the class for events and actions that no rule gave one.
 
         ``days`` gives the shortest time of every class, and ``None`` for one that nobody
         decided. ``dispose`` holds to it. Classes that are left out stay as they were.
+
+        ``start`` is the ``platform.started`` event of the platform that sets this, checked
+        as in ``append`` and written in the same transaction. So a start is on record with
+        all it changed, or a start that failed changed nothing and is not on record.
         """
         ...
 
@@ -441,7 +456,12 @@ class Store(Protocol):
         ...
 
     def swap_run(
-        self, run_id: str, state: Mapping[str, Any], *, was: Mapping[str, Any] | None
+        self,
+        run_id: str,
+        state: Mapping[str, Any],
+        *,
+        was: Mapping[str, Any] | None,
+        event: EventDraft | None = None,
     ) -> bool:
         """``save_run``, but only if the stored checkpoint still equals ``was``, checked in
         the same transaction. ``None`` means that there is none yet.
@@ -449,6 +469,9 @@ class Store(Protocol):
         ``False`` means that somebody else saved first, and nothing was changed: load it
         again. Two servers that count one budget need this, or each would write its own
         number over the other's. Raises for an ended run, as ``save_run`` does.
+
+        ``event`` is appended in the same transaction, and only if the swap is made. The end
+        of a run goes with its event in this way, so there is one end and it has one reason.
         """
         ...
 

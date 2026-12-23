@@ -20,7 +20,7 @@ from ..authority.signer import HmacSigner, Signer
 from ..authority.verifier import DelegationVerifier
 from ..contracts.delegation import BreakGlass, Constraints
 from ..contracts.evidence import EventDomain
-from ..contracts.identity import DataClass, Principal, WorkloadIdentity
+from ..contracts.identity import DataClass, Principal, WorkloadIdentity, check_reader
 from ..contracts.judgment import SystemOne
 from ..contracts.policy import PublicCode
 from ..contracts.risk import RiskTier
@@ -31,7 +31,7 @@ from ..gateway.credentials import CredentialBroker
 from ..gateway.facts import FactDirectory
 from ..gateway.model_gateway import ModelGateway
 from ..gateway.transaction_guard import SWEEP_EVERY, TransactionGuard
-from ..human.decisions import HumanDecisionService
+from ..human.decisions import HumanDecisionService, overdue_reviews
 from ..ids import new_run_id
 from ..judgment import default_judge, is_offline
 from ..knowledge.memory import MemoryPlane
@@ -228,9 +228,8 @@ class Platform:
             ),
             clock=clock,
         )
-        platform._record_start(pack, judge_offline=is_offline(active_judge))
         # Last. A start that was refused leaves the store as it was.
-        active_store.use_default_retention(profile.default_retention, days=profile.retention_days)
+        platform._record_start(pack, judge_offline=is_offline(active_judge))
         return platform
 
     def _record_start(self, pack: PolicyPack, *, judge_offline: bool) -> None:
@@ -239,12 +238,15 @@ class Platform:
         Refuses to start when a pack was changed and kept its version, or when the tag key
         is not the one this store was filled with. There is no list
         of exceptions, because production has none: it meets the profile or does not start.
+        The retention of the profile comes into force in the same transaction.
         """
         spec = self.spec
         packs = [f"{part.label}={part.artifact_digest}" for part in pack.parts]
         try:
-            self.store.append(
-                EventDraft(
+            self.store.use_default_retention(
+                spec.profile.default_retention,
+                days=spec.profile.retention_days,
+                start=EventDraft(
                     domain=EventDomain.POLICY,
                     event_type=events.PLATFORM_STARTED,
                     run_id=events.PLATFORM,
@@ -269,7 +271,7 @@ class Platform:
                     },
                     # The store still has the default of the last start.
                     retention_class=spec.profile.default_retention,
-                )
+                ),
             )
         except ContractViolation as exc:
             raise ConfigurationError(f"{spec.name} cannot start: {exc}") from None
@@ -369,7 +371,7 @@ class Platform:
 
     def _reviews_answered(self, principal: Principal) -> None:
         """Skipped checks are paid for with a review, so one that is overdue comes first."""
-        overdue = self.approvals.overdue_reviews(principal, now=self.clock())
+        overdue = overdue_reviews(self.store, self.signer, principal, now=self.clock())
         if not overdue:
             return
         item = overdue[0]
@@ -389,7 +391,7 @@ class Platform:
         )
         raise ContractViolation(
             f"{principal.id} cannot declare another emergency yet: review {item.approval_id} "
-            f"in queue {item.requirement.queue!r} was due by {item.expires_at:%Y-%m-%d %H:%M} "
+            f"in queue {item.queue!r} was due by {item.expires_at:%Y-%m-%d %H:%M} "
             f"UTC and nobody has answered it ({len(overdue)} overdue). Somebody else has to "
             "answer it now, or a colleague without an overdue review declares the emergency"
         )
@@ -476,6 +478,7 @@ class Platform:
         The read is recorded, and somebody of another tenant is refused. Check the reader's
         role before you call this. Do not show the answer to the agent or the customer.
         """
+        check_reader(reader)
         found = [
             event
             for event in self.store.events()

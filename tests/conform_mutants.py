@@ -31,7 +31,7 @@ from causeway.errors import CapabilityNotRegistered, CausewayError, ValidationFa
 from causeway.gateway import transaction_guard as guards
 from causeway.gateway.model_gateway import ModelGateway
 from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS, TransactionGuard
-from causeway.human.decisions import HumanDecisionService
+from causeway.human.decisions import HumanDecisionService, count_votes
 from causeway.judgment.questions import GuardrailReading, read_guardrails
 from causeway.policy import engine
 from causeway.stores import _rules
@@ -135,13 +135,10 @@ def _requester_may_vote() -> Iterator[Guard]:
 
 @contextlib.contextmanager
 def _unsigned_votes_count() -> Iterator[Guard]:
-    count = HumanDecisionService.count
+    def trusting(store: Any, signer: Any, approval_id: str, **given: Any) -> Any:
+        return count_votes(store, mock.Mock(verify=lambda *_: True), approval_id, **given)
 
-    def trusting(self: HumanDecisionService, approval_id: str, **given: Any) -> Any:
-        with mock.patch.object(self, "_signer", mock.Mock(verify=lambda *_: True)):
-            return count(self, approval_id, **given)
-
-    with mock.patch.object(HumanDecisionService, "count", trusting):
+    with mock.patch("causeway.gateway.transaction_guard.count_votes", trusting):
         yield TransactionGuard
 
 

@@ -28,7 +28,7 @@ from typing import Any, Final, Self
 from ..canonical import canonical_json, to_rfc3339
 from ..contracts.evidence import EventDomain, EvidenceEvent
 from ..contracts.human import ApprovalItem, Vote
-from ..contracts.identity import Principal, check_principal
+from ..contracts.identity import Principal, check_reader
 from ..contracts.limits import LimitCheck
 from ..contracts.store import (
     COUNTS_TOWARD_LIMITS,
@@ -649,7 +649,9 @@ class SqlStore:
             votes = self._votes(db, approval_id)
         return item, tuple(votes), spent
 
-    def add_vote(self, vote: Vote, event: EventDraft) -> None:
+    def add_vote(
+        self, vote: Vote, event: EventDraft, *, cast_before: int | None = None
+    ) -> None:
         """Record one vote and its event. See ``Store.add_vote``."""
         with self._transaction() as db:
             item, spent = self._load_approval(db, vote.approval_id)
@@ -661,7 +663,9 @@ class SqlStore:
             _rules.check_votable(item, action)
             if (vote.action_digest, vote.packet_digest) != (item.action_digest, item.packet_digest):
                 raise DigestMismatch("the vote is about something else")
-            _rules.check_vote_again(item, self._votes(db, vote.approval_id), vote)
+            _rules.check_vote_again(
+                item, self._votes(db, vote.approval_id), vote, cast_before=cast_before
+            )
             db.execute(
                 "INSERT INTO votes (approval_id, approver_id, body) VALUES (?, ?, ?)",
                 (vote.approval_id, vote.approver_id, codec.dumps(vote)),
@@ -675,8 +679,9 @@ class SqlStore:
             rows = db.execute(
                 f"SELECT body FROM approvals{where} AND action_id NOT IN"
                 " (SELECT action_id FROM actions WHERE redacted = 1)"
-                " AND (after_the_fact = 1 OR action_id IN (SELECT action_id FROM actions"
-                f" WHERE status IN ({_sql_set(_rules.VOTABLE)}))) ORDER BY n",
+                " AND action_id IN (SELECT action_id FROM actions WHERE CASE after_the_fact"
+                f" WHEN 1 THEN status NOT IN ({_sql_set(_rules.NEVER_RAN)})"
+                f" ELSE status IN ({_sql_set(_rules.VOTABLE)}) END) ORDER BY n",
                 values,
             ).fetchall()
         return tuple(codec.loads(row[0], ApprovalItem) for row in rows)
@@ -695,13 +700,17 @@ class SqlStore:
     def append(self, event: EventDraft) -> EvidenceEvent:
         """Append one event to the chain. See ``Store.append`` for a platform's start."""
         with self._transaction() as db:
-            if event.event_type == names.PLATFORM_STARTED:
-                earlier = db.execute(
-                    "SELECT payload FROM events WHERE run_id = ? AND event_type = ?",
-                    (names.PLATFORM, names.PLATFORM_STARTED),
-                )
-                _rules.check_start(event, [codec.loads(row[0], dict) for row in earlier])
+            self._check_start(db, event)
             return self._append(db, event)
+
+    @staticmethod
+    def _check_start(db: sqlite3.Connection, event: EventDraft) -> None:
+        if event.event_type == names.PLATFORM_STARTED:
+            earlier = db.execute(
+                "SELECT payload FROM events WHERE run_id = ? AND event_type = ?",
+                (names.PLATFORM, names.PLATFORM_STARTED),
+            )
+            _rules.check_start(event, [codec.loads(row[0], dict) for row in earlier])
 
     def events(
         self, *, run_id: str | None = None, subject_ref: str | None = None
@@ -761,7 +770,7 @@ class SqlStore:
         The record and the read are one transaction: if the event cannot be
         written, nothing is returned.
         """
-        check_principal(reader)
+        check_reader(reader)
         if not reason.strip():
             raise ContractViolation("reading protected detail needs a reader and a reason")
         with self._transaction() as db:
@@ -870,14 +879,18 @@ class SqlStore:
         self, db: sqlite3.Connection, cutoff: str, retention_class: str
     ) -> list[tuple[str, str]]:
         rows = db.execute(
-            "SELECT tenant, action_id, action_digest FROM actions a"
+            "SELECT tenant, action_id, action_digest, status FROM actions a"
             f" WHERE redacted = 0 AND status IN ({_sql_set(SETTLED)})"
             f" AND retention_class = ? AND settled_at < ? AND run_id NOT IN {_HELD_RUNS}"
             " ORDER BY tenant, n",
             (retention_class, cutoff),
         ).fetchall()
-        rows = [row for row in rows if not self._under_review(db, row[1])]
-        for _, action_id, action_digest in rows:
+        rows = [
+            row
+            for row in rows
+            if row[3] in _rules.NEVER_RAN or not self._under_review(db, row[1])
+        ]
+        for _, action_id, action_digest, _ in rows:
             blank = _redact.action(self._load_action(db, action_id), action_digest=action_digest)
             db.execute(
                 "UPDATE actions SET subject = NULL, resource = NULL, amount = NULL,"
@@ -967,7 +980,11 @@ class SqlStore:
         return rows
 
     def use_default_retention(
-        self, class_id: str, *, days: Mapping[str, int | None] | None = None
+        self,
+        class_id: str,
+        *,
+        days: Mapping[str, int | None] | None = None,
+        start: EventDraft | None = None,
     ) -> None:
         """Set the class for events and actions that no rule gave one, and with ``days``
         the shortest time of every class. See ``Store.use_default_retention``.
@@ -977,6 +994,9 @@ class SqlStore:
         """
         names.check_identifier("retention class", class_id)
         with self._transaction() as db:
+            if start is not None:
+                self._check_start(db, start)
+                self._append(db, start)
             self._set(db, _DEFAULT_RETENTION, class_id)
             if days is not None:
                 # Another application may share this store and know other classes.
@@ -1101,7 +1121,12 @@ class SqlStore:
             self._put_run(db, run_id, text)
 
     def swap_run(
-        self, run_id: str, state: Mapping[str, Any], *, was: Mapping[str, Any] | None
+        self,
+        run_id: str,
+        state: Mapping[str, Any],
+        *,
+        was: Mapping[str, Any] | None,
+        event: EventDraft | None = None,
     ) -> bool:
         """Checkpoint a run unless somebody else did since. See ``Store.swap_run``."""
         text = codec.dumps(dict(state))
@@ -1111,6 +1136,8 @@ class SqlStore:
             if stored != expected:
                 return False
             self._put_run(db, run_id, text)
+            if event is not None:
+                self._append(db, event)
         return True
 
     @staticmethod

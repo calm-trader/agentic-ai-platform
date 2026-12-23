@@ -25,7 +25,7 @@ from typing import Any, Final
 
 from ..authority.signer import Signer
 from ..authority.verifier import DelegationVerifier
-from ..canonical import canonical_json
+from ..canonical import canonical_json, one_spelling
 from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, ResultClass
 from ..contracts.delegation import SignedDelegation
 from ..contracts.evidence import EventDomain
@@ -56,7 +56,12 @@ from ..errors import (
     ValidationFailed,
 )
 from ..evidence import events
-from ..human.decisions import FALLBACK_REQUIREMENT, HumanDecisionService, Standing
+from ..human.decisions import (
+    FALLBACK_REQUIREMENT,
+    HumanDecisionService,
+    Standing,
+    count_votes,
+)
 from ..ids import new_action_id, new_nonce
 from ..judgment.questions import read_guardrails
 from ..policy.engine import PolicyEngine, fact_request, released_fields
@@ -120,6 +125,9 @@ PROPOSAL_LEASE: Final = timedelta(minutes=5)
 A proposal is short-lived: checks, facts and one judgment. One this old was left by a
 process that died or lost its store. If that process is only slow, it still cannot run:
 starting is a compare-and-set, and the action is no longer proposed."""
+
+KEY_ATTEMPTS: Final = 5
+"""How often one proposal tries to take a key that others keep taking and letting go."""
 
 SWEEP_EVERY: Final = timedelta(minutes=1)
 """How often starting a run also looks for approvals and proposals that ran out."""
@@ -937,7 +945,8 @@ class TransactionGuard:
             return None
         return self._signer.tag(
             "idempotency",
-            canonical_json([body.tenant, attempt.cap.id, body.principal.id, key]),
+            # An accent typed in its other way is the same key, or it would act twice.
+            one_spelling(canonical_json([body.tenant, attempt.cap.id, body.principal.id, key])),
         )
 
     def _match_subject(self, attempt: Attempt) -> None:
@@ -1069,15 +1078,19 @@ class TransactionGuard:
         The same request may arrive twice in one moment, and then both found nobody with
         the key. The one that comes second here is answered as the repeat it is.
         """
-        if attempt.looks_new:
+        if not attempt.looks_new:
+            self._propose(attempt)
+            return
+        for _ in range(KEY_ATTEMPTS):
             with suppress(KeyConflict):
                 self._propose(attempt)
                 return
             self._answer_repeat(attempt)
             if attempt.receipt is not None:
                 return
-            # Whoever held the key let go of it in between. So it is free to take.
-        self._propose(attempt)
+            # Whoever held the key let go of it in between. So it is free to take, unless a
+            # third one is faster.
+        raise StoreUnavailable("others keep taking this key")
 
     def _propose(self, attempt: Attempt) -> None:
         intent = attempt.act
@@ -1094,7 +1107,10 @@ class TransactionGuard:
                 retention_class=self._kept_for(attempt),
                 resource_tag=(
                     self._signer.tag(
-                        "subject", canonical_json(["resource", intent.tenant, intent.resource])
+                        "subject",
+                        one_spelling(
+                            canonical_json(["resource", intent.tenant, intent.resource])
+                        ),
                     )
                     if intent.resource is not None
                     else ""
@@ -1287,7 +1303,7 @@ class TransactionGuard:
         """Count the votes again, now, just before spending them."""
         if attempt.approval_id is None:
             return
-        tally = self._approvals.count(attempt.approval_id, now=attempt.now)
+        tally = count_votes(self._store, self._signer, attempt.approval_id, now=attempt.now)
         if tally.item.action_digest != attempt.act.digest:
             raise PolicyDenied("the approval is for another action", reason_code="digest_mismatch")
         if tally.standing is Standing.PENDING:
@@ -1539,9 +1555,12 @@ class TransactionGuard:
                 retention_class=retention,
             )
         ]
-        told = attempt.result.disclosed if attempt.result else ()
-        gone = frozenset(told) or attempt.released
-        if not told and intent.requested_fields is None and attempt.output:
+        gone = frozenset(attempt.result.disclosed if attempt.result else ()) or attempt.released
+        if not (attempt.result and attempt.result.disclosed) and (
+            attempt.output or intent.destination is None
+        ):
+            # What came back, which can be less than was asked for. When nothing did and it
+            # went to somebody else, only the handler could say more than the rules do.
             gone = frozenset(attempt.output)
         closing += self._disclosure(
             intent,
