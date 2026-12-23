@@ -3,17 +3,28 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from decimal import ROUND_CEILING, Decimal, localcontext
 from typing import Any, Final
 
 from ..contracts.action import ActionIntent
-from ..contracts.human import ApprovalItem
+from ..contracts.human import ApprovalItem, DecisionOutcome, Vote
 from ..contracts.limits import LimitCheck, LimitScope
-from ..contracts.store import TRANSITIONS, ActionRecord, ActionStatus
-from ..errors import ContractViolation, DigestMismatch, LimitReached, ReplayDetected
+from ..contracts.store import ENDED_RUNS, TRANSITIONS, ActionRecord, ActionStatus, EventDraft
+from ..errors import (
+    ApprovalRequired,
+    ContractViolation,
+    CredentialUnavailable,
+    DelegationExpired,
+    DigestMismatch,
+    FactUnavailable,
+    LimitReached,
+    PolicyDenied,
+    PublicCode,
+    ReplayDetected,
+)
 
 MUTABLE: Final = frozenset(
     {
@@ -29,6 +40,14 @@ MUTABLE: Final = frozenset(
 )
 """What may change after creation. The intent, the delegation and the agent's note
 may not: they are what policy judged and what the approver read."""
+
+VOTABLE: Final = frozenset({ActionStatus.PROPOSED, ActionStatus.WAITING})
+"""While an action is here, a decision about it can still change something."""
+
+CAME_TO_NOTHING: Final = frozenset(
+    {ActionStatus.DENIED, ActionStatus.STALE, ActionStatus.NOT_EXECUTED}
+)
+"""Nobody did anything here, so it does not stand in anyone's way."""
 
 SCOPE_FIELD: Final[Mapping[LimitScope, str]] = {
     LimitScope.PRINCIPAL: "principal_id",
@@ -88,11 +107,112 @@ def check_approval(record: ActionRecord, item: ApprovalItem | None, *, spent: bo
         raise ContractViolation("a review after the fact cannot authorise an action")
     if record.approval_id not in (None, item.approval_id):
         raise DigestMismatch("this action waits for a different approval")
-    if (
-        item.action_id != record.intent.action_id
-        or item.action_digest != record.intent.digest
-    ):
+    if item.action_id != record.intent.action_id or item.action_digest != record.intent.digest:
         raise DigestMismatch(f"approval {item.approval_id} is for a different action")
+
+
+def check_not_stopped(*, run_status: str | None, switched_off: str | None) -> None:
+    """Refuse when somebody ended the run or pulled a switch."""
+    if run_status in ENDED_RUNS:
+        raise PolicyDenied("this run has ended", reason_code="run_ended")
+    if switched_off is not None:
+        raise PolicyDenied(f"{switched_off} is switched off", reason_code="kill_switch")
+
+
+def check_people(
+    record: ActionRecord,
+    item: ApprovalItem | None,
+    votes: Sequence[Vote],
+    *,
+    behind: frozenset[str],
+    now: datetime,
+) -> None:
+    """Refuse unless enough of the right people say yes at this moment, and nobody no.
+
+    ``behind`` did a conflicting step on the same resource. The guard checked the
+    signatures when it counted.
+    """
+    if record.intent.principal_id in behind:
+        raise PolicyDenied(
+            "the same person did a conflicting step", reason_code="separation_of_duties"
+        )
+    if item is None:
+        return
+    if any(vote.outcome is DecisionOutcome.DENIED for vote in votes):
+        raise PolicyDenied("approval denied", reason_code="approval_denied")
+    if now >= item.expires_at:
+        raise PolicyDenied("approval expired", reason_code="approval_expired")
+    approvers = {
+        vote.approver_id
+        for vote in votes
+        if vote.outcome is DecisionOutcome.APPROVED and now < vote.expires_at
+    }
+    if approvers & behind:
+        raise PolicyDenied(
+            "an approver has since done a conflicting step", reason_code="separation_of_duties"
+        )
+    if len(approvers) < item.requirement.quorum:
+        raise ApprovalRequired(
+            PublicCode.NEEDS_APPROVAL.value,
+            run_id=record.intent.run_id,
+            action_id=record.intent.action_id,
+            approval_id=item.approval_id,
+        )
+
+
+def check_fresh(
+    record: ActionRecord,
+    *,
+    envelope: bool,
+    grant: datetime | None,
+    facts: datetime | None,
+    now: datetime,
+) -> None:
+    """Refuse when something the decision rests on has run out since.
+
+    With ``envelope`` the delegation must still be live. An approval carries it forward.
+    """
+    if envelope and now >= record.delegation.body.expires_at:
+        raise DelegationExpired("the envelope ran out before the action could start")
+    if facts is not None and now >= facts:
+        raise FactUnavailable("a fact ran out before the action could start")
+    if grant is not None and now >= grant:
+        raise CredentialUnavailable("the credential ran out before the action could start")
+
+
+def check_start(event: EventDraft, earlier: Sequence[Mapping[str, Any]]) -> None:
+    """Refuse a start that would make what is stored here mean something else.
+
+    Every decision names its pack by label. If one label could mean two sets of rules,
+    nobody could say later which of them was in force. And every idempotency key is a tag:
+    with another tag key no repeat would be recognised.
+    """
+    tag = event.payload.get("tag_key_check")
+    if any(payload.get("tag_key_check", tag) != tag for payload in earlier):
+        raise ContractViolation(
+            "this store was filled with another tag key, so it would not recognise a repeat; "
+            "use the signer's old tag_key"
+        )
+    known = {
+        label: found
+        for payload in earlier
+        for label, _, found in (entry.rpartition("=") for entry in payload.get("policy_packs", ()))
+    }
+    for entry in event.payload.get("policy_packs", ()):
+        label, _, given = entry.rpartition("=")
+        if known.get(label, given) != given:
+            raise ContractViolation(
+                f"policy pack {label} was changed; a changed pack needs a new version"
+            )
+
+
+def check_votable(item: ApprovalItem, record: ActionRecord) -> None:
+    """Refuse to open or decide an item whose action is over.
+
+    A review after the fact is about something that already happened, so it stays open.
+    """
+    if not item.after_the_fact and record.status not in VOTABLE:
+        raise ContractViolation(f"approval {item.approval_id} closed with its action")
 
 
 def check_limit_matches(check: LimitCheck, intent: ActionIntent) -> None:

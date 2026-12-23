@@ -22,20 +22,20 @@ from ..contracts.evidence import EventDomain
 from ..contracts.identity import Principal, WorkloadIdentity
 from ..contracts.judgment import SystemOne
 from ..contracts.risk import RiskTier
-from ..contracts.store import Store
+from ..contracts.store import EventDraft, Store
 from ..errors import ConfigurationError, ContractViolation, ProfileViolation
 from ..evidence import events
 from ..gateway.credentials import CredentialBroker
 from ..gateway.facts import FactDirectory
 from ..gateway.model_gateway import ModelGateway
-from ..gateway.transaction_guard import TransactionGuard
+from ..gateway.transaction_guard import SWEEP_EVERY, TransactionGuard
 from ..human.decisions import HumanDecisionService
 from ..ids import new_run_id
-from ..judgment import default_judge
+from ..judgment import default_judge, is_offline
 from ..knowledge.memory import MemoryPlane
 from ..knowledge.retrieval import RetrievalGateway
 from ..policy.engine import PolicyEngine
-from ..policy.pack import compose
+from ..policy.pack import PolicyPack, compose
 from ..policy.reads import reads_asked_for_a_key
 from ..registry.capability import CapabilityRegistry
 from ..registry.models import ModelCard, ModelCatalog, ModelStatus
@@ -109,6 +109,7 @@ class Platform:
         models.check(profile.labels)
         active_signer = signer or HmacSigner()
         active_store = store or MemoryStore(clock=clock)
+        active_judge = judge or default_judge()
 
         problems = _spec_problems(spec, registry, directory, pack_facts=pack.fact_names())
         problems += [
@@ -118,9 +119,27 @@ class Platform:
                 spec.capabilities, (profile.guardrails, *spec.domain_packs), profile.labels
             )
         ]
+        if judge is None and judge_model_id != OFFLINE_JUDGE_ID:
+            problems.append(
+                f"judge_model_id says {judge_model_id!r} and no judge was given, so the test "
+                "stand-in would answer under that name; pass judge="
+            )
+        if active_store.durable and getattr(active_signer, "made_up", False):
+            problems.append(
+                "the store outlives this process and the signing key does not. After a restart "
+                "every repeat would look new and happen again. Pass the same key at each start: "
+                "signer=HmacSigner({'k1': key}, 'k1', tag_key=other_key), or an EcdsaSigner "
+                "with a tag_key; on the command line, --key-file FILE"
+            )
         if environment == PRODUCTION:
             problems += _production_problems(
-                spec, active_store, active_signer, models, judge_model_id, clock().date()
+                spec,
+                active_store,
+                active_signer,
+                models,
+                judge_model_id,
+                clock().date(),
+                judge_offline=judge_model_id == OFFLINE_JUDGE_ID or is_offline(active_judge),
             )
         if problems:
             raise ProfileViolation(
@@ -140,10 +159,12 @@ class Platform:
             active_store,
             profile.labels,
             signer=active_signer,
-            judge=judge or default_judge(),
+            judge=active_judge,
             judge_model_id=judge_model_id,
         )
-        approvals = HumanDecisionService(store=active_store, signer=active_signer)
+        approvals = HumanDecisionService(
+            store=active_store, signer=active_signer, sign_in_window=policy.step_up_window
+        )
         agent_card = models.get(spec.agent_model) if spec.agent_model else None
         guard = TransactionGuard(
             registry=registry,
@@ -162,7 +183,7 @@ class Platform:
             audience=AUDIENCE,
             clock=clock,
         )
-        return Platform(
+        platform = Platform(
             spec=spec,
             environment=environment,
             store=active_store,
@@ -185,6 +206,47 @@ class Platform:
             ),
             clock=clock,
         )
+        platform._record_start(pack, judge_offline=is_offline(active_judge))
+        return platform
+
+    def _record_start(self, pack: PolicyPack, *, judge_offline: bool) -> None:
+        """Write down what is in force from now on, for whoever asks later.
+
+        Refuses to start when a pack was changed and kept its version, or when the tag key
+        is not the one this store was filled with. There is no list
+        of exceptions, because production has none: it meets the profile or does not start.
+        """
+        spec = self.spec
+        packs = [f"{part.label}={part.artifact_digest}" for part in pack.parts]
+        try:
+            self.store.append(
+                EventDraft(
+                    domain=EventDomain.POLICY,
+                    event_type=events.PLATFORM_STARTED,
+                    run_id=events.PLATFORM,
+                    tenant=events.PLATFORM,
+                    actor="platform",
+                    payload={
+                        "app": spec.name,
+                        "use_case_id": spec.use_case.id,
+                        "profile": spec.profile.id,
+                        "profile_version": spec.profile.version,
+                        "environment": self.environment,
+                        "policy_version": pack.label,
+                        "policy_digest": pack.artifact_digest,
+                        "policy_packs": packs,
+                        "registry_digest": self.registry.digest,
+                        "capability_count": len(self.registry.ids()),
+                        "store_durable": self.store.durable,
+                        "signer_algorithm": self.signer.algorithm,
+                        "tag_key_check": self.signer.tag("idempotency", "causeway/tag-key"),
+                        "default_retention": spec.profile.default_retention,
+                        "judge_offline": judge_offline,
+                    },
+                )
+            )
+        except ContractViolation as exc:
+            raise ConfigurationError(f"{spec.name} cannot start: {exc}") from None
 
     def begin(
         self,
@@ -205,10 +267,13 @@ class Platform:
         ``subject`` ties the run to one patient, customer or claimant; leave it out
         only when the work is about nobody in particular.
 
+        Also closes approvals that lapsed, of any run; see ``TransactionGuard.sweep``.
+
         A ``run_id`` that is already in use belongs to one person and one subject. Anyone
         else is refused: they would share its tokens, and its history would name the
         wrong person.
         """
+        self.guard.sweep(every=SWEEP_EVERY)
         ceiling = self.registry.ids() if capabilities is None else capabilities
         unknown = sorted(ceiling - self.registry.ids())
         if unknown:
@@ -281,8 +346,9 @@ class Platform:
         """Get a handle on a stored run, with fresh authority, after a pause or restart.
 
         The person must sign in again and must be the person who started it. The
-        purpose, subject, ceiling and constraints come from the store, not from the
-        caller. A declared emergency does not come back: it has to be declared again.
+        purpose, subject, ceiling, constraints and budget come from the store, not from the
+        caller, who can only give a tighter budget. A declared emergency does not come back:
+        it has to be declared again.
         """
         raw = self.store.load_run(run_id)
         if raw is None:
@@ -290,16 +356,19 @@ class Platform:
         owner = raw["owner"]
         if (owner["principal_id"], owner["tenant"]) != (principal.id, principal.tenant):
             raise ContractViolation("only the person who started a run can continue it")
-        return self.begin(
+        stored = RunBudget.from_json(raw["budget"]["ceilings"])
+        run = self.begin(
             principal=principal,
             workload=workload,
             purpose=owner["purpose"],
             capabilities=frozenset(owner["capabilities"]),
             subject=owner["subject"],
             constraints=_stored_constraints(owner["constraints"]),
-            budget=budget,
+            budget=stored.meet(budget) if budget else stored,
             run_id=run_id,
         )
+        run.budget.restore(raw["budget"])
+        return run
 
     def why(self, action_id: str, *, reader: str, reason: str) -> str:
         """The exact reason an action was refused, for an operator who may know it.
@@ -311,7 +380,11 @@ class Platform:
             for event in self.store.events()
             if event.action_id == action_id and event.protected_ref is not None
         ]
-        for event in reversed(found):
+        # Newest first. But once an action went stale that is how it ended, and a slower
+        # attempt that was refused afterwards does not explain it.
+        for event in sorted(
+            reversed(found), key=lambda item: item.event_type != events.ACTION_STALE
+        ):
             detail = self.store.protected(str(event.protected_ref), reader=reader, reason=reason)
             if "reason_code" in detail:
                 return str(detail["reason_code"])
@@ -400,6 +473,8 @@ def _production_problems(
     models: ModelCatalog,
     judge_model_id: str,
     today: date,
+    *,
+    judge_offline: bool,
 ) -> list[str]:
     """What the profile asks of a real deployment."""
     needs, problems = spec.profile.requirements, []
@@ -407,8 +482,11 @@ def _production_problems(
         problems.append("the store does not survive a restart; use SqliteStore or your own")
     if needs.asymmetric_signer and signer.shared_secret:
         problems.append("the signing key is shared; use an asymmetric signer")
-    if needs.forbid_offline_judge and judge_model_id == OFFLINE_JUDGE_ID:
-        problems.append("the offline judge is a test stand-in; name a validated judge model")
+    if needs.forbid_offline_judge and judge_offline:
+        problems.append(
+            "the offline judge is a test stand-in, whatever name it is given; pass judge= and "
+            "name a validated judge model"
+        )
     for model_id in filter(None, (judge_model_id, spec.agent_model)):
         card = models.get(model_id)
         if needs.validated_models and card.status is not ModelStatus.VALIDATED:

@@ -8,6 +8,7 @@ anyway. ``causeway lint PATH`` without ``--app`` reads files and runs nothing.
 from __future__ import annotations
 
 import importlib
+import os
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__
+from ..authority.signer import HmacSigner
 from ..contracts.identity import WorkloadIdentity
 from ..sdk.app import AppSpec
 from ..sdk.platform import Platform
@@ -48,13 +50,30 @@ class Target:
     """Where the module lives. What ``lint`` and ``gate`` read unless told otherwise."""
     built: Platform | None = None
 
-    def platform(self, store: str | None = None) -> Platform:
+    def platform(self, store: str | None = None, key_file: str | None = None) -> Platform:
         """The team's own platform, or a sandbox one around its spec."""
         if self.built is not None:
-            if store is not None:
-                raise CannotRun("this app brings its own platform and store; leave out --store")
+            if store is not None or key_file is not None:
+                raise CannotRun(
+                    "this app brings its own platform; leave out --store and --key-file"
+                )
             return self.built
-        return Platform.build(self.spec, store=SqliteStore(Path(store)) if store else None)
+        return Platform.build(
+            self.spec,
+            store=SqliteStore(Path(store)) if store else None,
+            signer=read_key(Path(key_file)) if key_file else None,
+        )
+
+
+def read_key(file: Path) -> HmacSigner:
+    """A sandbox signer from a file with at least 32 random characters."""
+    try:
+        mode, secret = file.stat().st_mode, file.read_bytes().strip()
+    except OSError as exc:
+        raise CannotRun(f"{file} cannot be read: {exc.strerror}") from exc
+    if os.name == "posix" and mode & 0o077:
+        raise CannotRun(f"{file} holds a key and others can open it: chmod 600 {file}")
+    return HmacSigner({"file": secret}, "file")
 
 
 def load_app(reference: str) -> Target:

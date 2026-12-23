@@ -15,6 +15,7 @@ from causeway.contracts.store import ActionStatus
 from causeway.errors import (
     ApprovalRequired,
     CausewayError,
+    ContractViolation,
     NotExecuted,
     OutcomeUnknown,
     PolicyDenied,
@@ -427,6 +428,7 @@ def test_a_process_that_was_only_slow_loses_cleanly(desk: Desk, what: str) -> No
     assert (str(caught.value), caught.value.retryable) == ("unavailable", True)
     assert desk.library.did(what) == 1
     assert desk.status(str(caught.value.action_id)) is S.DENIED
+    assert desk.platform.approvals.pending() == ()
     again = slow.act(what, asked, key="k")
     assert (again.result_class, again.action_id) == (ResultClass.DUPLICATE, other[0])
     assert desk.library.did(what) == 1
@@ -456,3 +458,30 @@ def test_only_a_proposal_expires(desk: Desk, status: S) -> None:
     with pytest.raises((ApprovalRequired, OutcomeUnknown)):
         desk.guard.resume(action_id, run_id=run.run_id)
     assert desk.status(action_id) is status
+
+
+def test_an_item_opened_just_before_the_action_was_lost_is_withdrawn(desk: Desk) -> None:
+    """The slow process had already put the question in the queue when the other one took
+    the key. Nobody may be asked about an action that is over."""
+    opened, save = [], desk.store.save_approval
+
+    def another_takes_the_key(item: Any) -> None:
+        save(item)
+        opened.append(item)
+        if len(opened) == 1:
+            desk.wait(minutes=6)
+            with pytest.raises(ApprovalRequired):
+                desk.run().act("refund_deposit", REFUND, key="k")
+
+    desk.store.save_approval = another_takes_the_key
+    with pytest.raises(PolicyDenied) as caught:
+        desk.run().act("refund_deposit", REFUND, key="k")
+    assert (str(caught.value), caught.value.retryable) == ("unavailable", True)
+    lost, kept = opened
+    assert lost.action_id == caught.value.action_id
+    assert [i.approval_id for i in desk.platform.approvals.pending()] == [kept.approval_id]
+    with pytest.raises(ContractViolation, match="closed with its action"):
+        desk.vote(lost.approval_id)
+    desk.vote(kept.approval_id)
+    assert desk.guard.resume(kept.action_id, run_id=kept.run_id).verified is True
+    assert desk.library.did("refund_deposit") == 1

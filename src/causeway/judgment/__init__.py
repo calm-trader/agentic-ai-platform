@@ -37,6 +37,7 @@ __all__ = [
     "egress_questions",
     "groundedness_questions",
     "injection_questions",
+    "is_offline",
     "read_guardrails",
     "render_state",
     "risk_tier_question",
@@ -72,3 +73,13 @@ def default_judge(*, cues: tuple[Cue, ...] = ()) -> SystemOne:
     yourself and give it a card in the model catalog.
     """
     return OfflineSystemOne(cues=BASIC_CUES + cues)
+
+
+def is_offline(judge: SystemOne) -> bool:
+    """Whether the test stand-in answers behind ``judge``, whatever it is called.
+
+    A class of your own that asks the stand-in inside cannot be seen from here.
+    """
+    while isinstance(judge, CountingJudge):
+        judge = judge.inner
+    return isinstance(judge, OfflineSystemOne) or judge.model_id == OfflineSystemOne().model_id

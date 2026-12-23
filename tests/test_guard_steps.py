@@ -19,20 +19,23 @@ import pytest
 
 from causeway.contracts.action import ResultClass
 from causeway.contracts.delegation import BreakGlass
+from causeway.contracts.human import DecisionOutcome, Vote
 from causeway.contracts.store import ActionStatus
-from causeway.errors import ApprovalRequired, CausewayError, PolicyDenied
+from causeway.errors import ApprovalRequired, CausewayError, ContractViolation, PolicyDenied
 from causeway.evidence import events
 from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS
 from causeway.policy.pack import Rule, RuleEffect
 from causeway.sdk import AgentRun
 from causeway.stores import codec
 from guard_kit import (
+    LEAD,
     LEND,
     MOVE,
     NOTICE,
     NOW,
     READ,
     REFUND,
+    SECOND_LEAD,
     SELL,
     Desk,
     raising,
@@ -154,9 +157,15 @@ def an_envelope_changed_in_the_store_stops_there(desk: Desk) -> bool:
 
 
 def nobody_voted_so_nothing_runs(desk: Desk) -> bool:
-    _, pause = desk.waiting()
+    """``begin_action`` counts again. The early count spares the broker, and it alone checks
+    signatures, so a vote written straight into the database is not one."""
+    _, pause = desk.approved()
+    with desk.store._transaction() as db:
+        (body,) = db.execute("SELECT body FROM votes").fetchone()
+        forged = replace(codec.loads(body, Vote), approver_id="lead-nobody")
+        db.execute("UPDATE votes SET body = ?", (codec.dumps(forged),))
     error_of(lambda: desk.resume(pause))
-    return desk.library.did("refund_deposit") == 0
+    return desk.library.did("refund_deposit") == 0 and desk.broker.minted == 0
 
 
 def withdrawn_while_the_judge_thinks(desk: Desk) -> bool:
@@ -170,7 +179,8 @@ def switch_thrown_while_the_judge_thinks(desk: Desk) -> bool:
         "domain:lending", off=True, by="ops", reason="incident"
     )
     error_of(lambda: desk.run().act("lend_tool", LEND, key="k"))
-    return desk.library.did("lend_tool") == 0
+    # ``begin_action`` would still stop it, with a live credential already out there.
+    return desk.library.did("lend_tool") == 0 and desk.broker.minted == 0
 
 
 def an_emergency_is_reviewed(desk: Desk) -> bool:
@@ -449,3 +459,53 @@ def test_the_review_cannot_stand_in_for_the_approval(desk: Desk) -> None:
     with pytest.raises(ApprovalRequired):
         run.act("refund_deposit", REFUND, key="k-1")
     assert reviews(desk) == [] and not desk.library.landed
+
+
+# -- who votes, and when ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("age", [timedelta(minutes=5, seconds=1), -timedelta(seconds=1), None])
+def test_a_reviewer_signs_in_again_before_deciding(desk: Desk, age: timedelta | None) -> None:
+    """A strong sign-in from this morning says who came in, not who is at the screen."""
+    _, pause = desk.waiting()
+    item = desk.platform.approvals.look(pause.approval_id, reader=LEAD.id, reason="to decide")
+
+    def vote(proven: Any) -> None:
+        desk.platform.approvals.vote(
+            approval_id=item.approval_id,
+            approver=replace(LEAD, authenticated_at=proven),
+            outcome=DecisionOutcome.APPROVED,
+            packet_digest=item.packet_digest,
+            now=desk.now,
+        )
+
+    with pytest.raises(ContractViolation, match="sign in again"):
+        vote(None if age is None else desk.now - age)
+    assert desk.store.approval(item.approval_id)[1] == ()
+    vote(desk.now - timedelta(minutes=5))
+    assert desk.resume(pause).verified is True
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("outcome", [DecisionOutcome.APPROVED, DecisionOutcome.DENIED])
+def test_a_late_emergency_review_still_counts(
+    desk: Desk, late: bool, outcome: DecisionOutcome
+) -> None:
+    """The action already ran, so refusing the answer would only lose the finding."""
+    _, pause = emergency(desk)
+    desk.resume(pause)
+    (review,) = reviews(desk)
+    if late:
+        desk.wait(days=30)
+    desk.vote(review, SECOND_LEAD, outcome)
+    event = desk.events(events.VOTE_CAST)[-1]
+    assert (event.payload["approval_id"], event.payload["late"]) == (review, late)
+    tally = desk.platform.approvals.tally(review, now=desk.now)
+    assert tally.standing.value == outcome.value
+
+
+def test_a_late_vote_on_an_ordinary_action_is_refused(desk: Desk) -> None:
+    _, pause = desk.waiting()
+    desk.wait(hours=5)
+    with pytest.raises(ContractViolation, match="closed"):
+        desk.vote(pause.approval_id)

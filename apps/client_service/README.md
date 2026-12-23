@@ -19,7 +19,7 @@ flowchart LR
 | `dispute.provisional_credit` | R3 | An open Regulation E dispute, a dispute manager, 500 at most, one for each dispute, 1,000 for each customer in 30 days. |
 | `payee.set_up` | R3 | The customer signed a request with these exact details, and a second person agrees. |
 | `wire.release` | R4 | A call-back to the payee, a customer instruction, no payment hold, a fresh sign-in, two approvers. Nobody who set up or approved the payee may ask or approve. 50,000 a day for each payee, 75,000 for each customer. |
-| `message.send` | R3 | A registered principal approves the exact text. 25 copies of one piece in 30 days. |
+| `message.send` | R3 | A registered principal approves the exact text. 25 copies of one piece in 30 days, and only of a piece on the register of communications. |
 | `research.lookup` | R1 | Published fields for everyone allowed. The deal note only inside the information barrier. |
 | `restricted.case_action` | R5 | Prohibited. The name is neutral because capability names appear in open evidence. |
 
@@ -49,6 +49,6 @@ The stories include a payment split into pieces, one person trying both halves o
 - The evidence chain shows that a record was changed. Alone it meets neither electronic record option of SEC Rule 17a-4(f).
 - A hold or a missing call-back gives the same answer, so a refusal does not hint at a suspicious activity report. The exact reason is in restricted evidence. Control who reads it.
 - A bare three digit card code has no shape. It is found next to its name only. Keep card entry out of the chat.
-- Messages are counted by `piece_id`. Near copies under different ids are not counted together. The principal who reads every message is the control for that.
+- Messages are counted by `piece_id`, which has to be on the register. The same text under two registered ids is not counted together. The principal who reads every message is the control for that.
 - Deadlines cover the ordinary case: 10 business days and 45 days, or 30 and 90. The longer Regulation E periods for new accounts and certain transfers are not modelled. For Regulation Z, two billing cycles can end before day 90. Provisional credit here stops at 500. Regulation E asks for the full amount of the alleged error, so larger ones need another path.
 - Nothing here screens for sanctions. Screen every party in your own system and add the result as a fact.

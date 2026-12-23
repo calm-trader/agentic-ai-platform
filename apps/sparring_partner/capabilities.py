@@ -67,6 +67,7 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             summary=asked["summary"],
             severity=asked["severity"],
             findings=tuple(asked.get("findings", ())),
+            opened_by=intent.principal_id,
         )
         desk.cases[case.id] = case
         desk.wrote(grant.idempotency_key, case.id)

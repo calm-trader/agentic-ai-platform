@@ -114,6 +114,8 @@ class Bank:
     advisers: dict[str, frozenset[str]] = field(default_factory=dict)
     """Staff member to the customers they look after."""
     issuers: dict[str, Issuer] = field(default_factory=dict)
+    pieces: set[str] = field(default_factory=set)
+    """The register of communications: every piece the firm has put on file."""
     wires: dict[str, tuple[str, str, Decimal]] = field(default_factory=dict)
     messages: dict[str, tuple[str, str]] = field(default_factory=dict)
     credits: dict[str, tuple[str, Decimal]] = field(default_factory=dict)
@@ -262,6 +264,7 @@ class BankRecords:
             "wire_instruction_on_file": self._instruction,
             "payment_clear": self._clear,
             "customer_is_mine": self._mine,
+            "piece_on_register": self._piece,
             "inside_information_barrier": self._inside,
         }
 
@@ -318,6 +321,9 @@ class BankRecords:
         mine = self._bank.advisers.get(request.principal_id, frozenset())
         return request.subject in mine, f"assignment:{request.principal_id}"
 
+    def _piece(self, request: FactRequest) -> Answer:
+        return request.resource in self._bank.pieces, "communications-register"
+
     def _inside(self, request: FactRequest) -> Answer:
         issuer = self._bank.issuers.get(request.resource or "")
         inside = issuer is not None and request.principal_id in issuer.insiders
@@ -350,6 +356,7 @@ def sample_bank(clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> Ba
         "emp-dora": frozenset({"cust-100", "cust-200"}),
         "emp-milo": frozenset({"cust-100", "cust-200"}),
     }
+    bank.pieces = {"pce-review", "pce-dispute"}
     bank.issuers = {
         "iss-alder": Issuer(
             "iss-alder",

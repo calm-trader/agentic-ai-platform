@@ -30,12 +30,14 @@ from ..contracts.human import ApprovalItem, Vote
 from ..contracts.limits import LimitCheck
 from ..contracts.store import (
     COUNTS_TOWARD_LIMITS,
+    ENDED_RUNS,
     HOLDS_KEY,
     SETTLED,
     ActionRecord,
     ActionStatus,
     ChainHead,
     EventDraft,
+    StartConditions,
 )
 from ..errors import (
     ContractViolation,
@@ -49,7 +51,7 @@ from ..evidence import events as names
 from ..evidence.chain import EMPTY, check_link, event_from_json, protected_digest
 from . import _redact, _rules, codec
 
-SCHEMA_VERSION: Final = 2
+SCHEMA_VERSION: Final = 3
 APPLICATION_ID: Final = 0x43575331
 """Marks the file as a Causeway store, so another program's file is refused."""
 
@@ -72,6 +74,7 @@ SCHEMA: Final = (
         principal_id TEXT NOT NULL,
         subject TEXT,
         resource TEXT,
+        resource_tag TEXT,
         amount TEXT,
         currency TEXT,
         idempotency_key TEXT,
@@ -93,6 +96,7 @@ SCHEMA: Final = (
     "CREATE INDEX actions_status ON actions (status)",
     "CREATE INDEX actions_run ON actions (run_id)",
     "CREATE INDEX actions_resource ON actions (resource)",
+    "CREATE INDEX actions_resource_tag ON actions (resource_tag)",
     """
     CREATE TABLE nonces (
         nonce TEXT PRIMARY KEY,
@@ -303,8 +307,9 @@ class SqlStore:
                 raise KeyConflict("another live action holds this idempotency key")
             db.execute(
                 "INSERT INTO actions (action_id, action_digest, run_id, tenant, capability, "
-                " principal_id, subject, resource, amount, currency, idempotency_key, status, body)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " principal_id, subject, resource, resource_tag, amount, currency,"
+                " idempotency_key, status, body)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     intent.action_id,
                     # Now, while the salt exists. Disposal destroys it.
@@ -315,6 +320,7 @@ class SqlStore:
                     intent.principal_id,
                     intent.subject,
                     intent.resource,
+                    record.resource_tag or None,
                     # Text, never REAL: SQLite would add money up in floating point.
                     None if intent.amount is None else str(intent.amount),
                     intent.currency,
@@ -390,8 +396,7 @@ class SqlStore:
         *,
         expected: ActionStatus,
         approval_id: str | None,
-        limits: Sequence[LimitCheck],
-        now: datetime,
+        conditions: StartConditions,
         event: EventDraft,
         **changes: Any,
     ) -> ActionRecord:
@@ -407,14 +412,8 @@ class SqlStore:
             record = self._load_action(db, action_id)
             if record.status is not expected:
                 raise ReplayDetected(f"action {action_id} is already {record.status}")
-            item, spent = None, False
-            if approval_id is not None:
-                item, spent = self._load_approval(db, approval_id)
-            _rules.check_approval(record, item, spent=spent)
-            for check in limits:
-                _rules.check_limit_matches(check, record.intent)
-                _rules.check_headroom(check, *self._spent(db, check, now))
-            self._note_windows(db, limits)
+            now = self._still_holds(db, record, approval_id, conditions)
+            self._note_windows(db, conditions.limits)
             if approval_id is not None:
                 db.execute("UPDATE approvals SET spent = 1 WHERE approval_id = ?", (approval_id,))
                 changes["approval_id"] = approval_id
@@ -428,6 +427,88 @@ class SqlStore:
             )
             self._append(db, event, by_store=True)
         return record
+
+    def _still_holds(
+        self,
+        db: sqlite3.Connection,
+        record: ActionRecord,
+        approval_id: str | None,
+        conditions: StartConditions,
+    ) -> datetime:
+        """Everything that can change after the decision is read again inside
+        ``begin_action``'s transaction.
+
+        Add to this function, not beside it. Between the guard's last look and this
+        transaction lies a call to a credential broker, which can take seconds. A denial, a
+        switch or a cancellation that is on file by now must win. Returns the time it all
+        held.
+        """
+        intent = record.intent
+        item, spent = None, False
+        votes: list[Vote] = []
+        if approval_id is not None:
+            item, spent = self._load_approval(db, approval_id)
+            votes = self._votes(db, approval_id)
+        _rules.check_approval(record, item, spent=spent)
+        run = db.execute("SELECT state FROM runs WHERE run_id = ?", (intent.run_id,)).fetchone()
+        _rules.check_not_stopped(
+            run_status=None if run is None else codec.loads(run[0], dict).get("status"),
+            switched_off=self._switched_off(db, conditions.switches),
+        )
+        now = conditions.clock()  # after the lock was taken, however long that took
+        behind = self._people_behind(db, record, conditions.conflicts_with)
+        _rules.check_people(record, item, votes, behind=behind, now=now)
+        _rules.check_fresh(
+            record,
+            envelope=item is None,
+            grant=conditions.grant_expires_at,
+            facts=conditions.facts_expire_at,
+            now=now,
+        )
+        for check in conditions.limits:
+            _rules.check_limit_matches(check, intent)
+            _rules.check_headroom(check, *self._spent(db, check, now))
+        return now
+
+    def people_behind(self, action_id: str, capabilities: frozenset[str]) -> frozenset[str]:
+        """Who did one of these on the same resource. See ``Store.people_behind``."""
+        with self._reading() as db:
+            return self._people_behind(db, self._load_action(db, action_id), capabilities)
+
+    @staticmethod
+    def _people_behind(
+        db: sqlite3.Connection, record: ActionRecord, capabilities: frozenset[str]
+    ) -> frozenset[str]:
+        intent = record.intent
+        if intent.resource is None or not capabilities:
+            return frozenset()
+        marks = ", ".join("?" * len(capabilities))
+        did = (
+            "SELECT action_id, principal_id FROM actions WHERE tenant = ? AND action_id <> ?"
+            f" AND (resource = ? OR resource_tag = ?) AND capability IN ({marks})"
+            f" AND status NOT IN ({_sql_set(_rules.CAME_TO_NOTHING)})"
+        )
+        values = (
+            intent.tenant,
+            intent.action_id,
+            intent.resource,
+            record.resource_tag,
+            *sorted(capabilities),
+        )
+        rows = db.execute(
+            f"WITH did AS ({did}) SELECT principal_id FROM did UNION SELECT v.approver_id"
+            " FROM did JOIN approvals p ON p.action_id = did.action_id"
+            " JOIN votes v ON v.approval_id = p.approval_id",
+            values,
+        )
+        return frozenset(row[0] for row in rows)
+
+    @staticmethod
+    def _votes(db: sqlite3.Connection, approval_id: str) -> list[Vote]:
+        rows = db.execute(
+            "SELECT body FROM votes WHERE approval_id = ? ORDER BY n", (approval_id,)
+        ).fetchall()
+        return [codec.loads(row[0], Vote) for row in rows]
 
     def spend(
         self, checks: Sequence[LimitCheck], *, now: datetime
@@ -535,8 +616,10 @@ class SqlStore:
                 "SELECT 1 FROM approvals WHERE approval_id = ?", (item.approval_id,)
             ).fetchone():
                 raise ContractViolation(f"approval {item.approval_id} already exists")
-            if self._load_action(db, item.action_id).intent.digest != item.action_digest:
+            action = self._load_action(db, item.action_id)
+            if action.intent.digest != item.action_digest:
                 raise DigestMismatch("the approval item describes a different action")
+            _rules.check_votable(item, action)
             db.execute(
                 "INSERT INTO approvals (approval_id, action_id, queue, after_the_fact, body)"
                 " VALUES (?, ?, ?, ?, ?)",
@@ -553,10 +636,8 @@ class SqlStore:
         """An item, every vote cast on it, and whether it has been spent."""
         with self._reading() as db:
             item, spent = self._load_approval(db, approval_id)
-            rows = db.execute(
-                "SELECT body FROM votes WHERE approval_id = ? ORDER BY n", (approval_id,)
-            ).fetchall()
-        return item, tuple(codec.loads(row[0], Vote) for row in rows), spent
+            votes = self._votes(db, approval_id)
+        return item, tuple(votes), spent
 
     def add_vote(self, vote: Vote, event: EventDraft) -> None:
         """Record one vote and its event. One vote per person per item."""
@@ -564,8 +645,10 @@ class SqlStore:
             item, spent = self._load_approval(db, vote.approval_id)
             if spent:
                 raise ReplayDetected(f"approval {vote.approval_id} was already spent")
-            if self._load_action(db, item.action_id).redacted:
+            action = self._load_action(db, item.action_id)
+            if action.redacted:
                 raise ContractViolation("what this item was about has been disposed of")
+            _rules.check_votable(item, action)
             if (vote.action_digest, vote.packet_digest) != (item.action_digest, item.packet_digest):
                 raise DigestMismatch("the vote is about something else")
             if db.execute(
@@ -580,12 +663,14 @@ class SqlStore:
             self._append(db, event)
 
     def approvals(self, *, queue: str | None = None) -> tuple[ApprovalItem, ...]:
-        """Unspent items, oldest first. Without those whose content was disposed of."""
+        """Items somebody can still decide, oldest first. See ``Store.approvals``."""
         where, values = _where(spent=0, queue=queue)
         with self._reading() as db:
             rows = db.execute(
                 f"SELECT body FROM approvals{where} AND action_id NOT IN"
-                " (SELECT action_id FROM actions WHERE redacted = 1) ORDER BY n",
+                " (SELECT action_id FROM actions WHERE redacted = 1)"
+                " AND (after_the_fact = 1 OR action_id IN (SELECT action_id FROM actions"
+                f" WHERE status IN ({_sql_set(_rules.VOTABLE)}))) ORDER BY n",
                 values,
             ).fetchall()
         return tuple(codec.loads(row[0], ApprovalItem) for row in rows)
@@ -602,8 +687,14 @@ class SqlStore:
     # -- evidence -------------------------------------------------------------
 
     def append(self, event: EventDraft) -> EvidenceEvent:
-        """Append one event to the chain."""
+        """Append one event to the chain. See ``Store.append`` for a platform's start."""
         with self._transaction() as db:
+            if event.event_type == names.PLATFORM_STARTED:
+                earlier = db.execute(
+                    "SELECT payload FROM events WHERE run_id = ? AND event_type = ?",
+                    (names.PLATFORM, names.PLATFORM_STARTED),
+                )
+                _rules.check_start(event, [codec.loads(row[0], dict) for row in earlier])
             return self._append(db, event)
 
     def events(
@@ -819,11 +910,14 @@ class SqlStore:
     def _drop_runs(
         self, db: sqlite3.Connection, cutoff: str, retention_class: str
     ) -> list[tuple[str, str]]:
-        """Checkpoints, once every action of the run is gone. A run that never acted
-        has only the default class to go by."""
+        """The state of ended runs, once every action of the run is gone. One that has not
+        ended can still go on, and would then have lost its place, its budget and its owner.
+        A run that never acted has only the default class to go by."""
+        ended = ", ".join(f"'{status}'" for status in sorted(ENDED_RUNS))
         rows = db.execute(
             "SELECT coalesce((SELECT tenant FROM events e WHERE e.run_id = r.run_id LIMIT 1), ?),"
             " r.run_id FROM runs r WHERE r.saved_at < ?"
+            f" AND json_extract(r.state, '$.status') IN ({ended})"
             " AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.run_id = r.run_id AND redacted = 0)"
             " AND CASE WHEN EXISTS (SELECT 1 FROM actions a WHERE a.run_id = r.run_id)"
             "  THEN EXISTS (SELECT 1 FROM actions a WHERE a.run_id = r.run_id"
@@ -962,9 +1056,12 @@ class SqlStore:
     # -- runs and switches ----------------------------------------------------
 
     def save_run(self, run_id: str, state: Mapping[str, Any]) -> None:
-        """Checkpoint a workflow run. Contract types and Decimals come back as they were."""
+        """Checkpoint a run. Contract types and Decimals come back as they were."""
         text = codec.dumps(dict(state))
         with self._transaction() as db:
+            row = db.execute("SELECT state FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if row is not None and codec.loads(row[0], dict).get("status") in ENDED_RUNS:
+                raise ContractViolation(f"run {run_id} has ended")
             db.execute(
                 "INSERT OR REPLACE INTO runs VALUES (?, ?, ?)",
                 (run_id, to_rfc3339(self._clock()), text),
@@ -1013,7 +1110,11 @@ class SqlStore:
     def switched_off(self, scopes: Sequence[str]) -> str | None:
         """The first of ``scopes`` that is switched off, if any."""
         with self._reading() as db:
-            off = {row[0] for row in db.execute("SELECT scope FROM switches")}
+            return self._switched_off(db, scopes)
+
+    @staticmethod
+    def _switched_off(db: sqlite3.Connection, scopes: Sequence[str]) -> str | None:
+        off = {row[0] for row in db.execute("SELECT scope FROM switches")}
         return next((scope for scope in scopes if scope in off), None)
 
 

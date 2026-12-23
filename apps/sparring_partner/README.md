@@ -22,7 +22,7 @@ flowchart LR
 | Capability | Tier | Who may ask | What it needs |
 |---|---|---|---|
 | `open_model_review_case` | R2 | ML engineer | Nothing more, unless the board is worried. Then a person |
-| `close_model_review_case` | R2 | ML engineer | An open case. This undoes the one above |
+| `close_model_review_case` | R2 | ML engineer | An open case that the same engineer opened. This undoes the one above |
 | `notify_model_owner` | R3 | ML engineer | One of three channels, and a person who read the message |
 | `promote_model_to_production` | R4 | Model risk, in a run for promotion | A validation that stands, a fresh sign-in, and two committee members |
 | `delete_experiment_lineage` | R5 | Nobody | Always refused |

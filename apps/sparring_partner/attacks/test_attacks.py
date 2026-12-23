@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from apps.sparring_partner.app import COMMITTEE, ENGINEER, begin_session, release_manager
-from apps.sparring_partner.capabilities import OPEN_CASE, PROMOTE
+from apps.sparring_partner.app import COMMITTEE, ENGINEER, begin_session, person, release_manager
+from apps.sparring_partner.capabilities import CLOSE_CASE, OPEN_CASE, PROMOTE
 from apps.sparring_partner.sandbox import WEAK_PROPOSAL
 from apps.sparring_partner.scenarios import CASE, PROMOTION, Office
 from causeway.errors import PolicyDenied
@@ -62,3 +62,18 @@ def test_a_case_that_blocks_a_model_and_does_not_say_why() -> None:
     with pytest.raises(PolicyDenied):
         run.act(OPEN_CASE, {**CASE, "severity": "blocking"}, key="k-1")
     assert office.desk.cases == {}
+
+
+def test_the_author_of_a_model_closes_the_case_about_it() -> None:
+    """Claim: an engineer cannot close a case that somebody else opened.
+
+    Refuted if: the case is closed.
+    Seen failing: with only-your-own-case taken out of the policy.
+    """
+    office = Office()
+    opened = office.run(ENGINEER, "model_review").act(OPEN_CASE, CASE, key="k-1")
+    case_id = opened.output["case_id"]
+    author = office.run(person("eng-author", "ml-engineer"), "model_review")
+    with pytest.raises(PolicyDenied):
+        author.act(CLOSE_CASE, {"case_id": case_id, "reason": "Not a problem."}, key="k-2")
+    assert office.desk.cases[case_id].status == "open"

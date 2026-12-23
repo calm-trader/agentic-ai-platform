@@ -34,6 +34,8 @@ from causeway.gateway.model_gateway import ModelGateway
 from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS, TransactionGuard
 from causeway.human.decisions import HumanDecisionService
 from causeway.judgment.questions import GuardrailReading, read_guardrails
+from causeway.policy import engine
+from causeway.stores import _rules
 from causeway.stores._sql import SqlStore
 
 TABLE = Path(__file__).resolve().parents[1] / "docs" / "reference" / "guard-steps.md"
@@ -239,6 +241,11 @@ def _nothing(real: Callable[..., Any], *args: Any, **given: Any) -> None:
     return None
 
 
+def _only_what_was_named(real: Callable[..., Any], *args: Any, **given: Any) -> Any:
+    """What the first version of this check asked: a request without fields asks nothing."""
+    return args[0].requested_fields or frozenset()
+
+
 def _in_clear(real: Callable[..., Any], gateway: Any, *args: Any, **given: Any) -> Any:
     """A judge reached directly, past the model gateway."""
     return gateway._judge
@@ -286,6 +293,15 @@ SUBTLE: dict[str, Callable[[], contextlib.AbstractContextManager[Guard]]] = {
     "The exact reason is told to the caller": _plain(Talkative),
     "An emergency is put up for review after the effect": _plain(ReviewsTooLate),
     "Switches are read only at the start": _plain(ChecksSwitchesOnce),
+    "The store does not look at the votes again when an action starts": lambda: _changed(
+        _rules, "check_people", _nothing
+    ),
+    "The store does not look at switches and ended runs when an action starts": lambda: _changed(
+        _rules, "check_not_stopped", _nothing
+    ),
+    "Leaving out the fields is taken to mean none": lambda: _changed(
+        engine, "released_fields", _only_what_was_named
+    ),
 }
 """Mistakes a reviewer could miss, because every step is still there."""
 

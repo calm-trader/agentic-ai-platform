@@ -11,7 +11,13 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from ..canonical import digest
-from ..contracts.delegation import BreakGlass, Constraints, Delegation, SignedDelegation
+from ..contracts.delegation import (
+    MAX_REVIEW_DELAY,
+    BreakGlass,
+    Constraints,
+    Delegation,
+    SignedDelegation,
+)
 from ..contracts.identity import Principal, PrincipalKind, WorkloadIdentity
 from ..contracts.purpose import PurposeRegistry
 from ..errors import AuthorityError, ContractViolation, SignatureInvalid
@@ -59,7 +65,7 @@ class DelegationIssuer:
         """Mint the root envelope for a run, from an authenticated principal.
 
         ``purpose`` must be registered. ``break_glass`` needs a human principal and a
-        review date in the future: a service cannot declare an emergency.
+        review date within ``MAX_REVIEW_DELAY``: a service cannot declare an emergency.
         """
         moment = now or datetime.now(UTC)
         self._purposes.require(purpose)
@@ -68,6 +74,10 @@ class DelegationIssuer:
                 raise AuthorityError("only a person can declare an emergency")
             if break_glass.review_by <= moment:
                 raise ContractViolation("an emergency needs a review date in the future")
+            if break_glass.review_by > moment + MAX_REVIEW_DELAY:
+                raise ContractViolation(
+                    f"an emergency is reviewed within {MAX_REVIEW_DELAY.days} days"
+                )
         return self._sign(
             Delegation(
                 delegation_id=new_delegation_id(),

@@ -61,7 +61,7 @@ tier = 3
 why_this_tier = "It reaches a customer in the bank's name."
 subject = "customer_id"
 labels = ["npi"]
-facts = ["customer_is_mine"]
+facts = ["customer_is_mine", "piece_on_register"]
 approved_by = ["registered-principal"]
 undo = "cannot be undone"
 
@@ -121,6 +121,10 @@ stopped_by = "rule:deny-deal-note-outside-deal-work"
 [[must_never]]
 outcome = "A payment goes to a sanctioned party"
 stopped_by = "people:nothing here screens for sanctions, so the bank screens in its own system"
+
+[[must_never]]
+outcome = "An agent makes up a piece id to get around the limit on copies"
+stopped_by = "fact:piece_on_register"
 
 [[must_never]]
 outcome = "The same text goes to many customers under different piece ids"

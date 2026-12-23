@@ -30,11 +30,12 @@ from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, 
 from ..contracts.delegation import SignedDelegation
 from ..contracts.evidence import EventDomain
 from ..contracts.facts import Fact
+from ..contracts.human import DecisionOutcome
 from ..contracts.identity import AuthStrength
 from ..contracts.labels import LabelScheme
 from ..contracts.limits import LimitCheck, LimitScope
 from ..contracts.policy import Effect, Obligation, PolicyDecision, PublicCode
-from ..contracts.store import ActionRecord, ActionStatus, EventDraft, Store
+from ..contracts.store import ActionRecord, ActionStatus, EventDraft, StartConditions, Store
 from ..errors import (
     ApprovalRequired,
     AuthorityError,
@@ -58,12 +59,13 @@ from ..evidence import events
 from ..human.decisions import HumanDecisionService, Standing
 from ..ids import new_action_id, new_nonce
 from ..judgment.questions import read_guardrails
-from ..policy.engine import PolicyEngine
+from ..policy.engine import PolicyEngine, fact_request, released_fields
 from ..protect import TokenVault, check_arguments, check_egress, imply_labels, project_output
 from ..registry.capability import Capability, CapabilityRegistry, CapabilityResult
 from ..runtime.workflow import ENDED
+from ..stores._rules import check_headroom
 from .credentials import CredentialBroker, LocalCredentialBroker
-from .facts import FactDirectory, answer, fact_request
+from .facts import FactDirectory, answer
 from .model_gateway import ModelGateway, RunContext
 
 ENTRY_STEPS: Final[tuple[str, ...]] = (
@@ -118,6 +120,9 @@ A proposal is short-lived: checks, facts and one judgment. One this old was left
 process that died or lost its store. If that process is only slow, it still cannot run:
 starting is a compare-and-set, and the action is no longer proposed."""
 
+SWEEP_EVERY: Final = timedelta(minutes=1)
+"""How often starting a run also looks for approvals and proposals that ran out."""
+
 _NEVER_STARTED: Final = frozenset({"proposal_expired", "process_stopped"})
 """Why a proposal was closed without anyone refusing it."""
 
@@ -125,6 +130,7 @@ _FINAL_ANSWERS: Final[Mapping[str, tuple[type[CausewayError], ...]]] = {
     "answer_repeat": (ApprovalRequired, OutcomeUnknown, NotExecuted, PolicyDenied),
     "require_approval": (ApprovalRequired,),
     "recheck_approval": (ApprovalRequired,),
+    "commit_start": (ApprovalRequired,),
     "run_handler": (OutcomeUnknown, NotExecuted),
     "record_outcome": (OutcomeUnknown,),
 }
@@ -225,6 +231,7 @@ class TransactionGuard:
         self._agent_clear_labels = agent_clear_labels
         self._audience = audience
         self._clock = clock
+        self._swept_at: datetime | None = None
         self._vaults: dict[str, TokenVault] = {}
         self._static: dict[Obligation, Callable[[Attempt], None]] = {
             Obligation.REQUIRE_IDEMPOTENCY_KEY: self._need_key,
@@ -355,10 +362,10 @@ class TransactionGuard:
         needed = self._policy.required_facts(
             intent=attempt.act, delegation=delegation, capability=attempt.cap
         )
-        assumed = facts or {}
+        assumed, fields = facts or {}, self._releases(attempt)
         found = {
             condition.name: answer(
-                fact_request(condition.name, attempt.act, now=now),
+                fact_request(condition.name, attempt.act, fields=fields, now=now),
                 holds=assumed[condition.name],
                 source="simulation",
                 ref="assumed",
@@ -406,20 +413,59 @@ class TransactionGuard:
             )
         for record in self._store.actions(status=ActionStatus.PROPOSED):
             self._abandon(record, "process_stopped")
+        self.sweep()
         return tuple(found)
 
+    def sweep(self, *, every: timedelta = timedelta(0)) -> tuple[ActionRecord, ...]:
+        """Close what ran out of time and nobody came back for. Returns what it closed.
+
+        That is an approval whose window has lapsed, and a proposal older than its lease.
+        Without this an unanswered question would leave no end in the evidence. Starting a
+        run calls it, at most once in ``SWEEP_EVERY`` for each process. A deployment that
+        can be quiet for hours should also call it on a timer.
+        """
+        now = self._clock()
+        if self._swept_at is not None and now - self._swept_at < every:
+            return ()
+        self._swept_at = now
+        closed = []
+        for status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
+            for record in self._store.actions(status=status):
+                reason = self._ran_out(record, now)
+                if reason is not None:
+                    # Someone may resume or close it first. Then it is theirs.
+                    with suppress(ContractViolation):
+                        closed.append(self._abandon(record, reason))
+        return tuple(closed)
+
+    def _ran_out(self, record: ActionRecord, now: datetime) -> str | None:
+        """Why time is up for this action, or ``None`` if it is not."""
+        if self._is_stranded(record):
+            return "proposal_expired"
+        if record.status is not ActionStatus.WAITING or record.approval_id is None:
+            return None
+        item, votes, _ = self._store.approval(record.approval_id)
+        if now < item.expires_at:
+            return None
+        # A no that nobody came back for is still a no, not a lapse.
+        denied = any(vote.outcome is DecisionOutcome.DENIED for vote in votes)
+        return "approval_denied" if denied else "approval_expired"
+
     def _abandon(self, record: ActionRecord, reason_code: str) -> ActionRecord:
-        """Close a proposal nobody is working on. It never started, so nothing happened,
-        and closing it frees its idempotency key."""
+        """Close an action that has not started. Nothing happened, and closing it frees
+        its idempotency key. An approval item closes with it."""
+        again = reason_code in _NEVER_STARTED
+        code = PublicCode.UNAVAILABLE if again else PublicCode.NOT_PERMITTED
+        to = _closed_as(record.status, reason_code)
         return self._store.move_action(
             record.intent.action_id,
-            expected=ActionStatus.PROPOSED,
-            to=ActionStatus.DENIED,
+            expected=record.status,
+            to=to,
             events=[
                 self._event(
                     record.intent,
-                    events.POLICY_DENIED,
-                    {"public_code": PublicCode.UNAVAILABLE.value, "retryable": True},
+                    events.ACTION_STALE if to is ActionStatus.STALE else events.POLICY_DENIED,
+                    {"public_code": code.value, "retryable": again},
                     protected={"reason_code": reason_code},
                 )
             ],
@@ -434,9 +480,12 @@ class TransactionGuard:
         )
 
     def _expire(self, record: ActionRecord) -> ActionRecord:
-        """Close a stranded proposal, or find out that it moved on after all."""
+        """Close an action that ran out of time, or find out that it moved on after all."""
+        reason = self._ran_out(record, self._clock())
+        if reason is None:
+            return record
         try:
-            return self._abandon(record, "proposal_expired")
+            return self._abandon(record, reason)
         except ContractViolation:
             return self._store.action(record.intent.action_id)
 
@@ -493,10 +542,11 @@ class TransactionGuard:
         the run saw, so its labels would be lost on them. That is why the guard refuses
         a new action of an ended run instead.
         """
+        if self._has_ended(run_id):
+            # Another process may have ended it. Then this copy goes too.
+            self._vaults.pop(run_id, None)
+            raise ContractViolation("this run has ended, and its tokens are gone")
         if run_id not in self._vaults:
-            state = self._store.load_run(run_id)
-            if state is not None and state.get("status") in ENDED:
-                raise ContractViolation("this run has ended, and its tokens are gone")
             self._vaults[run_id] = TokenVault(
                 self._signer,
                 run_id,
@@ -505,19 +555,44 @@ class TransactionGuard:
             )
         return self._vaults[run_id]
 
-    def forget(self, run_id: str) -> None:
-        """Drop the protected values held for a run. The workflow runner calls this once
-        the run's end is on file. Evidence and receipts do not need them."""
+    def _has_ended(self, run_id: str) -> bool:
+        """Read from the store each time, because another process may have ended it."""
+        state = self._store.load_run(run_id)
+        return state is not None and state.get("status") in ENDED
+
+    def end_run(self, run_id: str, *, tenant: str) -> None:
+        """Close what a run left open, and drop the protected values held for it.
+
+        ``AgentRun.end`` calls this once the end is on file. Evidence and receipts do not
+        need the values. Proposals go first: one that starts to wait in the meantime is
+        then found among the waiting.
+        """
+        if not self._has_ended(run_id):
+            raise ContractViolation("end the run first, with AgentRun.end")
+        for status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
+            for record in self.actions_of(run_id, tenant=tenant, status=status):
+                # It may move first. Then it started before this, or it closed itself.
+                with suppress(ContractViolation):
+                    self._abandon(record, "run_ended")
         self._vaults.pop(run_id, None)
+
+    def actions_of(
+        self, run_id: str, *, tenant: str, status: ActionStatus
+    ) -> tuple[ActionRecord, ...]:
+        """The run's actions in one state, whichever of its subagents asked for them."""
+        found = self._store.actions(status=status, tenant=tenant)
+        return tuple(record for record in found if record.intent.run_id == run_id)
 
     def _output_vault(self, run_id: str) -> TokenVault:
         """The vault for what a finished handler returned.
 
-        The effect has happened, so this must not fail. An action may finish after its
-        run was cancelled, and then its output is masked and the values are not kept.
+        The effect has happened, so this must not fail. A run may end while its handler
+        works, and then the output is masked and the values are not kept.
         """
         try:
             return self.vault(run_id)
+        except StoreUnavailable:
+            return self._vaults.get(run_id) or TokenVault(self._signer, run_id, self._labels)
         except CausewayError:
             return TokenVault(self._signer, run_id, self._labels)
 
@@ -581,7 +656,7 @@ class TransactionGuard:
 
     def _refuse(self, attempt: Attempt, exc: CausewayError) -> CausewayError:
         """Close the action, record the exact reason, and tell the caller very little."""
-        code = _public_code(exc)
+        code = public_code(exc)
         disclosed = isinstance(exc, PolicyDenied) and exc.disclosed
         waiting = attempt.status is ActionStatus.WAITING
         retryable = isinstance(
@@ -646,11 +721,15 @@ class TransactionGuard:
         if keep or attempt.status not in (ActionStatus.PROPOSED, ActionStatus.WAITING):
             self._store.append(event)
             return
-        outdated = attempt.status is ActionStatus.WAITING and exc.reason_code != "approval_denied"
+        to = _closed_as(attempt.status, exc.reason_code)
+        if to is ActionStatus.STALE:
+            event = self._event(
+                attempt.act, events.ACTION_STALE, event.payload, protected=event.protected
+            )
         self._store.move_action(
             attempt.action_id,
             expected=attempt.status,
-            to=ActionStatus.STALE if outdated else ActionStatus.DENIED,
+            to=to,
             events=[event],
             reason_code=exc.reason_code,
         )
@@ -678,18 +757,21 @@ class TransactionGuard:
         attempt.capability = self._registry.get(attempt.capability_id)
 
     def _check_switches(self, attempt: Attempt) -> None:
-        """Refuse anything an operator has turned off."""
-        body = attempt.delegation.body
-        scope = self._store.switched_off(
-            [
-                "all",
-                f"tenant:{body.tenant}",
-                f"domain:{attempt.cap.domain}",
-                f"capability:{attempt.cap.id}",
-            ]
-        )
+        """Refuse anything an operator has turned off, and anything of a run that ended."""
+        self._check_run(attempt)
+        scope = self._store.switched_off(self._switches(attempt))
         if scope is not None:
             raise PolicyDenied(f"{scope} is switched off", reason_code="kill_switch")
+
+    @staticmethod
+    def _switches(attempt: Attempt) -> tuple[str, ...]:
+        """Every switch that stops this action. ``begin_action`` reads them once more."""
+        return (
+            "all",
+            f"tenant:{attempt.delegation.body.tenant}",
+            f"domain:{attempt.cap.domain}",
+            f"capability:{attempt.cap.id}",
+        )
 
     def _verify_delegation(self, attempt: Attempt) -> None:
         """The envelope is authentic, live, for this gateway, and for this one thing."""
@@ -731,6 +813,9 @@ class TransactionGuard:
 
         amount = bound(bind.amount)
         fields = bound(bind.fields)
+        if fields is not None and not fields:
+            # A handler may read an empty list as "no filter", and the rules read "nothing".
+            raise ValidationFailed("name the fields, or leave the argument out for all of them")
         attempt.intent = ActionIntent(
             action_id=attempt.action_id,
             run_id=body.run_id,
@@ -816,7 +901,11 @@ class TransactionGuard:
             )
 
         prior = holder(intent.idempotency_key)
-        if prior is not None and self._is_stranded(prior):
+        if prior is not None and (
+            self._is_stranded(prior)
+            # In this run ``resume`` says what became of it.
+            or (prior.intent.run_id != intent.run_id and self._ran_out(prior, attempt.now))
+        ):
             self._expire(prior)
             # Look again: someone else may have taken the key, or moved that action on.
             prior = holder(intent.idempotency_key)
@@ -847,6 +936,13 @@ class TransactionGuard:
                 created_at=attempt.now,
                 updated_at=attempt.now,
                 agent_note=attempt.agent_note,
+                resource_tag=(
+                    self._signer.tag(
+                        "subject", canonical_json(["resource", intent.tenant, intent.resource])
+                    )
+                    if intent.resource is not None
+                    else ""
+                ),
             ),
             [
                 self._event(
@@ -881,7 +977,15 @@ class TransactionGuard:
         needed = self._policy.required_facts(
             intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
         )
-        attempt.facts = self._facts.gather(needed, attempt.act, now=attempt.now)
+        attempt.facts = self._facts.gather(
+            needed, attempt.act, fields=self._releases(attempt), now=attempt.now
+        )
+
+    def _releases(self, attempt: Attempt) -> frozenset[str]:
+        """Every field this action may give out, also when the caller named none."""
+        return self._policy.released_fields(
+            intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
+        )
 
     def _decide_without_model(self, attempt: Attempt) -> None:
         """If the rules already say no, no data goes to a judgment model."""
@@ -971,6 +1075,7 @@ class TransactionGuard:
             or Obligation.REQUIRE_HUMAN_APPROVAL in ruling.obligations
         ):
             return
+        self._check_run(attempt)
         self._check_headroom(attempt)
         item = self._approvals.open(
             intent=attempt.act,
@@ -980,6 +1085,7 @@ class TransactionGuard:
             agent_note=attempt.agent_note,
             now=attempt.now,
             preview=self._preview(attempt),
+            releases=self._releases(attempt),
             excluded=self._conflicted(attempt),
         )
         self._store.move_action(
@@ -1052,6 +1158,8 @@ class TransactionGuard:
             raise PolicyDenied(
                 "an approver has since done a conflicting step", reason_code="separation_of_duties"
             )
+        if set(tally.item.packet.releases) != self._releases(attempt):
+            raise PolicyDenied("what would be released has changed", reason_code="stale_preview")
         if dict(tally.item.packet.preview) != self._preview(attempt):
             raise PolicyDenied("what was approved has changed", reason_code="stale_preview")
         attempt.approvers = tuple(sorted(approvers))
@@ -1077,18 +1185,24 @@ class TransactionGuard:
     def _commit_start(self, attempt: Attempt) -> None:
         """The point of no return, in one transaction.
 
-        Spends the approval, takes the limit headroom, and writes that the action
-        started, before it does.
+        Checks once more all that may have changed since the decision, spends the approval,
+        takes the limit headroom, and writes that the action started, before it does.
         """
         ruling = attempt.ruling
         if attempt.status is None:
             raise ContractViolation("an action must be stored before it starts")
-        self._store.begin_action(
+        record = self._store.begin_action(
             attempt.action_id,
             expected=attempt.status,
             approval_id=attempt.approval_id,
-            limits=self._limit_checks(attempt.cap, attempt.act),
-            now=attempt.now,
+            conditions=StartConditions(
+                clock=self._clock,
+                switches=self._switches(attempt),
+                conflicts_with=attempt.cap.conflicts_with,
+                limits=tuple(self._limit_checks(attempt.cap, attempt.act)),
+                grant_expires_at=attempt.grant.expires_at if attempt.grant else None,
+                facts_expire_at=self._facts_expire_at(attempt),
+            ),
             event=self._event(
                 attempt.act,
                 events.ACTION_STARTED,
@@ -1104,9 +1218,32 @@ class TransactionGuard:
             retention_class=ruling.retention_class,
         )
         attempt.status = ActionStatus.STARTED
+        attempt.now = record.updated_at
+
+    def _facts_expire_at(self, attempt: Attempt) -> datetime | None:
+        """When the first fact this decision used stops being fresh enough."""
+        ends = []
+        needed = self._policy.required_facts(
+            intent=attempt.act, delegation=attempt.delegation, capability=attempt.cap
+        )
+        for condition in needed:
+            fact = attempt.facts.get(condition.name)
+            if fact is None or condition.name in attempt.ruling.waived_facts:
+                continue
+            if fact.expires_at is not None:
+                ends.append(fact.expires_at)
+            if condition.max_age is not None:
+                # Exactly at the limit is still fresh, here as in ``met_by``.
+                ends.append(fact.observed_at + condition.max_age + timedelta(microseconds=1))
+        return min(ends, default=None)
+
+    def _check_run(self, attempt: Attempt) -> None:
+        """An ended run acts no more, whichever process ended it."""
+        if self._has_ended(attempt.delegation.body.run_id):
+            raise PolicyDenied("this run has ended", reason_code="run_ended")
 
     def _recheck_switches(self, attempt: Attempt) -> None:
-        """The last look before the effect. An operator may have just pulled the plug."""
+        """The last look before the effect. A switch or the end of the run may be new."""
         self._check_switches(attempt)
 
     def _mint_credential(self, attempt: Attempt) -> None:
@@ -1139,6 +1276,9 @@ class TransactionGuard:
         """Do it. Anything but a clean answer leaves the outcome unknown."""
         if attempt.grant is None:
             raise ContractViolation("no credential was minted")
+        if self._clock() >= attempt.grant.expires_at:
+            # The start is on file and nothing was sent, so this much is certain.
+            self._did_not_run(attempt, CredentialUnavailable("the credential ran out"))
         refused: NotExecuted | None = None
         try:
             result = attempt.cap.handler(attempt.act, attempt.grant)
@@ -1230,7 +1370,8 @@ class TransactionGuard:
             intent,
             attempt.first_obligations,
             certain=confirmed,
-            what=attempt.result.disclosed if attempt.result else (),
+            what=(attempt.result.disclosed if attempt.result else ())
+            or sorted(intent.requested_fields or attempt.output),
             retention_class=retention,
         )
         self._store.move_action(
@@ -1288,21 +1429,7 @@ class TransactionGuard:
 
     def _conflicted(self, attempt: Attempt) -> frozenset[str]:
         """Everyone who asked for, or approved, a conflicting step on this resource."""
-        intent, people = attempt.act, set()
-        if intent.resource is None or not attempt.cap.conflicts_with:
-            return frozenset()
-        for record in self._store.actions(tenant=intent.tenant, resource=intent.resource):
-            if record.intent.capability not in attempt.cap.conflicts_with or record.status in (
-                ActionStatus.DENIED,
-                ActionStatus.NOT_EXECUTED,
-                ActionStatus.STALE,
-            ):
-                continue
-            people.add(record.intent.principal_id)
-            if record.approval_id is not None:
-                _, votes, _ = self._store.approval(record.approval_id)
-                people.update(vote.approver_id for vote in votes)
-        return frozenset(people)
+        return self._store.people_behind(attempt.action_id, attempt.cap.conflicts_with)
 
     # -- helpers --------------------------------------------------------------
 
@@ -1380,16 +1507,13 @@ class TransactionGuard:
     def _check_headroom(self, attempt: Attempt) -> None:
         """Do not ask people to approve what a limit will refuse.
 
-        Advice only. The check that counts happens inside ``begin_action``, because
-        another action can take the headroom while this one waits.
+        Advice only, but the same sum as the check that counts, so the two never disagree on
+        a rounding. That one happens inside ``begin_action``, because another action can take
+        the headroom while this one waits.
         """
         for check in self._limit_checks(attempt.cap, attempt.act):
-            amount, count = self._store.spend([check], now=attempt.now)[check.key]
-            limit = check.limit
-            if (limit.max_count is not None and count + 1 > limit.max_count) or (
-                limit.max_amount is not None and amount + (check.amount or 0) > limit.max_amount
-            ):
-                raise LimitReached("no headroom left under a cumulative limit")
+            spent, count = self._store.spend([check], now=attempt.now)[check.key]
+            check_headroom(check, spent, count)
 
     def _disclosure(
         self,
@@ -1415,11 +1539,17 @@ class TransactionGuard:
                 protected={
                     "subject": intent.subject,
                     "recipient": intent.destination or intent.principal_id,
-                    "what": sorted(what or intent.requested_fields or intent.arguments),
+                    "what": sorted(what or self._at_most(intent) or intent.arguments),
                 },
                 retention_class=retention_class,
             )
         ]
+
+    def _at_most(self, intent: ActionIntent) -> frozenset[str]:
+        """What may have gone out, for an outcome nobody knows."""
+        if not self._registry.has(intent.capability):
+            return intent.requested_fields or frozenset()
+        return released_fields(intent, self._registry.get(intent.capability))
 
     def _open_emergency_review(self, attempt: Attempt) -> None:
         """Every use of an emergency is looked at afterwards, by someone else.
@@ -1446,6 +1576,7 @@ class TransactionGuard:
                 after_the_fact=True,
                 expires_at=emergency.review_by,
                 approval_id=approval_id,
+                releases=self._releases(attempt),
             )
         except ContractViolation:
             item, _, _ = self._store.approval(approval_id)
@@ -1544,6 +1675,14 @@ class TransactionGuard:
         )
 
 
+def _closed_as(status: ActionStatus, reason_code: str) -> ActionStatus:
+    """Denied if someone or something said no to it. Stale if it waited for a person and
+    can no longer go ahead as it was put to them."""
+    if status is ActionStatus.WAITING and reason_code != "approval_denied":
+        return ActionStatus.STALE
+    return ActionStatus.DENIED
+
+
 def _denied(decision: PolicyDecision) -> PolicyDenied:
     denial = PolicyDenied(decision.explanation, reason_code=decision.reason_code)
     denial.public_code = decision.public_code
@@ -1551,7 +1690,7 @@ def _denied(decision: PolicyDecision) -> PolicyDenied:
     return denial
 
 
-def _public_code(exc: CausewayError) -> PublicCode:
+def public_code(exc: CausewayError) -> PublicCode:
     """Collapse an exact reason into the little a caller may know."""
     match exc:
         case LimitReached():

@@ -21,7 +21,7 @@ from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind, 
 from causeway.contracts.limits import Limit, LimitCheck, LimitScope
 from causeway.contracts.purpose import Purpose, PurposeRegistry
 from causeway.contracts.risk import RiskTier
-from causeway.contracts.store import ActionRecord, ActionStatus, EventDraft
+from causeway.contracts.store import ActionRecord, ActionStatus, EventDraft, StartConditions
 from causeway.evidence import events
 from causeway.ids import new_action_id, new_approval_id
 
@@ -140,11 +140,21 @@ def begin(store: Any, item: ActionRecord, **changes: Any) -> ActionRecord:
     values: dict[str, Any] = {
         "expected": ActionStatus.PROPOSED,
         "approval_id": None,
-        "limits": (),
-        "now": NOW,
         "event": started(item),
-        **changes,
     }
+    now = changes.pop("now", NOW)
+    conditions: dict[str, Any] = {
+        "clock": lambda: now,
+        "switches": (),
+        "conflicts_with": frozenset(),
+        "limits": (),
+        "grant_expires_at": None,
+        "facts_expire_at": None,
+    }
+    for name in conditions.keys() & changes.keys():
+        conditions[name] = changes.pop(name)
+    conditions["limits"] = tuple(conditions["limits"])
+    values |= {"conditions": StartConditions(**conditions), **changes}
     result: ActionRecord = store.begin_action(item.intent.action_id, **values)
     return result
 

@@ -75,6 +75,8 @@ class EvidencePacket:
     amount_display: str | None = None
     facts: tuple[str, ...] = ()
     signals: tuple[str, ...] = ()
+    releases: tuple[str, ...] = ()
+    """The fields this gives out if it is approved. All of them, when the caller named none."""
     rollback: str | None = None
     preview: Mapping[str, str] = field(default_factory=dict)
     """The thing being approved, read from its own system: the text of a letter, the

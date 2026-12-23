@@ -21,8 +21,19 @@ from causeway.errors import (
     OutcomeUnknown,
     PolicyDenied,
 )
-from causeway.evidence import events, reconstruct
-from guard_kit import LEAD, LEND, SELL, Desk, assert_says_little, nothing_ran, raising
+from causeway.evidence import events, forensic_package, history_for, reconstruct
+from causeway.runtime.workflow import RunState, RunStatus
+from guard_kit import (
+    LEAD,
+    LEND,
+    READ,
+    REFUND,
+    SELL,
+    Desk,
+    assert_says_little,
+    nothing_ran,
+    raising,
+)
 
 S = ActionStatus
 Told = type[CausewayError] | None
@@ -158,7 +169,7 @@ def test_the_guard_makes_this_move(desk: Desk, move: tuple[S, S]) -> None:
     (record,) = desk.store.actions()
     told_by_evidence = reconstruct(desk.store, record.intent.run_id).actions
     shown = told_by_evidence[record.intent.action_id]["status"]
-    assert shown == ("denied" if record.status is S.STALE else record.status.value)
+    assert shown == record.status.value
 
 
 # -- after the end -----------------------------------------------------------------
@@ -249,3 +260,161 @@ def test_events_of_a_whole_life_are_in_order(desk: Desk) -> None:
         events.ACTION_SUCCEEDED,
     ]
     desk.store.verify()
+
+
+# -- time runs out -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("swept_by", ["a new run", "a sweep", "a restart", "a repeat elsewhere"])
+@pytest.mark.parametrize("voted", [False, True])
+def test_an_approval_nobody_came_back_for_ends_as_stale(
+    desk: Desk, swept_by: str, voted: bool
+) -> None:
+    run, pause = desk.waiting()
+    if voted:
+        desk.vote(pause.approval_id)
+    desk.wait(hours=3, minutes=59)
+    desk.guard.sweep()
+    assert desk.status(pause.action_id) is S.WAITING, "the window is still open"
+    desk.wait(minutes=1)
+    match swept_by:
+        case "a new run":
+            desk.run()
+        case "a sweep":
+            assert [r.intent.action_id for r in desk.guard.sweep()] == [pause.action_id]
+        case "a restart":
+            desk.guard.recover()
+        case "a repeat elsewhere":
+            desk.guard._swept_at = desk.now  # so that starting the other run does not do it
+            with pytest.raises(ApprovalRequired) as again:
+                desk.run().act("refund_deposit", REFUND, key="k-1")
+            assert again.value.action_id != pause.action_id
+    assert desk.status(pause.action_id) is S.STALE
+    (event,) = desk.events(events.ACTION_STALE)
+    assert (event.action_id, event.run_id) == (pause.action_id, run.run_id)
+    assert dict(event.payload) == {"public_code": "not_permitted", "retryable": False}
+    assert desk.why(pause.action_id) == "approval_expired"
+    assert desk.events(events.POLICY_DENIED) == []
+    assert pause.approval_id not in [i.approval_id for i in desk.platform.approvals.pending()]
+    desk.guard.sweep()
+    assert len(desk.events(events.ACTION_STALE)) == 1, "once"
+    assert desk.refused(lambda: desk.resume(pause)) == "approval_expired"
+    assert not desk.library.landed
+
+
+def test_a_no_that_nobody_came_back_for_stays_a_no(desk: Desk) -> None:
+    _, pause = desk.waiting()
+    desk.vote(pause.approval_id, outcome=DecisionOutcome.DENIED)
+    desk.wait(hours=5)
+    desk.guard.sweep()
+    assert desk.status(pause.action_id) is S.DENIED
+    assert desk.why(pause.action_id) == "approval_denied"
+    assert desk.events(events.ACTION_STALE) == []
+
+
+def test_a_sweep_closes_a_stranded_proposal_and_leaves_a_live_one(desk: Desk) -> None:
+
+    def store_goes_away() -> None:
+        desk.store.fail_before, desk.store.stay_down = desk.store.writes + 1, True
+
+    desk.judge.when_asked = store_goes_away
+    with pytest.raises(PolicyDenied):
+        desk.run().act("lend_tool", LEND, key="k")
+    desk.store.heal()
+    desk.store.stay_down = False
+    (left,) = desk.store.actions(status=S.PROPOSED)
+    assert desk.guard.sweep() == ()
+    desk.wait(minutes=6)
+    assert [r.intent.action_id for r in desk.guard.sweep()] == [left.intent.action_id]
+    assert desk.why(left.intent.action_id) == "proposal_expired"
+
+
+def test_starting_many_runs_does_not_sweep_each_time(desk: Desk) -> None:
+    desk.run()
+    asked, look = [], desk.store.actions
+
+    def counting(**how: Any) -> Any:
+        asked.append(how)
+        return look(**how)
+
+    desk.store.actions = counting
+    desk.run()
+    assert asked == []
+    desk.wait(minutes=1)
+    desk.run()
+    assert len(asked) == 2
+
+
+# -- the evidence reads the same way -------------------------------------------------
+
+
+def test_every_reader_of_the_chain_sees_a_stale_action(desk: Desk) -> None:
+    """The exact reason is in the protected part, and only there."""
+    consent_goes_while_waiting(desk)
+    (record,) = desk.store.actions()
+    action_id, run_id = record.intent.action_id, record.intent.run_id
+    (event,) = desk.events(events.ACTION_STALE)
+    assert event.subject_ref is not None and record.reason_code not in str(event.payload)
+    assert desk.why(action_id) == record.reason_code
+    run = reconstruct(desk.store, run_id)
+    assert run.actions[action_id]["status"] == "stale"
+    assert events.ACTION_STALE in [e.event_type for e in run.timeline]
+    assert run.possible_side_effects == run.to_reconcile == ()
+    package = forensic_package(
+        desk.store, run_id, reader="auditor", reason="test", include_protected=True
+    )
+    (told,) = [e for e in package["events"] if e["event_type"] == events.ACTION_STALE]
+    assert told["protected"]["reason_code"] == record.reason_code
+    # The queue could see the question. Nobody received anything because it went stale.
+    seen = history_for(desk.store, event.subject_ref)
+    assert events.APPROVAL_REQUESTED in [e.event_type for e in seen]
+    assert events.ACTION_STALE not in [e.event_type for e in seen]
+
+
+def test_an_attempt_that_was_refused_does_not_rewrite_the_action(desk: Desk) -> None:
+    """A system was down when the approved action was resumed. It still waits, and the
+    chain says so. Then it runs, and a slower process that is refused changes nothing."""
+    _, pause = desk.approved()
+    desk.library.facts_down = True
+    with pytest.raises(PolicyDenied) as refusal:
+        desk.resume(pause)
+    assert refusal.value.retryable is True
+    desk.library.facts_down = False
+    ask = desk.guard._facts.gather
+
+    def shown() -> str:
+        return str(reconstruct(desk.store, pause.run_id).actions[pause.action_id]["status"])
+
+    assert (shown(), desk.status(pause.action_id)) == ("waiting", S.WAITING)
+
+    def the_other_is_faster(*asked: Any, **how: Any) -> Any:
+        desk.guard._facts.gather = ask
+        desk.resume(pause)
+        raise PolicyDenied("too late", reason_code="test")
+
+    desk.guard._facts.gather = the_other_is_faster
+    desk.resume(pause)
+    assert desk.events(events.POLICY_DENIED)[-1].sequence > (
+        desk.events(events.ACTION_SUCCEEDED)[-1].sequence
+    )
+    assert (shown(), desk.status(pause.action_id)) == ("succeeded", S.SUCCEEDED)
+    run = reconstruct(desk.store, pause.run_id)
+    assert run.possible_side_effects == (pause.action_id,)
+
+
+def test_a_read_is_not_a_possible_side_effect(desk: Desk) -> None:
+    run = desk.run()
+    read = run.act("read_member", READ)
+    lent = run.act("lend_tool", LEND, key="k")
+    told = reconstruct(desk.store, run.run_id)
+    assert told.actions[read.action_id]["status"] == "succeeded"
+    assert told.possible_side_effects == (lent.action_id,)
+
+
+def test_a_cancelled_run_is_told_as_cancelled(desk: Desk) -> None:
+    run = desk.run()
+    run.record(events.RUN_STARTED, {}, by_principal=True)
+    going = RunState(run.run_id, "w", "1", RunStatus.RUNNING, "s", run.identity())
+    desk.store.save_run(run.run_id, going.as_json())
+    run.end()
+    assert reconstruct(desk.store, run.run_id).status == "cancelled"

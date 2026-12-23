@@ -22,7 +22,8 @@ The idempotency key is *not* the JSON-RPC id. Clients count those from 1 in ever
 process, and must use a new one to retry, so a lost answer would mean a second payment.
 A client that has the model's own tool-call id sends it as ``_meta["causeway/call-key"]``.
 Otherwise the key is the action itself: the same tool with the same arguments, in one
-session, happens once. That is also how an approved action is finished: make the call
+session, happens once. A session is the ``id`` in the session file, so this holds after a
+restart too. That is also how an approved action is finished: make the call
 again.
 """
 

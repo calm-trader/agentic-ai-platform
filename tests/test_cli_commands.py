@@ -20,6 +20,7 @@ from causeway.authority.ecdsa import EcdsaSigner
 from causeway.authority.signer import HmacSigner
 from causeway.cli import main
 from causeway.cli.check import _prove, _run_tests
+from causeway.cli.loading import read_key
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
 from causeway.evidence import anchor, export_jsonl, read_anchor, write_anchor
@@ -337,8 +338,10 @@ def test_an_auditor_checks_an_export_without_the_platform(
 
     export = ("evidence", "export", "--store", str(path), str(away / "chain.jsonl"))
     assert run(*export, "--by", "auditor-1", "--reason", " ")[0] == 2
+    # The second ``anchor`` started the platform once more, and that is on the record too.
+    before = SqliteStore(path).head().sequence
     code, document = run(*export, "--by", "auditor-1", "--reason", "yearly sample")
-    assert code == 0 and document["events"] == anchored + 1, "taking the copy is on the record"
+    assert code == 0 and document["events"] == before + 1, "taking the copy is on the record"
     assert "evidence.exported" in (away / "chain.jsonl").read_text()
     assert "Robin" not in (away / "chain.jsonl").read_text()
     path.unlink()
@@ -383,7 +386,7 @@ def test_export_writes_over_nothing_and_exports_nothing_broken(run: Run, tmp_pat
     assert run(*export)[0] == 2
     assert run(*export, "--app", APP)[0] == 2  # a fresh sandbox has no evidence to give
     store = SqliteStore(path)
-    acted(store, HmacSigner())
+    acted(store, HmacSigner({"k1": bytes(range(32))}, "k1"))
     store.close()
     out.write_text("earlier evidence")
     assert run(*export, "--store", str(path))[0] == 2
@@ -407,7 +410,7 @@ def test_evidence_verify_does_not_create_what_it_should_check(run: Run, tmp_path
     assert run("evidence", "verify")[0] == 2
     path = tmp_path / "store.db"
     store = SqliteStore(path)
-    acted(store, HmacSigner())
+    acted(store, HmacSigner({"k1": bytes(range(32))}, "k1"))
     store.close()
     assert run("evidence", "verify", "--store", str(path))[0] == 0
 
@@ -439,7 +442,10 @@ def test_reconcile_asks_the_other_system(
 
     path = tmp_path / "store.db"
     store = SqliteStore(path)
-    platform = Platform.build(slow_shop.build(), store=store)
+    key = tmp_path / "key"
+    key.write_text("0123456789abcdef" * 4)
+    key.chmod(0o600)
+    platform = Platform.build(slow_shop.build(), store=store, signer=read_key(key))
     work = platform.begin(
         principal=staff("agent-1", "care_agent"),
         workload=WorkloadIdentity("test", "1", "test"),
@@ -463,6 +469,11 @@ def test_reconcile_asks_the_other_system(
     store.close()
 
     ask = ("reconcile", "--app", "slow_shop:build", "--store", str(path))
+    assert run(*ask)[0] == 2, "with a key made up for this process it would forget every key"
+    ask = (*ask, "--key-file", str(key))
+    key.chmod(0o644)
+    assert run(*ask)[0] == 2, "a key that anyone can read is not one"
+    key.chmod(0o600)
     code, document = run(*ask)  # the reconciler itself fails: there is no bank.txt
     assert code == 1 and document["actions"][0]["result"].startswith("still unknown")
     (tmp_path / "bank.txt").write_text("cannot say")
@@ -506,3 +517,31 @@ def test_serve_mcp_without_a_session_does_not_start(tmp_path: Path) -> None:
         check=False,
     )
     assert done.returncode == 2 and done.stdout == b"" and b"gone.json" in done.stderr
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("capabilities", "--app", "causeway.templates.general.app:build"),
+        ("capabilities", "--app", "causeway.templates.general.app:build", "--json"),
+        ("capabilities", "--app", "nowhere:build", "--json"),
+        ("--help",),
+    ],
+)
+def test_a_reader_who_leaves_early_gets_no_traceback(arguments: tuple[str, ...]) -> None:
+    """``causeway ... | head``: the pipe is closed before anything is written to it."""
+    reading, writing = os.pipe()
+    os.close(reading)
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "causeway.cli", *arguments],
+            stdout=writing,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[1] / "src")},
+        )
+    finally:
+        os.close(writing)
+    assert "BrokenPipe" not in done.stderr and "Traceback" not in done.stderr
+    # Whoever looks at the exit code still learns what the command found.
+    assert done.returncode == (2 if "nowhere:build" in arguments else 0)

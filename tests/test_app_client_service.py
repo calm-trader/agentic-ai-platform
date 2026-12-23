@@ -40,6 +40,8 @@ from causeway.stores import SqliteStore
 
 CUSTOMER = "cust-100"
 
+SIGNER = HmacSigner({"k1": bytes(range(32))}, "k1")
+
 
 def notice(**changes: Any) -> dict[str, Any]:
     return {
@@ -313,7 +315,7 @@ SECRET = "7-3-9-1"
 )
 def test_a_card_code_reaches_no_disk(arguments: dict[str, Any], tmp_path: Path) -> None:
     """Read the raw database files, so no table can be forgotten."""
-    desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
+    desk = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=SIGNER)
     with pytest.raises(PolicyDenied):
         dispute_run(desk).act(DISPUTE, arguments, key="k")
     assert not desk.bank.disputes
@@ -332,7 +334,7 @@ def test_a_card_code_reaches_no_disk(arguments: dict[str, Any], tmp_path: Path) 
 )
 def test_a_card_code_in_a_message_reaches_no_disk(body: str, tmp_path: Path) -> None:
     """The message is the one free text left. Nobody is even asked to approve this one."""
-    desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
+    desk = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=SIGNER)
     with pytest.raises(PolicyDenied):
         adviser_run(desk).act(MESSAGE, message(body=body), key="k")
     assert not desk.bank.messages
@@ -342,7 +344,7 @@ def test_a_card_code_in_a_message_reaches_no_disk(body: str, tmp_path: Path) -> 
 
 def test_the_customers_own_words_have_no_place_in_a_dispute(tmp_path: Path) -> None:
     """Version 1 kept them and nobody read them. The bank's own form holds them."""
-    desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
+    desk = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=SIGNER)
     with pytest.raises(PolicyDenied):
         dispute_run(desk).act(DISPUTE, notice(statement="My aunt was in Fernmouth."), key="k")
     assert not desk.bank.disputes
@@ -352,7 +354,7 @@ def test_the_customers_own_words_have_no_place_in_a_dispute(tmp_path: Path) -> N
 
 def test_a_card_code_in_the_agents_note_reaches_no_disk(tmp_path: Path) -> None:
     """The note is masked, not refused: it is only a comment beside the action."""
-    desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
+    desk = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=SIGNER)
     dispute_run(desk).act(DISPUTE, notice(), key="k", note=f"cvv {SECRET}")
     stored = b"".join(path.read_bytes() for path in tmp_path.iterdir())
     assert b"cvv" in stored and SECRET.encode() not in stored
@@ -511,7 +513,7 @@ def test_a_credit_card_dispute_skips_the_credit() -> None:
 
 
 def test_the_journey_survives_a_restart_while_it_waits(tmp_path: Path) -> None:
-    signer = HmacSigner()
+    signer = SIGNER
     before = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=signer)
     dora = before.staff("dora", "dispute-agent")
     run = before.run(dora, "dispute_resolution", CUSTOMER)
@@ -564,3 +566,17 @@ def test_the_linter_finds_nothing_that_is_not_waived_with_a_reason() -> None:
     here = [Path(__file__).parents[1] / "apps" / "client_service"]
     assert not lint_paths(here).findings
     assert not lint_app(build(), source_paths=here, today=date(2026, 12, 22)).findings
+
+
+def test_the_limit_on_copies_cannot_be_stretched_with_invented_ids() -> None:
+    desk = Desk()
+    run = desk.run(desk.staff("milo", "adviser"), "client_communication", CUSTOMER)
+    for number in range(3):
+        made_up = message(piece_id=f"pce-x{number:03d}")
+        desk.refused(
+            lambda made_up=made_up, number=number: run.act(  # type: ignore[misc]
+                MESSAGE, made_up, key=f"k{number}"
+            ),
+            because="fact_missing:piece_on_register",
+        )
+    assert not desk.bank.messages and not desk.platform.approvals.pending()

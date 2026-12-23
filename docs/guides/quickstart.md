@@ -24,17 +24,17 @@ $ pip install -e ".[dev]"
 ```console run
 $ causeway demo
 1. The agent reads a record. Protected values arrive as tokens.
-   {"status": "done", "action_id": "act_01MAG8HP0V50QKJ3S1G9XBQTMW", "output": {"name": "[PERSONAL:gbdkfpglcj]", "email": "[PERSONAL:dfcjcahanj]", "paid": "40"}}
+   {"status": "done", "action_id": "act_01MAGA6Q8FVGVEM4XW847ECP5Z", "output": {"name": "[PERSONAL:mliboiagbh]", "email": "[PERSONAL:fljbfcgaep]", "paid": "40"}}
 2. It asks for something with consequences. A person has to agree.
-   {"status": "needs_approval", "code": "needs_approval", "action_id": "act_01MAG8HP13RP7QNXNHDE0H3CX6", "next": "Nothing has happened yet. A person has to approve this first. Do not call the tool again. Say that it is waiting for approval."}
+   {"status": "needs_approval", "code": "needs_approval", "action_id": "act_01MAGA6Q8NW6Y3V5DEYV0AYXXE", "next": "Nothing has happened yet. A person has to approve this first. Do not call the tool again. Say that it is waiting for approval."}
 3. A second person approved it, so it runs.
-   {"status": "done", "action_id": "act_01MAG8HP13RP7QNXNHDE0H3CX6", "output": {"status": "refunded"}}
+   {"status": "done", "action_id": "act_01MAGA6Q8NW6Y3V5DEYV0AYXXE", "output": {"status": "refunded"}}
 4. The agent sends the same call again. It does not happen twice.
-   {"status": "done", "action_id": "act_01MAG8HP13RP7QNXNHDE0H3CX6", "output": {"status": "refunded"}, "code": "duplicate", "next": "This was already done before. It was not done a second time."}
+   {"status": "done", "action_id": "act_01MAGA6Q8NW6Y3V5DEYV0AYXXE", "output": {"status": "refunded"}, "code": "duplicate", "next": "This was already done before. It was not done a second time."}
 5. It asks for a tool it was never given.
    {"status": "refused", "code": "not_permitted", "next": "Do not try this again, and do not look for another way to do it. Tell the person that you cannot do this."}
 
-The evidence chain is intact: 16 events.
+The evidence chain is intact: 17 events.
 ```
 
 Five things happened, and the agent decided none of them. It read a record and got tokens in
@@ -185,16 +185,17 @@ platform.store.verify()  # raises if any event was changed, removed or moved
 ```
 
 ```text output
-1 delegation.minted
-2 tool.action_proposed
-3 model.called
-4 model.answered
-5 policy.evaluated
-6 human.approval_requested
-7 human.packet_opened
-8 human.vote_cast
-9 tool.action_started
-10 tool.action_succeeded
+1 platform.started
+2 delegation.minted
+3 tool.action_proposed
+4 model.called
+5 model.answered
+6 policy.evaluated
+7 human.approval_requested
+8 human.packet_opened
+9 human.vote_cast
+10 tool.action_started
+11 tool.action_succeeded
 ```
 
 `tool.action_started` is written before the refund and not after. If the process dies in the
@@ -211,7 +212,7 @@ $ causeway lint --app refund_helper.app:build
 $ causeway conformance --app refund_helper.app:build | sed -n 1,4p
 Conformance of refund-helper, profile general
 ========================================
-57 controls attacked on 2 capabilities: 50 hold, 0 failed, 7 do not apply here.
+61 controls attacked on 2 capabilities: 54 hold, 0 failed, 7 do not apply here.
 Handlers and fact sources were replaced by stand-ins. No real system was touched.
 ```
 

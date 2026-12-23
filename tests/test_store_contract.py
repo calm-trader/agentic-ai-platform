@@ -262,6 +262,7 @@ def test_begin_accepts_only_its_own_start_event(store: AnyStore) -> None:
 def test_an_approval_is_spent_once(store: AnyStore) -> None:
     item, approval = waiting(store)
     use = {"expected": ActionStatus.WAITING, "approval_id": approval.approval_id}
+    store.add_vote(vote_on(approval), vote_event(approval))
     assert store.approvals(queue="payments") == (approval,)
     begin(store, item, **use)
     assert store.approval(approval.approval_id)[2] is True
@@ -269,7 +270,7 @@ def test_an_approval_is_spent_once(store: AnyStore) -> None:
     unchanged(store, lambda: begin(store, item, **use), ReplayDetected)
     unchanged(
         store,
-        lambda: store.add_vote(vote_on(approval), vote_event(approval)),
+        lambda: store.add_vote(vote_on(approval, "t.brandt"), vote_event(approval)),
         ReplayDetected,
     )
 
@@ -329,7 +330,7 @@ def test_the_action_itself_counts(store: AnyStore) -> None:
     with pytest.raises(LimitReached):
         attempt(store, "101", max_amount=Decimal(100))
     with pytest.raises(LimitReached):
-        attempt(store, "1", max_count=0)
+        attempt(store, "1", max_amount=Decimal("0.5"))
 
 
 def test_an_unknown_outcome_counts_and_a_certain_no_does_not(store: AnyStore) -> None:
@@ -343,11 +344,10 @@ def test_an_unknown_outcome_counts_and_a_certain_no_does_not(store: AnyStore) ->
 
 
 def test_the_window_slides_from_the_start_time(store: AnyStore) -> None:
-    started_payment(store, "90")
-    day = timedelta(days=1)
+    started_payment(store, "90", now=NOW - timedelta(days=1))
     with pytest.raises(LimitReached):
-        attempt(store, "20", now=NOW + day - timedelta(seconds=1), max_amount=Decimal(100))
-    attempt(store, "20", now=NOW + day, max_amount=Decimal(100))
+        attempt(store, "20", now=NOW - timedelta(seconds=1), max_amount=Decimal(100))
+    attempt(store, "20", max_amount=Decimal(100))
 
 
 def test_a_payment_from_a_fast_clock_still_counts(store: AnyStore) -> None:
@@ -413,6 +413,7 @@ def test_a_missing_amount_cannot_pass_an_amount_limit(store: AnyStore) -> None:
 def test_a_reached_limit_leaves_the_approval_usable(store: AnyStore) -> None:
     item, approval = waiting(store)
     use = {"expected": ActionStatus.WAITING, "approval_id": approval.approval_id}
+    store.add_vote(vote_on(approval), vote_event(approval))
     unchanged(
         store,
         lambda: begin(store, item, limits=[check(item, max_amount=Decimal(1))], **use),

@@ -18,12 +18,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from ..canonical import canonical_json
 from ..contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
 from ..errors import ConfigurationError, PolicyDenied
 from ..policy import strict
 from ..runtime.budgets import RunBudget
 
 if TYPE_CHECKING:  # pragma: no cover
+    from ..authority.signer import Signer
     from ..sdk.platform import Platform
     from ..sdk.run import AgentRun
 
@@ -42,6 +44,23 @@ class Session:
     capabilities: frozenset[str] | None = None
     max_tool_calls: int = RunBudget().max_tool_calls
     lifetime: timedelta = timedelta(minutes=DEFAULT_MINUTES)
+    id: str | None = None
+    """Names this conversation, and stays the same when the server restarts. A server on a
+    durable store refuses to start without it. The same call in the same session happens
+    once, so give a new conversation a new id."""
+
+    def run_id(self, signer: Signer) -> str | None:
+        """The run this session continues at every start, or ``None`` without an id.
+
+        Idempotency keys belong to the run, so a client that repeats a call after a crash
+        gets the first answer. The run also follows from who, for what and about whom: a
+        file that reuses an id for somebody else is another run, and reads nothing of this
+        one.
+        """
+        if self.id is None:
+            return None
+        who = [self.principal.tenant, self.principal.id, self.purpose, self.subject]
+        return f"run_{signer.tag('idempotency', canonical_json(['session', self.id, *who]))}"
 
 
 def load_session(path: str | Path) -> Session:
@@ -55,6 +74,7 @@ def load_session(path: str | Path) -> Session:
         raise ConfigurationError(f"{file} can be changed by anyone on this machine: chmod o-w")
     with strict.StrictObject(strict.read_json(file), file.name) as obj:
         return Session(
+            id=obj.get("id", strict.text, None),
             principal=obj.need("principal", _principal),
             workload=obj.need("workload", _workload),
             purpose=obj.need("purpose", strict.name),
@@ -124,7 +144,15 @@ class SessionRun:
         self._platform = platform
         self._session = session
         self._ends = platform.clock() + session.lifetime
-        self._run = self._begin(None)
+        run_id = session.run_id(platform.signer)
+        if run_id is None and platform.store.durable:
+            raise ConfigurationError(
+                "the store outlives this server, so the session needs an id that does too. "
+                'Add "id" to the session file, and a new one for each new conversation'
+            )
+        self._run = self._begin(run_id)
+        # Or every restart would hand the client a full budget again.
+        self._run.keep_budget()
 
     @property
     def run_id(self) -> str:

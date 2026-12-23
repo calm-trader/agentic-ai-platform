@@ -318,6 +318,11 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ),
     ),
     (
+        "client_service",
+        "test_a_made_up_piece_id",
+        (("policy.json", ', {"name": "piece_on_register"}', ""),),
+    ),
+    (
         "benefits_casework",
         "test_a_draft_that_leaves_out",
         (("facts.py", "return bool(match.verified_by and ref), ref", "return True, ref"),),
@@ -359,6 +364,17 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
                 "app.py",
                 '        constraints=Constraints(resources=frozenset({proposal["model_id"]})),\n',
                 "",
+            ),
+        ),
+    ),
+    (
+        "sparring_partner",
+        "test_the_author_of_a_model",
+        (
+            (
+                "policy.json",
+                '"close_model_review_case"\n      ],\n      "facts"',
+                '"delete_experiment_lineage"\n      ],\n      "facts"',
             ),
         ),
     ),

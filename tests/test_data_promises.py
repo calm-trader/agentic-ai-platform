@@ -29,6 +29,7 @@ from apps.patient_access.app import (
 from apps.patient_access.scenarios import RELEASE_ARGUMENTS
 
 from causeway.adapters.tools import dispatch
+from causeway.authority.signer import HmacSigner
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import DataClass, Principal
 from causeway.contracts.judgment import Noul
@@ -67,6 +68,7 @@ PHI = frozenset({"phi"})
 READ, SEND = "chart.read_summary", "patient.send_portal_message"
 RELEASE = "records.release_to_third_party"
 BIRTH_DATE = "1971-02-11"
+SIGNER = HmacSigner({"k1": bytes(range(32))}, "k1")
 
 
 def start(platform: Platform, who: Principal = PHYSICIAN, subject: str | None = "PT-1001") -> Any:
@@ -162,7 +164,7 @@ def test_a_run_about_nobody_that_acted_on_somebody_says_may_have() -> None:
 @pytest.fixture
 def lived(tmp_path: Path) -> Iterator[tuple[Path, Platform, Any, str]]:
     path = tmp_path / "clinic.db"
-    clinic = Platform.build(build(), store=SqliteStore(path))
+    clinic = Platform.build(build(), store=SqliteStore(path), signer=SIGNER)
     run = start(clinic)
     run.act(READ, {"patient_id": "PT-1001"})
     held = anchor(clinic.store, clinic.signer)
@@ -340,7 +342,7 @@ def test_an_export_header_with_more_in_it_does_not_verify(tamper: Any, tmp_path:
     held = anchor(clinic.store, clinic.signer)
     file = tmp_path / "chain.jsonl"
     export_jsonl(clinic.store, file)
-    assert verify_jsonl(file, held=held, signer=clinic.signer).sequence == 1
+    assert verify_jsonl(file, held=held, signer=clinic.signer).sequence == 2
     first, *rest = file.read_text().splitlines()
     assert tamper(first) != first
     file.write_text("\n".join([tamper(first), *rest]) + "\n")

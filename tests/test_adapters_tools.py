@@ -11,11 +11,13 @@ import pytest
 
 from causeway.adapters.tools import NEXT, dispatch, export_tools, resume, tool_name
 from causeway.contracts.action import ActionIntent, CredentialGrant
+from causeway.contracts.evidence import EvidenceEvent
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
 from causeway.contracts.risk import RiskTier
 from causeway.contracts.store import ActionStatus
 from causeway.errors import ConfigurationError, NotExecuted, PublicCode, StoreUnavailable
+from causeway.evidence import events
 from causeway.registry.capability import ArgumentSpec, ArgumentType, CapabilityResult
 from causeway.runtime.budgets import RunBudget
 from causeway.sdk.app import AppSpec
@@ -37,6 +39,10 @@ def start(spec: AppSpec, **options: Any) -> AgentRun:
         subject="CUS-1001",
         **options,
     )
+
+
+def rejections(run: AgentRun) -> list[EvidenceEvent]:
+    return [e for e in run.platform.store.events() if e.event_type == events.DELEGATION_REJECTED]
 
 
 def with_handler(shop: Shop, handler: Any) -> AppSpec:
@@ -157,9 +163,17 @@ def test_an_unknown_tool_and_one_not_held_get_the_same_answer_on_record() -> Non
     unknown = dispatch(run, "drop_tables", {}, "c1")
     not_held = dispatch(run, "refund_issue", REFUND, "c2")
     assert unknown == not_held and unknown["status"] == "refused"
-    events = [e for e in run.platform.store.events() if e.event_type == "app.tool_not_held"]
-    assert len(events) == 2
-    assert all("drop_tables" not in str(e.payload) for e in events)
+    found = rejections(run)
+    assert len(found) == 2
+    assert all("drop_tables" not in str(e.payload) for e in found)
+
+
+def test_a_call_that_is_turned_away_is_on_record_and_costs() -> None:
+    run = start(build())
+    before = run.budget.tool_calls
+    assert dispatch(run, "refund_issue", REFUND, "")["code"] == "invalid_request"
+    assert dispatch(run, "refund_issue", {"order_id": "\ud800"}, "c1")["code"] == "invalid_request"
+    assert len(rejections(run)) == 2 == run.budget.tool_calls - before
 
 
 def test_the_same_call_id_has_one_effect() -> None:

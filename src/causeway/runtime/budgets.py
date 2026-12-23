@@ -10,8 +10,9 @@ used a day of its budget.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+import math
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -31,6 +32,30 @@ class RunBudget:
     max_spend: Decimal = Decimal("1.00")
     max_retrieved_chunks: int = 100
 
+    def meet(self, other: RunBudget) -> RunBudget:
+        """The lower of each ceiling. A run that continues can be held tighter, never looser."""
+        lower: dict[str, Any] = {
+            f.name: min(getattr(self, f.name), getattr(other, f.name)) for f in fields(self)
+        }
+        return RunBudget(**lower)
+
+    def as_json(self) -> dict[str, Any]:
+        """Plain values, stored with the run."""
+        plain = {f.name: getattr(self, f.name) for f in fields(self)}
+        return {
+            **plain,
+            "max_active_time": int(self.max_active_time.total_seconds()),
+            "max_spend": str(self.max_spend),
+        }
+
+    @staticmethod
+    def from_json(raw: Mapping[str, Any]) -> RunBudget:
+        """Read back what ``as_json`` wrote. A missing ceiling is an error, not a default."""
+        stored: dict[str, Any] = {f.name: raw[f.name] for f in fields(RunBudget)}
+        stored["max_active_time"] = timedelta(seconds=raw["max_active_time"])
+        stored["max_spend"] = Decimal(raw["max_spend"])
+        return RunBudget(**stored)
+
 
 @dataclass(slots=True)
 class BudgetLedger:
@@ -45,15 +70,24 @@ class BudgetLedger:
     spend: Decimal = Decimal("0")
     active: timedelta = timedelta(0)
     working_since: datetime | None = field(default_factory=lambda: datetime.now(UTC))
+    keep: Callable[[], None] | None = field(default=None, repr=False)
+    """Stores the usage. Every charge calls it before the work it pays for, so a process
+    that dies during the work has still paid."""
+
+    def _spent(self) -> None:
+        if self.keep is not None:
+            self.keep()
 
     def charge_step(self) -> None:
         """Count one workflow step."""
         self.steps += 1
+        self._spent()
         self._check(self.steps, self.budget.max_steps, "workflow steps")
 
     def charge_tool_call(self) -> None:
         """Count one proposed action, whether or not it is allowed."""
         self.tool_calls += 1
+        self._spent()
         self._check(self.tool_calls, self.budget.max_tool_calls, "tool calls")
 
     def charge_judgment(self, *, calls: int = 1, cost: Decimal = Decimal("0")) -> None:
@@ -64,6 +98,7 @@ class BudgetLedger:
         """
         self.judgment_calls += calls
         self.spend += cost
+        self._spent()
         self._check(self.judgment_calls, self.budget.max_judgment_calls, "judgment calls")
         if self.spend > self.budget.max_spend:
             raise BudgetExhausted(f"run spend {self.spend} is over {self.budget.max_spend}")
@@ -71,11 +106,13 @@ class BudgetLedger:
     def charge_subagent(self) -> None:
         """Count one spawned subagent."""
         self.subagents += 1
+        self._spent()
         self._check(self.subagents, self.budget.max_subagents, "subagents")
 
     def charge_retrieval(self, chunks: int) -> None:
         """Count retrieved chunks."""
         self.retrieved_chunks += chunks
+        self._spent()
         self._check(self.retrieved_chunks, self.budget.max_retrieved_chunks, "retrieved chunks")
 
     def pause(self, *, now: datetime | None = None) -> None:
@@ -98,23 +135,29 @@ class BudgetLedger:
             raise BudgetExhausted(f"run worked longer than {self.budget.max_active_time}")
 
     def snapshot(self) -> dict[str, Any]:
-        """Usage so far, as plain values."""
+        """Usage so far and the ceilings, as plain values."""
+        working = datetime.now(UTC) - self.working_since if self.working_since else timedelta(0)
         return {
+            "ceilings": self.budget.as_json(),
             "steps": self.steps,
             "tool_calls": self.tool_calls,
             "judgment_calls": self.judgment_calls,
             "subagents": self.subagents,
             "retrieved_chunks": self.retrieved_chunks,
             "spend": str(self.spend),
-            "active_seconds": int(self.active.total_seconds()),
+            # Up, so that no number of restarts gives time back.
+            "active_seconds": math.ceil((self.active + working).total_seconds()),
         }
 
     def restore(self, snapshot: Mapping[str, Any]) -> None:
-        """Pick up the usage of an earlier process, so a restart is not a refill."""
+        """Pick up the usage and the ceilings of an earlier process, so a restart is
+        neither a refill nor a raise."""
+        self.budget = self.budget.meet(RunBudget.from_json(snapshot["ceilings"]))
         for name in ("steps", "tool_calls", "judgment_calls", "subagents", "retrieved_chunks"):
             setattr(self, name, int(snapshot[name]))
         self.spend = Decimal(str(snapshot["spend"]))
         self.active = timedelta(seconds=int(snapshot["active_seconds"]))
+        self.working_since = None
 
     @staticmethod
     def _check(used: int, limit: int, label: str) -> None:

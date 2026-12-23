@@ -252,8 +252,9 @@ def test_a_spec_alone_says_that_nobody_looked_at_the_platform() -> None:
 
 def test_your_own_store_is_left_alone() -> None:
     platform = _built()
+    before = platform.store.events()  # its own start is on record
     run_conformance(platform)
-    assert platform.store.events() == ()
+    assert platform.store.events() == before
 
 
 # -- asking for part of it -----------------------------------------------------

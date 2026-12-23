@@ -41,7 +41,7 @@ def reconcile(args: argparse.Namespace) -> Outcome:
             raise CannotRun("give --store, or an --app that returns its own Platform")
         if not Path(args.store).is_file():
             raise CannotRun(f"there is no store at {args.store}")
-    platform = target.platform(args.store)
+    platform = target.platform(args.store, args.key_file)
     if args.recover:
         platform.guard.recover()
     open_states = (ActionStatus.UNKNOWN, ActionStatus.UNVERIFIED)
@@ -77,7 +77,7 @@ def serve_mcp(args: argparse.Namespace) -> Outcome:
     """Serve the app's tools to one agent over stdin and stdout."""
     source, sink = take_over_stdio()  # first, because loading the app runs its code
     session = load_session(args.session)
-    server = McpServer(load_app(args.app).platform(args.store), session)
+    server = McpServer(load_app(args.app).platform(args.store, args.key_file), session)
     print(f"causeway: serving, run {server.run_id}", file=sys.stderr, flush=True)
     server.serve(source, sink)
     return Outcome(0, "", None)

@@ -1,4 +1,5 @@
 {
+  "id": "first-conversation",
   "principal": {
     "id": "agent-1",
     "tenant": "example-bank",

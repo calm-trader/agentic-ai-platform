@@ -27,7 +27,8 @@ CLIENT = "io.modelcontextprotocol/clientCapabilities"
 META = {VERSION: "2026-07-28", CLIENT: {}}
 ORDER = {"order_id": "ORD-1001", "customer_id": "CUS-1001"}
 REFUND = ORDER | {"amount": "25"}
-SESSION = {
+SESSION: dict[str, Any] = {
+    "id": "conversation-1",
     "principal": {
         "id": "agent-1",
         "tenant": "example-shop",
@@ -382,3 +383,79 @@ def test_a_session_for_something_the_app_lacks_does_not_start() -> None:
     )
     with pytest.raises(ConfigurationError, match=r"wire\.release"):
         McpServer(Platform.build(build()), session)
+
+
+# -- a restart -------------------------------------------------------------------
+
+
+KEYED = {"causeway/call-key": "toolu_1"}
+
+
+@pytest.mark.parametrize("meta", [{}, KEYED], ids=["by its content", "by the client's key"])
+def test_a_restarted_server_knows_what_it_already_did(folder: Path, meta: dict[str, str]) -> None:
+    """The server dies after the effect, and the client makes the same call again."""
+    for client in serve(folder, SESSION):
+        assert client.call("refund_issue", REFUND, **meta)["status"] == "needs_approval"
+    approve(reviewer(folder))
+    for client in serve(folder, SESSION):
+        done = client.call("refund_issue", REFUND, **meta)
+        assert (done["status"], done.get("code")) == ("done", None)
+    for client in serve(folder, SESSION):
+        again = client.call("refund_issue", REFUND, **meta)
+        assert (again["status"], again["code"]) == ("done", "duplicate")
+        assert (again["action_id"], again["output"]) == (done["action_id"], done["output"])
+    assert len(refunds(folder)) == 1
+
+
+OTHERS: dict[str, dict[str, Any]] = {
+    "another id": {"id": "conversation-2"},
+    "another person": {"principal": {**SESSION["principal"], "id": "agent-2"}},
+    "another purpose": {"purpose": "model_governance"},
+    "about nobody": {"subject": "CUS-1002"},
+}
+
+
+@pytest.mark.parametrize("other", OTHERS)
+def test_another_session_shares_nothing_with_this_one(folder: Path, other: str) -> None:
+    """Also when it reuses the id: the run follows from who, for what and about whom."""
+    file = folder / "session.json"
+    servers = []
+    for session in (SESSION, {**SESSION, **OTHERS[other]}):
+        file.write_text(json.dumps(session))
+        servers.append(McpServer(reviewer(folder), load_session(file)))
+    first, second = servers
+    assert first.run_id != second.run_id
+    params = {"name": "refund_issue", "arguments": REFUND, "_meta": META | KEYED}
+    line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+
+    def ask(server: McpServer) -> dict[str, Any]:
+        answer = server.answer(line.encode())
+        assert answer is not None
+        content: dict[str, Any] = answer["result"]["structuredContent"]
+        return content
+
+    waiting = ask(first)
+    approve(reviewer(folder))
+    done = ask(first)
+    assert waiting["status"] == "needs_approval" and done["status"] == "done"
+    told = ask(second)
+    assert told.get("code") != "duplicate" and told.get("action_id") != done["action_id"]
+    assert "output" not in told
+
+
+def test_a_durable_store_needs_a_session_with_an_id(folder: Path) -> None:
+    file = folder / "session.json"
+    file.write_text(json.dumps({k: v for k, v in SESSION.items() if k != "id"}))
+    session = load_session(file)
+    with pytest.raises(ConfigurationError, match="needs an id"):
+        McpServer(reviewer(folder), session)
+    McpServer(Platform.build(build()), session)  # in memory nothing outlives the server
+
+
+def test_a_restart_does_not_refill_the_budget(folder: Path) -> None:
+    small = {**SESSION, "max_tool_calls": 2}
+    codes = []
+    for _ in range(3):
+        for client in serve(folder, small):
+            codes.append(client.call("order_read", ORDER).get("code"))
+    assert codes == [None, None, "limit_reached"]

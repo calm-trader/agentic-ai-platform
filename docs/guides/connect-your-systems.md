@@ -44,9 +44,10 @@ class ConsentFacts:
 file readable by its owner only. It is not encrypted. Put it on an encrypted disk.
 
 For more than one machine you need your own store. The protocol has one hard promise:
-`begin_action` changes everything in one transaction or nothing. It checks the status and the
-limits, spends the approval, moves the action to started and adds the event. If your database
-cannot do that in one transaction, it is the wrong database for this.
+`begin_action` changes everything in one transaction or nothing. Everything that can change after the
+decision is read again inside it: the votes, the kill switches, the end of the run, conflicting
+steps, the limits and the time. Then it spends the approval, moves the action to started and adds the
+event. If your database cannot do that in one transaction, it is the wrong database for this.
 
 The tests in [`tests/test_store_contract.py`](../../tests/test_store_contract.py) run over every
 store. Add yours to that list before you write anything else.
@@ -60,6 +61,12 @@ members.
 
 `tag_key` is a second secret. It makes the tokens and the references to people. Without it, someone
 with the evidence could test guesses such as "is this social security number in here?".
+
+**`tag_key` is part of idempotency.** A stored idempotency key is a tag made with it. Give the same
+`tag_key` at every start, for as long as you keep the store, also when you replace signing keys. With
+another one, every repeat looks new and the payment goes out twice. A platform does not start on a
+durable store with a key that was made up for this process, or with another `tag_key` than the store
+was filled with.
 
 ## Credentials
 
@@ -117,7 +124,7 @@ except ProfileViolation as problems:
 patient_access cannot start under healthcare:
 - the store does not survive a restart; use SqliteStore or your own
 - the signing key is shared; use an asymmetric signer
-- the offline judge is a test stand-in; name a validated judge model
+- the offline judge is a test stand-in, whatever name it is given; pass judge= and name a validated judge model
 - model offline-judge runs in 'unspecified', which is not allowed
 ```
 
@@ -175,12 +182,20 @@ ends up in the conversation.
 **Over MCP**, start the guard as its own process and give the agent only the pipe.
 
 ```console
-$ causeway serve-mcp --app your_app.app:build --session session.json --store state.db
+$ causeway serve-mcp --app your_app.app:build --session session.json
 ```
+
+To keep state between starts, add `--store state.db --key-file state.key`. The key file holds 32 or
+more random characters and is readable by its owner only. For production, let `--app` return a
+`Platform` that you built with your own signer, and leave out both options.
 
 The session file says who the server acts for, for which purpose and about whom. A tool call that
 tries to name another person is a call with an unknown argument. Whoever starts the server must
 have signed that person in.
+
+It also needs an `id`. Keep it when the server restarts, and the client can repeat a call without a
+second effect. Give each new conversation a new one, because the same call in the same session
+happens once.
 
 This is **separation, not isolation**. Under the same operating system user, the agent's code can
 read the server's files. Start the server as another user, and the wall is real.

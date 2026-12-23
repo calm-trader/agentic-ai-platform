@@ -41,14 +41,14 @@ clinic.store.set_hold(
 
 # 4. Find out.
 story = reconstruct(clinic.store, run.run_id)
-print("actions that ran, or may have:", len(story.possible_side_effects))
+print("changes made, or possibly made:", len(story.possible_side_effects))
 for event in story.timeline:
     print(" ", event.event_type)
 ```
 
 ```text output
 now: not_permitted
-actions that ran, or may have: 1
+changes made, or possibly made: 0
   delegation.minted
   tool.action_proposed
   policy.evaluated
@@ -58,8 +58,13 @@ actions that ran, or may have: 1
   hold.set
 ```
 
-A switch works at once, also for actions that are already waiting for a person. The switch itself
-is an event, with who and why.
+A switch works at once, also for actions that are already waiting for a person. It is read for the last
+time in the transaction that starts an action. An action that has started is not called back: look at
+its status. The switch itself is an event, with who and why.
+
+To stop one piece of work and leave the rest running, end its run: `run.end(reason=...)`, or
+`WorkflowRunner.cancel`. Its waiting actions are closed, their approvals leave the queue, and it can
+start nothing more, from any process.
 
 ## Questions, and where the answer is
 
@@ -84,7 +89,7 @@ usual sign of an injection.
 ## Unknown outcomes
 
 ```console
-$ causeway reconcile --app your_app.app:live --store state.db
+$ causeway reconcile --app your_app.app:live
 ```
 
 This asks the other system about each open action. Add `--recover` once after a crash, when nothing
@@ -99,7 +104,8 @@ connection needs work.
 | When | What |
 |---|---|
 | Every hour, or more often | Take an anchor and send it to another place. How often is how much you can lose |
-| Every day | Unknown and unverified actions. Emergency reviews that are open |
+| Every hour | `platform.guard.sweep()`, which closes approvals nobody answered. Starting a run does it too |
+| Every day | Unknown and unverified actions. Emergency reviews that are open, first those past their date. A late answer still counts and is marked `late` |
 | Every week | Hidden values written, by person. Refusals by reason. Approvals per person. Approvals that ran out without an answer |
 | Every quarter | Check an old anchor. Use a switch in a drill. Read twenty approvals with the people who gave them |
 | At `review_by` | Decide if the use case should go on. In production the platform does not start after that date |
@@ -121,7 +127,8 @@ anchor since the last safe moment as unproven.
 ## Deleting on time
 
 `store.dispose(before=..., retention_class=..., authority=...)` deletes what a class no longer
-needs. It skips anything on hold, anything not settled, and emergencies without a review. The chain
+needs. It skips anything on hold, anything not settled, runs that nobody ended, and emergencies
+without a review. So end a run when its work is over. The chain
 stays whole and shows that something was removed, when, and on whose authority. Causeway does not
 run this for you. Your records schedule decides.
 

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from ..contracts.store import ENDED_RUNS, ActionStatus
 from ..errors import (
     ApprovalRequired,
     CausewayError,
@@ -28,6 +29,8 @@ from ..errors import (
     ContractViolation,
     OutcomeUnknown,
     PolicyDenied,
+    PublicCode,
+    StoreUnavailable,
 )
 from ..evidence import events
 
@@ -52,8 +55,8 @@ RESUMABLE = frozenset({RunStatus.RUNNING, RunStatus.WAITING, RunStatus.BLOCKED})
 """``RUNNING`` is here because that is what a killed process leaves behind."""
 
 
-ENDED = frozenset(RunStatus) - RESUMABLE
-"""Nothing continues from here. The guard has forgotten the run's protected values."""
+ENDED = frozenset(RunStatus(status) for status in ENDED_RUNS)
+"""Nothing continues from here. See ``AgentRun.end``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,24 +243,23 @@ class WorkflowRunner:
         return self._drive(run, state)
 
     def cancel(self, run: AgentRun, *, reason: str) -> RunState:
-        """Stop a run on purpose. An action that waits for approval stays unapproved."""
-        raw = run.platform.store.load_run(run.run_id)
-        if raw is None:
+        """Stop a run on purpose. An action that waits for approval is closed.
+
+        An action that has started is not undone. Its outcome is recorded as usual.
+        """
+        if run.platform.store.load_run(run.run_id) is None:
             raise ContractViolation(f"run {run.run_id} was never started")
-        state = RunState.from_json(raw)
-        state.status, state.error = RunStatus.CANCELLED, "cancelled"
-        self._finish(run, state, detail=reason)
-        return state
+        return run.end(reason=reason)
 
     def _drive(self, run: AgentRun, state: RunState) -> RunState:
         """Take steps until the graph ends, waits, or something stops it."""
         detail = ""
+        run.budget.keep = lambda: self._checkpoint(run, state)
         for _ in range(self._max_transitions):
             step = self.workflow.step(state.current_step)
             state.history.append(step.id)
-            self._save(run, state)
             try:
-                run.budget.charge_step()
+                run.budget.charge_step()  # which also saves the state, before the step runs
                 run.budget.check_time()
                 with run.limited_to(step.capabilities):
                     outcome = step.handler(run, state.data)
@@ -279,6 +281,10 @@ class WorkflowRunner:
                 detail = f"{type(exc).__name__}: {exc}"
                 break
 
+            if self._left_open(run, state, last=outcome.next_step is None):
+                state.status, state.error = RunStatus.FAILED, "left_waiting"
+                detail = f"step {step.id!r} returned while its action is still open"
+                break
             state.pending = run.pending = None
             state.data.update(outcome.data)
             if outcome.next_step is None:
@@ -295,35 +301,70 @@ class WorkflowRunner:
             state.current_step = outcome.next_step
         else:
             state.status, state.error = RunStatus.FAILED, "too_many_transitions"
-        self._finish(run, state, detail=detail)
-        return state
+        return run.close(state, detail=detail)
+
+    @staticmethod
+    def _left_open(run: AgentRun, state: RunState, *, last: bool) -> bool:
+        """Whether a step went on as if the action it waits for did not exist.
+
+        The run would then complete while people can still approve the action, and its key
+        stays taken. A step may catch an unknown outcome and hand it to someone. It may not
+        forget to ask about one.
+        """
+        if run.pending is None:
+            # A subagent may have asked, and only the store knows of that.
+            return last and bool(
+                run.platform.guard.actions_of(
+                    run.run_id, tenant=run.tenant, status=ActionStatus.WAITING
+                )
+            )
+        never_asked = run.pending is state.pending
+        return never_asked or not run.pending.get("unknown")
 
     def _wait(self, run: AgentRun, state: RunState, status: RunStatus, code: str) -> RunState:
         """Stop the clock, remember what is being waited for, and let go."""
         run.budget.pause()
         state.status, state.error, state.pending = status, code, run.pending
-        self._save(run, state)
+        if not self._save(run, state):
+            return self._stored(run)
         run.record(events.RUN_PAUSED, {"status": status.value, "step": state.current_step})
         return state
 
-    def _finish(self, run: AgentRun, state: RunState, *, detail: str = "") -> None:
-        run.budget.pause()
-        self._save(run, state)
-        run.record(
-            events.RUN_FINISHED if state.status is RunStatus.COMPLETED else events.RUN_FAILED,
-            {
-                "status": state.status.value,
-                "step": state.current_step,
-                "steps": len(state.history),
-            },
-            protected={"error": state.error, "detail": detail, "budget": state.budget},
-        )
-        run.platform.guard.forget(run.run_id)
+    @staticmethod
+    def _stored(run: AgentRun) -> RunState:
+        """What the store says about a run that someone ended while a step ran here."""
+        raw = run.platform.store.load_run(run.run_id)
+        if raw is None:
+            raise ContractViolation(f"run {run.run_id} was never started")
+        return RunState.from_json(raw)
+
+    def _checkpoint(self, run: AgentRun, state: RunState) -> None:
+        """Store the state and what was used, before the work that was just charged for.
+
+        In a step this is a refusal like any other: a run that ended elsewhere does no more
+        work, and one whose store is down waits.
+        """
+        refusal = PolicyDenied("this run has ended", reason_code="run_ended")
+        try:
+            if self._save(run, state):
+                return
+        except StoreUnavailable:
+            refusal = PolicyDenied("the store is down", reason_code="store_unavailable")
+            refusal.public_code, refusal.retryable = PublicCode.UNAVAILABLE, True
+        raise refusal
 
     @staticmethod
-    def _save(run: AgentRun, state: RunState) -> None:
+    def _save(run: AgentRun, state: RunState) -> bool:
+        """Checkpoint. ``False`` if the run has ended in the meantime, and stays so."""
         state.budget = run.budget.snapshot()
-        run.platform.store.save_run(state.run_id, state.as_json())
+        try:
+            run.platform.store.save_run(state.run_id, state.as_json())
+        except ContractViolation:
+            raw = run.platform.store.load_run(state.run_id)
+            if raw is not None and raw["status"] in ENDED_RUNS:
+                return False
+            raise
+        return True
 
 
 __all__ = [

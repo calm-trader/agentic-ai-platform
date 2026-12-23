@@ -18,7 +18,7 @@ class CountingJudge:
     def __init__(self, inner: SystemOne, *, charge: Callable[[int], None] | None = None) -> None:
         """``charge`` is told the number of questions before each call is made. If it
         raises, for example because the budget is spent, the call does not happen."""
-        self._inner = inner
+        self.inner = inner
         self._charge = charge
         self.calls = 0
         """Calls attempted, including any that failed. A failed call still cost."""
@@ -27,7 +27,7 @@ class CountingJudge:
     @property
     def model_id(self) -> str:
         """The wrapped judge's model identifier."""
-        return self._inner.model_id
+        return self.inner.model_id
 
     def ask(self, state: State, questions: dict[str, Question]) -> JudgmentResult:
         """Charge for the call, count it, then make it."""
@@ -35,4 +35,4 @@ class CountingJudge:
             self._charge(len(questions))
         self.calls += 1
         self.questions += len(questions)
-        return self._inner.ask(state, questions)
+        return self.inner.ask(state, questions)

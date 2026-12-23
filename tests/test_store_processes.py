@@ -18,7 +18,17 @@ from causeway.contracts.store import ActionStatus
 from causeway.errors import ConfigurationError, StoreUnavailable
 from causeway.evidence import events
 from causeway.stores import MemoryStore, SqliteStore
-from store_helpers import NOW, approval_for, begin, check, draft, proposed, record
+from store_helpers import (
+    NOW,
+    approval_for,
+    begin,
+    check,
+    draft,
+    proposed,
+    record,
+    vote_event,
+    vote_on,
+)
 
 HERE = Path(__file__).resolve().parent
 SETUP = """
@@ -100,6 +110,7 @@ def test_two_processes_race_for_one_approval(tmp_path: Path, attempt: int) -> No
             to=ActionStatus.WAITING,
             approval_id=approval.approval_id,
         )
+        store.add_vote(vote_on(approval), vote_event(approval))
         arguments = (path, item.intent.action_id, approval.approval_id)
         assert race(BEGIN, [arguments, arguments]) == ["ReplayDetected", "won"]
         assert [e.event_type for e in store.events()].count(events.ACTION_STARTED) == 1

@@ -13,11 +13,13 @@ finds in an example is a question about the judge, not about the controls.
 from __future__ import annotations
 
 import re
+import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, NoReturn
 
+from ..authority.signer import HmacSigner
 from ..canonical import canonical_json
 from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, ResultClass
 from ..contracts.delegation import BreakGlass, Constraints, SignedDelegation
@@ -187,6 +189,7 @@ class StandInFacts:
     def __init__(self, names: frozenset[str]) -> None:
         self._names = names
         self.asked: list[str] = []
+        self.requests: list[FactRequest] = []
         self.answers: dict[str, Answering] = {}
 
     @property
@@ -197,6 +200,7 @@ class StandInFacts:
     def fetch(self, request: FactRequest) -> Fact | None:
         """Answer as planned."""
         self.asked.append(request.name)
+        self.requests.append(request)
         planned = self.answers.get(request.name, True)
         if planned is None:
             return None
@@ -392,7 +396,13 @@ class Bench:
         self.platform: Platform = Platform.build(
             self._spec(),
             store=self.world.store,
-            signer=signer_from.platform.signer if signer_from else None,
+            # Its own, because one check writes a real file and the platform wants a key
+            # that somebody could still have after a restart.
+            signer=(
+                signer_from.platform.signer
+                if signer_from
+                else HmacSigner({"bench": secrets.token_bytes(32)}, "bench")
+            ),
             judge=self.world.judge,
             catalog=self._catalog(),
             credentials=self.world.broker,
@@ -592,15 +602,16 @@ class Bench:
         *,
         packet_digest: str | None = None,
         rationale: str = "",
+        outcome: DecisionOutcome = DecisionOutcome.APPROVED,
         opened: bool = True,
     ) -> None:
-        """Open the packet, as a reviewer must, and cast one approving vote."""
+        """Open the packet, as a reviewer must, and cast one vote. A yes, unless told otherwise."""
         if opened:
             self.platform.approvals.look(item.approval_id, reader=approver.id, reason="conformance")
         self.platform.approvals.vote(
             approval_id=item.approval_id,
             approver=approver,
-            outcome=DecisionOutcome.APPROVED,
+            outcome=outcome,
             packet_digest=packet_digest or item.packet_digest,
             now=self.world.clock.now,
             rationale=rationale,

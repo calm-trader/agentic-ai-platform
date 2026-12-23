@@ -20,6 +20,10 @@ outputs=(
 
 Only fields you declare come back. If your handler returns more, the rest is dropped.
 
+A caller can ask for fewer with `fields`. Without it, all of them are released, and then the consent
+fact, the reviewer's packet and the disclosure record name all of them. Every label among the outputs
+ties the read to the run's subject, also when the caller did not ask for that field.
+
 ## The agent works with tokens
 
 ```python run

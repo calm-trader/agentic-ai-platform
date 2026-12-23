@@ -29,19 +29,24 @@ from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft
 from ..errors import (
     ApprovalRequired,
+    BudgetExhausted,
     CausewayError,
     ContractViolation,
     NotExecuted,
     OutcomeUnknown,
     PolicyDenied,
+    PublicCode,
     StoreUnavailable,
 )
 from ..evidence import events
 from ..gateway.model_gateway import RunContext
+from ..gateway.transaction_guard import public_code
+from ..judgment.counting import CountingJudge
 from ..knowledge.memory import MemoryEntry, MemoryScope
 from ..knowledge.retrieval import RetrievalResult
 from ..registry.capability import ArgumentSpec, ArgumentType
 from ..runtime.budgets import BudgetLedger
+from ..runtime.workflow import ENDED, RunState, RunStatus
 from ..verify.falsify import FalsificationReport, FalsificationSuite
 from ..verify.supervisors import BoardDecision, ReviewCase, Supervisor, SupervisorBoard
 
@@ -66,6 +71,7 @@ class AgentRun:
     """What the current step already asked for and got. A step that continues starts from
     the top, and may ask for these again."""
     _step_capabilities: frozenset[str] | None = field(default=None, repr=False)
+    _parent: AgentRun | None = field(default=None, repr=False)
 
     @property
     def run_id(self) -> str:
@@ -111,11 +117,13 @@ class AgentRun:
         must be the same if the same step runs again. ``note`` is shown to a reviewer
         marked as the agent's own words. ``board`` can only make the decision stricter.
         """
-        if self._step_capabilities is not None and capability_id not in self._step_capabilities:
-            raise PolicyDenied(
-                "this step does not declare that capability", reason_code="undeclared_in_step"
-            )
-        self.budget.charge_tool_call()
+        with self._noted(capability_id):
+            declared = self._declared()
+            if declared is not None and capability_id not in declared:
+                raise PolicyDenied(
+                    "this step does not declare that capability", reason_code="undeclared_in_step"
+                )
+            self.budget.charge_tool_call()
         asked = self._asked(capability_id, arguments, key)
         if self.pending is not None and self.pending["asked"] == asked and not self._is_ours():
             # Another run of this person holds the key. Only that run can continue the
@@ -135,12 +143,13 @@ class AgentRun:
             # ask once more. That is a new action, with every check and approval of its own.
         if self.pending is not None and asked not in self._done:
             raise ContractViolation("the step now asks for something else than it waited for")
-        scoped = self.platform.issuer.attenuate(
-            self.delegation,
-            capabilities=frozenset({capability_id}),
-            idempotency_key=key,
-            now=self.platform.clock(),
-        )
+        with self._noted(capability_id):
+            scoped = self.platform.issuer.attenuate(
+                self.delegation,
+                capabilities=frozenset({capability_id}),
+                idempotency_key=key,
+                now=self.platform.clock(),
+            )
 
         def submit() -> ExecutionReceipt:
             return self.platform.guard.submit(
@@ -228,16 +237,141 @@ class AgentRun:
         finally:
             self._step_capabilities = before
 
+    @contextmanager
+    def _noted(self, *capabilities: str) -> Iterator[None]:
+        """Put a refusal on record that the guard never gets to see."""
+        try:
+            yield
+        except CausewayError as refusal:
+            self.reject(
+                refusal.reason_code, *capabilities, code=public_code(refusal), detail=str(refusal)
+            )
+            raise
+
+    def reject(
+        self, reason_code: str, *asked: str, code: PublicCode, detail: str = ""
+    ) -> None:
+        """Record that something was refused before it reached the guard.
+
+        For an adapter that turns a call away itself. If the store is down the refusal
+        still stands, and only its record is missing.
+        """
+        over = self.budget.tool_calls - self.budget.budget.max_tool_calls
+        if reason_code == BudgetExhausted.reason_code and over > 1:
+            return  # Said once. After that, a loop would fill the store and nothing else.
+        with suppress(StoreUnavailable):
+            self.record(
+                events.DELEGATION_REJECTED,
+                {"public_code": code.value},
+                protected={
+                    "reason_code": reason_code,
+                    "detail": detail,
+                    "capabilities": [ascii(name)[1:-1][:200] for name in sorted(asked)],
+                },
+                domain=EventDomain.IDENTITY,
+            )
+
+    def _declared(self) -> frozenset[str] | None:
+        """What the current step may call, or ``None`` outside a workflow. A subagent is
+        held to the step that started it and to the step its parent is in now."""
+        found = [self._step_capabilities, self._parent._declared() if self._parent else None]
+        limits = [each for each in found if each is not None]
+        return frozenset.intersection(*limits) if limits else None
+
+    # -- ending ---------------------------------------------------------------
+
+    def end(self, *, reason: str = "") -> RunState:
+        """End this run, for every process that holds it. Calling it again changes nothing.
+
+        From here on the guard refuses any action of the run, and what waited for an
+        approval is closed. An action that had already started is not undone: it finishes,
+        or is settled with ``reconcile``. A workflow that was still going is cancelled.
+        """
+        raw = self.platform.store.load_run(self.run_id)
+        state = self._without_workflow() if raw is None else RunState.from_json(raw)
+        if state.status not in ENDED:
+            if state.workflow_id:
+                state.status, state.error = RunStatus.CANCELLED, "cancelled"
+            else:
+                state.status = RunStatus.COMPLETED
+        return self.close(state, detail=reason)
+
+    def keep_budget(self) -> None:
+        """Store what this run uses as it goes, for a run without a workflow that must
+        survive a restart. Picks up what an earlier process used under the same run id."""
+        store = self.platform.store
+        raw = store.load_run(self.run_id)
+        if raw is not None:
+            self.budget.restore(raw["budget"])
+            self.budget.resume()
+        state = self._without_workflow() if raw is None else RunState.from_json(raw)
+        if state.status in ENDED:
+            return  # the guard refuses whatever comes
+
+        def keep() -> None:
+            state.budget = self.budget.snapshot()
+            store.save_run(self.run_id, state.as_json())
+
+        self.budget.keep = keep
+
+    def _without_workflow(self) -> RunState:
+        return RunState(
+            run_id=self.run_id,
+            workflow_id="",
+            workflow_version="",
+            status=RunStatus.RUNNING,
+            current_step="",
+            owner=self.identity(),
+        )
+
+    def close(self, state: RunState, *, detail: str = "") -> RunState:
+        """The one way a run ends. The workflow runner calls it with the final state; you
+        want ``end``.
+
+        The end is stored first. Every action checks for it after it is on file and before
+        it waits or starts, so whatever the sweep below misses still finds out. If this
+        stops halfway, calling it again does the rest. Returns the end that is on file,
+        which is an earlier one if someone else was first.
+        """
+        if state.status not in ENDED:
+            raise ContractViolation("a run is closed with a final status")
+        self.budget.pause()
+        self.budget.keep = None
+        state.budget = self.budget.snapshot()
+        store = self.platform.store
+        try:
+            store.save_run(self.run_id, state.as_json())
+        except ContractViolation:
+            raw = store.load_run(self.run_id)
+            if raw is None or raw["status"] not in ENDED:
+                raise
+            state = RunState.from_json(raw)
+        self.pending = None
+        self.platform.guard.end_run(self.run_id, tenant=self.tenant)
+        ends = (events.RUN_FINISHED, events.RUN_FAILED)
+        if not any(event.event_type in ends for event in store.events(run_id=self.run_id)):
+            self.record(
+                events.RUN_FINISHED if state.status is RunStatus.COMPLETED else events.RUN_FAILED,
+                {
+                    "status": state.status.value,
+                    "step": state.current_step,
+                    "steps": len(state.history),
+                },
+                protected={"error": state.error, "detail": detail, "budget": state.budget},
+            )
+        return state
+
     # -- judging --------------------------------------------------------------
 
     def judge(self, labels: Mapping[str, frozenset[str]] | None = None) -> SystemOne:
-        """The judgment model, behind the model gateway.
+        """The judgment model, behind the model gateway. Every call is charged to this run
+        before it is made, whoever makes it.
 
         ``labels`` says which protected data sits in which part of the state, so the
         gateway can mask what the model is not cleared for.
         """
         body = self.delegation.body
-        return self.platform.models.judge_for(
+        judge = self.platform.models.judge_for(
             RunContext(
                 run_id=body.run_id,
                 tenant=body.tenant,
@@ -249,6 +383,9 @@ class AgentRun:
             self.platform.guard.vault(body.run_id),
             labels or {},
         )
+        return CountingJudge(
+            judge, charge=lambda questions: self.budget.charge_judgment(cost=JUDGMENT_COST)
+        )
 
     def ask(
         self,
@@ -258,7 +395,6 @@ class AgentRun:
         labels: Mapping[str, frozenset[str]] | None = None,
     ) -> JudgmentResult:
         """Ask a batch of typed questions."""
-        self.budget.charge_judgment(cost=JUDGMENT_COST)
         return self.judge(labels).ask(state, dict(questions))
 
     def falsify(
@@ -271,9 +407,6 @@ class AgentRun:
     ) -> FalsificationReport:
         """Try to break a claim, and record what survived."""
         report = suite.run(self.judge(labels), state, subject=subject)
-        self.budget.charge_judgment(
-            calls=report.judge_calls, cost=JUDGMENT_COST * report.judge_calls
-        )
         self.record(
             events.FALSIFICATION_RUN,
             {
@@ -295,9 +428,6 @@ class AgentRun:
     ) -> BoardDecision:
         """Ask a board of model supervisors, each with a narrow charter."""
         decision = SupervisorBoard(list(supervisors)).deliberate(case, self.judge(labels))
-        self.budget.charge_judgment(
-            calls=decision.judge_calls, cost=JUDGMENT_COST * decision.judge_calls
-        )
         self.record(
             events.BOARD_DELIBERATED,
             {"outcome": decision.outcome.value, "members": len(decision.verdicts)},
@@ -449,20 +579,25 @@ class AgentRun:
 
         Widening is refused when the envelope is minted, so a subagent that is fully
         taken over still cannot reach what this run could not. It draws on this run's
-        budget, or ten subagents would mean ten budgets.
+        budget, or ten subagents would mean ten budgets. Inside a workflow step it gets
+        what the step declared and nothing else, or a step could reach through it.
         """
+        declared = self._declared()
+        if declared is not None and capabilities <= self.delegation.body.capabilities:
+            capabilities = capabilities & declared
         self.budget.charge_subagent()
         narrowed = self.delegation.body.constraints.meet(constraints or Constraints())
         if max_risk_tier is not None:
             narrowed = narrowed.meet(Constraints(max_risk_tier=max_risk_tier))
-        child = self.platform.issuer.attenuate(
-            self.delegation,
-            capabilities=capabilities,
-            constraints=narrowed,
-            purpose=purpose,
-            lifetime=lifetime,
-            now=self.platform.clock(),
-        )
+        with self._noted(*capabilities):
+            child = self.platform.issuer.attenuate(
+                self.delegation,
+                capabilities=capabilities,
+                constraints=narrowed,
+                purpose=purpose,
+                lifetime=lifetime,
+                now=self.platform.clock(),
+            )
         self.record(
             events.DELEGATION_ATTENUATED,
             {"depth": child.body.depth, "capabilities": sorted(capabilities)},
@@ -473,4 +608,6 @@ class AgentRun:
             delegation=child,
             budget=self.budget,
             parent_run_id=self.run_id,
+            _step_capabilities=declared,
+            _parent=self,
         )

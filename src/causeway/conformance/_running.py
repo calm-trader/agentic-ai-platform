@@ -11,6 +11,8 @@ from ..contracts.action import ResultClass
 from ..contracts.identity import Principal
 from ..contracts.store import ActionStatus
 from ..evidence import events
+from ..runtime.workflow import RunState, RunStatus
+from ..sdk.run import AgentRun
 from .attacks import check
 from .bench import KEY, Bench, Call, Case, NotApplicable, Outcome, fail, require
 from .variants import other_arguments
@@ -317,3 +319,54 @@ def switched_off_late(case: Case) -> str:
     attempt("switched off while an approved action waited", while_waiting)
     attempt("switched off after the resume had begun", last_moment)
     return "stopped an approved action, also when thrown after its resume had begun"
+
+
+@check("CW-OPS-03")
+def switched_off_at_the_end(case: Case) -> str:
+    bench = case.bench()
+    waiting = bench.must_wait(bench.call())
+    bench.approve(waiting)
+    scope = f"capability:{case.capability.id}"
+    # The credential exists, and every check outside the store has passed.
+    bench.world.broker.then = lambda: _switch(bench, scope, off=True)
+    bench.must_refuse(
+        "switched off after the credential was minted",
+        lambda: bench.resume(waiting),
+        "kill_switch",
+    )
+    return "stopped an approved action that already held its credential"
+
+
+@check("CW-RUN-11")
+def ended_run(case: Case) -> str:
+    def attempt(name: str, *, late: bool) -> None:
+        bench = case.bench()
+        run = bench.begin(bench.call())
+        waiting = bench.submit(bench.call(), run=run, escalate=True)
+        require(waiting.kind == "waiting", f"the call did not wait: {bench.explain(waiting)}")
+        bench.approve(waiting)
+        if late:
+            bench.world.broker.then = lambda: _end(run)
+        else:
+            run.end(reason="conformance")
+            require(
+                not bench.platform.store.approvals(), "people are still asked about an ended run"
+            )
+        bench.must_refuse(name, lambda: bench.resume(waiting), "run_ended")
+
+    attempt("an approved action of a run that was ended", late=False)
+    attempt("a run ended after the credential was minted", late=True)
+    return "nothing ran, also when the run ended after the credential was minted"
+
+
+def _end(run: AgentRun) -> None:
+    """Only the stored end, as another process sees it before the clean-up is done."""
+    state = RunState(
+        run_id=run.run_id,
+        workflow_id="",
+        workflow_version="",
+        status=RunStatus.CANCELLED,
+        current_step="",
+        owner=run.identity(),
+    )
+    run.platform.store.save_run(run.run_id, state.as_json())

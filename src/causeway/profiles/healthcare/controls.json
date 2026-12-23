@@ -217,6 +217,7 @@
       ],
       "evidence": [
         "policy.denied",
+        "tool.action_stale",
         "tool.action_succeeded"
       ],
       "you_must": "Read the records on a schedule. Recording is not examining."
@@ -410,7 +411,8 @@
       "mechanism": "None that decides it. Every refusal is recorded with its exact reason, which helps you find requests that need a person.",
       "checks": [],
       "evidence": [
-        "policy.denied"
+        "policy.denied",
+        "tool.action_stale"
       ],
       "you_must": "Send refused outside requests to a person, and record which exception applies."
     },

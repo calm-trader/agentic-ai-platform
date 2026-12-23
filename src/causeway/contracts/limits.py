@@ -37,6 +37,14 @@ class Limit:
     def __post_init__(self) -> None:
         if self.max_amount is None and self.max_count is None:
             raise ConfigurationError("a limit must bound an amount, a count, or both")
+        if self.window <= timedelta(0):
+            raise ConfigurationError("a window without length limits nothing")
+        if self.max_count is not None and self.max_count <= 0:
+            raise ConfigurationError("max_count must be at least 1; to forbid an action, deny it")
+        if self.max_amount is not None and not (
+            self.max_amount.is_finite() and self.max_amount > 0
+        ):
+            raise ConfigurationError("max_amount must be above 0; to forbid an action, deny it")
 
 
 @dataclass(frozen=True, slots=True)
