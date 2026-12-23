@@ -4,9 +4,8 @@
 [Up: all pages](../index.md) · Why it works, and where it stops:
 [evidence](../how-it-works/evidence.md)
 
-An auditor should not have to trust your system to check your record. Three files are enough: the
-record, an anchor, and a public key. The check runs on their machine, without your platform and
-without your database.
+An auditor can check your record on their own machine, without your platform and without your database. They
+need three files: the record, an anchor, and a public key.
 
 ## Before: have something to anchor with
 
@@ -62,8 +61,8 @@ anchored the chain at event 5 in anchor.json
 Keep it where nobody who can write the store can reach it. Events after it are not covered until the next anchor.
 ```
 
-Give the public key to the auditor once, by a way they trust. A key that comes in the same envelope
-as the record proves little.
+Give the public key to the auditor once, by a way they trust. A key that comes in the same envelope as the
+record proves little.
 
 ## 2. Export the record
 
@@ -74,10 +73,9 @@ check it anywhere with: causeway evidence verify chain.jsonl
 Give an anchor and its public key along with it, by another route. Without them the file only shows that it agrees with itself.
 ```
 
-The file holds the whole chain and only the open part of each event: codes, times, and ids, also those
-of staff. No patient names, no
-arguments, no exact reasons. It is always the whole chain, because a part of a chain cannot be
-checked. Taking the copy is an event itself, with who and why.
+The file holds the whole chain and only the open part of each event: codes, times, and ids, also those of
+staff. No patient names, no arguments, no exact reasons. It is always the whole chain, because a part of a
+chain cannot be checked. Taking the copy is an event itself, with who and why.
 
 If the auditor needs the protected part of a case, make a package for that one run with
 `forensic_package(store, run_id, reader=..., reason=..., include_protected=True)`. Each protected item it
@@ -115,14 +113,13 @@ $ causeway evidence verify cut.jsonl --anchor anchor.json --public-key public.pe
 BROKEN cut.jsonl: the chain ends before event 5, which an anchor proves existed
 ```
 
-Without the anchor nobody would notice. That is why there is one.
+Without the anchor nobody would notice.
 
 ## Say this to the auditor, before they ask
 
-- **Events after the last anchor are not covered.** They could be cut off and leave no trace. How often
-  you take an anchor is how much can be lost.
-- **Whoever holds the private key can forge an anchor.** Tell them where the key is kept and who can
-  use it.
+- **Events after the last anchor are not covered.** They could be cut off and leave no trace. How often you
+  take an anchor is how much can be lost.
+- **Whoever holds the private key can forge an anchor.** Tell them where the key is kept and who can use it.
 - **The record is what the platform saw.** If a system gave a wrong answer, the wrong answer is in the
   record. If code went around the guard, there is nothing.
 - **It is not a storage format that a regulator approved.** If a rule demands one, export to it.

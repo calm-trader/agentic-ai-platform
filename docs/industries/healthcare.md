@@ -8,12 +8,10 @@ profile: [`profiles/healthcare`](../../src/causeway/profiles/healthcare)
 
 ## What this journey shows
 
-A privacy officer approved a release of records. An hour later the patient withdrew the
-authorization. The approval was valid. The reason for it was gone. The guard asks the registry
-again just before anything leaves, so nothing left.
-
-Most systems check consent once, when the request comes in. Look for the second check in whatever
-you use.
+A privacy officer approved a release of records. An hour later the patient withdrew the authorization. The
+approval was still valid, but its reason was gone. The guard asks the registry again just before anything
+leaves, so nothing left. A system that checks consent only when the request comes in would have sent the
+records.
 
 ## Run it
 
@@ -67,8 +65,8 @@ Juniper Clinic. All people, organisations and data are invented.
 The exact reasons are in this output because the story looks them up as an auditor. The agent hears
 `not_permitted`.
 
-The release is a [workflow](../../apps/patient_access/workflow.py). The model may work inside a
-step. It cannot choose the next one.
+The release is a [workflow](../../apps/patient_access/workflow.py). The model may work inside a step. It
+cannot choose the next one.
 
 <!-- fact:graph.patient_access -->
 
@@ -87,15 +85,15 @@ flowchart TD
 
 ## Choices you may want to argue with
 
-- **Minimum necessary does not limit treatment.** The rule exempts it, and hiding data from a
-  clinician can hurt someone. Booking a visit sees three fields. A treating physician sees all of them.
-- **Treatment, payment and operations do not turn into each other.** A new purpose needs a new run,
-  started by a person.
+- **Minimum necessary does not limit treatment.** The rule exempts it, and hiding data from a clinician can
+  hurt someone. Booking a visit sees three fields. A treating physician sees all of them.
+- **Treatment, payment and operations do not turn into each other.** A new purpose needs a new run, started
+  by a person.
 - **Marketing, sale and model training are refused outright.** HIPAA allows the first two with an
   authorization. We leave that to people.
-- **A gap is not shown.** If a chart has a substance use record behind it, the summary does not say
-  that something is missing, because saying so would reveal it. That has a cost for the clinician.
-  Decide with your clinicians how your screen handles it.
+- **A gap is not shown.** If a chart has a substance use record behind it, the summary does not say that
+  something is missing, because saying so would reveal it. That has a cost for the clinician. Decide with
+  your clinicians how your screen handles it.
 - **An emergency opens two facts and no more**: the treating relationship and the Part 2 consent, for
   treatment only. A review by a privacy officer opens before the data is shown.
 - **An agent never changes an order.** Not for a physician either.
@@ -114,15 +112,15 @@ flowchart TD
 
 <!-- /fact -->
 
-The label comes from the system that holds the record. `Placidon` in a medication list looks
-ordinary. It came from a substance use program, so the release of that list is refused.
+The label comes from the system that holds the record. `Placidon` in a medication list looks ordinary. It
+came from a substance use program, so the release of that list is refused.
 
 ## Sources, and who covers what
 
 <!-- fact:controls.healthcare.count -->25<!-- /fact --> sources. [What the words
 mean](../guides/map-to-your-regulator.md#three-words-used-strictly). For each one
-[`controls.json`](../../src/causeway/profiles/healthcare/controls.json) also says what your
-organisation must do, with a link to the source.
+[`controls.json`](../../src/causeway/profiles/healthcare/controls.json) also says what your organisation
+must do, with a link to the source.
 
 <!-- fact:controls.healthcare.table -->
 
@@ -158,6 +156,6 @@ organisation must do, with a link to the source.
 
 ## What it does not do
 
-It gives no medical advice and does not decide whether your tool is a medical device. State law is
-not covered beyond the entries above. Free text is not searched for health information. Your
-clinicians, privacy office and counsel have to agree to the rules before anyone uses them.
+It gives no medical advice and does not decide whether your tool is a medical device. State law is not
+covered beyond the entries above. Free text is not searched for health information. Your clinicians, privacy
+office and counsel have to agree to the rules before anyone uses them.

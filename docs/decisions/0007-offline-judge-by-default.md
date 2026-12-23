@@ -5,8 +5,8 @@
 
 ## The problem
 
-If tests need a hosted model, they fail when the model has a different day, and a team learns to ignore
-red. And nobody can tell a bug in the gate from a change in the model.
+If tests need a hosted model, they sometimes fail because the model answered differently. A team then learns to
+ignore failures, and nobody can tell a bug in the gate from a change in the model.
 
 ## The decision
 
@@ -30,7 +30,7 @@ network.
 
 ## What it costs
 
-- **A green test run says nothing about your model.** This is the important one. Test the judge
+- **A green test run says nothing about your model.** Test the judge
   yourself, on your own texts. We have no tool for that yet.
 - The cues can be tuned until a demo looks good. They can only answer questions, though. They cannot
   change what the gate does with an answer.

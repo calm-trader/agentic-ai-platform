@@ -19,7 +19,7 @@ The evidence is in the same store, for the same reason. An event that is written
 
 ## Rejected
 
-- **A store for each concern.** Cleaner on paper. The bugs live in the space between them.
+- **A store for each concern.** A crash between two of them is the problem above.
 - **A message queue or event stream as the truth.** Good for many readers. It cannot say "only if the
   limit still has room".
 - **Evidence in a separate service.** It protects the log from the application. It also means a payment
@@ -33,4 +33,4 @@ The evidence is in the same store, for the same reason. An event that is written
 - Your database must offer real transactions.
 - Whoever administers the store can reach evidence and state together. The
   [anchor](../how-it-works/evidence.md) must be kept elsewhere.
-- We ship SQLite, which means one machine.
+- We ship SQLite, which means [one machine](0018-one-machine.md).

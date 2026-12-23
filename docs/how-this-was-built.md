@@ -1,65 +1,61 @@
 # How this was built
 
-**For:** people who wonder what an AI-built framework looks like from the inside.
+**For:** people who want to know who wrote this, and who checked it.
 [Up: all pages](index.md)
 
-Almost all of the code, tests and text of 0.2 was written by AI agents. One person set the goal and
-owns the result. This page says how the work was split and what each check found. It is short,
-because the product is in the other pages.
+AI agents wrote almost all of the code, tests and text of 0.2. One person directed the work and owns the
+result. This page says who did what, what each check found, and what nobody has checked.
 
-## The setup
+## What the person decided
+
+- A clean start in Python.
+- The sparring partner as the first use case: a program that attacks a proposed model change.
+- Questions that try to disprove a claim, a team of model supervisors, and a judgment model that returns typed
+  answers. All three come from this person's earlier work.
+- Then one framework for three named industries: healthcare, banking and government.
+- Agent skills that test each stage of the work, and charts at several levels of detail.
+- Two teams of agents from two vendors, and a third model that answers design questions.
+- Nothing is pushed without this person's approval.
+
+<!-- OWNER-ACCOUNT: the owner's own words go here, in place of the next line. -->
+The owner's own account of these choices comes next. It is not written yet.
+
+## Who built what
 
 | Role | What it did |
 |---|---|
-| A lead agent | Wrote the design, fixed the contracts, gave out the parts, merged them |
-| Research agents | Read the sources for healthcare, banking and government, and wrote down each one with its date and status |
-| An advisor | A second model that built nothing. It read the design and the code, and looked for holes |
-| Builder agents | Each owned some files in its own copy of the repository: policy, store, protection, linter, the three industries, command line, conformance, skills, tests, and these pages |
+| A lead agent (Claude) | Wrote the design, fixed the shared types, gave out the parts and merged them |
+| Research agents | Read the sources for healthcare, banking and government, and noted the date and status of each |
+| An adviser | Another model, which built nothing. It answered design questions and read the new code for holes |
+| Builder agents | Each owned some files in its own copy of the repository: policy, store, data protection, linter, the three industries, the sparring partner, command line, conformance, skills, tests, these pages |
+| Reviewer agents | Had not seen the work. One attacked the guard, one attacked data and evidence, one read and built as a newcomer, one compared each legal citation with its source |
+| Codex | A second vendor's agent. It reviewed the code and the pages, and built an app from the guides |
 
-The contracts were written first and then frozen. A builder that needed a change had to report it.
-That is why the parts fitted together: they met in types that nobody could change alone.
+In the git history, version 0.1 is one commit of 18 September 2026. The commits of 0.2 begin on 22 December
+2026, and most of them name Claude Opus 5.6 as co-author. The history does not show how long the agents
+worked or what it cost.
 
-TODO-LEAD: number of agents, total time, and which models.
+The shared types were written first, and a builder who needed a change to them had to ask. No two builders
+wrote the same file at the same time. Each tried to break its own part before reporting it, and said what
+it had tried.
 
-## Rules that helped
+## What each check found
 
-- **Attack first, build second.** The work on 0.2 began with
-  [eleven working attacks](what-the-first-version-got-wrong.md) on 0.1. The design was an answer to
-  them.
-- **Own your files.** Two builders did not write the same file at the same time.
-- **Try to break your own work before you report it**, and say what you tried.
-- **If two answers are possible, take the stricter one** and ask.
-- **A reviewer reads the code and not the report.** A report says what someone meant to do.
+| Check | What it found |
+|---|---|
+| [Attacks on 0.1](what-the-first-version-got-wrong.md), before the work on 0.2 | 18 holes. The design of 0.2 starts from them |
+| The adviser, reading the new code | Nine corrections. Among them: a repeated key gave back a chart without asking the rules again, so it could be read after consent was withdrawn. The review after an emergency was opened too late to survive a crash. A credential service that was down used up the approval |
+| Tests, a mutation study, the conformance suite, the linter | Mistakes during the build. None of the holes in the next row |
+| [Reviewer agents and Codex](what-the-second-attack-found.md), on the finished code | About 30 holes, while every test passed. Also a guide that paid a refund to the wrong person |
+| The newcomer | Guides that left out what a real application needs, and claims on these pages that were not true |
+| The comparison of citations | Wrong or outdated entries in the profiles. An agent did this and not a lawyer |
 
-## What the review found in 0.2, before it was finished
+Models write untrue things in a sure voice. The first version of these pages stated counts and program output
+that were wrong. Now a script fills in the counts and runs the examples, and a test compares names, commands
+and links with the code. It cannot tell whether a sentence is true.
 
-A plan that looks right is not right. These are from the advisor's reading of the new code:
+## What nobody has checked
 
-- The review that follows an emergency was opened after the effect. A crash in between would have
-  left an emergency that nobody looks at. It now opens before.
-- Repeating a key returned the stored output, before any rule was checked. A chart could be read again
-  after consent was withdrawn. A repeat no longer hands out a stored read.
-- `simulate` read the real systems and left no trace. It would have been a quiet way to ask "is there
-  a hold on this customer?". It now asks nobody.
-- A credential service that was down used up the approval. The credential is now fetched before the
-  approval is spent.
-
-Then two agents who had not seen the work before attacked the finished code, and another vendor's model
-read it. They found about 30 more, with every test green. [What the second attack
-found](what-the-second-attack-found.md).
-
-## What is hard to trust, and what we did about it
-
-- **Text that sounds sure.** The old pages stated counts and output that were wrong. Now a script
-  checks the counts, the examples and the names on these pages.
-- **More and more features.** The lead cut a second store format, adapters for each model vendor,
-  asynchronous handlers and a seal for decisions.
-- **Law from memory.** A model can repeat an old rule with full confidence. Each source has a date
-  and a status: in force, final, proposed or guidance.
-
-TODO-LEAD: what the person who owns this changed or rejected.
-
-## What this does not show
-
-That agents checked it is not the same as an independent review by people. Nobody outside has tested
-it. Read the [threat model](threat-model.md) with that in mind.
+No independent person has reviewed or tested this code. Agents reviewed agents, and agents from two vendors
+may still share a blind spot. It has not run in production, and the legal sources have not been read by a
+lawyer. Read the [threat model](threat-model.md) with that in mind.

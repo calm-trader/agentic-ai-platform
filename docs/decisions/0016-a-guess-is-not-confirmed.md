@@ -6,23 +6,23 @@
 ## The problem
 
 A run holds real values that its agent sees only as a token, or as `[withheld]`. The guard used to compare
-everything an agent wrote with all of them. If the agent typed a protected value in clear, the guard put
-the label on it, and an action that does not accept this label was refused.
+everything an agent wrote with all of them. If the agent typed a protected value in clear, the guard put the
+label on it, and an action that does not accept this label was refused.
 
-That was meant as a protection. It was an **oracle**: a thing that answers yes or no to a question it
-should not answer. A reviewer put 32 possible medications into one message to the patient. The message was
-refused when one of them was the hidden one. By halving the list they found it among 64 in six calls. With
-notes to itself, an agent found a birth date among 33,000 days in fifteen.
+So the refusal told the agent that its guess was right. A reviewer put 32 possible medications into one
+message to the patient. The message was refused when one of them was the hidden one. By halving the list
+they found it among 64 in six calls. With notes to itself, an agent found a birth date among 33,000 days in
+fifteen.
 
-The refusal gave no reason. It did not have to. That it came at all was the answer. So a short code, as in
-[decision 0014](0014-exact-reasons-stay-private.md), does not help here.
+The refusal gave no reason, but the fact that it came was the answer. A short code, as in [decision
+0014](0014-exact-reasons-stay-private.md), does not help here.
 
 ## Four options
 
 | | Option | |
 |---|---|---|
 | a | Recognise only values that this run was shown in clear | **Taken** |
-| b | End the run when an agent writes a value it was not shown | Rejected |
+| b | End the run after a match with a hidden value | Rejected |
 | c | Do nothing the agent can notice, and record it for a person | **Taken, together with a** |
 | d | Limit how often an agent may try | Only the budget that each run has anyway |
 
@@ -37,12 +37,9 @@ that every send is judged alike, whether its text holds the value or not.
 
 ## Why this gives nothing away
 
-Recognising a value has one use: to stop an agent from carrying on what it read. An agent cannot carry on
-what nobody showed it. If it writes such a value, it guessed, or it has it from somewhere else. In both
-cases the value did not come from us. Stopping it protects nothing. And the stop itself tells the agent that
-it was right.
-
-So for a value nobody was shown, recognising it **protects nothing and leaks everything**.
+Recognising a value has one use: to stop an agent from passing on what it read. If it writes a value that
+nobody showed it, it guessed, or it has the value from somewhere else. Stopping it then protects nothing,
+and tells the agent that it was right.
 
 ## Rejected
 

@@ -94,8 +94,8 @@ If the other system cannot tell, a person has to look there. The key stays taken
 amount [counts against its limit](../how-it-works/states.md#getting-out-of-unknown) until the action is
 settled as not executed, or until it leaves the time window of the limit.
 
-Look at the number of unknown and unverified actions every day. It should be zero. If it is not, a reconciler or a
-connection needs work.
+Look at the number of unknown and unverified actions every day. If it is not zero, a reconciler or a connection
+needs work.
 
 ## Every day, week and quarter
 
@@ -109,11 +109,11 @@ connection needs work.
 
 **Numbers worth a second look**
 
-- *Nobody ever says no.* Then the approval is a click. Send fewer, with more on the screen.
+- *Nobody ever says no.* People may be approving without reading. Send fewer, with more on the screen.
 - *The same reason for refusal, all day.* A rule is wrong, a fact source is down, or somebody is
   trying doors.
-- *Many `unavailable`.* The guard refuses while a system is down. That is right, and your users
-  will look for another way around it. Fix the system.
+- *Many `unavailable`.* The guard refuses while a system is down, and your users will look for a way around it.
+  Fix the system.
 
 ## Keys
 
@@ -131,5 +131,4 @@ run this for you. Your records schedule decides.
 ## After an incident
 
 Write one test that repeats it and fails before the repair. Then decide where the repair belongs:
-the declaration, a rule, a fact or the handler. If the only thing that would stop it is a sentence
-in a prompt, it is not repaired.
+the declaration, a rule, a fact or the handler. A new sentence in the prompt is not a repair.

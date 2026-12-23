@@ -1,13 +1,11 @@
 # What the first version got wrong
 
-**For:** anyone who wants to know whether we look for our own mistakes.
+**For:** anyone who wants to see what an attack on a guard like this looks like.
 [Up: all pages](index.md) · [How this was built](how-this-was-built.md)
 
-Version 0.1 had the same idea as this one, a good README and a green test suite. Then we attacked it.
-Eleven attacks worked. A second reviewer, asked only to break it, found seven more.
-
-The tests had been green because they checked that the code did what its authors thought. Nobody had
-written down what an attacker would try.
+Version 0.1 had the same idea as this one, and all its tests passed. Then we attacked it, and eleven attacks
+worked. A second reviewer, asked only to break it, found seven more. The tests had checked what the authors
+expected, and nobody had written down what an attacker would try.
 
 ## Eleven holes, each found by running code
 
@@ -32,12 +30,11 @@ because it takes the 0.1 code from there:
 $ make holes
 ```
 
-An attack counts as closed only when the attack fails and the honest use next to it still works.
-The code is in [`tools/holes`](../tools/holes), and [`test_holes.py`](../tests/test_holes.py) runs it
-with the other tests.
+An attack counts as closed only when the attack fails and the honest use next to it still works. The code is
+in [`tools/holes`](../tools/holes), and [`test_holes.py`](../tests/test_holes.py) runs it with the other
+tests.
 
-Look at 5, 9 and 11 together. All three come from one mistake: we had thought about what the system
-does, and not about what it knows after something breaks.
+Holes 5, 9 and 11 have the same cause: nobody had asked what the system still knows after something breaks.
 
 ## Seven more, from a reviewer who was asked to break it
 
@@ -86,17 +83,15 @@ capability 'wire.send': a side effect needs a verifier; declare a compensation, 
 
 ## What was wrong in the documentation
 
-The old pages were wrong too, in small ways that cost trust. The quickstart stopped with a
-`NameError`. A page said "about 400 lines" where there were 1,138. A command told you to check a file
-that no step had made. One sentence claimed that twenty questions cost about as much as one, and
-nobody had measured it.
+The old pages were wrong too. The quickstart stopped with a `NameError`. A page said "about 400 lines" where
+there were 1,138. A command told you to check a file that no step had made. One sentence claimed that twenty
+questions cost about as much as one, and nobody had measured it.
 
 Now a script fills in every count and runs every example. A test fails when a page is out of date.
 [`docs/tools/facts.py`](tools/facts.py), [`tests/test_docs.py`](../tests/test_docs.py).
 
-## What we expect
+## Since then
 
-A second attack, on 0.2 before its release, [found about 30 more](what-the-second-attack-found.md).
-
-There are holes in 0.2 that we have not found. The [threat model](threat-model.md) lists the ones we
-know and did not close. If you find another, a small failing example is the best present.
+A second attack, on 0.2 before its release, [found about 30 more](what-the-second-attack-found.md). The
+[threat model](threat-model.md) lists what we know and did not close. If you find another hole, please send
+a small failing example.

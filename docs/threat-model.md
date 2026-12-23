@@ -9,8 +9,7 @@ found](what-the-second-attack-found.md).
 
 ## What we protect
 
-1. **No effect without authority.** Nothing happens that the rules, the facts and the people did not
-   allow.
+1. **No effect without authority.** Nothing happens that the rules, the facts and the people did not allow.
 2. **No effect twice** from one request.
 3. **Protected data goes only where its label may go.**
 4. **A true record** of what was asked, decided and done.
@@ -32,21 +31,18 @@ found](what-the-second-attack-found.md).
 | Whoever changes the policy files | Adds an allow rule | **Not by the guard.** `causeway policy diff` shows it in review |
 | Your identity provider, when it is wrong | Says that someone is a privacy officer | **No.** Everything is built on it |
 
-## The limit to understand before all others
+## What one process means
 
-Causeway is a Python library. In one process, all Python code can reach everything: the guard's
-memory, the key, the handler. Nothing in the library can stop that, and we do not say that it does.
+Causeway is a Python library. In one process, all Python code can reach everything: the guard's memory, the
+key, the handler. Nothing in the library can stop that. So there are two ways to use it:
 
-So there are two honest ways to use it:
+- **The agent is your own code, and only the model is not trusted.** One process is reasonable. The linter
+  finds shortcuts that a colleague took by mistake. The guard contains the model.
+- **The agent runs code you do not trust**: plugins, generated code, packages you did not read. Then run the
+  guard in its own process, as its own operating system user, and close the network path from the agent to
+  your systems. `causeway serve-mcp` gives you the process. The user and the network are yours to set.
 
-- **The agent is your own code, and only the model is not trusted.** One process is reasonable. The
-  linter finds shortcuts that a colleague took by mistake. The guard contains the model.
-- **The agent runs code you do not trust**: plugins, generated code, packages you did not read. Then
-  run the guard in its own process, as its own operating system user, and close the network path from
-  the agent to your systems. `causeway serve-mcp` gives you the process. The user and the network are
-  yours to set.
-
-A process under the same user is **separation, not isolation**.
+A second process under the same user is not enough, because it can read the guard's files.
 
 ## Ways in, and what stands there
 
@@ -65,30 +61,27 @@ A process under the same user is **separation, not isolation**.
 | Trying values until one is recognised | The guard does not react to a value the agent was never shown. [Limits](#guessing-a-hidden-value) | `tests/test_protect_vault.py` |
 | Reading secrets in the log | A fixed list of open fields | `CW-EV-03` |
 
-Each check runs on your own application with `causeway conformance`. [All of
-them](reference/checks.md).
+Each check runs on your own application with `causeway conformance`. [All of them](reference/checks.md).
 
 ## What is left
 
-These stay open after everything above works. Somebody in your organisation should accept them by
-name.
+These stay open after everything above works. Somebody in your organisation should accept them by name.
 
-- **An approver clicks without reading.** The packet is right and was opened, and nobody read it with care.
+- **An approver clicks without reading.** The vote shows that the packet was opened, and no more.
 - **A fact is wrong.** The registry says that consent is there, and it is not.
 - **A label is missing.** A field without a label is treated as harmless.
 - **A handler lies or goes around.** It is your code and it is trusted. Review it.
-- **An allowed action is a bad idea.** The guard checks authority, not wisdom.
-- **The answer itself leaks.** The time an answer takes, or a limit that is reached, can tell someone
-  a little. We did not measure it.
-- **Text is a way out.** An agent can put what it knows into a message that it may send. Labels on
-  the run narrow this. The approver who reads the message is the last line.
-- **The judge misses an injection.** It will. Do not count on it alone.
+- **An allowed action is a bad idea.** The guard checks only whether it is allowed.
+- **The answer itself leaks.** The time an answer takes, or a limit that is reached, can tell someone a
+  little. We did not measure it.
+- **Text is a way out.** An agent can put what it knows into a message that it may send. Labels on the run
+  narrow this. The approver who reads the message is the last line.
+- **The judge misses an injection.** Expect that some get through.
 - **Cost and load.** Budgets stop one run. They do not stop someone who starts a thousand.
 
 ## Guessing a hidden value
 
-The guard does not tell an agent that a guess is right. That is less than it sounds like. Five things stay
-true:
+The guard does not tell an agent that a guess is right. Five limits remain:
 
 1. **Guessing is not prevented. Only the guard's confirmation is.** Your own systems can still confirm. If a
    capability, a fact or a rule gives a different result depending on the hidden value, an agent can learn
@@ -102,12 +95,9 @@ true:
 5. **The guard knows only what it showed.** If the agent got a value some other way, for example from the
    user or from its training, the guard does not know that.
 
-How long an answer takes can also differ. We did not measure it.
-
 ## What we did not look at
 
-Physical access, the operating system, the Python interpreter, side channels, and the security of the
-model provider. The `cryptography` package is used for ECDSA and was not reviewed by us.
+Physical access, the operating system, the Python interpreter, side channels, and the security of the model
+provider. The `cryptography` package is used for ECDSA and was not reviewed by us.
 
-If you find a way through, open an issue with the smallest example you can. Do not put real data in
-it.
+If you find a way through, open an issue with the smallest example you can. Do not put real data in it.

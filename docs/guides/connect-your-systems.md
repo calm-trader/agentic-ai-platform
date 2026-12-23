@@ -3,8 +3,8 @@
 **For:** engineers. **You need:** a [capability](build-a-capability.md) that works on a laptop.
 [Up: all pages](../index.md) · Next: [take it to production](take-it-to-production.md)
 
-Six things connect Causeway to your world. Each one is a small Python protocol. `Platform.build`
-takes them as arguments.
+Six things connect Causeway to your world. Each one is a small Python protocol. `Platform.build` takes them
+as arguments.
 
 | You connect | Protocol | What is here | What you will need |
 |---|---|---|---|
@@ -15,9 +15,8 @@ takes them as arguments.
 | Judge model | [`SystemOne`](../../src/causeway/contracts/judgment.py) | An offline stand-in, `HostedSystemOne` | A validated model and its card |
 | The agent | Python, or the Model Context Protocol | `run.act`, `export_tools`, `causeway serve-mcp` | Nothing |
 
-People and roles come from your sign-in. You build a `Principal` from what your identity provider
-says, and pass it to `platform.begin`. Causeway checks what is in it. It cannot check that it is
-true.
+People and roles come from your sign-in. You build a `Principal` from what your identity provider says, and
+pass it to `platform.begin`. Causeway cannot check that it is true.
 
 ## Facts
 
@@ -32,55 +31,52 @@ class ConsentFacts:
         return answer(request, holds=row.active, source="consent-db", ref=row.id)
 ```
 
-- Use `request.subject` and `request.counterparty`. Consent to tell a cardiologist is not consent to
-  tell an employer.
+- Use `request.subject` and `request.counterparty`. Consent to tell a cardiologist is not consent to tell an
+  employer.
 - `ref` must be something a person can look up later.
 - Do not cache longer than the shortest `max_age` that your rules use.
 - The guard asks twice: when the action is proposed, and again just before the effect.
 
 ## The store
 
-`SqliteStore(path)` survives restarts, works for several processes on one machine, and makes its
-file readable by its owner only. It is not encrypted. Put it on an encrypted disk.
+`SqliteStore(path)` survives restarts, works for several processes on one machine, and makes its file
+readable by its owner only. It is not encrypted. Put it on an encrypted disk.
 
-For more than one machine you need your own store. The protocol has one hard promise:
-`begin_action` changes everything in one transaction or nothing. It checks the status and the
-limits, spends the approval, moves the action to started and adds the event. If your database
-cannot do that in one transaction, it is the wrong database for this.
+For [more than one machine](../decisions/0018-one-machine.md) you need your own store. `begin_action` must
+change everything in one transaction or nothing: it checks the status and the limits, spends the approval,
+moves the action to started and adds the event. A database that cannot do this will not work here.
 
-The tests in [`tests/test_store_contract.py`](../../tests/test_store_contract.py) run over every
-store. Add yours to that list before you write anything else.
+The tests in [`tests/test_store_contract.py`](../../tests/test_store_contract.py) run over every store. Add
+yours to that list before you write anything else.
 
 ## Keys
 
-Use `EcdsaSigner` where whoever checks a signature must not be able to make one. It needs
-`pip install "causeway[crypto]"`. The private key is then in the memory of the process. If it has to
-stay in a hardware module or key service, write a `Signer` that calls that service. It has six
-members.
+Use `EcdsaSigner` where whoever checks a signature must not be able to make one. It needs `pip install
+"causeway[crypto]"`. The private key is then in the memory of the process. If it has to stay in a hardware
+module or key service, write a `Signer` that calls that service. It has six members.
 
-`tag_key` is a second secret. It makes the tokens and the references to people. Without it, someone
-with the evidence could test guesses such as "is this social security number in here?".
+`tag_key` is a second secret. It makes the tokens and the references to people. Without it, someone with the
+evidence could test guesses such as "is this social security number in here?".
 
 **`tag_key` is part of idempotency.** A stored idempotency key is a tag made with it. Give the same
 `tag_key` at every start, for as long as you keep the store, also when you replace signing keys. With
-another one, every repeat looks new and the payment goes out twice. A platform does not start on a
-durable store with a key that was made up for this process, or with another `tag_key` than the store
-was filled with.
-
+another one, every repeat looks new and the payment goes out twice. A platform does not start on a durable
+store with a key that was made up for this process, or with another `tag_key` than the store was filled
+with.
 
 ## Credentials
 
-The guard asks the broker for a credential when every check has passed, just before the start is
-written. The grant is for one capability and one record, and lives for two minutes by default. Your
-handler receives it. The agent never does.
+The guard asks the broker for a credential when every check has passed, just before the start is written.
+The grant is for one capability and one record, and lives for two minutes by default. Your handler receives
+it. The agent never does.
 
-Do not read passwords from the environment in a handler. `causeway lint` reports it as `CWL108`,
-because then the capability works even when the guard said no.
+Do not read passwords from the environment in a handler. `causeway lint` reports it as `CWL108`, because
+then the capability works even when the guard said no.
 
 ## The judge model
 
-The judge answers narrow questions, such as "does this text give orders to the reader?". It gets a
-card in the catalogue, because it is a place where data goes.
+The judge answers narrow questions, such as "does this text give orders to the reader?". It gets a card in
+the catalogue, because it is a place where data goes.
 
 ```python run
 from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
@@ -98,9 +94,8 @@ catalog = ModelCatalog([
 ])
 ```
 
-`HostedSystemOne` calls a hosted service and needs the extra `systemone`. Nothing chooses it for
-you. In 0.1 a key in the environment was enough to start sending data out. Now somebody writes it
-in code.
+`HostedSystemOne` calls a hosted service and needs the extra `systemone`. You have to choose it in code. In
+0.1 a key in the environment was enough to start sending data out.
 
 ## All of it together
 
@@ -155,13 +150,13 @@ print("started:", platform.environment, platform.signer.algorithm)
 started: production ES256
 ```
 
-The platform trusts the card. If somebody writes `VALIDATED` on a model nobody tested, it starts.
-The check moves the decision to a line that a reviewer can see. It does not make the decision.
+The platform trusts the card. If somebody writes `VALIDATED` on a model nobody tested, it starts. A reviewer
+has to look at that line.
 
 ## Your agent
 
-**In Python**, call `run.act`. To show a model its tools, use the exporter. It writes one JSON
-schema that fits every vendor's format.
+**In Python**, call `run.act`. To show a model its tools, use the exporter. It writes one JSON schema that
+fits every vendor's format.
 
 ```python run
 from causeway.adapters.tools import dispatch, export_tools
@@ -175,9 +170,9 @@ chart_read_part2_record -> ['patient_id']
 chart_read_summary -> ['fields', 'patient_id']
 ```
 
-`dispatch(run, name, arguments, call_id)` runs what the model asked for and returns a plain
-dictionary that is safe to send back. A refusal is an answer there, and not an exception whose text
-ends up in the conversation.
+`dispatch(run, name, arguments, call_id)` runs what the model asked for and returns a plain dictionary that
+is safe to send back. A refusal is an answer there, and not an exception whose text ends up in the
+conversation.
 
 **Over MCP**, start the guard as its own process and give the agent only the pipe.
 
@@ -187,25 +182,24 @@ $ causeway serve-mcp --app your_app.app:build --session session.json \
 ```
 
 `state.key` holds 32 or more random characters, readable by its owner only. For production, let `--app`
-return a `Platform` that you built with your own signer, and leave out both options.
-[Both kinds of factory](../how-it-works/crash-and-recovery.md#two-kinds-of-factory).
+return a `Platform` that you built with your own signer, and leave out both options. [Both kinds of
+factory](../how-it-works/crash-and-recovery.md#two-kinds-of-factory).
 
-The session file says who the server acts for, for which purpose and about whom. A tool call that
-tries to name another person is a call with an unknown argument. Whoever starts the server must
-have signed that person in.
+The session file says who the server acts for, for which purpose and about whom. A tool call that tries to
+name another person is a call with an unknown argument. Whoever starts the server must have signed that
+person in.
 
-It also needs an `id`. Keep it when the server restarts, and the client can repeat a call without a
-second effect. Give each new conversation a new one, because the same call in the same session
-happens once.
+It also needs an `id`. Keep it when the server restarts, and the client can repeat a call without a second
+effect. Give each new conversation a new one, because the same call in the same session happens once.
 
-This is **separation, not isolation**. Under the same operating system user, the agent's code can
-read the server's files. Start the server as another user, and the wall is real.
+Under the same operating system user, the agent's code can still read the server's files. Start the server
+as another user to prevent that.
 
 ## Check each connection
 
 - Turn the fact source off. The action must be refused as `unavailable`, and work later.
-- Make the handler time out after the effect. Run it again with the same key. Look in the other
-  system: once.
+- Make the handler time out after the effect. Run it again with the same key. Look in the other system:
+  once.
 - Turn the judge off. Actions with side effects must stop.
-- Kill the process in the middle. Start it, run `recover`, then `reconcile`. Send the same call again,
-  and look in the other system: once.
+- Kill the process in the middle. Start it, run `recover`, then `reconcile`. Send the same call again, and
+  look in the other system: once.

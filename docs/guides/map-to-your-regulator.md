@@ -8,11 +8,10 @@
 evidence for them, and an honest list of what is left for you. The sources were checked on
 <!-- fact:sources.date -->2026-12-23<!-- /fact -->. Rules change. Check them again.
 
-**Checked on 23 December 2026.** Each citation in the profiles was compared with its source: the
-section, what it says, its status and its dates. An AI agent did this, not a lawyer. The pages were
-read through a fetching tool. It often gives a stored copy, some from October 2026, and it can shorten
-the text.
-**Open the source yourself before you rely on an entry.** The link is in `controls.json`.
+**Checked on 23 December 2026.** Each citation in the profiles was compared with its source: the section,
+what it says, its status and its dates. An AI agent did this, not a lawyer. The pages were read through a
+fetching tool. It often gives a stored copy, some from October 2026, and it can shorten the text. **Open the
+source yourself before you rely on an entry.** The link is in `controls.json`.
 
 ## Three words, used strictly
 
@@ -32,8 +31,7 @@ the text.
 
 <!-- /fact -->
 
-If you see a high number under "enforced" in any product, ask what was tested. Here the largest part
-is "supported", because most of what a regulator asks for is done by people.
+The largest part is "supported", because people do most of what a regulator asks for.
 
 ## Get the list for your application
 
@@ -57,45 +55,41 @@ GOV-PA-05    supported     in_force
 GOV-DP-01    supported     in_force
 ```
 
-The full output ends with "what your organisation still has to do", one line for each source. That
-list is the start of your own plan. Put a name next to each line.
+The full output ends with "what your organisation still has to do", one line for each source. That list is
+the start of your own plan. Put a name next to each line.
 
-`causeway controls --run` runs the checks behind every enforced control and shows which ones hold
-for your application. The banking profile has no enforced control, so there it runs nothing. Use
-`causeway conformance` instead.
+`causeway controls --run` runs the checks behind every enforced control and shows which ones hold for your
+application. The banking profile has no enforced control, so there it runs nothing. Use `causeway
+conformance` instead.
 
 ## Questions people ask in a review
 
-**Who is accountable for a decision?** Your organisation decides that. The record names the person who
-asked and each person who approved. It never names a model as the one who decided. The deciding official in the government
-example is named on the letter that goes out.
+**Who is accountable for a decision?** Your organisation decides that. The record names the person who asked
+and each person who approved. It never names a model as the one who decided. The deciding official in the
+government example is named on the letter that goes out.
 
-**Can the AI approve something?** No. An approver must be a person, signed in with two factors,
-with the right role, and not the one who asked. The framework has *model supervisors*. They are
-models that criticise a proposal. They cannot vote. They are not supervisors or principals in the
-sense of FINRA rules.
+**Can the AI approve something?** No. An approver must be a person, signed in with two factors, with the
+right role, and not the one who asked. The framework has *model supervisors*. They are models that criticise
+a proposal. They cannot vote. They are not supervisors or principals in the sense of FINRA rules.
 
-**Can we show what happened in March?** Yes: who asked, for what purpose, which rules in which
-version, which facts with their record numbers, who approved, the exact
-packet their vote is tied to, and how it ended. Not whether they read it. As
-long as the retention time runs.
+**Can we show what happened in March?** Yes: who asked, for what purpose, which rules in which version,
+which facts with their record numbers, who approved, the exact packet their vote is tied to, and how it
+ended. Not whether they read it. As long as the retention time runs.
 
-**Is the audit log tamper-proof?** No. It is tamper-evident, and only together with an anchor that
-is kept somewhere else. [What it proves and what not](../how-it-works/evidence.md).
+**Is the audit log tamper-proof?** No. It is tamper-evident, and only together with an anchor that is kept
+somewhere else. [What it proves and what not](../how-it-works/evidence.md).
 
-**Where does our data go?** Only to models that have a card in the catalogue with the agreement you
-demand. Everything they are not cleared for reaches them as a token.
+**Where does our data go?** Only to models that have a card in the catalogue with the agreement you demand.
+Everything they are not cleared for reaches them as a token.
 
-**Does it find personal data in free text?** Not in a way you should rely on. It knows a few
-patterns. The control is the label that your system puts on a field.
+**Does it find personal data in free text?** Not in a way you should rely on. It knows a few patterns. The
+control is the label that your system puts on a field.
 
-**Is a person in the loop enough?** Often not. OMB M-25-21 says that a use stays high-impact even when
-a person reviews the output. A person who clicks "approve" two hundred times a day is not a
-control.
+**Is a person in the loop enough?** Often not. OMB M-25-21 says that a use stays high-impact even when a
+person reviews the output. A person who gets two hundred requests a day does not read them.
 
-**What if the model is wrong?** Then it asks for the wrong thing. The guard checks whether it may.
-It does not check whether it is wise. For that you have the approver, the limits, and the way to
-undo it.
+**What if the model is wrong?** Then it asks for the wrong thing. The guard checks whether it may do that,
+and not whether it is a good idea. The approver, the limits and a way to undo it are there for that.
 
 ## Evidence for a file
 
@@ -110,8 +104,7 @@ undo it.
 
 ## If your regulator is not here
 
-Write a profile. Copy the folder of the nearest one, and go through your sources one by one. For
-each: what it demands, in one sentence. Its status: in force, final and not in effect, proposed, or
-guidance. Who covers it. Which check shows it. What people must do. An entry that claims
-"enforced" and names no check does not load.
-[How to make a profile](write-a-policy-pack.md#make-your-own-profile).
+Write a profile. Start from a copy of `general`, and go through your sources one by one. For each, write
+what it demands in one sentence, its status, who covers it, which check shows it, and what people must do.
+[How to make a profile](write-a-policy-pack.md#make-your-own-profile) · [Every field of a
+control](../reference/profiles.md#controlsjson).

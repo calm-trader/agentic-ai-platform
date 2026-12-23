@@ -5,7 +5,7 @@
 
 ## The problem
 
-Even good inputs are worth nothing if the caller hands them over. In 0.1 the calling code could say
+An input that the caller hands over can be wrong or made up. In 0.1 the calling code could say
 `injection_probability=0`. It could also write the text that the approver saw.
 
 ## The decision

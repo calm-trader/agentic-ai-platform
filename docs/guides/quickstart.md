@@ -5,8 +5,8 @@ key, no network after the install, no other service.
 
 [Up: all pages](../index.md) · Next: [build your first capability](build-a-capability.md)
 
-Every command and every line of code on this page is run by a test, and the output shown is
-what it printed. Ids, tokens and dates will differ on your machine.
+A test runs the commands and the code on this page and compares the output, apart from the install. Ids,
+tokens and dates will differ on your machine.
 
 ## 1. Install
 
@@ -37,9 +37,8 @@ $ causeway demo
 The evidence chain is intact: 15 events.
 ```
 
-Five things happened, and the agent decided none of them. It read a record and got tokens in
-place of the customer's name. Its refund waited for a second person. When it repeated the
-call, no second refund went out. It asked for a tool it did not have, and was told no.
+The agent got tokens in place of the customer's name. Its refund waited for a second person, and the
+repeated call did not pay twice.
 
 ## 3. Make your own
 
@@ -68,7 +67,7 @@ order.read    R1    -     -                personal  Read one customer's order
 refund.issue  R3    no    refund_approver  -         Refund part or all of an order
 ```
 
-Read four files in this order. They are the four things you will write for your own work.
+Read four files in this order. You will write the same four for your own work.
 
 | File | What it says |
 |---|---|
@@ -84,8 +83,8 @@ Two more files are for the people around you. `intake.toml` is the page your own
 
 ## 4. Ask what the rules would do
 
-`policy simulate` answers "would this be allowed, and why?". It changes nothing and asks no
-real system. So a fact you do not state counts as missing.
+`policy simulate` answers "would this be allowed, and why?". It changes nothing and asks no real system. So
+a fact you do not state counts as missing.
 
 ```console run
 $ causeway policy simulate --app refund_helper.app:build refund.issue
@@ -106,14 +105,13 @@ guardrail judge: not asked; add --signal injection_probability=0.1 to include on
 policy: composed@general-guardrails@2026.12.22+refund-helper@1
 ```
 
-First answer: no, because nobody said the order can still be returned. Second answer: a person
-must decide, because the rule asks for one and a refund cannot be undone. `REVIEW` never turns
-into yes by itself.
+The first answer is no, because nobody said that the order can still be returned. The second is that a
+person must decide, because the rule asks for one and a refund cannot be undone.
 
 ## 5. Use it from code
 
-This is what your agent loop does. The agent names a capability and gives arguments. Nothing
-else that it says has any effect on the decision.
+This is what your agent loop does. The agent names a capability and gives arguments. The decision uses
+nothing else that it says, except that a sign of trouble can make the answer stricter.
 
 ```python run
 from datetime import UTC, datetime
@@ -149,9 +147,8 @@ shown to the approver: 25.00 USD for CUS-1001
 facts: order.in_return_window: True (shop order/ORD-1001)
 ```
 
-A second person decides. They must hold the role `refund_approver`, must have signed in with
-two factors, and must not be the person who asked. `packet_digest` proves which screen they
-looked at.
+A second person decides. They must hold the role `refund_approver`, must have signed in with two factors,
+and must not be the person who asked. `packet_digest` proves which screen they looked at.
 
 ```python run
 platform.approvals.vote(
@@ -169,12 +166,15 @@ print("result:", receipt.result_class, receipt.external_ref)
 result: success refund/1b0df9f3f191ff1d6f4cbf5d77709dedccea36eebd758ec11a46703bd7497ac2
 ```
 
-The vote is tied to this exact packet: if anything in it changes, the vote is worth nothing. It does not
+The vote is tied to this exact packet. If anything in it changes, the vote no longer counts. It does not
 prove that the person read it with care.
 
-Making the same call with the same key finishes the action that was waiting. It does not start
-a second one. The key belongs to the thing you want done, so build it from the order or the
-request and never from the clock.
+The same call with the same key finishes the action that was waiting, and does not start a second one. Build
+the key from the order or the request, never from the clock.
+
+A key covers one person. If a colleague's agent asks for the same refund with the same key, that is a new
+action. "Once per order, whoever asks" needs a limit or a fact: [how to do
+it](a-threshold-an-undo-and-a-never.md#once-per-invoice-whoever-asks).
 
 ## 6. Read what happened
 
@@ -196,8 +196,8 @@ platform.store.verify()  # raises if the events do not fit together
 9 tool.action_succeeded
 ```
 
-`tool.action_started` is written before the refund and not after. If the process dies in the
-middle, the record says "started", and somebody can ask the shop what happened.
+`tool.action_started` is written before the refund. If the process dies in the middle, the record says
+"started", and somebody can ask the shop what happened.
 
 ## 7. Attack it
 
@@ -214,14 +214,14 @@ Conformance of refund-helper, profile general
 Handlers and fact sources were replaced by stand-ins. No real system was touched.
 ```
 
-`conformance` takes your own capabilities and tries to break each control on them. It replaces
-your handlers with stand-ins, so no real system is touched. [What each check
-means](../reference/checks.md).
+`conformance` tries to break each control on your own capabilities. Of 56 controls, 50 were attacked here
+and held. The other 6 had nothing to attack: this app sends no message, for example. The full report gives
+the reason for each. [What each check means](../reference/checks.md).
 
 ## What you do not have yet
 
-The store is in memory and the signing key was made up at start. The judge is a stand-in that
-knows a few phrases. That is right for a laptop. In production the platform refuses to start
-like this. [Take it to production](take-it-to-production.md) lists what to replace.
+The store is in memory, the signing key was made up at start, and the judge is a stand-in that knows a few
+phrases. In production the platform refuses to start like this. [Take it to
+production](take-it-to-production.md) lists what to replace.
 
 Next: [build your first capability](build-a-capability.md).

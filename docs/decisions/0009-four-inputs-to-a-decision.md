@@ -5,7 +5,7 @@
 
 ## The problem
 
-0.1 separated the model from the decision, and then let other things in by the side door. A caller could
+0.1 separated the model from the decision, but a caller could still
 pass the amount, the purpose, the signal, and even the decision. The question "does this patient
 consent?" had no place at all. A team would have asked the model.
 
@@ -38,4 +38,4 @@ that a model wrote can reach it. Missing, stale or false is a no.
 
 - Somebody has to build an adapter to each system of record. This is the largest part of the work.
 - When that system is down, the action is refused. People will ask for an exception.
-- A wrong fact is trusted. We moved the trust to where records are kept. We did not remove it.
+- A wrong fact is trusted. The trust now lies with whoever keeps the records.

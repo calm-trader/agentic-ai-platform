@@ -39,4 +39,4 @@ range, counts as no answer. For an action with a side effect, no answer is a ref
 ## What it costs
 
 - You depend on a judge model. The protocol makes it replaceable, not optional.
-- Good questions are hard to write. A bad one looks like a control and is none.
+- Good questions are hard to write, and a bad one still looks like a control.

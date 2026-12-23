@@ -5,14 +5,13 @@
 
 ![A timeline with four points where the process can die. Before the start is written, nothing happened. Between start and outcome, the action is unknown and the other system is asked. After the outcome, it happened once.](../charts/l4-crash.svg)
 
-## One rule makes it work
+## The rule behind it
 
-**Write "started" before the effect, in the same transaction that spends the approval and takes
-the limit.** Everything else on the chart follows from that.
+**"Started" is written before the effect, in the same transaction that spends the approval and takes the
+limit.**
 
-If the process dies at A, there is no "started", so nothing happened. If it dies at B or C, there
-is a "started" and no end. From the inside, B and C look the same, and guessing would be wrong half
-the time. So the guard does not guess.
+If the process dies at A, there is no "started", so nothing happened. If it dies at B or C, there is a
+"started" and no end. The guard cannot tell B from C, so it calls the outcome unknown.
 
 ## After a restart
 
@@ -38,25 +37,24 @@ What `recover` does depends on where the action stood:
 | `unverified`, `unknown` | The same | Only the other system knows. That is what `reconcile` is for |
 | Ended | The same | |
 
-Call it once, when no other process is running actions. Otherwise it would call a running action
-unknown.
+Call it once, when no other process is running actions. Otherwise it would call a running action unknown.
 
 `reconcile` asks your system: did you see this key? [What the answers do](states.md#getting-out-of-unknown).
 
 ## Two kinds of factory
 
-On the command line, `causeway reconcile` does the loop above. `--app` names a function, and there are
-two kinds:
+On the command line, `causeway reconcile` does the loop above. `--app` names a function, and there are two
+kinds:
 
 | The function returns | You write | Good for |
 |---|---|---|
 | An `AppSpec`, by custom `build` | `causeway reconcile --app your_app.app:build --store state.db --key-file state.key --recover` | A laptop. The command makes a platform around it, with the store and the key that you name |
 | A `Platform`, by custom `live` | `causeway reconcile --app your_app.app:live --recover` | Everything real. It brings its own store and keys. `--store` and `--key-file` are then an error |
 
-The key matters as much as the store. The idempotency key that reaches the store and your payment system
-is made with the signer's secret, `tag_key`. If that changed with a restart, the same request would look
-new and could run a second time. So a platform does not start on a durable store with a key that was made
-up for this process. `openssl rand -hex 32 > state.key && chmod 600 state.key` makes one for a laptop.
+The idempotency key that reaches the store and your payment system is made with the signer's secret,
+`tag_key`. If that changed with a restart, the same request would look new and could run a second time. So a
+platform does not start on a durable store with a key that was made up for this process. `openssl rand -hex
+32 > state.key && chmod 600 state.key` makes one for a laptop.
 
 Real systems need `live`:
 
@@ -173,14 +171,13 @@ The second attempt did not pay again, although nobody knew yet whether the first
 
 ## What is tested
 
-A test starts a real process, kills it after the effect and before the receipt, opens the store
-again and finds one effect:
-[`test_store_processes.py`](../../tests/test_store_processes.py) and
+A test starts a real process, kills it after the effect and before the receipt, opens the store again and
+finds one effect: [`test_store_processes.py`](../../tests/test_store_processes.py) and
 [`test_guard_crash.py`](../../tests/test_guard_crash.py).
 
 ## What you must bring
 
-- A `reconciler` that asks the other system by key. Without one, an unknown action stays unknown
-  until a person settles it with that system, and `reconcile` cannot close it.
-- A target system that remembers the key. If it cannot, search for the effect by its content, and
-  answer `None` when you are not sure.
+- A `reconciler` that asks the other system by key. Without one, an unknown action stays unknown until a
+  person settles it with that system, and `reconcile` cannot close it.
+- A target system that remembers the key. If it cannot, search for the effect by its content, and answer
+  `None` when you are not sure.

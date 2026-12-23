@@ -14,10 +14,9 @@ Every event carries the hash of the one before it. Change one event and its hash
 the next. Remove one from the middle and there is a gap. `platform.store.verify()` recomputes it.
 It is a check of **consistency**: do these events fit together?
 
-The chain alone has a weakness, and it is not small. Whoever can write to the database can cut the
-last hundred events off, put last week's backup in its place, or rebuild the whole chain with new
-hashes. All three results are perfectly consistent, and `verify()` accepts them. An anchor catches all
-three.
+The chain alone is not enough. Whoever can write to the database can cut the last hundred events off, put last
+week's backup in its place, or rebuild the whole chain with new hashes. All three results are consistent, and
+`verify()` accepts them. An anchor catches all three.
 
 ## The anchor
 
@@ -61,8 +60,7 @@ the shorter chain looks fine on its own
 with the anchor: the chain ends before event 5, which an anchor proves existed
 ```
 
-How often you take an anchor is how much you can lose. Once an hour means that up to an hour at
-the end can disappear without a trace.
+If you take one every hour, up to an hour at the end can disappear without a trace.
 
 ## What it cannot prove
 

@@ -4,11 +4,10 @@
 [Up: all pages](index.md) · Before this: [what the first version got
 wrong](what-the-first-version-got-wrong.md)
 
-Version 0.2 was finished. It had 2,712 tests, and all passed. The conformance suite attacked it with 56
-checks, and all held. A mutation study had taken out each step of the guard and shown that something then
-breaks. The linter was clean, and every example in these pages ran.
-
-Then three reviewers attacked it, and found about 30 holes. **None of our layers had caught one of them.**
+Version 0.2 was thought to be finished. All of its 2,712 tests passed, and all 56 conformance checks held. A
+mutation study had taken out each step of the guard and shown that something then breaks. The linter was clean,
+and every example in these pages ran. Then three reviewers attacked it and found about 30 holes that **none of
+these checks had caught**.
 
 | Reviewer | How | Found |
 |---|---|---|
@@ -21,8 +20,7 @@ column below.
 
 ## Why every layer missed them
 
-The layers are not useless. Each caught mistakes while we built. But each one asks its own question, and a
-hole that is not in the question is invisible to it.
+Each layer caught mistakes while we built. But each asks one question, and sees nothing outside it.
 
 | Layer | The question it asks | What it cannot see |
 |---|---|---|
@@ -53,7 +51,7 @@ true at the start belongs in the transaction that writes the start.
 
 ### After a restart, or after years
 
-Our tests started with an empty store and lived for a second.
+Our tests started with an empty store and ran for a second.
 
 | What happened | Fixed by |
 |---|---|
@@ -79,7 +77,7 @@ read "nothing" differently, one of them is wrong.
 
 ### Another way in
 
-The conformance suite attacks the front door. There are side doors.
+The conformance suite attacks `run.act`. An agent can reach other functions too.
 
 | What happened | Fixed by |
 |---|---|
@@ -88,15 +86,14 @@ The conformance suite attacks the front door. There are side doors.
 
 *What would have found it:* a list of every function an agent can reach, and each promise tested on each.
 
-### A no that says yes
+### A refusal that confirms a guess
 
 | What happened | Fixed by |
 |---|---|
 | An agent guessed a hidden medication. The message was refused only when the guess was right | [Decision 0016](decisions/0016-a-guess-is-not-confirmed.md) |
 
 *What would have found it:* the question "what does the agent learn from this refusal?", asked about every
-refusal. We had asked it about the text of the refusal. We had not asked it about the fact that there was
-one.
+refusal. We had looked only at the text of the refusal, and not at the fact that there was one.
 
 ### True events, false report
 
@@ -116,26 +113,22 @@ The chain was whole and the anchor fitted. The answer built from them was still 
 The page that teaches how to build a capability refunded a permit fee to the wrong person. It checked that
 the permit was withdrawn, and never asked whose permit it was. It would also have paid twice.
 
-That page had a test. The test ran the code and compared the output. The output was exactly what the page
-said. The page even ran the conformance suite at the end, and all controls held, because the suite puts a
-stand-in where your fact is. It tests the guard, and it cannot know what the fact should have asked.
-
-This may be the worst one. A hole in the guard is one hole. A hole in the tutorial is copied by everyone who
-follows it. [The page as it is now](guides/build-a-capability.md) has both cases as tests.
+A test ran the page's code, and the output was what the page said. The page also ran the conformance suite, and
+all controls held, because the suite puts a stand-in where your fact is. It cannot know what the fact should
+have asked. Everyone who follows a tutorial copies its mistakes, so this one may have mattered most.
+[The page as it is now](guides/build-a-capability.md) has both cases as tests.
 
 *What would have found it:* a person who reads the first sentence, marks every condition in it, and looks for
 each one in the code.
 
 ## What we take from it
 
-- **A number of tests says how much we checked, and not what we forgot.** 2,712 is a large number. It did not
-  contain "say no at the wrong moment".
-- **A mutation study proves that what is there is needed.** It says nothing about what is not there.
-- **Someone else has to attack.** The reviewers had not read our reasons, so they were not
-  convinced by them.
+- **The number of tests does not show what we forgot.** None of the 2,712 said no at the wrong moment.
+- **A mutation study shows that each step is needed.** It cannot show that a step is missing.
+- **Someone else has to attack.** The reviewers had not read our reasons for the design.
 - **Two kinds of reviewer found different things.** Attacking found gaps in time. Reading and building
   found bad instructions.
-- **Each layer needs a sentence that says what it does not cover**, next to its result. "All controls hold"
-  is true and sounds like more than it is.
+- **Each result needs a sentence that says what it does not cover.** "All controls hold" sounds like more than
+  it is.
 
-We expect that a third attack would find more. If you find one, a small failing example is the best present.
+We expect that a third attack would find more. If you find a hole, please send a small failing example.

@@ -1,7 +1,7 @@
 # Build your first capability
 
 **For:** engineers. **You need:** the [quickstart](quickstart.md).
-[Up: all pages](../index.md) · Next: [write a policy pack](write-a-policy-pack.md)
+[Up: all pages](../index.md) · Next: [a threshold, an undo and a never](a-threshold-an-undo-and-a-never.md)
 
 A **capability** is one action an agent may ask for. This page builds one from nothing: refund the
 fee for a permit. You write one file, `permits.py`, part by part, and one policy file next to it.
@@ -12,13 +12,12 @@ Start in an empty folder. A test does the same and runs all of it.
 > Refund the fee of one permit, up to 200 dollars and only once, to the applicant it belongs to, if
 > the permit was withdrawn and a supervisor agrees.
 
-If it does two things, it is two capabilities. If you need "any", stop. Nobody can write a rule about
-"call the payments API".
+If it does two things, make two capabilities. If it needs the word "any", make it narrower: nobody can write
+a rule about "call the payments API".
 
-Read it again and mark each condition: one permit, up to 200, only once, **to the applicant it
-belongs to**, withdrawn, a supervisor. Each one needs a place in the code. The first version of this
-page forgot two of them. It checked that the permit was withdrawn, and never asked whose it was or
-whether the fee had been paid back already. It passed every automatic check.
+Mark each condition: one permit, up to 200, only once, **to the applicant it belongs to**, withdrawn, a
+supervisor. Each needs a place in the code. The first version of this page forgot two of them. It never asked
+whose permit it was, or whether the fee had been paid back already, and it passed every automatic check.
 
 ## 2. Start with the other system
 
@@ -72,8 +71,8 @@ class PermitOffice:
 office = PermitOffice()
 ```
 
-Two things to notice. The permit knows its applicant and whether the fee went back. And the office
-remembers the key of each payment, so that you can ask it later about exactly this one.
+The permit knows its applicant and whether the fee went back. The office remembers the key of each payment,
+so that you can ask it later about this one.
 
 ## 3. Write four small functions
 
@@ -116,8 +115,6 @@ def show(intent: ActionIntent) -> dict[str, str]:
         "paid back before": "yes" if permit.refunded else "no",
     }
 ```
-
-Three rules that matter more than the rest:
 
 - **Use what is in `intent`.** The guard checked those values and no others. If you look something
   up, look it up *with* them, as `find` does.
@@ -167,9 +164,8 @@ refund_fee = Capability(
 )
 ```
 
-`bindings` is the important part. It tells the guard which argument is the record, the person and
-the amount. Rules and limits then read the value that will really be used. If a value matters and
-you do not bind it, no rule can see it.
+`bindings` tells the guard which argument is the record, the person and the amount. Rules and limits then read
+the value that will really be used. If you do not bind a value, no rule can see it.
 
 Binding does not say that two values **belong together**. The guard sees that this run is about
 APP-100 and that the action names APP-100. Only your records know whose permit PER-100 is. That is
@@ -213,12 +209,12 @@ The request carries the record **and** the person. Use both. The fact and the ha
 conditions, and both are needed: the fact stops a wrong request before a person reads it, and the
 handler stops the second of two that were approved at the same time.
 
-Keep the provider dull. It answers one closed question from one system. Never let it ask a model,
-and never let it read what the agent wrote.
+A provider answers one closed question from one system. Never let it ask a model, and never let it read what
+the agent wrote.
 
 ## 6. Allow it
 
-Nothing works without a rule. It lives in a JSON file, so that a risk owner can read it. [Write a
+No action runs without a rule. Rules live in a JSON file, so that a risk owner can read them. [Write a
 policy pack](write-a-policy-pack.md) goes on from this one.
 
 ```json file permits.json
@@ -366,14 +362,14 @@ with a new key:    no: fact_missing:permit.refundable
 payments made:     1
 ```
 
-"Another applicant" and "another's permit" are two different mistakes. The guard catches the first
-by itself, because the run is about APP-100. In the second everything names APP-100, and only the
-permit office knows that PER-300 is somebody else's. The last line but one is the other hole: a new
-key is a new request to the guard, and only the record says that the fee went back already.
+The guard catches "another applicant" by itself, because the run is about APP-100. In "another's permit"
+everything names APP-100, and only the permit office knows that PER-300 is somebody else's. A new key is a
+new request to the guard, so only the record can say that the fee went back already. A colleague's agent
+with the same key is a new request too.
 
 ## 8. Keep the refusals as tests
 
-Look in the other system each time. "It raised an error" is not proof. "Nothing was paid" is.
+Look in the other system each time. An error does not show that nothing was paid.
 
 ```python file test_permits.py
 import permits
@@ -428,11 +424,12 @@ Conformance of permits, profile general
 Handlers and fact sources were replaced by stand-ins. No real system was touched.
 ```
 
-`conformance` starts from your sample and changes one thing at a time. It attacks **the guard around
-your capability**. It replaces your handler and your facts with stand-ins, so it cannot tell you that
-your fact asks the wrong question. The version of this page that paid the wrong person passed it.
-For that you have the tests in step 8, and somebody who reads the code: the skill
-[`causeway-capability-review`](../development-cycle.md) asks exactly this.
+Here 50 controls were attacked and held. The other 6 did not apply, and the full report says why for each.
+
+`conformance` starts from your sample and changes one thing at a time. It attacks **the guard around your
+capability**, with stand-ins for your handler and your facts. So it cannot tell you that your fact asks the
+wrong question: the version of this page that paid the wrong person passed it. The tests in step 8 cover
+that, and so does the skill [`causeway-capability-review`](../development-cycle.md).
 
 ## A list to go through
 
@@ -447,5 +444,7 @@ For that you have the tests in step 8, and somebody who reads the code: the skil
 - [ ] The verifier looks for this action
 - [ ] The reconciler can say "I do not know"
 - [ ] The preview comes from the system of record
-- [ ] `writes_facts=True` if it changes something a rule relies on later
+- [ ] `writes_facts=frozenset({"permit.refundable"})`, with the names of the facts it can change, if a rule
+  relies on them later. Each action then waits for a person, so that an agent cannot make its own fact
+- [ ] A limit or a fact for "once", whoever asks. A key covers one person
 - [ ] A test for the refusal you care about most

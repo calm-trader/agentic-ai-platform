@@ -219,24 +219,28 @@ def _identifiers() -> set[str]:
         for path in (ROOT / folder).rglob("*.json"):
             for word in re.findall(r'"([\w.]+)"', path.read_text(encoding="utf-8")):
                 names.update(word.split("."))
-    return names
+    return names | {name.lower() for name in names if name.isupper()}  # enum members in JSON
 
 
 NAMES = _identifiers()
-OUTSIDE = {"crypto", "dev", "hipaa", "if", "permit_clark", "usd", "Usd"}
+OUTSIDE = {"crypto", "dev", "hipaa", "if", "null", "permit_clark", "usd", "Usd"}
 """Words in code marks that are not ours: examples of what someone else might write."""
 
 
 @pytest.mark.parametrize("page", PAGES, ids=name_of)
 def test_named_classes_and_functions_exist(page: Path) -> None:
     unknown = set()
+    # Code that a page writes and runs proves its own names.
+    ran = r"^```(?:python|json) (?:run|file|add).*?\n(.*?)^```"
+    text = page.read_text(encoding="utf-8")
+    own = set(re.findall(r"\w+", " ".join(re.findall(ran, text, re.M | re.S))))
     for code in re.findall(r"`([^`\n]+)`", prose(page)):
         if not re.fullmatch(r"[A-Za-z_][\w.]*(\(.*\))?", code) or code.startswith("your_app"):
             continue
         parts = re.findall(r"[A-Za-z_]\w*", code.split("(")[0])
         if re.search(r"\.(py|md|json|cjs|toml|pem|db|jsonl)$", code):
             continue
-        unknown |= {part for part in parts if part not in NAMES | OUTSIDE}
+        unknown |= {part for part in parts if part not in NAMES | OUTSIDE | own}
     assert unknown == set()
 
 

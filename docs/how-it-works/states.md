@@ -32,12 +32,13 @@ again, or a new one?
 - A proposal that nobody is working on lets go of its key after five minutes. If its process was only
   slow, that process finds the action closed and cannot start it.
 - `unknown` holds its key. In 0.1 a timeout freed it, and the retry paid twice.
-- A key belongs to one person and one capability, so nobody can block a colleague's payment by
-  using the key first.
+- A key belongs to one person and one capability, so nobody can block a colleague's payment by using the key
+  first. It also means that a colleague with the same key starts a second action.
+  [Once per invoice, whoever asks](../guides/a-threshold-an-undo-and-a-never.md#once-per-invoice-whoever-asks).
 
 ## How a handler reports failure
 
-A handler has two ways to fail, and the difference matters more than any other line you write.
+A handler has two ways to fail.
 
 - `raise NotExecuted(...)` is a **promise that nothing happened**. The order did not exist. The
   bank said "insufficient funds".
@@ -49,7 +50,7 @@ If you are not sure, let the error through. A wrong `NotExecuted` is how somethi
 ## Getting out of unknown
 
 `platform.guard.reconcile(action_id)` asks your `reconciler`: did you see this key? It answers
-`True`, `False` or `None`. `None` means it cannot tell yet, and the action stays unknown. 
+`True`, `False` or `None`. `None` means it cannot tell yet, and the action stays unknown.
 
 The amount of an unknown or unverified action counts against its limit, because the money may have
 moved. It stops counting in two cases: the action is settled as `not_executed`, or it started so long

@@ -19,7 +19,9 @@ Nobody types a count by hand, so nobody can forget to change one.
 
 from __future__ import annotations
 
+import ast
 import contextlib
+import dataclasses
 import importlib
 import importlib.util
 import io
@@ -34,6 +36,12 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Sequence
 from functools import partial
 from pathlib import Path
+
+from causeway.contracts.identity import DataClass
+from causeway.contracts.labels import Fallback
+from causeway.contracts.policy import Obligation
+from causeway.policy.pack import PackKind, RuleEffect
+from causeway.profiles import ControlStatus, Coverage
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
@@ -324,6 +332,284 @@ def _charts() -> str:
 def _as_of() -> str:
     path = ROOT / "src/causeway/profiles/healthcare/controls.json"
     return str(json.loads(path.read_text(encoding="utf-8"))["as_of"])
+
+
+# -- the fields of a profile and a pack -----------------------------------------
+
+_FIELDS = {
+    "profile": {
+        "id": "Its name. A packaged profile has the name of its folder",
+        "title": "What people call it",
+        "version": "Yours to raise. It is on record with each decision's rules",
+        "effective_from": "The day it starts to apply. Nothing checks it",
+        "labels": "The kinds of protected data. A label that is not here is an error",
+        "detectors": "Which label a pattern found in text belongs to",
+        "purposes": "Why somebody may use data or act. A run names one",
+        "retention": "How long each class of record is kept",
+        "default_retention": "The class for a record that no rule classified. One of `retention`",
+        "requirements": "What must be there before `production` starts",
+        "impact_classes": "The words a `UseCase` may use for its impact",
+        "notes": "For the reader. Decides nothing",
+    },
+    "label": {
+        "id": "What capabilities, rules and models call it",
+        "title": "What it is, in words",
+        "min_class": "How sensitive it is at least. Delegations and models can be bounded by it",
+        "fallback": "What a model without clearance sees: a token it can pass on, or `[withheld]`",
+        "storable": "`false` refuses the value everywhere and keeps it nowhere",
+        "obligations": "Added to every action that touches the label",
+        "marking": "The banner for documents with this data. Your code prints it. Nothing checks it",
+        "source": "The control behind it. An `id` in `controls.json`",
+    },
+    "purpose": {
+        "id": "What a run and a rule call it",
+        "title": "What it is, in words",
+        "parent": "A wider purpose, which must be in the list. A deny for it covers this one too",
+        "basis": "The legal or other basis. For the reader",
+    },
+    "retention": {
+        "id": "What `retention_class` and `default_retention` name",
+        "title": "What it is, in words",
+        "days": "The shortest time. `null` means nobody decided, and nothing is disposed of",
+        "source": "Where the period comes from. Text, not a control id",
+        "minimum": "The period as the source words it",
+        "note": "For the reader",
+    },
+    "requirements": {
+        "durable_store": "Refuse a store in memory",
+        "asymmetric_signer": "Refuse a signing key that is shared",
+        "validated_models": "Refuse a model whose card shows no validation",
+        "model_agreements": (
+            "Agreements a model needs. By label: without one it gets tokens for that label"
+        ),
+        "model_residency": "Where a model may run. Empty means anywhere",
+        "forbid_offline_judge": "Refuse the stand-in judge",
+    },
+    "control": {
+        "id": "What labels and rules cite in `source`",
+        "source": "The citation, as a lawyer would look it up",
+        "title": "Its short name",
+        "requirement": "What it asks, in your words",
+        "status": "Whether it binds anyone today",
+        "status_date": "The day somebody last checked that",
+        "url": "Where to read it. Must start with `https://`",
+        "coverage": "Who does it. `enforced` needs a check, `organisation` may not name one",
+        "you_must": "What people still have to do. Never empty",
+        "mechanism": "What the software does. Needed unless `organisation`",
+        "checks": "Conformance checks or tests that show it",
+        "evidence": "Which events an auditor can look at",
+    },
+    "pack": {
+        "kind": "Who may do what with it. A profile's pack is a `guardrail`",
+        "name": "Its name. Two versions are compared by it",
+        "version": "On record with each decision",
+        "description": "For the reader",
+        "owns_domains": "A domain pack needs it and may allow only there. A guardrail has none",
+        "rules": "See the next table. May be empty",
+        "hard_deny_capabilities": "Never run by an agent, whatever a rule says",
+        "tier_posture": "What each tier demands, by its number. Guardrail only",
+        "thresholds": "Where a signal starts to matter. Guardrail only",
+    },
+    "rule": {
+        "id": "Its name in the record and in a diff",
+        "effect": "`allow` permits, `deny` refuses and wins, `require` only adds",
+        "capabilities": "Matches these. An `allow` must name them",
+        "principal_roles": "Matches a person with any of these. A misspelled role matches nobody",
+        "purposes": "Matches these. `deny` and `require` cover what is under them too",
+        "domains": "Matches the capability's domain",
+        "labels": "`allow`: every label of the action is listed. Otherwise: any of them is",
+        "amount_over": "Matches a larger amount. Not in an `allow`",
+        "risk_tier_at_least": "Matches this tier and above. Not in an `allow`",
+        "min_auth_strength": "Demands this sign-in",
+        "obligations": "Demands these",
+        "facts": "A system must say yes, and not too long ago. No age means any age",
+        "waivable_facts": "Which of its facts a declared emergency skips",
+        "permitted_fields": "The output fields that stay visible. An empty list hides all",
+        "retention_class": "How long to keep the record. One of the profile's",
+        "reason_code": "The exact reason on record. Only on a `deny`",
+        "disclose_reason": "Let the caller see it. A reason can be a leak",
+        "description": "Your rule, read aloud",
+        "source": "The control behind it. In a profile, an `id` in `controls.json`",
+    },
+    "posture": {
+        "obligations": "Demanded from every action of the tier",
+        "min_auth_strength": "The sign-in every action of the tier needs",
+        "requires_attested_workload": "The program must have proved what it is",
+        "review_queue": "For the reader. An approval goes to the queue of the capability",
+    },
+}
+"""What each field is for. The code supplies the names, the values and the defaults, and a
+field that is in one of the two and not in the other stops the script."""
+
+_READERS = {
+    "profile": ("profiles/__init__.py", "_load"),
+    "label": ("profiles/__init__.py", "_read_label"),
+    "purpose": ("profiles/__init__.py", "_read_purpose"),
+    "retention": ("profiles/__init__.py", "_read_retention"),
+    "requirements": ("profiles/__init__.py", "_read_requirements"),
+    "control": ("profiles/controls.py", "_read_control"),
+    "pack": ("policy/pack.py", "read_pack"),
+    "rule": ("policy/pack.py", "_read_rule"),
+    "posture": ("policy/pack.py", "_read_posture"),
+}
+
+_VALUES = {
+    "strict.name": "a name",
+    "strict.text": "text",
+    "strict.optional_text": "text",
+    "strict.day": "a date",
+    "strict.boolean": "`true` or `false`",
+    "strict.amount": 'an amount as text, such as `"500"`',
+    "agreements": "a list of names, may be empty, or an object from label to names",
+    "_read_tier": "0 to 5",
+    "_read_fact": "objects such as `{\"name\": \"consent.active\", \"max_age_seconds\": 60}`",
+    "_read_requirements": "an object, below",
+    "_read_postures": "an object from tier to posture, below",
+    "_read_thresholds": "an object, below",
+}
+
+
+def _allowed(reader: ast.expr, local: dict[str, ast.expr]) -> str:
+    """What a field may hold, read from the function that reads it."""
+    from causeway.contracts.identity import AuthStrength
+
+    text = ast.unparse(reader)
+    if text in _VALUES:
+        return _VALUES[text]
+    if text == "_read_auth":
+        return ", ".join(f"`{item.name.lower()}`" for item in AuthStrength)
+    if isinstance(reader, ast.Name) and reader.id in local:
+        return _allowed(local[reader.id], local)
+    if isinstance(reader, ast.Name) and reader.id.startswith("_read_"):
+        return "objects, below"
+    if isinstance(reader, ast.Call):
+        kind, inner = ast.unparse(reader.func), reader.args[0]
+        if kind == "strict.enumeration":
+            members = {
+                item.__name__: item
+                for item in (
+                    ControlStatus, Coverage, DataClass, Fallback, Obligation, PackKind, RuleEffect
+                )
+            }[ast.unparse(inner)]
+            if members is Obligation:
+                return "[obligations](#obligations)"
+            values = [str(item.value) for item in members if item is not PackKind.COMPOSED]
+            return ", ".join(f"`{value}`" for value in values)
+        if kind == "strict.integer":
+            return f"a whole number from {ast.unparse(inner)}"
+        if kind == "strict.optional":
+            return _allowed(inner, local) + ", or `null`"
+        if kind == "strict.map_of":
+            return "an object from detector to label"
+        if kind in ("strict.list_of", "strict.set_of"):
+            said = _allowed(inner, local)
+            said = "names" if said == "a name" else said
+            empty = any(word.arg == "allow_empty" for word in reader.keywords)
+            return f"a list of {said}" + (", may be empty" if empty else "")
+    raise RuntimeError(f"no words for what {text} accepts")
+
+
+def _field_table(part: str) -> str:
+    file, function = _READERS[part]
+    tree = ast.parse((ROOT / "src/causeway" / file).read_text(encoding="utf-8"))
+    (body,) = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == function]
+    local = {
+        target.id: node.value
+        for node in ast.walk(body)
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    calls = [
+        node
+        for node in ast.walk(body)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and ast.unparse(node.func) in ("obj.need", "obj.get")
+    ]
+    calls.sort(key=lambda node: node.lineno)
+    said, rows = dict(_FIELDS[part]), []
+    for call in calls:
+        name, reader = ast.literal_eval(call.args[0]), call.args[1]
+        needed = ast.unparse(call.func) == "obj.need"
+        rows.append(
+            (
+                f"`{name}`",
+                "needed" if needed else _default(call.args[2]),
+                _allowed(reader, local),
+                said.pop(name),
+            )
+        )
+    if said:
+        raise RuntimeError(f"{part}: the code does not read {sorted(said)}")
+    return table(("Field", "Default", "Allowed", "What it does"), rows)
+
+
+def _default(node: ast.expr) -> str:
+    text = ast.unparse(node)
+    if text in ("True", "False"):
+        return f"`{text.lower()}`"
+    if "." in text:
+        return f"`{text.rsplit('.', 1)[1].lower()}`"
+    return "none"
+
+
+for _part in _READERS:
+    fact(f"fields.{_part}")(partial(_field_table, _part))
+
+
+@fact("fields.thresholds")
+def _thresholds() -> str:
+    from causeway.policy.pack import FLOORS, Thresholds
+
+    does = {
+        "injection_deny": "Refuse at this chance of an injection, or above",
+        "egress_deny": "Refuse at this chance that data leaves above its class",
+        "board_block_review": "Ask a person at this level of concern from the board",
+        "min_decision_confidence": "Ask a person when the board is less sure than this",
+        "groundedness_floor": "Ask a person when a text has less support in its sources",
+        "anomaly_review": "Ask a person at this level of anomaly",
+        "step_up_max_age_seconds": "A fresh sign-in is fresh for this long",
+    }
+    rows = [
+        (
+            f"`{item.name}`",
+            str(item.default),
+            "higher" if item.name in FLOORS else "lower",
+            does[item.name],
+        )
+        for item in dataclasses.fields(Thresholds)
+    ]
+    return table(("Field", "Default", "Stricter is", "What it does"), rows)
+
+
+@fact("obligations.table")
+def _obligations() -> str:
+    does = {
+        "require_human_approval": "A person who did not ask must agree",
+        "require_dual_control": "Two different people must agree",
+        "require_step_up_auth": "The requester signed in again a few minutes ago",
+        "require_attested_workload": "The program must have proved what it is",
+        "require_idempotency_key": "The call must bring a key",
+        "require_compensation_declared": "The capability must name its undo",
+        "verify_after_execute": "The verifier must confirm that it happened",
+        "emit_enhanced_evidence": "The protected record also holds the output and the facts",
+        "redact_protected_fields": "Labelled output comes back as tokens, or is withheld",
+        "require_separation_of_duties": (
+            "The requester did none of the capability's `conflicts_with` on this record"
+        ),
+        "record_disclosure": "Write who received whose data",
+        "retain_as_record": "Keep it for the time of the rule's `retention_class`",
+    }
+    rows = [(f"`{item.value}`", does[item.value]) for item in Obligation]
+    return table(("Obligation", "What the guard then does"), rows)
+
+
+@fact("detectors.list")
+def _detectors() -> str:
+    from causeway.protect.detect import Detector
+
+    return ", ".join(f"`{item.value}`" for item in Detector)
 
 
 # -- running what a page shows --------------------------------------------------

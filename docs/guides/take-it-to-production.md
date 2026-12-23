@@ -4,14 +4,13 @@
 connected](connect-your-systems.md).
 [Up: all pages](../index.md) · Next: [operate and handle an incident](operate-and-handle-incidents.md)
 
-Read this first: version 0.2 has not run in production anywhere. Treat it as a design you can run,
-test and argue with. Plan a pilot with real supervision, and with an action where a mistake can be
-undone.
+Version 0.2 has not run in production anywhere. Plan a pilot with real supervision, and with an action where
+a mistake can be undone.
 
 ## What the platform refuses by itself
 
-With `environment="production"`, `Platform.build` checks what your profile demands. It lists every
-problem at once and does not start. What it demands differs:
+With `environment="production"`, `Platform.build` checks what your profile demands. It lists every problem
+at once and does not start. What it demands differs:
 
 <!-- fact:production.table -->
 
@@ -27,29 +26,25 @@ problem at once and does not start. What it demands differs:
 
 <!-- /fact -->
 
-
-Three of these need a word.
-
 - **`general` accepts a shared signing key.** Whoever can check a vote could then make one. If votes or
   anchors have to convince somebody outside your team, use `EcdsaSigner` there too.
-- **In `healthcare`, a model without the agreement still starts.** It is never cleared for that label, so
-  it gets a token in place of each such value.
+- **In `healthcare`, a model without the agreement still starts.** It is never cleared for that label, so it
+  gets a token in place of each such value.
 - **Only `production` checks this.** The default environment is `sandbox`, and it checks none of the table.
 
 ## What you decide
 
-**Where the guard runs.** This is the most important choice. In one process with the agent, the
-guard contains a model that was fooled. It does not contain hostile code. If the agent runs code
-it downloaded, or code that a model wrote, put the guard in its own process under its own operating
-system user, and give only that user the keys, the store and the network path to your systems. See
-the [threat model](../threat-model.md).
+**Where the guard runs.** Decide this first. In one process with the agent, the guard contains a model that
+was fooled and does not contain hostile code. If the agent runs code it downloaded, or code that a model
+wrote, put the guard in its own process under its own operating system user. Give only that user the keys,
+the store and the network path to your systems. See the [threat model](../threat-model.md).
 
-**How large the first step is.** Start with reads and drafts. Then one action that can be undone,
-with a low limit. FINRA's 2027 report lists keeping agents away from payments and account changes
-as an effective practice, and that is a good place to start in any industry.
+**How large the first step is.** Start with reads and drafts. Then one action that can be undone, with a low
+limit. FINRA's 2027 report lists keeping agents away from payments and account changes as an effective
+practice.
 
-**Who approves, and how many a day.** An approval costs attention. If a person gets more than they
-can read, they stop reading. Count before you start.
+**Who approves, and how many a day.** Count the approvals before you start. A person who gets more than they
+can read stops reading.
 
 **Where the anchors go.** Somewhere the administrator of the store cannot write.
 
@@ -59,15 +54,22 @@ can read, they stop reading. Count before you start.
 $ causeway gate --app your_app.app:build --against main --evidence evidence.jsonl
 ```
 
-It runs five parts and gives one verdict: `lint`, `conformance`, `controls`, `policy` against the
-version on your main branch, and `evidence`. If you leave a part out with `--skip`, the verdict
-says so. If policy got wider, a person must accept it with `--accept-widening "who, and why"`.
+It runs five parts and gives one verdict: `lint`, `conformance`, `controls`, `policy` against another
+commit, and `evidence`. If you leave a part out with `--skip`, the verdict says so.
+
+**The first run.** The `policy` part needs `--against` with a git commit, and `evidence` needs a file or a
+store. Without them the gate stops with exit code 2. If you have no earlier commit yet, use `--skip policy
+--skip evidence`. If the commit is there and your pack is new in this one, every allow rule counts as wider.
+A person accepts a wider policy with `--accept-widening "who, and why"`.
+
+**It compares the JSON packs only.** A higher `max_amount`, a removed `Limit` or a lower tier is Python code
+in the capability. The gate does not report such a change. Find it in the code review, and keep a test for
+each bound that matters.
 
 Exit code 0 is good, 1 is a finding, 2 means that it could not run. **Treat 2 as a no.**
 
-The skill [`causeway-release-gate`](../development-cycle.md) goes further. It collects the results of
-the earlier stages for exactly this version and lists what your organisation must do itself and
-who has to sign.
+The skill [`causeway-release-gate`](../development-cycle.md) goes further. It collects the results of the
+earlier stages for exactly this version and lists what your organisation must do itself and who has to sign.
 
 A pipeline needs little:
 
@@ -93,9 +95,9 @@ A pipeline needs little:
 
 ## What does not scale yet
 
-- The store is SQLite. That means one machine. A store for a database server is yours to write.
+- The store is SQLite, which means one machine. [What breaks beyond that](../decisions/0018-one-machine.md).
 - Memory and the document search are simple versions that live in the process.
-- Checking the chain and the anchor reads all events. On a large store, do it on a copy or for an
-  exported file.
-- There is no screen for approvers. There is `platform.approvals.pending()` and the packet. Build
-  the screen into the tool that your people already use.
+- Checking the chain and the anchor reads all events. On a large store, do it on a copy or for an exported
+  file.
+- There is no screen for approvers. Build one from `platform.approvals.pending()` and the packet, in the
+  tool that your people already use.

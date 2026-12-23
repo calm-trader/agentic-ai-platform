@@ -113,7 +113,7 @@ def context() -> Chart:
             at=(166, 372), anchor="start")
     c.model(478, 246, 214, 84, "Model provider", "a company outside yours")
     c.zone(28, 408, 664, 268, "", "guard")
-    c.text(180, 432, "Trusted: runs under its own identity", size=SMALL, bold=True,
+    c.text(180, 432, "Trusted. Give it its own identity", size=SMALL, bold=True,
            colour="#1d5fa8")
     c.guard(84, 448, 278, 92, "Transaction guard", "the only way to act or to read protected data")
     c.guard(438, 448, 234, 92, "Model gateway", "every model call goes through here")
@@ -202,7 +202,7 @@ ENTRY_GROUPS: tuple[Group, ...] = (
     (
         ENTRY_STEPS[8:11],
         "Has it been asked before?",
-        "The same key never acts twice. The proposal is stored.",
+        "This person's key never acts twice. The proposal is stored.",
         "Key used for something else",
     ),
     (

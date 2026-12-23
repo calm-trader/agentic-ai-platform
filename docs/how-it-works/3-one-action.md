@@ -14,19 +14,19 @@ line](../reference/guard-steps.md).
 
 ## Five things to notice
 
-**The values are read from what will run.** The amount, the recipient and the person concerned are
-taken out of the arguments by the guard, after the arguments have been cleaned up. Nobody can pass
-them on the side. In 0.1 they could, and a limit checked one number while the payment used another.
+**The values are read from what will run.** The amount, the recipient and the person concerned are taken out
+of the arguments by the guard, after the arguments have been cleaned up. Nobody can pass them on the side.
+In 0.1 they could, and a limit checked one number while the payment used another.
 
-**The cheap and certain checks come first.** Prohibited actions stop before any system is asked.
-If the rules and facts already say no, no data goes to a model.
+**The cheap and certain checks come first.** Prohibited actions stop before any system is asked. If the
+rules and facts already say no, no data goes to a model.
 
-**A person is asked last.** Nobody has to look at a request that a rule would refuse anyway. And
-the person is given values, not tokens.
+**A person is asked last.** Nobody has to look at a request that a rule would refuse anyway. And the person
+is given values, not tokens.
 
-**Everything is checked again after the wait.** An approval may take an hour. In that hour consent
-can be withdrawn, a rule can change, a new version can be deployed, someone can pull the switch.
-So the guard looks again. If anything got stricter, the action ends. A yes does not outlive its reason.
+**Everything is checked again after the wait.** An approval may take an hour. In that hour consent can be
+withdrawn, a rule can change, a new version can be deployed, someone can pull the switch. So the guard looks
+again. If anything got stricter, the action ends.
 
 | Looked at again after the wait | |
 |---|---|
@@ -39,13 +39,13 @@ So the guard looks again. If anything got stricter, the action ends. A yes does 
 | The rules | Decided again, on the rules of now |
 | The limits | Taken in the transaction that starts the action |
 
-**One thing is not asked again: the judge.** The guard uses the answers that the model gave when the
-action was proposed. The arguments have not changed since, so the question would be the same. A better
-judge that you connect in the meantime does not look at actions that already wait.
+**One thing is not asked again: the judge.** The guard uses the answers that the model gave when the action
+was proposed. The arguments have not changed since, so the question would be the same. A better judge that
+you connect in the meantime does not look at actions that already wait.
 
-**The start is written before the effect.** One transaction checks the limits, spends the
-approval and writes "started". Only then does the handler run. That order is why a crash
-[leaves a trace](crash-and-recovery.md).
+**The start is written before the effect.** One transaction checks the limits, spends the approval and
+writes "started". Only then does the handler run. That order is why a crash [leaves a
+trace](crash-and-recovery.md).
 
 ## What the agent is told
 
@@ -61,13 +61,18 @@ A refusal reaches the agent as one short code.
 | `duplicate` | This was already asked under this key |
 | `outcome_unknown` | It may have happened. A person has to find out |
 
-Why so little? "Denied: information barrier" tells the asker that there is a deal. The exact reason
-is in the protected part of the record. `platform.why(action_id, reader=..., reason=...)` gets it,
-and that look is itself recorded. See
-[decision 0014](../decisions/0014-exact-reasons-stay-private.md).
+A longer answer could leak: "denied: information barrier" tells the asker that there is a deal. The exact
+reason is in the protected part of the record. `platform.why(action_id, reader=..., reason=...)` gets it,
+and that look is itself recorded. See [decision 0014](../decisions/0014-exact-reasons-stay-private.md).
 
 ## Does each step matter?
 
-A test takes each step out of the guard, one at a time, and shows that something then goes wrong
-that must not. A step nobody misses would be decoration. The test is
-[`tests/test_guard_steps.py`](../../tests/test_guard_steps.py).
+[A test](../../tests/test_guard_steps.py) takes each step out of the guard, one at a time, and shows what
+then goes wrong.
+
+## What the key does
+
+The key stops a repeat by the same person's agent. The guard ties it to the tenant, the person and the
+capability. If two colleagues use the same key, they ask for two actions. For "once per invoice, whoever
+asks", use [a limit of one per record, or a
+fact](../guides/a-threshold-an-undo-and-a-never.md#once-per-invoice-whoever-asks).

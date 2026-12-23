@@ -8,8 +8,8 @@ profile: [`profiles/financial`](../../src/causeway/profiles/financial)
 
 ## What this journey shows
 
-Two wires of 30,000 to one payee were each approved, by two people each. The limit is 50,000 a day.
-Each wire is fine alone. Both together are not.
+Two wires of 30,000 to one payee were each approved, by two people each. The limit is 50,000 a day, so only one
+may go.
 
 The limit is counted in the same transaction that starts the payment. So it does not matter which
 one is first, or if they start in two processes. If the limit were counted when the wire is
