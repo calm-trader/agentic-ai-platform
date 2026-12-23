@@ -46,5 +46,5 @@ The stories include a payment split into pieces, one person trying both halves o
 - A hold or a missing call-back gives the same answer, so a refusal does not hint at a suspicious activity report. The exact reason is in restricted evidence. Control who reads it.
 - A bare three digit card code has no shape. It is found next to its name only. Keep card entry out of the chat.
 - Messages are counted by `piece_id`. Near copies under different ids are not counted together. The principal who reads every message is the control for that.
-- Deadlines cover the ordinary case: 10 business days and 45 days, or 30 and 90. The longer Regulation E periods for new accounts and certain transfers are not modelled. For Regulation Z, two billing cycles can end before day 90.
+- Deadlines cover the ordinary case: 10 business days and 45 days, or 30 and 90. The longer Regulation E periods for new accounts and certain transfers are not modelled. For Regulation Z, two billing cycles can end before day 90. Provisional credit here stops at 500. Regulation E asks for the full amount of the alleged error, so larger ones need another path.
 - Nothing here screens for sanctions. Screen every party in your own system and add the result as a fact.

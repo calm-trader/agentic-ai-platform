@@ -226,7 +226,7 @@
     "Treatment, payment and operations do not narrow into each other. Moving between them needs a new run, started by a person.",
     "Output fields that the guardrail lists do not name are dropped for payment, operations and the public-interest purposes. Use the field names from guardrails.json, or the field will not be returned.",
     "Part 2 records and psychotherapy notes are labelled by the system they come from, never by a model or by a diagnosis code.",
-    "The 2026 Privacy Rule changes (91 FR 74848) take effect on 2027-01-19, with compliance by 2027-07-19. They are not applied here. The Security Rule changes (90 FR 898) are only proposed.",
+    "The 2026 Privacy Rule changes (91 FR 74848) take effect on 2027-01-19, with compliance by 2027-07-19. Some existing business associate agreements get longer, under 45 CFR 164.532(e). They are not applied here. The Security Rule changes (90 FR 898) are only proposed.",
     "The accounting of disclosures in 42 CFR 2.25 has no compliance date yet. The data is recorded; no present duty is claimed.",
     "A Social Security, card or bank routing number found in free text has no label here, so it is refused everywhere. An e-mail address or phone number counts as phi.",
     "Residency in the United States is our default. Texas requires it for some records (Health and Safety Code 183.002). HIPAA does not.",

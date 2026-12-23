@@ -55,6 +55,16 @@ def test_controls_are_complete_and_name_real_check_ids() -> None:
         assert bool(control["checks"]) == (control["coverage"] != "organisation"), control["id"]
 
 
+def test_dual_control_alone_does_not_enforce_the_security_guidelines() -> None:
+    control = CONTROLS["bank-security-guidelines"]
+    assert control["coverage"] == "supported"
+    assert "does not cover encryption" in control["mechanism"]
+
+
+def test_the_cap_on_provisional_credit_is_named_as_a_gap() -> None:
+    assert "full amount of the alleged error" in CONTROLS["reg-e-disputes"]["you_must"]
+
+
 def test_model_risk_guidance_is_not_presented_as_a_mandate() -> None:
     control = CONTROLS["model-risk-sr-26-2"]
     assert (control["status"], control["coverage"]) == ("guidance", "organisation")
