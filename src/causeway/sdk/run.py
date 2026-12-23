@@ -448,6 +448,21 @@ class AgentRun:
 
     # -- knowledge ------------------------------------------------------------
 
+    def _check_switches(self, asked: str) -> None:
+        """Documents and notes pass neither the guard nor the model gateway, so the
+        switches that stop everything are read here."""
+        off = self.platform.store.switched_off(["all", f"tenant:{self.tenant}"])
+        if off is None:
+            return
+        refusal = PolicyDenied(f"{off} is switched off", reason_code="kill_switch")
+        self.record(
+            events.POLICY_DENIED,
+            {"public_code": refusal.public_code.value, "retryable": False},
+            protected={"reason_code": refusal.reason_code, "detail": str(refusal), "asked": asked},
+            domain=EventDomain.POLICY,
+        )
+        raise refusal
+
     def retrieve(
         self, query: str, *, limit: int = 5, allowed_labels: frozenset[str] = frozenset()
     ) -> RetrievalResult:
@@ -458,6 +473,7 @@ class AgentRun:
         and the run is marked as having read it. To read protected data that the model may
         not see, use a capability: its output comes back as tokens.
         """
+        self._check_switches("retrieve")
         refused = sorted(allowed_labels - self.platform.guard.agent_clear_labels)
         if refused:
             self.record(
@@ -504,6 +520,7 @@ class AgentRun:
         ttl: timedelta | None = None,
     ) -> MemoryEntry:
         """Write a note. It carries the labels of everything this run saw in clear."""
+        self._check_switches("remember")
         return self.platform.memory.write(
             delegation=self.delegation,
             vault=self.platform.guard.vault(self.run_id),
@@ -520,6 +537,7 @@ class AgentRun:
         self, key: str, *, scope: MemoryScope = MemoryScope.TASK, case_id: str | None = None
     ) -> MemoryEntry | None:
         """Read a note back. Treat it as untrusted: an earlier run wrote it."""
+        self._check_switches("recall")
         return self.platform.memory.read(
             delegation=self.delegation,
             vault=self.platform.guard.vault(self.run_id),

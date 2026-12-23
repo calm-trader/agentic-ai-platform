@@ -74,6 +74,10 @@ class EvidencePacket:
     destination: str | None = None
     amount_display: str | None = None
     facts: tuple[str, ...] = ()
+    waived_facts: tuple[str, ...] = ()
+    """Facts the rules ask for and nobody looked up, because of the emergency."""
+    emergency: str | None = None
+    """Why the requester declared an emergency, in their words. ``None`` if they did not."""
     signals: tuple[str, ...] = ()
     releases: tuple[str, ...] = ()
     """The fields this gives out if it is approved. All of them, when the caller named none."""
@@ -140,6 +144,14 @@ class Vote:
             self.rationale and not self.rationale_salt
         ):
             raise ContractViolation("a vote has its rationale or the digest of it, not both")
+
+    def stands(self, item: ApprovalItem, now: datetime) -> bool:
+        """Whether this is still its person's answer, so that they cannot give another.
+
+        Only a yes to an action that has not run ever lapses."""
+        return (
+            self.outcome is DecisionOutcome.DENIED or item.after_the_fact or now < self.expires_at
+        )
 
     def signed_body(self) -> dict[str, Any]:
         """The part the signature covers.

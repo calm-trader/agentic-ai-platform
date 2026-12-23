@@ -62,6 +62,17 @@ A switch works at once, also for actions that are already waiting for a person. 
 time in the transaction that starts an action. An action that has started is not called back: look at
 its status. The switch itself is an event, with who and why.
 
+What each switch stops:
+
+| Switch | Actions and governed reads | Model calls | `run.retrieve`, `remember`, `recall` |
+|---|---|---|---|
+| `all`, `tenant:x` | Yes | Yes | Yes |
+| `domain:x`, `capability:x` | Those of the domain, or the one | No | No |
+| `model:x` | No | Calls to that model | No |
+
+Each refusal is an event of the run. Your own code runs on: a program that already holds a document or
+a note keeps it.
+
 To stop one piece of work and leave the rest running, end its run: `run.end(reason=...)`, or
 `WorkflowRunner.cancel`. Its waiting actions are closed, their approvals leave the queue, and it can
 start nothing more, from any process.
@@ -72,7 +83,7 @@ start nothing more, from any process.
 |---|---|
 | Did the payment go out? | `platform.store.action(action_id).status`. If it is `unknown`, ask with `reconcile` |
 | Why was it refused? | `platform.why(action_id, reader=..., reason=...)` |
-| What was put before the approver? | `platform.approvals.look(approval_id, reader=..., reason=...)`. Opening it is on record. Who opened it before is in the events of the run |
+| What was put before the approver? | `platform.approvals.look(approval_id, reader=..., reason=...)`. Opening it is on record. Who opened it before is in the events of the run. In an emergency it shows the reason and the checks that were skipped |
 | Is somebody guessing at hidden values? | `hidden_values_written(store)`. One or two are often a value that the user typed |
 | Who touched this person's data? | `history_for(store, subject_ref)` |
 | Is somebody guessing at hidden values? | `hidden_values_written(store)`. One or two are often a value the person typed. A long row is worth a question |

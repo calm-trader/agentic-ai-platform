@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.limits import LimitScope
 from causeway.contracts.store import TRANSITIONS, ActionStatus, ChainHead, Store
 from causeway.errors import (
@@ -443,6 +444,37 @@ def test_votes_come_back_signed_and_one_per_person(store: AnyStore) -> None:
     assert item.packet.digest == approval.packet_digest
     for vote in votes:
         assert SIGNER.verify("vote", vote.signed_body(), vote.signature, vote.key_id)
+
+
+def test_only_a_yes_that_lapsed_can_be_renewed(store: AnyStore) -> None:
+    """Judged by the time on the new vote, in the transaction that adds it."""
+    _, approval = waiting(store)
+    first = vote_on(approval)
+    store.add_vote(first, vote_event(approval))
+    early = vote_on(approval, decided_at=first.expires_at - timedelta(microseconds=1))
+    unchanged(store, lambda: store.add_vote(early, vote_event(approval)), ContractViolation)
+    later = {"decided_at": first.expires_at, "expires_at": first.expires_at + timedelta(hours=1)}
+    second = vote_on(approval, **later)
+    store.add_vote(second, vote_event(approval))
+    assert store.approval(approval.approval_id)[1] == (first, second)
+    # The renewed one stands now, and the lapsed one does not open the door again.
+    unchanged(store, lambda: store.add_vote(second, vote_event(approval)), ContractViolation)
+
+
+@pytest.mark.parametrize("review", [False, True])
+def test_a_no_and_the_answer_to_a_review_are_final(store: AnyStore, review: bool) -> None:
+    item, approval = waiting(store)
+    if review:
+        approval = approval_for(item, after_the_fact=True)
+        store.save_approval(approval)
+    said = DecisionOutcome.APPROVED if review else DecisionOutcome.DENIED
+    store.add_vote(vote_on(approval, outcome=said), vote_event(approval))
+    much_later = {"decided_at": NOW + timedelta(days=9), "expires_at": NOW + timedelta(days=10)}
+    for outcome in (DecisionOutcome.APPROVED, DecisionOutcome.DENIED):
+        vote = vote_on(approval, outcome=outcome, **much_later)
+        unchanged(
+            store, lambda vote=vote: store.add_vote(vote, vote_event(approval)), ContractViolation
+        )
 
 
 def test_a_vote_about_something_else_is_refused(store: AnyStore) -> None:

@@ -51,7 +51,7 @@ from ..evidence import events as names
 from ..evidence.chain import EMPTY, check_link, event_from_json, protected_digest
 from . import _redact, _rules, codec
 
-SCHEMA_VERSION: Final = 3
+SCHEMA_VERSION: Final = 4
 APPLICATION_ID: Final = 0x43575331
 """Marks the file as a Causeway store, so another program's file is refused."""
 
@@ -119,10 +119,10 @@ SCHEMA: Final = (
         n INTEGER PRIMARY KEY AUTOINCREMENT,
         approval_id TEXT NOT NULL REFERENCES approvals (approval_id),
         approver_id TEXT NOT NULL,
-        body TEXT NOT NULL,
-        UNIQUE (approval_id, approver_id)
+        body TEXT NOT NULL
     )
     """,
+    "CREATE INDEX votes_item ON votes (approval_id)",
     """
     CREATE TABLE events (
         sequence INTEGER PRIMARY KEY,
@@ -640,7 +640,7 @@ class SqlStore:
         return item, tuple(votes), spent
 
     def add_vote(self, vote: Vote, event: EventDraft) -> None:
-        """Record one vote and its event. One vote per person per item."""
+        """Record one vote and its event. See ``Store.add_vote``."""
         with self._transaction() as db:
             item, spent = self._load_approval(db, vote.approval_id)
             if spent:
@@ -651,11 +651,7 @@ class SqlStore:
             _rules.check_votable(item, action)
             if (vote.action_digest, vote.packet_digest) != (item.action_digest, item.packet_digest):
                 raise DigestMismatch("the vote is about something else")
-            if db.execute(
-                "SELECT 1 FROM votes WHERE approval_id = ? AND approver_id = ?",
-                (vote.approval_id, vote.approver_id),
-            ).fetchone():
-                raise ContractViolation("this person has already voted on this item")
+            _rules.check_vote_again(item, self._votes(db, vote.approval_id), vote)
             db.execute(
                 "INSERT INTO votes (approval_id, approver_id, body) VALUES (?, ?, ?)",
                 (vote.approval_id, vote.approver_id, codec.dumps(vote)),

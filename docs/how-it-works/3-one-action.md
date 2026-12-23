@@ -33,7 +33,7 @@ again. If anything got stricter, the action ends.
 | Switches, for this action, its domain and the tenant | At the start and once more just before the effect |
 | The envelope | Is the signature good, and was it live when the action was proposed? |
 | The capability | Is it still the same version? |
-| The votes | Are there enough, from the right roles, and is no approver in conflict? |
+| The votes | Are there enough that have not run out, from the right roles, and is no approver in conflict? |
 | The packet | Would it read the same today? |
 | The facts | Fetched again from your systems |
 | The rules | Decided again, on the rules of now |

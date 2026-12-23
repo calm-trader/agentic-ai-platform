@@ -215,6 +215,15 @@ def check_votable(item: ApprovalItem, record: ActionRecord) -> None:
         raise ContractViolation(f"approval {item.approval_id} closed with its action")
 
 
+def check_vote_again(item: ApprovalItem, earlier: Sequence[Vote], vote: Vote) -> None:
+    """Refuse a second vote of one person, unless it takes the place of a yes that lapsed."""
+    if any(
+        prior.approver_id == vote.approver_id and prior.stands(item, vote.decided_at)
+        for prior in earlier
+    ):
+        raise ContractViolation("this person has already voted on this item")
+
+
 def check_limit_matches(check: LimitCheck, intent: ActionIntent) -> None:
     """Refuse a check that does not describe this action.
 

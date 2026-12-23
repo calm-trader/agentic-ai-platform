@@ -48,6 +48,11 @@ decision is read again: the votes, the kill switches, the end of the run, confli
 the time. Then it spends the approval, moves the action to started and adds the event. A database that
 cannot do this will not work here.
 
+`add_vote` refuses a second vote of one person while their first one stands. A no always stands, and so
+does the answer to a review after an emergency. A yes stands until it runs out. Then the new vote is added
+beside the old one, and `approval` returns both. Look at the old votes in the transaction that writes the
+new one. A unique key on person and approval is too strict.
+
 The tests in [`tests/test_store_contract.py`](../../tests/test_store_contract.py) run over every store. Add
 yours to that list before you write anything else.
 

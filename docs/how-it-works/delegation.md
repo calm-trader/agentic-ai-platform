@@ -79,6 +79,18 @@ facts, switches and the end of the run are read again in the transaction that st
 late still counts. In 0.1 an
 approved action could not finish after ten minutes, because its envelope had run out.
 
+Two clocks run on an approval:
+
+| | How long | When it is over |
+|---|---|---|
+| The question | 4 hours from the moment it is asked | The action is closed. Ask again, and people decide again |
+| One yes | 30 minutes, and never longer than the question | It no longer counts. The same person may renew it |
+
+To renew a yes, the person opens the packet again and votes again. Both votes stay on record, and the
+person counts once. So two people who decide 31 minutes apart can still release an action: the first one
+renews. A yes that has run out can also become a no. A no is final. A
+[review after an emergency](decision.md#emergencies) is answered once, and that answer does not run out.
+
 To continue a longer piece of work, the same person signs in again and `platform.rejoin` makes a new
 envelope with the old limits. What the run has used of its budget is kept, and the caller can only lower
 what is left. An emergency is not carried over.

@@ -172,7 +172,8 @@ result: success refund/1b0df9f3f191ff1d6f4cbf5d77709dedccea36eebd758ec11a46703bd
 ```
 
 The vote is tied to this exact packet. If anything in it changes, the vote no longer counts. It does not
-prove that the person read it with care.
+prove that the person read it with care. A yes is good for 30 minutes, and the question stays open for 4
+hours. [After that](../how-it-works/delegation.md#the-wait-is-longer-than-the-envelope).
 
 The same call with the same key finishes the action that was waiting, and does not start a second one. Build
 the key from the order or the request, never from the clock.
