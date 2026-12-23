@@ -1,0 +1,46 @@
+{
+  "name": "claims-desk",
+  "version": "1.1.0",
+  "kind": "domain",
+  "description": "What the claims assistant of a fictional insurer may do.",
+  "owns_domains": ["claims"],
+  "hard_deny_capabilities": ["claim.refuse"],
+  "rules": [
+    {
+      "id": "read-claim",
+      "effect": "allow",
+      "capabilities": ["claim.read"],
+      "principal_roles": ["claims_officer"],
+      "purposes": ["claims_handling"],
+      "facts": [{"name": "claimant_matches"}],
+      "description": "An officer reads the claim they are working on."
+    },
+    {
+      "id": "pay-claim",
+      "effect": "allow",
+      "capabilities": ["claim.pay"],
+      "principal_roles": ["claims_officer"],
+      "purposes": ["claims_handling"],
+      "facts": [{"name": "claimant_matches"}, {"name": "claim_is_approved", "max_age_seconds": 60}],
+      "description": "Only an approved claim is paid, and a supervisor decides."
+    },
+    {
+      "id": "share-claim",
+      "effect": "allow",
+      "capabilities": ["claim.share"],
+      "principal_roles": ["claims_officer"],
+      "purposes": ["claims_handling"],
+      "facts": [{"name": "claimant_matches"}, {"name": "share_consent_on_file", "max_age_seconds": 60}],
+      "obligations": ["record_disclosure"],
+      "description": "The claimant agreed that this repairer gets the summary."
+    },
+    {
+      "id": "large-payment-login",
+      "effect": "require",
+      "capabilities": ["claim.pay"],
+      "amount_over": "250",
+      "min_auth_strength": "step_up",
+      "description": "Above 250 the officer signs in again, for this payment."
+    }
+  ]
+}

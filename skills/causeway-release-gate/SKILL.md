@@ -1,0 +1,68 @@
+---
+name: causeway-release-gate
+description: Decides whether a Causeway app may go live. Collects the results of lint, conformance and the earlier skills for exactly this version, builds the control table for the industry profile, lists what the organisation must do itself and who has to sign, and answers go, no-go, or go with named conditions. Use this whenever someone says "ship it", "are we ready", "go live", "release", "deploy the agent", "production readiness", "audit pack" or "sign-off" for an agent, even if they only ask for a quick yes.
+---
+
+# Release gate
+
+Answers one question: **what do we know about this exact version, and who takes responsibility
+for the rest?**
+
+Use it once per release, after the other stages. Do not use it to repair findings, or for an
+incident (`causeway-incident-replay`).
+
+## Collect
+
+The gate believes only results made for this code and policy. Keep the `--json` output of each
+earlier check in one folder, each in its own file:
+
+    python <skills>/causeway-design-intake/scripts/check_intake.py intake.toml \
+        --app my_team.app:build --json > release/results/intake.json
+
+It needs `check_intake.py` (with `--app`), `check_policy.py`, `run_attacks.py`, and
+`check_capability.py` once for each capability that can run.
+
+## What blocks
+
+    python <this skill>/scripts/check_release.py --app my_team.app:build \
+        --results release/results --signoffs release/signoffs.json \
+        --production my_team.app:production --framework-tests ../causeway
+
+`--production` names a function that builds the real platform. That is what checks the store,
+the keys and the models against the profile. `--framework-tests` is a checkout of Causeway of the
+same version: some controls are proven by its own tests.
+
+| Exit | Verdict | Means |
+|---|---|---|
+| 0 | GO | everything ran and passed, and every condition is signed |
+| 1 | NO-GO | something failed, or an enforced control has no evidence |
+| 2 | not checked | the gate could not run. Treat it as no-go. |
+| 3 | GO WITH CONDITIONS | the listed items are open. The named people decide. |
+
+**Not evidenced never counts as passed.** A signature does not replace a check that can run.
+Never describe a missing result as "probably fine", and never round exit 3 up to a go.
+
+## Read the signatures
+
+The script checks that a sign-off is there, for this release, dated and not a promise. It cannot
+tell whether it means anything. Open each one: could somebody who was not there find the
+evidence and see that `you_must` was done? "We discussed it" is not evidence. If one is hollow,
+say so and treat its item as open.
+
+## Only a person can decide
+
+People sign, never you. Put the open conditions into a list with the role that has to sign, and
+hand it over. `release/signoffs.json` looks like this, with the id from `--print-release`:
+
+    {"release": "sha256:...", "signoffs": [
+      {"item": "control:ASI01", "by": "name", "role": "Director of Claims",
+       "on": "2026-12-21", "evidence": "where to look it up"}]}
+
+A changed line of code or policy makes a new release id, and they sign again.
+
+## Report
+
+Verdict in the first line. Then what stops it, then the conditions with who signs, then the
+control table. Keep `yours to do` rows visible: software does not do them. Write "supports" or
+"enforces". Never write that the app is compliant with a law: that is a judgement about the
+organisation.

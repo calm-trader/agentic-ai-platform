@@ -17,17 +17,19 @@ import pytest
 from causeway.contracts.identity import AuthStrength
 from causeway.contracts.labels import LabelScheme
 from causeway.contracts.policy import Effect, Obligation, PolicyDecision
+from causeway.contracts.risk import RiskTier
 from causeway.contracts.store import ActionStatus
 from causeway.errors import (
     ApprovalRequired,
     ContractViolation,
     OutcomeUnknown,
     PolicyDenied,
+    ProfileViolation,
     ReplayDetected,
 )
 from causeway.evidence import events
 from causeway.policy.engine import PolicyEngine
-from causeway.policy.pack import Rule, RuleEffect
+from causeway.policy.pack import Rule, RuleEffect, TierPosture
 from causeway.profiles import Profile, RetentionRule, load_profile
 from guard_kit import (
     CLERK,
@@ -130,12 +132,13 @@ def record_class(desk: Desk) -> str:
     return str(desk.store.action(receipt.action_id).retention_class)
 
 
+KEY_DUTY = frozenset({O.REQUIRE_IDEMPOTENCY_KEY})
+
 CASES: dict[Obligation, tuple[str, Callable[[Desk], str], str, str]] = {
     O.REQUIRE_HUMAN_APPROVAL: ("lend_tool", person_decides, "ran", "waits"),
     O.REQUIRE_DUAL_CONTROL: ("refund_deposit", two_people_decide, "ran", "waits"),
     O.REQUIRE_STEP_UP_AUTH: ("lend_tool", weak_login, "ran", "refused"),
     O.REQUIRE_ATTESTED_WORKLOAD: ("lend_tool", unknown_workload, "ran", "refused"),
-    O.REQUIRE_IDEMPOTENCY_KEY: ("read_member", read_a_member, "ran", "refused"),
     O.REQUIRE_COMPENSATION_DECLARED: ("send_notice", irreversible_notice, "waits", "refused"),
     O.VERIFY_AFTER_EXECUTE: ("read_member", read_a_member, "ran", "refused"),
     O.EMIT_ENHANCED_EVIDENCE: ("lend_tool", detail_on_file, "short", "full"),
@@ -147,7 +150,62 @@ CASES: dict[Obligation, tuple[str, Callable[[Desk], str], str, str]] = {
 
 
 def test_every_obligation_has_a_case() -> None:
-    assert set(CASES) == set(Obligation)
+    # A write always needs a key, and a read may not be asked for one: see below.
+    assert set(CASES) == set(Obligation) - {O.REQUIRE_IDEMPOTENCY_KEY}
+
+
+@pytest.mark.parametrize(
+    "reach",
+    [
+        {"capabilities": frozenset({"read_member"})},
+        {"domains": frozenset({"lending"})},
+        {"domains": frozenset({"lending"}), "principal_roles": frozenset({"clerk"})},
+    ],
+)
+def test_an_app_that_asks_a_read_for_a_key_does_not_start(store: Any, reach: Any) -> None:
+    """It would refuse that read every time. The message says which rule, and what to do."""
+    rule = Rule("one-demand", RuleEffect.REQUIRE, obligations=KEY_DUTY, **reach)
+    with pytest.raises(ProfileViolation) as caught:
+        Desk(store, rules=(rule,))
+    said = str(caught.value)
+    assert "read_member" in said and "'one-demand'" in said and "risk_tier_at_least 2" in said
+    assert "lend_tool" not in said
+
+
+def test_an_app_that_asks_only_writes_for_a_key_starts(store: Any) -> None:
+    rule = Rule(
+        "one-demand",
+        RuleEffect.REQUIRE,
+        obligations=KEY_DUTY,
+        domains=frozenset({"lending"}),
+        risk_tier_at_least=RiskTier.R2_REVERSIBLE_WRITE,
+    )
+    desk = Desk(store, rules=(rule,))
+    assert desk.run().act("read_member", READ).output
+    assert desk.run().act("lend_tool", LEND, key="k").verified
+
+
+@pytest.mark.parametrize("where", ["tier", "label"])
+def test_the_profile_is_held_to_it_too(store: Any, where: str) -> None:
+    if where == "label":
+        labels = [
+            replace(label, obligations=KEY_DUTY) if label.id == "personal" else label
+            for label in GENERAL.labels.all()
+        ]
+        scheme = LabelScheme(labels, detectors=GENERAL.labels.detectors)
+        profile = replace(GENERAL, labels=scheme)
+    else:
+        tiers = {
+            **GENERAL.guardrails.tier_posture,
+            RiskTier.R1_INTERNAL_READ: TierPosture(obligations=KEY_DUTY),
+        }
+        profile = replace(GENERAL, guardrails=replace(GENERAL.guardrails, tier_posture=tiers))
+
+    def labelled(item: Any) -> Any:
+        return replace(item, labels=frozenset({"personal"}))
+
+    with pytest.raises(ProfileViolation, match="read_member: a read never has"):
+        Desk(store, profile=profile, change=fields_only("read_member", labelled))
 
 
 @pytest.mark.parametrize("obligation", CASES)
@@ -238,6 +296,7 @@ class Demanding(PolicyEngine):
         (Invented.TELEPORT, "lend_tool", LEND, {}, "unenforceable_obligation"),
         (O.REQUIRE_COMPENSATION_DECLARED, "send_notice", NOTICE, {}, "missing_compensation"),
         (O.VERIFY_AFTER_EXECUTE, "read_member", READ, {}, "missing_verifier"),
+        (O.REQUIRE_IDEMPOTENCY_KEY, "read_member", READ, {}, "missing_idempotency_key"),
         (O.REQUIRE_SEPARATION_OF_DUTIES, "lend_tool", LEND, {}, "separation_of_duties"),
         (
             O.REQUIRE_STEP_UP_AUTH,
