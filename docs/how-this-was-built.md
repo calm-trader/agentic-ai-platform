@@ -15,10 +15,9 @@ result. This page says who did what, what each check found, and what nobody has 
 - Then one framework for three named industries: healthcare, banking and government.
 - Agent skills that test each stage of the work, and charts at several levels of detail.
 - Two teams of agents from two vendors, and a third model that answers design questions.
-- Nothing is pushed without this person's approval.
+- Pushes go to one work branch, which this person allowed. Merging is this person's decision.
 
-<!-- OWNER-ACCOUNT: the owner's own words go here, in place of the next line. -->
-The owner's own account of these choices comes next. It is not written yet.
+<!-- OWNER-ACCOUNT: the owner's own words about these choices go here. -->
 
 ## Who built what
 

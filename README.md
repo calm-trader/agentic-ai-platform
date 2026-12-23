@@ -130,7 +130,7 @@ layer of checking cannot see.
 ## How this was made
 
 AI agents wrote almost all of the code, the tests and this text in a few days, directed by one person. That
-person set the goal, chose the direction and approves every push. Agents reviewed the work of other agents,
+person set the goal, chose the direction and decides what is merged. Agents reviewed the work of other agents,
 and a model from a second vendor reviewed it again. No independent person has reviewed the code, and no
 lawyer has read the legal sources. [How it was built](docs/how-this-was-built.md) says who checked what.
 
