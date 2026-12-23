@@ -242,7 +242,8 @@ def test_simulate_writes_nothing_to_a_live_store(
         "from causeway.stores import SqliteStore\n"
         "from causeway.authority.signer import HmacSigner\n"
         "KEY = HmacSigner({'k1': b'k' * 32}, 'k1', tag_key=b't' * 32)\n"
-        f"def live(): return Platform.build(build(), store=SqliteStore({str(path)!r}), signer=KEY)\n"
+        f"def live(): return Platform.build(build(), signer=KEY, "
+        f"store=SqliteStore({str(path)!r}))\n"
     )
     ask = ("policy", "simulate", "--app", "live_app:live", "refund.issue")
     assert run("capabilities", "--app", "live_app:live")[0] == 0  # opened, before the count
@@ -250,7 +251,11 @@ def test_simulate_writes_nothing_to_a_live_store(
     assert run(*ask, "--all-facts")[0] == 0
     assert run(*ask)[0] == 1
     assert run(*ask, "--subject", "CUS-1002")[0] == 1
-    assert _rows(path) == before
+    after = _rows(path)
+    starts = [row for row in after["events"] if "platform.started" in row]
+    assert len(starts) == 4  # building the app is a start, and every start is on record
+    assert [row for row in after.pop("events") if row not in starts] == []
+    assert after == {name: rows for name, rows in before.items() if name != "events"}
 
 
 def _rows(path: Path) -> dict[str, list[Any]]:

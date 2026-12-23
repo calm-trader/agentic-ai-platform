@@ -274,7 +274,12 @@ class Store(Protocol):
         ...
 
     def approval(self, approval_id: str) -> tuple[ApprovalItem, tuple[Vote, ...], bool]:
-        """An item, every vote cast on it, and whether it has been spent."""
+        """An item, every vote cast on it, and whether it has been spent.
+
+        The packet comes back in clear and nothing is recorded, because the guard reads
+        it for its own work. To show it to a person use ``HumanDecisionService.look``,
+        which records who looked and why. ``approvals`` is the same in this.
+        """
         ...
 
     def add_vote(self, vote: Vote, event: EventDraft) -> None:
