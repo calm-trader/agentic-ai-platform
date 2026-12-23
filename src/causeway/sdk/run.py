@@ -585,7 +585,7 @@ class AgentRun:
             raise
         # Before the text is handed out. From here on it may be in anything the agent
         # writes, so the vault has to know it and the run has to carry the labels.
-        shown = vault.view(*result.labelled_state(), clear=allowed_labels, written=is_query)
+        shown = vault.view(*result.labelled_state(), clear=allowed_labels)
         self.platform.store.add_run_labels(self.run_id, shown.clear)
         for chunk in result.chunks:
             vault.note_shown(chunk.text)

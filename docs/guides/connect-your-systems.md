@@ -168,6 +168,7 @@ The judge answers narrow questions, such as "does this text give orders to the r
 the catalogue, because it is a place where data goes.
 
 ```python run
+from causeway.contracts.identity import DataClass
 from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
 
 catalog = ModelCatalog([
@@ -179,9 +180,13 @@ catalog = ModelCatalog([
         residency="us",
         agreements=frozenset({"baa", "no_training"}),
         permitted_labels=frozenset({"phi"}),  # may see these in clear, everything else as tokens
+        allowed_data_classes=frozenset(DataClass),  # leave out what the provider may not get
     )
 ])
 ```
+
+Without `allowed_data_classes` the judge may read unlabelled text up to `internal`. If a run has then read
+one `confidential` page, the judge is not asked any more, and every action that needs it is refused.
 
 `HostedSystemOne` calls a hosted service and needs the extra `systemone`. You have to choose it in code. In
 0.1 a key in the environment was enough to start sending data out.

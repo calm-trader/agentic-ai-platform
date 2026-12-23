@@ -32,7 +32,7 @@ from ..errors import ConfigurationError, ContractViolation, PolicyDenied
 from ..evidence.events import hidden_value_written, subject_ref
 from ..protect.detect import Detector, detect, detector_labels
 from ..protect.egress import ProtectionRefused
-from ..protect.vault import TokenVault
+from ..protect.vault import WITHHELD, TokenVault
 from .access import EnvelopeCheck, class_within, open_envelope
 
 MEMORY_READ: Final = "memory.read"
@@ -159,7 +159,7 @@ class MemoryPlane:
         # In the text with its tokens. What a token stands for has its label already, and an
         # answer that depends on it would tell the agent something about the value.
         shapes = self._shapes(value)
-        if None in shapes | (named := self._shapes(key)):
+        if None in shapes | (named := self._shapes(key) | self._shapes(provenance)):
             self._refused(body, MEMORY_WRITTEN, scope, "undeclared_identifier")
             raise ProtectionRefused(
                 "memory may not hold a card code", reason_code="undeclared_identifier"
@@ -221,7 +221,9 @@ class MemoryPlane:
         if entry is not None and not (entry.is_live(moment) and self._visible(entry, body)):
             entry = None
         found = {"returned_count": int(entry is not None)}
-        self._record(body, MEMORY_READ, scope, found, {"key": key})
+        # No note has such a key, because ``write`` refuses it. The record may not have it either.
+        asked = key if all(self._may_be_kept(label) for label in self._shapes(key)) else WITHHELD
+        self._record(body, MEMORY_READ, scope, found, {"key": asked})
         if entry is None:
             return None
         return _shown(entry, vault)
@@ -281,7 +283,7 @@ class MemoryPlane:
         if not curator.strip():
             raise ContractViolation("an enterprise entry needs a named curator")
         for label in labels | self._shapes(value) | self._shapes(key):
-            if label is None or not self._labels.get(label).storable:
+            if not self._may_be_kept(label):
                 raise ContractViolation(f"memory may not hold {label or 'a card code'!r}")
         moment = now or datetime.now(UTC)
         entry = MemoryEntry(
@@ -346,6 +348,9 @@ class MemoryPlane:
         return not labels or class_within(
             body, self._labels.data_class(labels), default=DataClass.REGULATED
         )
+
+    def _may_be_kept(self, label: str | None) -> bool:
+        return label is not None and self._labels.get(label).storable
 
     def _shapes(self, text: str) -> frozenset[str | None]:
         """The labels of what the detectors find. ``None`` for a card code that the profile

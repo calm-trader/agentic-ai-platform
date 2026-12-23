@@ -100,20 +100,23 @@ The guard does not tell an agent that a guess is right. Eight limits remain:
    user or from its training, the guard does not know that.
 6. **`run.ask` takes the agent's words as yours.** If your workflow puts text that the agent wrote into its
    state, a right guess there marks the run and a wrong one does not. A later refusal shows which.
+   `ModelGateway.complete` does the same, except in a message with the role `assistant`.
 7. **An output without a label is judged by its words.** When a handler repeats an argument in such an
    output, the guard leaves what the agent typed as typed, and puts each token it sent back as that token,
    also for a short value and for a number in another spelling. A value that comes back cut short, or a
    number with the other sign, gets a token of its own. But the guard cannot see where a text came from:
    - If a record holds exactly what the agent typed as a whole argument, and the field has no label, that
-     part comes back in clear, where another guess would have left a token.
+     part comes back in clear, where another guess would have left a token. An item of a longer list counts
+     only where the whole list comes back.
+   - A word shorter than four characters that touches other letters, as in "HIVpos", is not put back.
    - If something else in the same output is equal to a value sent as a token, it becomes that token too.
      An agent that knows what stood there then knows the value.
    - If a handler takes an argument apart, joins a list or changes the words, a right guess can still become
      a token, and a value behind a token can come back in a form the guard does not know.
    - A plain yes or no comes back as it is.
 
-   A value shorter than four characters is looked for only in the output of the action that was sent its
-   token. Give a label to every field that comes out of a record.
+   This is about the output of the action that was sent the token. A value of four characters or more is
+   also looked for in all other text without a label that the run reads, as in point 4. Give a label to every field that comes out of a record.
 8. **A labelled output that repeats an argument** gives an equal value the same token, as in point 4. Do not
    put a label on a field that only repeats what the agent wrote.
 
