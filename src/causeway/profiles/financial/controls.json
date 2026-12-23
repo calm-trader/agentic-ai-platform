@@ -302,7 +302,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.sec.gov/about/offices/ocie/informationbarriers.pdf",
       "coverage": "supported",
-      "mechanism": "Data with this label needs a fresh fact from the control room for this person and this issuer. The refusal is neutral. A run that read the data in clear cannot send to a place not registered for it.",
+      "mechanism": "Data with this label is refused for servicing, research and marketing. For any other purpose it needs a fresh fact from the control room for this person and this issuer. The refusal is neutral. A run that read the data in clear cannot send to a place not registered for it.",
       "checks": [
         "CW-FACT-01",
         "CW-FACT-02",
@@ -454,7 +454,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.consumerfinance.gov/rules-policy/regulations/1002/2026-07-21/9/",
       "coverage": "organisation",
-      "mechanism": "No credit capability is included. Credit bureau data is refused for servicing, payments and research.",
+      "mechanism": "No credit capability is included. Credit bureau data is refused for every purpose except a credit decision.",
       "checks": [],
       "evidence": [],
       "you_must": "Take the reasons from the decision system, never from text a model wrote. Send the notice within the period."

@@ -35,6 +35,8 @@
         "npi",
         "ssn",
         "account_number",
+        "aba_routing",
+        "pan",
         "email",
         "us_phone",
         "consumer_report"
@@ -63,11 +65,46 @@
         "customer_servicing",
         "payment_operations",
         "investment_research",
-        "deal_execution"
+        "deal_execution",
+        "fraud_prevention",
+        "financial_crime",
+        "marketing",
+        "audit_and_exam"
       ],
       "reason_code": "credit_data_purpose",
-      "description": "Credit bureau data is used for credit decisions, not for other work.",
+      "description": "Credit bureau data is used for credit decisions and for nothing else, also not by the fraud, financial crime or audit teams. The law may allow some of that. Refusing it here is our choice.",
       "source": "reg-b-adverse-action"
+    },
+    {
+      "id": "fin-no-customer-data-in-research",
+      "effect": "deny",
+      "purposes": [
+        "investment_research"
+      ],
+      "labels": [
+        "npi",
+        "ssn",
+        "account_number",
+        "pan"
+      ],
+      "reason_code": "customer_data_in_research",
+      "description": "Research here means published research. Customer data has no place in it. Email addresses and phone numbers are not in this rule, because published research names its authors.",
+      "source": "glba-reg-p"
+    },
+    {
+      "id": "fin-no-inside-information-outside-the-deal",
+      "effect": "deny",
+      "purposes": [
+        "customer_servicing",
+        "investment_research",
+        "marketing"
+      ],
+      "labels": [
+        "mnpi"
+      ],
+      "reason_code": "barrier_purpose",
+      "description": "Inside information does not go into work for customers, research or marketing, also not for a person inside the barrier.",
+      "source": "exchange-act-15g"
     },
     {
       "id": "fin-information-barrier",
