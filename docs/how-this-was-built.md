@@ -46,6 +46,7 @@ it had tried.
 | The adviser, reading the new code | Nine corrections. Among them: a repeated key gave back a chart without asking the rules again, so it could be read after consent was withdrawn. The review after an emergency was opened too late to survive a crash. A credential service that was down used up the approval |
 | Tests, a mutation study, the conformance suite, the linter | Mistakes during the build. None of the holes in the next row |
 | [Reviewer agents and Codex](what-the-second-attack-found.md), on the finished code | About 30 holes, while every test passed. Also a guide that paid a refund to the wrong person |
+| [A third attack](what-the-second-attack-found.md#the-third-attack), by one more agent, after the fixes | 11 findings, none critical. In four of them the guard blocked honest work or gave a wrong answer |
 | The newcomer | Guides that left out what a real application needs, and claims on these pages that were not true |
 | The comparison of citations | Wrong or outdated entries in the profiles. An agent did this and not a lawyer |
 

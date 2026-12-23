@@ -1,4 +1,4 @@
-# What the second attack found
+# What the second attack found, and the third
 
 **For:** anyone who trusts a green test suite, and anyone who builds with AI agents.
 [Up: all pages](index.md) · Before this: [what the first version got
@@ -132,4 +132,27 @@ each one in the code.
 - **Each result needs a sentence that says what it does not cover.** "All controls hold" sounds like more than
   it is.
 
-We expect that a third attack would find more. If you find a hole, please send a small failing example.
+## The third attack
+
+We expected a third attack to find more, so we ran one: one Claude agent that had not seen the work, on the
+version with all the fixes above. It found 11 things. None was critical, and all are fixed.
+
+| What it found | Fixed by |
+|---|---|
+| Using a key a second time with a typed guess told a right guess from a wrong one | Repeats are compared by what the agent wrote, not by the hidden values. [Tests](../tests/test_repeats.py) |
+| The linter saw retries around `guard.submit` and not around `run.act`, which is what people write | It sees both. [Tests](../tests/test_lint_source.py) |
+| Over MCP, 40 and 40.00 were two payments if another argument was a token | One spelling for each argument. [Tests](../tests/test_repeats.py) |
+| A read that needs approval asked again at each repeat and never finished | The repeat continues the one that waits. [Tests](../tests/test_repeats.py) |
+| A reviewer whose yes had run out after 30 minutes could not say yes again | They open the packet again and renew it. [Tests](../tests/test_people.py) |
+| In an emergency the approver was not told which check was skipped | It is in the packet they approve. Someone else does the review. [Tests](../tests/test_people.py) |
+| The switch for "stop everything" did not stop documents and notes | It does. [Tests](../tests/test_people.py) |
+| Callbacks that always say the same, and a limit of one second, passed the release gate | Two new lint rules. [Tests](../tests/test_lint_declarations.py) |
+| A new version of a capability made an honest repeat look like an error | The version does not count in the comparison. [Tests](../tests/test_repeats.py) |
+| After a run had ended, a write answered "may have happened". Nothing had | It answers with a plain refusal. [Tests](../tests/test_repeats.py) |
+| Two servers with one session each had the whole budget | They share it, in the store. [Tests](../tests/test_repeats.py) |
+
+Four of these are not ways in: the read that never finished, the yes that could not be renewed, the new version
+and the ended run. There the guard blocked honest work or gave a wrong answer. People switch off a guard that
+stops good work, so we count them as holes too.
+
+A fourth round was not run. If you find a hole, please send a small failing example.

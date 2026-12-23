@@ -123,9 +123,10 @@ Eleven attacks on version 0.1 worked. Three of them:
 
 The [full table](docs/what-the-first-version-got-wrong.md) names the cause, the fix and the test for each.
 
-Reviewers then attacked 0.2 before its release, while all tests passed, and found about 30 more holes. [What
-the second attack found](docs/what-the-second-attack-found.md) lists them, and says which kind of hole each
-layer of checking cannot see.
+Reviewers then attacked 0.2 before its release, while all tests passed, and found about 30 more holes. After
+those were fixed, a third attack found 11 smaller ones, and those are fixed too. [What these attacks
+found](docs/what-the-second-attack-found.md) lists them, and says which kind of hole each layer of checking
+cannot see.
 
 ## How this was made
 
