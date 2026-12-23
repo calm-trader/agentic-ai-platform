@@ -26,6 +26,9 @@ before its release. [What that found](docs/what-the-second-attack-found.md).
 - Signed anchors, legal holds and disposal on time.
 - ECDSA signatures, with the extra `crypto`.
 
+- A yes that ran out after 30 minutes can be renewed by the same person. The file format of `SqliteStore`
+  changed for this, so a file made by an earlier build of 0.2 is refused.
+
 ### Changed
 
 - The guard has one entrance, `submit`. The calls to propose, decide and execute are gone.

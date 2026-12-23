@@ -25,7 +25,10 @@ file in ``tests/lint_cases/limits`` so this list stays true:
 * the place where a function is taken out of a dictionary. Putting it in is reported;
 * plain file writes, for example to a shared folder that another system collects;
 * a protected value inside an exception message, or in another system's reply;
-* a retry that happens elsewhere, such as a queue that delivers a message again.
+* a retry that happens elsewhere, such as a queue that delivers a message again;
+* a new key from a function of the project, a retry through a callable that was handed
+  in, and a refusal that ``dispatch`` returned and nobody looked at;
+* a verifier or reconciler that works out its answer without asking the other system.
 
 A read that changes something (CWL215) is seen through the same list. A handler can still
 change memory, a file or an ORM object, or use an unlisted client.
@@ -34,7 +37,7 @@ It does not read installed packages, notebooks or compiled files (CWL004 lists t
 last two). It cannot tell whether a handler does what its summary says, whether a
 verifier checks anything real, or whether ``writes_facts`` is complete. When it cannot
 follow how a handler was named, it treats the function as outside: an extra finding,
-not a missed one. CWL116 to CWL120, CWL206 and CWL210 are judgments by pattern and
+not a missed one. CWL116 to CWL121, CWL206 and CWL210 are judgments by pattern and
 will sometimes be wrong, which is what waivers with a reason are for.
 """
 

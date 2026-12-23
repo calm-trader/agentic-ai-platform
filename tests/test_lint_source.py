@@ -50,6 +50,29 @@ def test_each_clean_twin_is_silent(rule: str) -> None:
     assert report.files_read == (clean.as_posix(),)
 
 
+def test_sound_code_around_a_run_is_not_reported() -> None:
+    report = lint_paths([CASES / "acting_clean.py"])
+    assert report.findings == () and report.waivers == ()
+
+
+@pytest.mark.parametrize("root", ["apps", "src/causeway/templates", "docs", "README.md"])
+def test_what_we_show_people_swallows_nothing(root: str, tmp_path: Path) -> None:
+    """The applications, the starters and every Python block in the pages, with no waiver."""
+    where = Path(__file__).parents[1] / root
+    pages = [where] if where.is_file() else sorted(where.rglob("*.md"))
+    if root in ("docs", "README.md"):
+        for page in pages:
+            blocks = re.findall(r"```python[^\n]*\n(.*?)```", page.read_text(), re.S)
+            for number, block in enumerate(blocks):
+                (tmp_path / f"{page.stem}_{number}.py").write_text(block)
+        where = tmp_path
+    report = lint_paths([where])
+    about = {"CWL116", "CWL117", "CWL121"}
+    assert len(report.files_read) > (0 if root == "README.md" else 15)
+    assert [f for f in report.findings if f.rule in about] == []
+    assert [w for w in report.waivers if w.rule in about] == []
+
+
 @pytest.mark.parametrize("case", sorted(p.name for p in (CASES / "evasions").iterdir()))
 def test_evasions_are_caught(case: str) -> None:
     assert reported(CASES / "evasions" / case) == expected(CASES / "evasions" / case)

@@ -42,12 +42,14 @@ from ..errors import ContractViolation, ReplayDetected, SignatureInvalid
 from ..evidence import events
 from ..ids import new_approval_id
 from ..registry.capability import Capability
+from ..stores._rules import VOTABLE
 
 DEFAULT_WINDOW = timedelta(hours=4)
 """How long reviewers have before the item lapses into a denial."""
 
 DEFAULT_VALIDITY = timedelta(minutes=30)
-"""How long one vote may be used. Short, because the world the reviewer saw moves on."""
+"""How long one vote may be used. Short, because the world the reviewer saw moves on. Once
+it is over, the same person may open the packet again and renew their yes."""
 
 DEFAULT_SIGN_IN_WINDOW = timedelta(minutes=5)
 """How old a sign-in may be when someone votes. After that it proves who sat down at the
@@ -138,8 +140,10 @@ class HumanDecisionService:
         after_the_fact: bool = False,
         expires_at: datetime | None = None,
         approval_id: str | None = None,
+        emergency: str | None = None,
     ) -> ApprovalItem:
         """Open one item for one action. The packet is rendered here, from the action.
+        ``emergency`` is the reason given for one, if the run was opened in an emergency.
 
         With an ``approval_id``, a second item under the same id is refused.
         """
@@ -159,6 +163,8 @@ class HumanDecisionService:
                 f"{_money(intent.amount)} {intent.currency}" if intent.amount is not None else None
             ),
             facts=tuple(f"{f.name}: {f.holds} ({f.source} {f.ref})" for f in decision.facts),
+            waived_facts=tuple(sorted(decision.waived_facts)),
+            emergency=emergency,
             signals=tuple(f"{k}={v:.2f}" for k, v in sorted(decision.signals.items())),
             preview=dict(preview or {}),
             releases=tuple(sorted(releases)),
@@ -215,13 +221,29 @@ class HumanDecisionService:
         return item
 
     def _has_opened(self, item: ApprovalItem, person: str) -> bool:
+        """Whether this person opened this packet, and did so since their last vote on it."""
         opened = {"approval_id": item.approval_id, "packet_digest": item.packet_digest}
-        return any(
-            event.event_type == events.PACKET_OPENED
-            and event.actor == person
-            and dict(event.payload) == opened
-            for event in self._store.events(run_id=item.run_id)
-        )
+        found = False
+        for event in self._store.events(run_id=item.run_id):
+            if event.actor != person or event.payload.get("approval_id") != item.approval_id:
+                continue
+            if event.event_type == events.VOTE_CAST:
+                found = False
+            elif event.event_type == events.PACKET_OPENED and dict(event.payload) == opened:
+                found = True
+        return found
+
+    def _check_reviewer(self, item: ApprovalItem, person: str) -> None:
+        """A review after the fact is for someone who did not approve the action, and for
+        an action that is no longer waiting. Else a person could review first and approve
+        second. Looked up now, because the review can be opened before the last yes."""
+        action = self._store.action(item.action_id)
+        if action.status in VOTABLE:
+            raise ContractViolation("the action has not run yet, so there is nothing to review")
+        if action.approval_id is not None:
+            _, votes, _ = self._store.approval(action.approval_id)
+            if any(vote.approver_id == person for vote in votes):
+                raise ContractViolation("whoever decided on the action cannot review it")
 
     def vote(
         self,
@@ -239,6 +261,10 @@ class HumanDecisionService:
         the packet on file, they were shown something else and the vote is refused. So it
         is when ``look`` has no record that this person opened this packet. A review
         after the fact can be answered late, and its event then says so.
+
+        A yes that has lapsed can be renewed, or turned into a no, after another ``look``.
+        Every vote stays on file and a person counts once. A no is final, and so is the
+        answer to a review.
         """
         item, votes, spent = self._store.approval(approval_id)
         if outcome is DecisionOutcome.EXPIRED:
@@ -262,8 +288,10 @@ class HumanDecisionService:
         held = approver.roles & item.requirement.authority
         if not held:
             raise ContractViolation("the approver does not hold a required authority")
-        if any(prior.approver_id == approver.id for prior in votes):
+        if any(prior.approver_id == approver.id and prior.stands(item, now) for prior in votes):
             raise ReplayDetected(f"{approver.id} has already decided {approval_id}")
+        if item.after_the_fact:
+            self._check_reviewer(item, approver.id)
         if not self._has_opened(item, approver.id):
             raise ContractViolation("the reviewer has not opened this packet; call look first")
 
@@ -302,7 +330,8 @@ class HumanDecisionService:
     def tally(self, approval_id: str, *, now: datetime) -> Tally:
         """Count the votes that are signed, unspent and still in date.
 
-        One denial decides it. A reviewer who saw a problem is not outvoted.
+        One denial decides it. A reviewer who saw a problem is not outvoted. A person who
+        renewed their yes counts once. The answer to a review does not lapse.
         """
         item, votes, spent = self._store.approval(approval_id)
         for vote in votes:
@@ -314,13 +343,14 @@ class HumanDecisionService:
             return Tally(Standing.DENIED, item, votes)
         if spent or (now >= item.expires_at and not item.after_the_fact):
             return Tally(Standing.EXPIRED, item, votes)
-        live = tuple(v for v in votes if now < v.expires_at)
+        live = tuple(v for v in votes if v.stands(item, now))
         if len({v.approver_id for v in live}) >= item.requirement.quorum:
             return Tally(Standing.APPROVED, item, live)
         return Tally(Standing.PENDING, item, live)
 
     def pending(self, *, queue: str | None = None) -> tuple[QueueEntry, ...]:
-        """Open items for a queue screen, without what is in them."""
+        """Open items for a queue screen, without what is in them. A review after the fact
+        leaves the queue once it is answered, and only then."""
         return tuple(
             QueueEntry(
                 approval_id=item.approval_id,
@@ -338,4 +368,14 @@ class HumanDecisionService:
                 after_the_fact=item.after_the_fact,
             )
             for item in self._store.approvals(queue=queue)
+            if not (item.after_the_fact and self._is_answered(item))
         )
+
+    def _is_answered(self, review: ApprovalItem) -> bool:
+        """An answer to a review does not lapse, so the time does not matter here. With a
+        vote that does not verify, the review stays in the queue for somebody to look at."""
+        try:
+            tally = self.tally(review.approval_id, now=review.requested_at)
+        except SignatureInvalid:
+            return False
+        return tally.standing is not Standing.PENDING

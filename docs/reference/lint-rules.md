@@ -4,7 +4,7 @@
 
 `causeway lint --app your_app.app:build` reads your source code and your declarations. It looks for
 two things: ways around the guard, and declarations too weak to mean anything. There are
-<!-- fact:lint.count -->43<!-- /fact --> rules.
+<!-- fact:lint.count -->45<!-- /fact --> rules.
 
 <!-- fact:lint.table -->
 
@@ -35,6 +35,7 @@ two things: ways around the guard, and declarations too weak to mean anything. T
 | `CWL118` | error | error turned into success |
 | `CWL119` | error | NotExecuted without proof |
 | `CWL120` | error | protected arguments written to a log |
+| `CWL121` | error | callback that always gives the same answer |
 | `CWL201` | error | generic capability |
 | `CWL202` | error | free text an approver cannot judge |
 | `CWL203` | error | irreversible below R3 |
@@ -53,6 +54,7 @@ two things: ways around the guard, and declarations too weak to mean anything. T
 | `CWL216` | error | rule for a role nobody has |
 | `CWL217` | warning | threshold that changes nothing |
 | `CWL218` | warning | money paid with no person and no running total |
+| `CWL219` | error | limit that starts again too soon |
 
 <!-- /fact -->
 
@@ -91,6 +93,27 @@ A client in `extra_outbound` is then treated like `requests`: outside a handler 
 a call that is not plainly a read makes a read capability fail with `CWL215`. A role that is not in
 `roles` fails with `CWL216` in a deny or require rule, because that rule would stop nobody.
 
+## Refusals and retries
+
+`CWL116` and `CWL117` look at `guard.submit`, and at `act` on a run and `dispatch`, also through your own
+helpers. What they ask for:
+
+- Keep the refusal: use the exception, for example its `action_id`, or let it go on up. `except Exception`
+  around an action is always reported.
+- **Try again under the same key, never under a new one.** The guard answers the same key from its record.
+  A key made from the number of the attempt, the clock or a random id is a second payment.
+- `except ApprovalRequired` without a name is fine when the same call follows later, because the run
+  remembers what it waits for. Code that expects a refusal and fails without one is fine too. So is a test.
+
+`CWL121` reports a verifier or reconciler that has one answer for everything. A reconciler that always says
+`False` lets an unknown payment go out again. One that always says `None` is honest, and allowed. A verifier
+that calls something and then returns `True` is allowed too, because that call may raise.
+
+`CWL219` reports a capability whose longest limit has a window under one hour. A limit of a few seconds adds
+nothing up over a day. As a second limit, beside a longer one, it is fine. It is an error for money and a
+warning for a count. One hour is our choice. An hourly limit can still be used 24 times a day, and no rule
+can say what is too much for your business.
+
 ## What it cannot see
 
 It reads code, it does not run it. Even with a clean report, a handler declared as a read can still:
@@ -102,6 +125,13 @@ It reads code, it does not run it. Even with a clean report, a handler declared 
   with an effect;
 - take money under a name that does not sound like money, take it as text, or take no amount at all
   and pay the whole sum.
+
+It also cannot see:
+
+- a new key that comes from a function of your own, or a retry in a helper that is given a function to
+  call;
+- an answer of `dispatch` that nobody looks at. `dispatch` returns a refusal and does not raise it;
+- a verifier that works out an answer without asking anybody, such as `return result is not None`.
 
 `CWL215` looks at handlers. It does not look at verifiers, reconcilers, previews or fact providers.
 It also reports a search that is sent as a write request. Say that in a waiver.

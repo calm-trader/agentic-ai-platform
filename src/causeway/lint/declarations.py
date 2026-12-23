@@ -1,4 +1,4 @@
-"""The declaration rules, CWL201 to CWL218, over a built ``AppSpec``.
+"""The declaration rules, CWL201 to CWL219, over a built ``AppSpec``.
 
 These read what the team declared. Registration already refuses what is wrong in
 every deployment. The rules here catch what is legal but weak.
@@ -14,11 +14,11 @@ import re
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..contracts.limits import LimitScope
+from ..contracts.limits import Limit, LimitScope
 from ..contracts.policy import Obligation
 from ..contracts.risk import RiskTier
 from ..policy.people import always_asked, asked_above, reaches
@@ -165,8 +165,8 @@ def _capability(spec: AppSpec, capability: Capability) -> list[_Problem]:
         out.append(("CWL203", f"it cannot be undone but is only {tier.label}", None))
     out.extend(_labels(capability))
     out.extend(_facts(spec, capability))
-    amounts = _amounts(capability)
-    out.extend(amounts or _unattended(spec, capability))
+    short = _short_windows(capability)
+    out.extend(short or _amounts(capability) or _unattended(spec, capability))
     out.extend(_patterns(capability))
     out.extend(_authority(spec, capability))
     return out
@@ -290,13 +290,40 @@ def _amounts(capability: Capability) -> list[_Problem]:
     return [("CWL208", f"many small values of {bound!r} can add up without end", None)]
 
 
-def _totals(capability: Capability) -> frozenset[LimitScope]:
-    """Whose payments are added up: by amount, or by count when each one has a cap."""
-    return frozenset(
-        limit.scope
+SHORTEST_WINDOW = timedelta(hours=1)
+"""Below this a limit slows things down and adds nothing up. A full limit of an hour can be
+used 24 times a day, one of a second 86,400 times."""
+
+
+def _short_windows(capability: Capability) -> list[_Problem]:
+    """CWL219. Said once for a capability, and only when no longer limit stands beside it.
+
+    With an amount, the limits that add it up are what counts, whatever else is counted.
+    """
+    if capability.bindings.amount is None:
+        told, severity = list(capability.limits), Severity.WARNING
+    else:
+        told, severity = _adding_up(capability), None
+    if not told or any(limit.window >= SHORTEST_WINDOW for limit in told):
+        return []
+    longest = max(limit.window for limit in told)
+    return [("CWL219", f"its longest limit is empty again after {longest}", severity)]
+
+
+def _adding_up(capability: Capability) -> list[Limit]:
+    """The limits on what is paid: by amount, or by count when each payment has a cap."""
+    return [
+        limit
         for limit in capability.limits
         if limit.max_amount is not None
         or (limit.max_count is not None and capability.max_amount is not None)
+    ]
+
+
+def _totals(capability: Capability) -> frozenset[LimitScope]:
+    """Whose payments are added up, over a time that is long enough to matter."""
+    return frozenset(
+        limit.scope for limit in _adding_up(capability) if limit.window >= SHORTEST_WINDOW
     )
 
 

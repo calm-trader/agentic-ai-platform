@@ -1143,6 +1143,7 @@ class TransactionGuard:
             preview=self._preview(attempt),
             releases=self._releases(attempt),
             excluded=self._conflicted(attempt),
+            emergency=self._emergency(attempt),
         )
         self._store.move_action(
             attempt.action_id,
@@ -1229,6 +1230,13 @@ class TransactionGuard:
         self._gather_facts(attempt)
         self._evaluate(attempt, signals=attempt.signals)
         ruling = attempt.ruling
+        if attempt.approval_id is not None:
+            item, _, _ = self._store.approval(attempt.approval_id)
+            if ruling.waived_facts - set(item.packet.waived_facts):
+                raise PolicyDenied(
+                    "the approvers were not told that a check is skipped",
+                    reason_code="stale_decision",
+                )
         added = {o.value for o in ruling.obligations} - (attempt.first_obligations or frozenset())
         if added:
             raise PolicyDenied(
@@ -1616,7 +1624,8 @@ class TransactionGuard:
         Opened before the effect. If it waited for the outcome, a handler that timed
         out would leave an emergency nobody reviews. A resume can come here again. The
         review's id follows from the action's, so the store keeps it to one. What was
-        waived in the end is on the start event.
+        waived in the end is on the start event. Whoever approved the action may not
+        review it, which ``vote`` checks, because the last yes may come after this.
         """
         if not attempt.ruling.waived_facts:
             return
@@ -1630,7 +1639,8 @@ class TransactionGuard:
                 capability=attempt.cap,
                 decision=attempt.ruling,
                 quorum=1,
-                agent_note=emergency.reason,
+                agent_note=attempt.agent_note,
+                emergency=self._emergency(attempt),
                 now=attempt.now,
                 after_the_fact=True,
                 expires_at=emergency.review_by,
@@ -1655,6 +1665,12 @@ class TransactionGuard:
                 protected={"waived_facts": sorted(attempt.ruling.waived_facts)},
             )
         )
+
+    @staticmethod
+    def _emergency(attempt: Attempt) -> str | None:
+        """The reason declared for an emergency, for the people who decide about it."""
+        declared = attempt.delegation.body.break_glass
+        return declared.reason if declared is not None else None
 
     def _settled(self, record: ActionRecord, *, run_id: str) -> ExecutionReceipt:
         """What to say about an action that is no longer waiting."""

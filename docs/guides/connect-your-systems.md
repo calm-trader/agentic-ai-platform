@@ -48,6 +48,11 @@ decision is read again: the votes, the kill switches, the end of the run, confli
 the time. Then it spends the approval, moves the action to started and adds the event. A database that
 cannot do this will not work here.
 
+`add_vote` refuses a second vote of one person while their first one stands. A no always stands, and so
+does the answer to a review after an emergency. A yes stands until it runs out. Then the new vote is added
+beside the old one, and `approval` returns both. Look at the old votes in the transaction that writes the
+new one. A unique key on person and approval is too strict.
+
 **Test it before you use it.** Write one function that takes a name and opens the store of that name:
 empty the first time, the same data every time after. `run_store_contract` attacks what it opens. It
 breaks one condition at a time, and lets two connections do things at the same moment.

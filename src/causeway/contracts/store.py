@@ -315,7 +315,11 @@ class Store(Protocol):
         ...
 
     def add_vote(self, vote: Vote, event: EventDraft) -> None:
-        """Record one vote and its event. One vote per person per item.
+        """Record one vote and its event. One standing vote per person per item.
+
+        Refused while an earlier vote of the same person ``stands`` at the new one's
+        ``decided_at``, read in this transaction. A lapsed yes stays on file next to the
+        one that renews it, and ``approval`` returns both, in the order they were cast.
 
         An item closes with its action. Once that is neither proposed nor waiting, a
         vote is refused. A review after the fact stays open.

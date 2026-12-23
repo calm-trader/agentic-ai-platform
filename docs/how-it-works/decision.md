@@ -68,6 +68,9 @@ form is not there. A rule must name each fact that can be skipped, `platform.beg
 called with `emergency=BreakGlass(...)`, and a review by another person opens before the effect.
 Roles and prohibitions are never skipped.
 
+If the action also needs an approval, the packet gives the declared reason and names each fact that was
+skipped. Whoever voted on the action cannot do the review.
+
 The review has to be due within seven days. The action has already run, so a review that comes late is
 still taken, and its event says `late`.
 

@@ -119,6 +119,24 @@ def test_payments_that_somebody_or_something_adds_up_are_fine(app: App) -> None:
     assert lint_app(app.spec(), today=TODAY).findings == ()
 
 
+def test_a_short_window_is_fine_beside_a_long_one_and_a_warning_on_a_count() -> None:
+    """A burst limit is a sound second limit. On its own it lets anything through in a day."""
+    burst = Limit(LimitScope.SUBJECT, timedelta(minutes=1), max_count=5)
+    beside = replace(PAY, limits=(burst, *PAY.limits))
+    assert lint_app(App([READ, beside]).spec(), today=TODAY).findings == ()
+    hour = replace(PAY.limits[0], window=timedelta(hours=1))
+    assert lint_app(App([READ, replace(PAY, limits=(hour,))]).spec(), today=TODAY).findings == ()
+    report = lint_app(App([replace(READ, limits=(burst,)), PAY]).spec(), today=TODAY)
+    assert [(f.rule, f.severity) for f in report.findings] == [("CWL219", Severity.WARNING)]
+
+
+def test_a_short_window_does_not_add_up_what_is_paid_per_claim() -> None:
+    """The long limit is per customer, so many payments on one claim still pass it."""
+    second = Limit(LimitScope.RESOURCE, timedelta(seconds=1), Decimal(1000))
+    app = App([READ, small_payments(limits=(second, *PAY.limits))])
+    assert [f.rule for f in lint_app(app.spec(), today=TODAY).findings] == ["CWL218"]
+
+
 def test_declaring_the_fact_settles_cwl206() -> None:
     honest = replace(
         PAY,
