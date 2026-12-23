@@ -32,9 +32,11 @@ _FILES = (
 _REVIEW_BY, _AGREED_BY = "date(2027, 12, 1)", "review_by = 2027-12-01"
 """The date in the app, and the same date on its intake page. They must stay the same."""
 
-_APPROVED_UNTIL = "date(2027, 11, 30)"
-"""The end of the invented approval in the government starter's ``facts.py``."""
+_APPROVED_UNTIL = "datetime.now(UTC).date() + timedelta(days=90)"
+"""The end of the invented approval in the government starter's ``facts.py``. The built-in
+demo has to work on any day. A copy gets a fixed day."""
 _APPROVED_FOR = timedelta(days=90)
+_ITS_IMPORT = "from datetime import UTC, date, datetime, timedelta\n"
 
 
 def _as_source(day: date) -> str:
@@ -73,7 +75,9 @@ def write_template(profile: str, name: str, parent: Path) -> tuple[Path, ...]:
         text = text.replace(_REVIEW_BY, _as_source(review_by))
         text = text.replace(_AGREED_BY, f"review_by = {review_by.isoformat()}")
         # An invented approval must not outlive the first look at the app by much.
-        text = text.replace(_APPROVED_UNTIL, _as_source(today + _APPROVED_FOR))
+        if _APPROVED_UNTIL in text:
+            text = text.replace(_APPROVED_UNTIL, _as_source(today + _APPROVED_FOR))
+            text = text.replace(_ITS_IMPORT, "from datetime import date\n")
         (folder / file).write_text(text, encoding="utf-8")
         written.append(folder / file)
     # It says who the server acts for, so ``serve-mcp`` refuses it when others can change it.
