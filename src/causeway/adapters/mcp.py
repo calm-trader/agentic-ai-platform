@@ -40,7 +40,7 @@ from ..canonical import digest
 from ..contracts.risk import RiskTier
 from ..errors import CausewayError, PublicCode
 from .session import Session, SessionRun
-from .tools import ToolResult, dispatch, export_tools, tool_name, turn_away
+from .tools import ToolResult, dispatch, export_tools, turn_away
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..sdk.platform import Platform
@@ -93,11 +93,12 @@ class McpServer:
             tool.name: platform.registry.get(tool.capability) for tool in exported
         }
         self._never = {
-            tool_name(c.id)
+            c.id.replace(".", "_")
             for c in platform.registry.all()
             if c.id in held and c.risk_tier is RiskTier.R5_PROHIBITED
         }
-        """Not listed, because nothing can run them. The guard records why it refuses."""
+        """Not listed, because nothing can run them. The guard records why it refuses. So
+        their ids need not be good tool names, and one that is not must not stop the rest."""
         self._tools = [
             {
                 "name": tool.name,

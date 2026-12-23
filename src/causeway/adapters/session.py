@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 import stat
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -176,16 +176,19 @@ class SessionRun:
     def __init__(self, platform: Platform, session: Session) -> None:
         self._platform = platform
         self._session = session
-        now, signed_in = platform.clock(), session.principal.authenticated_at
+        now, signed_in = platform.clock().astimezone(UTC), session.principal.authenticated_at
+        if signed_in is not None and signed_in.tzinfo is None:
+            raise ConfigurationError("authenticated_at needs a time zone")
         if signed_in is None and platform.store.durable:
             raise ConfigurationError(
                 "the store outlives this server, so the session needs the time the person "
                 'signed in, or every restart would give it more time. Add "authenticated_at" '
                 "to the principal in the session file"
             )
-        if signed_in is not None and signed_in > now + _CLOCK_SKEW:
+        if signed_in is not None and signed_in.astimezone(UTC) > now + _CLOCK_SKEW:
             raise ConfigurationError("authenticated_at is in the future")
-        self._ends = (signed_in or now) + session.lifetime
+        # In UTC. In local time, an hour on the clock is not an hour when the clocks change.
+        self._ends = (signed_in or now).astimezone(UTC) + session.lifetime
         run_id = session.run_id(platform.signer)
         if run_id is None and platform.store.durable:
             raise ConfigurationError(
@@ -203,11 +206,12 @@ class SessionRun:
 
     def current(self) -> AgentRun:
         """The run with live authority. Refuses once the session is over."""
-        now = self._platform.clock()
+        now = self._platform.clock().astimezone(UTC)
         if now >= self._ends:
             raise PolicyDenied("the session is over", reason_code="session_over")
         body = self._run.delegation.body
-        if now >= body.issued_at + (body.expires_at - body.issued_at) / 2:
+        issued, expires = body.issued_at.astimezone(UTC), body.expires_at.astimezone(UTC)
+        if now >= issued + (expires - issued) / 2:
             fresh = self._begin(self._run.run_id)
             fresh.budget = self._run.budget
             self._run = fresh
