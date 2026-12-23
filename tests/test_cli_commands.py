@@ -525,7 +525,8 @@ def test_an_auditor_checks_an_export_without_the_platform(
     export = ("evidence", "export", "--store", str(path), str(away / "chain.jsonl"))
     assert run(*export, "--by", "auditor-1", "--reason", " ")[0] == 2
     # The second ``anchor`` started the platform once more, and that is on the record too.
-    before = SqliteStore(path).head().sequence
+    with closing(SqliteStore(path)) as again:
+        before = again.head().sequence
     code, document = run(*export, "--by", "auditor-1", "--reason", "yearly sample")
     assert code == 0 and document["events"] == before + 1, "taking the copy is on the record"
     assert "evidence.exported" in (away / "chain.jsonl").read_text()
