@@ -105,14 +105,29 @@ def test_what_a_library_cannot_give_is_the_agencys_job() -> None:
         assert known[name]["coverage"] == "organisation"
         assert not known[name].get("checks")
     assert "does not provide one" in known["GOV-CRY-01"]["you_must"]
-    assert known["GOV-FED-01"]["status"] == "final_not_in_effect"
+    # In use since July 2026, and mandatory later. Both dates have to be there.
+    fedramp = known["GOV-FED-01"]
+    assert fedramp["status"] == "in_force"
+    assert "since 4 July 2026" in fedramp["requirement"]
+    assert "mandatory for all stakeholders from 1 January 2027" in fedramp["requirement"]
+
+
+def test_what_people_have_to_do_is_not_called_enforced() -> None:
+    """Training people, and knowing who runs a model endpoint, are not things code can refuse."""
+    known = controls()
+    for name, limit in (
+        ("GOV-AI-02", "does not check training"),
+        ("GOV-CUI-02", "cannot see whether an endpoint is under agency control"),
+    ):
+        assert known[name]["coverage"] == "supported"
+        assert limit in known[name]["mechanism"]
 
 
 def test_an_enforced_control_names_a_check_and_every_control_names_your_part() -> None:
     for control in controls().values():
         assert control["you_must"].strip()
         assert control["url"].startswith("https://")
-        assert control["status_date"] == "2026-12-22"
+        assert control["status_date"] == "2026-12-23"
         if control["coverage"] == "enforced":
             assert control["checks"]
         for check in control.get("checks", []):
