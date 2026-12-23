@@ -19,7 +19,8 @@ why_this_tier = "Read only. The values reach the agent as tokens."
 subject = "patient_id"
 labels = ["phi"]
 facts = ["relationship.treating"]
-approved_by = []
+approved_by = ["charge_nurse"]
+asked_when = "after an emergency, or when the action looks unusual"
 undo = "changes nothing"
 
 [[capabilities]]
