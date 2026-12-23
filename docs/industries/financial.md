@@ -4,7 +4,7 @@
 [Up: all pages](../index.md) · The app: [client service](../../apps/client_service/README.md) · The
 profile: [`profiles/financial`](../../src/causeway/profiles/financial)
 
-![Two wires of 30,000 to the same payee are both approved by two people. Both start at the same moment. The first takes the room under the daily limit of 50,000. The second is refused.](../charts/journey-financial.svg)
+![Two wires of 30,000 to the same payee are both approved by two people. Both try to start at the same moment. The first takes the room under the daily limit of 50,000. The second is refused.](../charts/journey-financial.svg)
 
 ## What this journey shows
 

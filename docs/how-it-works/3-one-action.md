@@ -24,9 +24,9 @@ rules and facts already say no, no data goes to a model.
 **A person is asked last.** Nobody has to look at a request that a rule would refuse anyway. And the person
 is given values, not tokens.
 
-**Everything is checked again after the wait.** An approval may take an hour. In that hour consent can be
-withdrawn, a rule can change, a new version can be deployed, someone can pull the switch. So the guard looks
-again. If anything got stricter, the action ends.
+**The guard looks again after the wait.** An approval may take an hour. In that hour consent can be
+withdrawn, a rule can change, a new version can be deployed, someone can pull the switch. If anything in this
+table got stricter, the action ends.
 
 | Looked at again after the wait | |
 |---|---|
