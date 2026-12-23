@@ -12,9 +12,13 @@ from typing import Any
 import pytest
 
 from causeway.errors import ConfigurationError
+from causeway.evidence import export_jsonl
+from causeway.stores import SqliteStore
 from causeway.templates import available_templates, write_template
+from store_helpers import draft
 
 SOURCE = str(Path(__file__).parents[1] / "src")
+PARTS = ("lint", "conformance", "controls", "policy", "evidence")
 ENV = os.environ | {
     "PYTHONPATH": SOURCE,
     "GIT_CONFIG_GLOBAL": os.devnull,
@@ -128,6 +132,33 @@ def test_the_gate_passes_what_did_not_change_and_names_what_it_left_out(repo: Pa
     assert part(document, "policy")["state"] == "pass"
 
 
+def test_the_first_line_says_what_the_verdict_does_not_cover(repo: Path) -> None:
+    code, document = gate(repo, "--against", "HEAD", *REST)
+    assert code == 0 and document["partial"] is True
+    done = causeway(repo, "gate", "--app", "my_app.app:build", "--against", "HEAD", *REST)
+    first, *_ = done.stdout.splitlines()
+    assert first.startswith("PASS") and "left out: conformance, evidence" in first
+    nothing = [f"--skip={name}" for name in PARTS]
+    assert gate(repo, *nothing)[0] == 2
+
+
+def test_the_gate_says_that_a_chain_was_held_to_nothing(repo: Path) -> None:
+    with SqliteStore(repo / "live.db") as store:
+        store.append(draft("run.started"))
+        export_jsonl(store, repo / "e.jsonl", reader="p.moreau", reason="release")
+    others = [f"--skip={name}" for name in PARTS if name != "evidence"]
+    asked = ("gate", "--app", "my_app.app:build", *others, "--evidence", "e.jsonl")
+    done = causeway(repo, *asked)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "evidence not held to an anchor" in done.stdout.splitlines()[0]
+    code, document = gate(repo, *others, "--evidence", "e.jsonl")
+    assert code == 0 and "anchor" in " ".join(part(document, "evidence")["notes"])
+    SqliteStore(repo / "empty.db").close()
+    assert gate(repo, *others, "--store", "empty.db")[0] == 2
+    (repo / "e.jsonl").write_text("")
+    assert gate(repo, *others, "--evidence", "e.jsonl")[0] == 1
+
+
 def test_the_gate_will_not_guess_what_to_leave_out(repo: Path) -> None:
     assert gate(repo, "--skip", "evidence", "--skip", "conformance")[0] == 2
     assert gate(repo, "--skip", "policy", "--skip", "conformance")[0] == 2
@@ -195,6 +226,16 @@ def test_policy_diff_reads_an_old_version_from_git(repo: Path) -> None:
     change_policy(repo, principal_roles=["care_agent", "intern"])
     assert causeway(repo, "policy", "diff", old, new).returncode == 1
     assert causeway(repo, "policy", "diff", "HEAD:gone.json", new).returncode == 2
+
+
+def test_a_file_named_like_a_git_version_does_not_stand_in_for_it(repo: Path) -> None:
+    old, new = "HEAD:policy.json", "policy.json"
+    folder = repo / "my_app"
+    change_policy(repo, principal_roles=["care_agent", "intern"])
+    (folder / old).write_text((folder / new).read_text())
+    assert causeway(folder, "policy", "diff", old, new).returncode == 1
+    assert causeway(folder, "policy", "diff", f"./{old}", new).returncode == 0
+    assert causeway(folder, "policy", "diff", str(folder / old), new).returncode == 0
 
 
 def test_a_route_around_the_guard_fails_the_gate(repo: Path) -> None:

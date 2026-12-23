@@ -70,9 +70,14 @@ def run_conformance(
         order = list(CHECKS)
         ranked = sorted(results, key=lambda result: order.index(result.check_id))
         return ConformanceReport(
-            tuple(ranked), app=spec.name, profile=spec.profile.id, store=contract
+            tuple(ranked),
+            app=spec.name,
+            profile=spec.profile.id,
+            store=contract,
+            facts={case.capability.id: frozenset(case.baseline.facts) for case in working},
         )
 
+    working: list[Case] = []
     add(WIRING_CHECK, None, *_wiring(app, guard, contract))
     # A platform that was handed in has started already, with a catalog of its own.
     problem = None if isinstance(app, Platform) else _build_problem(spec)
@@ -83,7 +88,6 @@ def run_conformance(
                 add(check_id, None, "fail", f"{NOT_TESTED}{problem}")
         return finish()
 
-    working: list[Case] = []
     broken: list[tuple[Capability, str]] = []
     for capability in _allowed(spec):
         case, trouble = _start(spec, capability, guard)

@@ -12,14 +12,18 @@ import hashlib
 import importlib
 import json
 import sys
-from collections.abc import Callable, Collection, Sequence
-from dataclasses import asdict, dataclass
+import sysconfig
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence, Set
+from dataclasses import asdict, dataclass, fields, is_dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from causeway.canonical import digest
+import causeway
+from causeway.canonical import canonical_json, digest
 from causeway.contracts.risk import RiskTier
 from causeway.errors import CausewayError
+from causeway.lint.coverage import codes
 from causeway.registry.capability import Capability
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
@@ -104,25 +108,89 @@ def sources_of(spec: AppSpec, given: Sequence[str]) -> list[str]:
 def release_id(spec: AppSpec) -> str:
     """Identifies this exact code and policy, so an old result cannot vouch for new code.
 
-    Covers the Python files beside the handlers, every pack and the profile. It does not
-    cover what lives elsewhere, such as the systems the handlers call.
+    Covers the Python files beside the handlers and behind every other callback, all that the
+    app declares, every pack, what the profile says, and the version of Causeway. It does not
+    cover other modules those files import, other packages, data files, the texts in
+    ``knowledge``, the samples, or the systems the handlers call.
     """
-    files = sorted(
-        file
+    files = {
+        file.resolve()
         for folder in sources_of(spec, ())
         for file in Path(folder).rglob("*.py")
         if not any(part.startswith(".") for part in file.relative_to(folder).parts)
+    }
+    files.update(_callback_files(spec))
+    declared = (
+        "use_case",
+        "capabilities",
+        "workflows",
+        "purposes",
+        "agent_model",
+        "extra_outbound",
+        "roles",
     )
     return digest(
         {
             "app": spec.name,
-            "code": [hashlib.sha256(file.read_bytes()).hexdigest() for file in files],
+            "causeway": causeway.__version__,
+            # Sorted by content, so that the same code in another folder has the same id.
+            "code": sorted(hashlib.sha256(file.read_bytes()).hexdigest() for file in files),
+            "declared": {name: _plain(getattr(spec, name)) for name in declared},
+            "facts": [_plain(type(provider)) for provider in spec.fact_providers],
             "packs": [
                 pack.artifact_digest for pack in (spec.profile.guardrails, *spec.domain_packs)
             ],
-            "profile": f"{spec.profile.id}@{spec.profile.version}",
+            "profile": {
+                item.name: _plain(getattr(spec.profile, item.name))
+                for item in fields(spec.profile)
+                if item.name != "guardrails"
+            }
+            | {"detectors": _plain(spec.profile.labels.detectors)},
         }
     )
+
+
+def _callback_files(spec: AppSpec) -> Iterator[Path]:
+    """The files of what Causeway calls in this app, wherever they are.
+
+    Causeway and Python itself are left out. Their version says enough.
+    """
+    calls: list[Any] = [provider.fetch for provider in spec.fact_providers]
+    calls += [step.handler for flow in spec.workflows for step in flow.steps]
+    for capability in spec.capabilities:
+        calls += [capability.handler, capability.verifier, capability.reconciler]
+        calls += [capability.preview, *capability.semantic_validators]
+    own = Path(causeway.__file__).resolve().parent
+    python = Path(sysconfig.get_path("stdlib")).resolve()
+    for call in calls:
+        for code in codes(call):
+            file = Path(code.co_filename).resolve()
+            shipped = file.is_relative_to(python) and "site-packages" not in file.parts
+            if file.is_file() and not file.is_relative_to(own) and not shipped:
+                yield file
+
+
+def _plain(value: Any) -> Any:
+    """What somebody declared, as plain data that is the same in every process."""
+    if value is None or isinstance(value, bool | int | str):
+        return value
+    if isinstance(value, type) or hasattr(value, "__qualname__"):
+        return f"{value.__module__}.{value.__qualname__}"
+    if is_dataclass(value):
+        return {item.name: _plain(getattr(value, item.name)) for item in fields(value)}
+    if isinstance(value, Mapping):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, Set):
+        return sorted((_plain(item) for item in value), key=canonical_json)
+    if isinstance(value, Sequence):
+        return [_plain(item) for item in value]
+    if isinstance(value, partial):
+        return [_plain(value.func), _plain(value.args), _plain(value.keywords)]
+    if callable(getattr(value, "all", None)):  # the labels and the purposes of a profile
+        return _plain(value.all())
+    # A default repr holds an address, which is another one in each process.
+    unnamed = callable(value) or type(value).__repr__ is object.__repr__
+    return _plain(type(value)) if unnamed else str(value)
 
 
 def asks_a_person(spec: AppSpec, capability: Capability) -> bool:
@@ -189,6 +257,7 @@ def conformance(spec: AppSpec, only: Collection[str] | None = None) -> tuple[dic
         run = importlib.import_module("causeway.conformance").run_conformance
     except (ImportError, AttributeError) as exc:
         raise CannotCheck("this Causeway has no conformance suite to run") from exc
+    report = run(spec, only=only)
     return tuple(
         {
             "check": result.check_id,
@@ -196,8 +265,9 @@ def conformance(spec: AppSpec, only: Collection[str] | None = None) -> tuple[dic
             "capability": result.capability,
             "status": str(result.status),
             "detail": result.detail,
+            "facts": sorted(report.facts.get(result.capability or "", ())),
         }
-        for result in run(spec, only=only).results
+        for result in report.results
     )
 
 

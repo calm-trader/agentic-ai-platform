@@ -101,6 +101,46 @@ def test_edits_to_a_pack(old: Any, new: Any, kind: ChangeKind) -> None:
     assert {change.kind for change in diff(old, new)} == {kind}
 
 
+OPEN = Rule(id="open", effect=RuleEffect.DENY, disclose_reason=True)
+PRIVATE = Rule(id="private", effect=RuleEffect.DENY)
+OPEN_FACT = replace(BASE, id="open", disclose_reason=True)
+PRIVATE_FACT = replace(BASE, id="private", facts=(FactCondition("on_ward"),))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "kinds"),
+    [
+        ((PRIVATE, OPEN), (OPEN, PRIVATE), {WIDER, NEUTRAL}),
+        # The engine asks for facts in the order of their names, not of the rules.
+        ((PRIVATE_FACT, OPEN_FACT), (OPEN_FACT, PRIVATE_FACT), {NEUTRAL}),
+        ((OPEN, PRIVATE), (PRIVATE, OPEN), {NEUTRAL}),
+        ((PRIVATE,), (OPEN, PRIVATE), {WIDER, TIGHTER}),
+        ((PRIVATE,), (PRIVATE, OPEN), {TIGHTER}),
+        # The open rule was ahead already, and now it answers for more requests.
+        (
+            (replace(OPEN, capabilities=frozenset({"act"})), PRIVATE),
+            (OPEN, PRIVATE),
+            {WIDER, TIGHTER},
+        ),
+        ((PRIVATE, replace(PRIVATE, id="p2")), (replace(PRIVATE, id="p2"), PRIVATE), {NEUTRAL}),
+    ],
+)
+def test_a_public_reason_that_moves_ahead_of_a_private_one_is_a_widening(
+    old: Any, new: Any, kinds: set[ChangeKind]
+) -> None:
+    """The first rule that refuses decides what the caller hears."""
+    assert {change.kind for change in diff(guardrail(*old), guardrail(*new))} == kinds
+
+
+def test_the_engine_tells_what_the_first_rule_allows() -> None:
+    """Why the order matters."""
+    heard = [
+        Case().decide(engine(guardrail(*order), domain(allow()))).disclose_reason
+        for order in ((PRIVATE, OPEN), (OPEN, PRIVATE))
+    ]
+    assert heard == [False, True]
+
+
 def test_removing_an_allow_rule_can_widen() -> None:
     """The trap: its demands go with it, and a second rule still allows the action."""
     careful = allow(id="careful", obligations=APPROVE)

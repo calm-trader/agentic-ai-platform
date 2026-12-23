@@ -411,6 +411,17 @@ def test_a_read_is_not_a_possible_side_effect(desk: Desk) -> None:
     assert told.possible_side_effects == (lent.action_id,)
 
 
+def test_a_repeat_is_not_one_more_possible_side_effect(desk: Desk) -> None:
+    run = desk.run()
+    first = run.act("lend_tool", LEND, key="k")
+    assert run.act("lend_tool", LEND, key="k").action_id == first.action_id
+    told = reconstruct(desk.store, run.run_id)
+    assert told.possible_side_effects == (first.action_id,)
+    assert told.to_reconcile == ()
+    (repeat,) = [a for a in told.actions.values() if a["status"] == "duplicate"]
+    assert repeat["original_action_id"] == first.action_id
+
+
 def test_a_cancelled_run_is_told_as_cancelled(desk: Desk) -> None:
     run = desk.run()
     run.record(events.RUN_STARTED, {}, by_principal=True)

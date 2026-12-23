@@ -95,6 +95,16 @@ def test_an_application_event_keeps_everything_protected() -> None:
         }
 
 
+@pytest.mark.parametrize("name", ["run_id", "tenant", "actor", "action_id", "retention_class"])
+def test_what_a_store_keeps_as_text_has_to_be_text(name: str) -> None:
+    """A number came back as text, and then the chain looked changed for good."""
+    with MemoryStore() as store:
+        with pytest.raises(ContractViolation, match=f"{name} must be text"):
+            store.append(draft(events.RUN_STARTED, **{name: 7}))
+        store.append(draft(events.RUN_STARTED))
+        store.verify()
+
+
 def test_one_person_has_one_reference_per_tenant() -> None:
     ref = lambda tenant: events.subject_ref(SIGNER, tenant=tenant, subject="c-1")  # noqa: E731
     assert ref("a") == ref("a") == SIGNER.tag("subject", "a|c-1")

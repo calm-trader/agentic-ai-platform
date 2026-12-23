@@ -116,6 +116,7 @@
       "url": "https://www.law.cornell.edu/uscode/text/5/552a",
       "coverage": "enforced",
       "mechanism": "Outside disclosure is its own purpose with one child per condition. The fact privacy_act_condition_met is asked for that purpose, person and recipient, and read again just before release. A person approves each one.",
+      "facts": ["privacy_act_condition_met"],
       "checks": [
         "CW-FACT-01",
         "CW-FACT-04",

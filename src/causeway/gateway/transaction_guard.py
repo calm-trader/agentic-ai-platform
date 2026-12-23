@@ -172,7 +172,7 @@ class Attempt:
     first_obligations: frozenset[str] | None = None
     approval_id: str | None = None
     approvers: tuple[str, ...] = ()
-    preview: Mapping[str, str] | None = None
+    preview: Mapping[str, str] | None = field(default=None, repr=False)
     """What the approvers read, if the capability shows them something."""
     released: frozenset[str] | None = None
     """The fields the rules let it give out, once it may start."""

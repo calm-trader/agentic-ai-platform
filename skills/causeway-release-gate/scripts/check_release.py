@@ -50,6 +50,7 @@ from causeway.sdk.platform import PRODUCTION, Platform
 
 CONDITIONS = 3
 PASS, FAIL, NONE, NA = "passed", "FAILED", "NOT EVIDENCED", "does not apply"
+PARTLY = "partly tested"
 YOURS, UNTESTED = "yours to do", "no check exists"
 NOT_YET = (ControlStatus.PROPOSED, ControlStatus.FINAL_NOT_IN_EFFECT)
 HOLLOW = re.compile(r"\b(tbd|todo|tbc|pending|later|soon|n/?a|will (be|do)|planned)\b", re.I)
@@ -114,8 +115,10 @@ def main() -> int:
             (stops if isinstance(item, Finding) else asked).append(item)  # type: ignore[arg-type]
 
     outcomes: dict[str, str] = {}
+    tried: tuple[dict[str, Any], ...] = ()
     try:
-        outcomes = by_check(conformance(spec))
+        tried = conformance(spec)
+        outcomes = by_check(tried)
         if PASS not in outcomes.values():
             stops.append(Finding("CONFORMANCE", spec.name, "no check passed", "Find out why."))
     except CannotCheck as exc:
@@ -128,7 +131,7 @@ def main() -> int:
 
     table = []
     for control in spec.profile.controls:
-        state = judged(control, outcomes)
+        state = judged(control, outcomes | about(control, tried))
         row = Row(control.id, control.title, control.coverage.value, state, control.you_must)
         table.append(row)
         for found in settle(control, state, spec.use_case.owner):
@@ -224,6 +227,7 @@ def wired(spec: AppSpec, reference: str | None, release: str) -> Iterator[Findin
             "Nobody showed the production wiring to this gate: store, keys, "
             "judge model, model agreements.",
             "whoever runs the platform",
+            needs_run=True,
         )
         return
     try:
@@ -250,6 +254,29 @@ def by_check(results: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     return {
         name: FAIL if "fail" in seen else PASS if "pass" in seen else NA
         for name, seen in states.items()
+    }
+
+
+def about(control: Control, results: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """The outcomes again, for a control that rests on certain facts.
+
+    A check then counts only on an action for which policy asks one of them. Refusing
+    without some other fact proves nothing about this control.
+    """
+    if not control.facts:
+        return {}
+    wanted = set(control.facts)
+    results = list(results)
+    asked = {fact for result in results for fact in result["facts"]}
+    found = by_check(
+        result
+        if result["status"] == "fail" or not result["capability"] or wanted & set(result["facts"])
+        else {**result, "status": "not_applicable"}
+        for result in results
+    )
+    return {
+        name: PARTLY if state == PASS and wanted - asked else state
+        for name, state in found.items()
     }
 
 
@@ -300,10 +327,10 @@ def judged(control: Control, outcomes: Mapping[str, str]) -> str:
     if not control.checks:
         return UNTESTED
     states = {outcomes.get(check, NONE) for check in control.checks}
-    for state in (FAIL, NONE, PASS):
+    for state in (FAIL, NONE):
         if state in states:
             return state
-    return NA
+    return states.pop() if len(states) == 1 else PARTLY
 
 
 def settle(control: Control, state: str, owner: str) -> Iterator[Finding | Condition]:
@@ -323,8 +350,9 @@ def settle(control: Control, state: str, owner: str) -> Iterator[Finding | Condi
             owner,
             needs_run=True,
         )
-    if state == NA:
-        yield Condition(f"applies:{control.id}", "Confirm that this does not apply here.", owner)
+    if state in (NA, PARTLY):
+        what = "this" if state == NA else "the part that was not tested"
+        yield Condition(f"applies:{control.id}", f"Confirm that {what} does not apply here.", owner)
     if not enforced:
         alone = " No check exists for this, so the signature is all there is."
         text = control.you_must + (alone if state == UNTESTED else "")

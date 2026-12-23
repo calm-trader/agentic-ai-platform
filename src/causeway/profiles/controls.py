@@ -103,6 +103,9 @@ class Control:
     """Conformance checks or tests that prove an ``enforced`` claim."""
     evidence: tuple[str, ...] = ()
     """What an auditor can look at."""
+    facts: tuple[str, ...] = ()
+    """The facts this mechanism rests on. A check then proves the claim only on an action
+    for which policy asks about them. Without one, the claim was not tested on this app."""
 
     def __post_init__(self) -> None:
         problems: list[str] = []
@@ -154,5 +157,6 @@ def _read_control(raw: Any, path: str) -> Control:
             "mechanism": obj.get("mechanism", strict.optional_text, ""),
             "checks": obj.get("checks", many, ()),
             "evidence": obj.get("evidence", many, ()),
+            "facts": obj.get("facts", many, ()),
         }
     return strict.build(path, lambda: Control(**values))

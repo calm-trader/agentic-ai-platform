@@ -48,6 +48,7 @@
       "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title45-vol2/xhtml/CFR-2025-title45-vol2-sec164-508.html",
       "coverage": "enforced",
       "mechanism": "The rule asks a system of record for the fact authorization.valid. It is asked again after approval, just before the release, so a withdrawal in between stops it.",
+      "facts": ["authorization.valid"],
       "checks": [
         "CW-FACT-01",
         "CW-FACT-02",
@@ -299,6 +300,7 @@
       "url": "https://www.ecfr.gov/current/title-42/chapter-I/subchapter-A/part-2",
       "coverage": "enforced",
       "mechanism": "A label of its own, set by the source system. The fact consent.part2 is asked for this patient, purpose and recipient, and asked again before the action. Counseling notes have a second label and fact.",
+      "facts": ["consent.part2", "consent.part2_counseling_notes"],
       "checks": [
         "CW-FACT-01"
       ],

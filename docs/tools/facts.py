@@ -395,6 +395,7 @@ _FIELDS = {
         "mechanism": "What the software does. Needed unless `organisation`",
         "checks": "Conformance checks or tests that show it",
         "evidence": "Which events an auditor can look at",
+        "facts": "The facts this rests on. A check proves it only on an action that asks for one",
     },
     "pack": {
         "kind": "Who may do what with it. A profile's pack is a `guardrail`",

@@ -54,7 +54,7 @@ from causeway.evidence import (
     verify_anchor,
     verify_jsonl,
 )
-from causeway.gateway.model_gateway import ModelReply, RunContext
+from causeway.gateway.model_gateway import ModelReply, ModelUnavailable, RunContext
 from causeway.knowledge.memory import MemoryScope
 from causeway.knowledge.retrieval import Chunk
 from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
@@ -133,6 +133,30 @@ def test_history_lists_an_ordinary_model_and_the_judge_the_guard_asks() -> None:
     assert told(clinic) == [("dr-okonedo", "shown_to_model")]
     dispatch(run, "patient_send_portal_message", _message("Please call us."), "m1")
     assert [kind for _, kind in told(clinic)].count("shown_to_model") == 2
+
+
+def test_history_says_which_model_and_whether_it_answered() -> None:
+    clinic = Platform.build(build())
+    run = start(clinic)
+
+    class Broken:
+        def complete(self, model_id: str, messages: Any) -> ModelReply:
+            raise ConnectionError("no route")
+
+    context = RunContext(
+        run.run_id, run.tenant, "agent", "treatment", RiskTier.R1_INTERNAL_READ, "PT-1001"
+    )
+    vault, judge = clinic.guard.vault(run.run_id), clinic.models.judge_model_id
+    with pytest.raises(ModelUnavailable):
+        clinic.models.complete(context, vault, judge, Broken(), [{"role": "user"}], {})
+    run.ask({"chart": "Marlowe Fennick"}, {"q": Noul("Urgent?")}, labels={"chart": PHI})
+    failed, answered = history_for(clinic.store, ref(clinic))
+    assert (failed.kind, answered.kind) == ("may_have_been_shown_to_model", "shown_to_model")
+    (card,) = offline_catalog(clinic.spec).all()
+    for entry in (failed, answered):
+        assert (entry.model_id, entry.model_version, entry.provider) == (
+            card.id, card.version, card.provider
+        )
 
 
 def test_nothing_found_is_not_an_access() -> None:

@@ -357,6 +357,22 @@ def test_an_uncertain_disclosure_says_so_until_it_is_settled(
     assert [e.kind for e in history_for(store, SUBJECT)] == kinds
 
 
+@pytest.mark.parametrize("first_was_certain", [True, False])
+def test_one_release_is_one_line_after_it_was_reconciled(
+    store: MemoryStore, first_was_certain: bool
+) -> None:
+    """Settling an unclear release writes a second record of the same release."""
+    item = record()
+    store.create_action(item, [])
+    first = store.append(
+        about(events.DISCLOSURE_RECORDED, item, payload={"certain": first_was_certain})
+    )
+    store.append(about(events.ACTION_RECONCILED, item, payload={"landed": True}))
+    store.append(about(events.DISCLOSURE_RECORDED, item, payload={"certain": True}))
+    (told,) = history_for(store, SUBJECT)
+    assert (told.kind, told.sequence) == ("disclosed", first.sequence)
+
+
 def test_a_run_that_only_read_documents_still_has_someone_behind_it(store: MemoryStore) -> None:
     store.append(draft(events.RUN_STARTED, "r9", actor="p.moreau"))
     store.append(

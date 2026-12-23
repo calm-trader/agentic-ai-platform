@@ -30,7 +30,13 @@ from causeway.contracts.policy import Effect
 from causeway.errors import ConfigurationError
 from causeway.evidence import anchor, export_jsonl, read_anchor, write_anchor
 from causeway.policy.people import always_asked
-from causeway.profiles import Control, ControlStatus, Coverage
+from causeway.profiles import (
+    Control,
+    ControlStatus,
+    Coverage,
+    available_profiles,
+    load_profile,
+)
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
 from causeway.stores import MemoryStore, SqliteStore
@@ -403,12 +409,19 @@ def test_an_enforced_claim_without_a_proof_that_runs_is_a_failure(
         "def test_bad(): assert 0\n"
         "@pytest.mark.parametrize('n', [1, 2])\ndef test_one_of_two(n): assert n == 1\n"
         "@pytest.mark.skip\ndef test_skipped(): pass\n"
+        "@pytest.mark.parametrize('n', [1, 2])\ndef test_half(n):\n"
+        "    if n == 2: pytest.skip('no server')\n"
+        "@pytest.mark.xfail\ndef test_known_hole(): assert 0\n"
+        "class TestAll:\n    def test_a(self): print('FAILED x')\n    def test_b(self): pass\n"
     )
     said = {
         "tests/test_x.py::test_good": "pass",
         "tests/test_x.py::test_bad": "FAIL",
         "tests/test_x.py::test_one_of_two": "FAIL",
         "tests/test_x.py::test_skipped": "FAIL",
+        "tests/test_x.py::test_half": "FAIL",
+        "tests/test_x.py::test_known_hole": "FAIL",
+        "tests/test_x.py::TestAll": "pass",
         "tests/test_gone.py::test_good": "FAIL",
         "--collect-only": "FAIL",
         "tests/../../x.py::test_good": "FAIL",
@@ -416,6 +429,75 @@ def test_an_enforced_claim_without_a_proof_that_runs_is_a_failure(
     }
     for check, expected in said.items():
         assert _prove(with_control(check))["claim"].startswith(expected), check
+
+
+def test_a_control_is_not_proven_by_the_half_of_its_checks_that_ran() -> None:
+    """One check held and the other found nothing to try."""
+    results = run_conformance(build()).results
+    idle = sorted(
+        {r.check_id for r in results}
+        - {r.check_id for r in results if r.status != "not_applicable"}
+        - {"CW-APP-02"}
+    )[0]
+    said = _prove(with_control("CW-ID-01", idle))["claim"]
+    assert said == f"partly tested, without all of {idle}"
+    assert _prove(with_control("CW-ID-01"))["claim"] == "pass"
+
+
+def test_a_claim_about_a_fact_is_not_proven_by_an_app_that_never_asks_for_it() -> None:
+    """The starters release nothing to an outsider, so they say nothing about that consent."""
+    starter = importlib.import_module("causeway.templates.healthcare.app").build()
+    said = _prove(starter)
+    assert said["hipaa.authorization"] == said["part2.consent"] == "not tested for this app"
+    office = importlib.import_module("causeway.templates.government.app").build()
+    assert _prove(office)["GOV-PA-01"] == "not tested for this app"
+    said = _prove(importlib.import_module("apps.patient_access").build())
+    assert said["hipaa.authorization"] == "pass"
+    assert said["part2.consent"].startswith("partly tested, no action here asks for consent.part2_")
+    assert _prove(importlib.import_module("apps.benefits_casework").build())["GOV-PA-01"] == "pass"
+
+
+def test_the_facts_a_control_rests_on_are_facts_its_profile_asks_for() -> None:
+    for name in available_profiles():
+        profile = load_profile(name)
+        for control in profile.controls:
+            assert set(control.facts) <= profile.guardrails.fact_names(), control.id
+
+
+def test_controls_are_proven_on_the_platform_that_was_given(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The attacks run on shipped parts. This platform has a guard without a step."""
+    monkeypatch.setattr(sys.modules[__name__], "CLAIM", with_control("CW-ID-01"), raising=False)
+    monkeypatch.syspath_prepend(tmp_path)
+    (tmp_path / "loose_app.py").write_text(
+        f"import {__name__} as t\n"
+        "from causeway.authority.signer import HmacSigner\n"
+        "from causeway.sdk.platform import Platform\n"
+        "from causeway.stores import SqliteStore\n"
+        "def make(store=None):\n"
+        "    key = HmacSigner({'k': b'k' * 32}, 'k')\n"
+        "    return Platform.build(t.CLAIM, store=store, signer=key)\n"
+        "def good(): return make()\n"
+        "def loose():\n"
+        "    made = make()\n"
+        "    made.guard.entry_steps = made.guard.entry_steps[1:]\n"
+        "    return made\n"
+        "class OurStore(SqliteStore): pass\n"
+        f"FOLDER = {str(tmp_path)!r}\n"
+        "def own(): return make(OurStore(FOLDER + '/live.db'))\n"
+        "def open_test_store(name): return OurStore(f'{FOLDER}/{name}.db')\n"
+    )
+    assert run("controls", "--app", "loose_app:good", "--run")[0] == 0
+    code, document = run("controls", "--app", "loose_app:loose", "--run")
+    assert code == 1
+    assert "CW-APP-02" in {c["id"]: c["result"] for c in document["controls"]}["claim"]
+    left_out = [f"--skip={part}" for part in ("lint", "conformance", "policy", "evidence")]
+    assert run("gate", "--app", "loose_app:loose", *left_out)[0] == 1
+    # A store of your own is tested in the same run, or nothing is proven.
+    assert run("controls", "--app", "loose_app:own", "--run")[0] == 1
+    tested = ("--open-store", "loose_app:open_test_store")
+    assert run("controls", "--app", "loose_app:own", "--run", *tested)[0] == 0
 
 
 def test_a_control_cannot_smuggle_an_option_into_pytest() -> None:
@@ -486,7 +568,7 @@ def test_evidence_verify(run: Run, tmp_path: Path) -> None:
     assert run(*verify)[0] == 1
     shorter = tmp_path / "other.jsonl"
     export_jsonl(MemoryStore(), shorter)  # consistent, and not the history that was anchored
-    assert run("evidence", "verify", str(shorter))[0] == 0
+    assert run("evidence", "verify", str(shorter))[0] == 2  # nothing in it to vouch for
     assert run("evidence", "verify", str(shorter), *anchored, *key)[0] == 1
 
 
@@ -601,6 +683,44 @@ def test_evidence_verify_does_not_create_what_it_should_check(run: Run, tmp_path
     acted(store, HmacSigner({"k1": bytes(range(32))}, "k1"))
     store.close()
     assert run("evidence", "verify", "--store", str(path))[0] == 0
+
+
+def test_a_check_changes_nothing_and_an_empty_file_is_not_evidence(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty, other, bare = (tmp_path / name for name in ("empty.db", "other.db", "bare.db"))
+    empty.touch(mode=0o644)
+    with closing(sqlite3.connect(other)) as db, db:
+        db.execute("CREATE TABLE t (x)")
+    SqliteStore(bare).close()  # a store in which nothing ever happened
+    (tmp_path / "text.db").write_text("not a database, but long enough to look like one" * 30)
+    reads = ("evidence", "verify", "--store")
+    writes = ("evidence", "export", str(tmp_path / "out"), "--by", "a", "--reason", "b", "--store")
+    settle = ("reconcile", "--app", APP, "--store")
+    before = {p: (p.read_bytes(), p.stat().st_mode) for p in sorted(tmp_path.iterdir())}
+    for path in (empty, other, tmp_path / "text.db"):
+        for command in (reads, writes, settle):
+            assert run(*command, str(path))[0] == 2, (command, path)
+    assert run(*reads, str(bare))[0] == 2
+    assert {p: (p.read_bytes(), p.stat().st_mode) for p in sorted(tmp_path.iterdir())} == before
+
+
+@pytest.mark.parametrize("name", ["store.db", "a b?mode=rwc#%41.db"])
+def test_a_store_is_checked_while_it_is_in_use_and_after(
+    run: Run, tmp_path: Path, name: str
+) -> None:
+    path = tmp_path / name
+    store = SqliteStore(path)
+    acted(store, HmacSigner({"k1": bytes(range(32))}, "k1"))
+    events = store.head().sequence
+    reads = ("evidence", "verify", "--store", str(path))
+    code, document = run(*reads)  # what is still in the log counts too
+    assert (code, document["events"]) == (0, events)
+    store.close()
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    code, document = run(*reads)
+    assert (code, document["events"]) == (0, events)
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
 
 
 # -- reconcile ------------------------------------------------------------------
