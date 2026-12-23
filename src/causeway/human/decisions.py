@@ -1,6 +1,6 @@
 """The human decision service.
 
-Human approval is the most expensive control here and the easiest to ruin. Five
+Human approval is the most expensive control here and the easiest to ruin. Six
 rules keep it real:
 
 * **Not the requester.** In 0.1 the person who asked could approve themselves.
@@ -10,6 +10,8 @@ rules keep it real:
   packet, so it cannot be moved to another action or another description of it.
 * **The guard writes the packet.** Text from the agent sits apart, marked as such.
 * **Silence denies.** A window that lapses is a no.
+* **Looking is on file.** A packet holds real values. It is opened with ``look``, which
+  records who and why, and nobody votes on a packet they did not open.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from ..contracts.human import (
 )
 from ..contracts.identity import AuthStrength, Principal, PrincipalKind
 from ..contracts.policy import PolicyDecision
+from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
 from ..errors import ContractViolation, ReplayDetected, SignatureInvalid
 from ..evidence import events
@@ -66,6 +69,26 @@ class Tally:
     standing: Standing
     item: ApprovalItem
     votes: tuple[Vote, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class QueueEntry:
+    """One line on a queue screen. It holds nothing about the person or the arguments,
+    because listing a queue is not recorded. Open an item with ``look``."""
+
+    approval_id: str
+    action_id: str
+    run_id: str
+    tenant: str
+    queue: str
+    title: str
+    capability: str
+    risk_tier: RiskTier
+    requester_id: str
+    quorum: int
+    requested_at: datetime
+    expires_at: datetime
+    after_the_fact: bool
 
 
 def _money(amount: Decimal) -> str:
@@ -148,6 +171,46 @@ class HumanDecisionService:
         self._store.save_approval(item)
         return item
 
+    def look(self, approval_id: str, *, reader: str, reason: str) -> ApprovalItem:
+        """Open one item for a person, with everything the packet holds in clear.
+
+        The look is recorded before anything is returned, under the reader's own id and
+        with the reference of the person the action is about, so that ``history_for``
+        can name who read it. ``store.approval`` returns the same and records nothing: it
+        is there for the guard.
+        """
+        if not reader.strip() or not reason.strip():
+            raise ContractViolation("opening a packet needs a reader and a reason")
+        item, _, _ = self._store.approval(approval_id)
+        subject = item.packet.subject
+        self._store.append(
+            EventDraft(
+                domain=EventDomain.HUMAN,
+                event_type=events.PACKET_OPENED,
+                run_id=item.run_id,
+                tenant=item.tenant,
+                actor=reader,
+                action_id=item.action_id,
+                payload={"approval_id": approval_id, "packet_digest": item.packet_digest},
+                protected={"reason": reason},
+                subject_ref=(
+                    events.subject_ref(self._signer, tenant=item.tenant, subject=subject)
+                    if subject
+                    else None
+                ),
+            )
+        )
+        return item
+
+    def _has_opened(self, item: ApprovalItem, person: str) -> bool:
+        opened = {"approval_id": item.approval_id, "packet_digest": item.packet_digest}
+        return any(
+            event.event_type == events.PACKET_OPENED
+            and event.actor == person
+            and dict(event.payload) == opened
+            for event in self._store.events(run_id=item.run_id)
+        )
+
     def vote(
         self,
         *,
@@ -161,7 +224,8 @@ class HumanDecisionService:
         """Record one reviewer's decision.
 
         ``packet_digest`` comes from the screen the reviewer looked at. If it is not
-        the packet on file, they were shown something else and the vote is refused.
+        the packet on file, they were shown something else and the vote is refused. So it
+        is when ``look`` has no record that this person opened this packet.
         """
         item, votes, spent = self._store.approval(approval_id)
         if outcome is DecisionOutcome.EXPIRED:
@@ -183,6 +247,8 @@ class HumanDecisionService:
             raise ContractViolation("the approver does not hold a required authority")
         if any(prior.approver_id == approver.id for prior in votes):
             raise ReplayDetected(f"{approver.id} has already decided {approval_id}")
+        if not self._has_opened(item, approver.id):
+            raise ContractViolation("the reviewer has not opened this packet; call look first")
 
         vote = Vote(
             approval_id=approval_id,
@@ -232,6 +298,23 @@ class HumanDecisionService:
             return Tally(Standing.APPROVED, item, live)
         return Tally(Standing.PENDING, item, live)
 
-    def pending(self, *, queue: str | None = None) -> tuple[ApprovalItem, ...]:
-        """Open items for a queue screen."""
-        return self._store.approvals(queue=queue)
+    def pending(self, *, queue: str | None = None) -> tuple[QueueEntry, ...]:
+        """Open items for a queue screen, without what is in them."""
+        return tuple(
+            QueueEntry(
+                approval_id=item.approval_id,
+                action_id=item.action_id,
+                run_id=item.run_id,
+                tenant=item.tenant,
+                queue=item.requirement.queue,
+                title=item.packet.title,
+                capability=item.packet.capability,
+                risk_tier=item.packet.risk_tier,
+                requester_id=item.requester_id,
+                quorum=item.requirement.quorum,
+                requested_at=item.requested_at,
+                expires_at=item.expires_at,
+                after_the_fact=item.after_the_fact,
+            )
+            for item in self._store.approvals(queue=queue)
+        )

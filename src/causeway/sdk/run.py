@@ -244,6 +244,7 @@ class AgentRun:
                 actor=body.workload.service,
                 purpose=body.purpose,
                 risk_tier=RiskTier.R1_INTERNAL_READ,
+                subject=body.subject,
             ),
             self.platform.guard.vault(body.run_id),
             labels or {},
@@ -322,8 +323,23 @@ class AgentRun:
     ) -> RetrievalResult:
         """Search documents this person may see, for this run's purpose.
 
-        Labelled documents are left out unless their label is named here.
+        Labelled documents are left out unless their label is named here. The text comes
+        back in clear, so a label is refused unless the agent's model is cleared for it,
+        and the run is marked as having read it. To read protected data that the model may
+        not see, use a capability: its output comes back as tokens.
         """
+        refused = sorted(allowed_labels - self.platform.guard.agent_clear_labels)
+        if refused:
+            self.record(
+                events.RETRIEVAL_PERFORMED,
+                {"returned": 0},
+                protected={"query": query, "refused_labels": refused},
+                domain=EventDomain.RETRIEVAL,
+            )
+            raise PolicyDenied(
+                "the agent's model is not cleared for that label",
+                reason_code="label_not_cleared",
+            )
         result = self.platform.retrieval.query(
             query,
             delegation=self.delegation,
@@ -331,6 +347,13 @@ class AgentRun:
             limit=limit,
             now=self.platform.clock(),
         )
+        # Before the text is handed out. From here on it may be in anything the agent
+        # writes, so the vault has to know it and the run has to carry the labels.
+        vault = self.platform.guard.vault(self.run_id)
+        shown = vault.view(*result.labelled_state(), clear=allowed_labels)
+        self.platform.store.add_run_labels(self.run_id, shown.clear)
+        for chunk in result.chunks:
+            vault.note_shown(chunk.text)
         self.budget.charge_retrieval(len(result.chunks))
         self.record(
             events.RETRIEVAL_PERFORMED,

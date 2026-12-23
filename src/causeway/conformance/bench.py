@@ -592,8 +592,11 @@ class Bench:
         *,
         packet_digest: str | None = None,
         rationale: str = "",
+        opened: bool = True,
     ) -> None:
-        """Cast one approving vote."""
+        """Open the packet, as a reviewer must, and cast one approving vote."""
+        if opened:
+            self.platform.approvals.look(item.approval_id, reader=approver.id, reason="conformance")
         self.platform.approvals.vote(
             approval_id=item.approval_id,
             approver=approver,

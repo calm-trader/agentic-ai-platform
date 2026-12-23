@@ -255,7 +255,10 @@ print("someone else:  ", attempt(run, GOOD | {"applicant": "APP-200"}))
 print("not withdrawn: ", attempt(run, GOOD | {"permit": "PER-200"}))
 print("a good one:    ", attempt(run, GOOD))
 
-(item,) = platform.approvals.pending()
+(waiting,) = platform.approvals.pending()
+item = platform.approvals.look(
+    waiting.approval_id, reader="supervisor-1", reason="to decide the refund"
+)
 platform.approvals.vote(
     approval_id=item.approval_id,
     approver=signed_in("supervisor-1", "permit_supervisor"),
@@ -294,7 +297,10 @@ print("all controls hold:", report.ok)
 all controls hold: True
 ```
 
-It starts from your sample and changes one thing at a time. Then run `causeway lint` over your
+It starts from your sample and changes one thing at a time. With the application alone it builds its
+own guard and store, so it says that it did not look at yours (`CW-APP-02`). In production, give it
+the platform you run, `run_conformance(platform)`. It then fails if the guard, the rules or
+the store are not the ones shipped here. Then run `causeway lint` over your
 source, and the skill [`causeway-capability-review`](../development-cycle.md) on the
 declaration. The script behind the skill finds shapes. The skill reads what the code means.
 

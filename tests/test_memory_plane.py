@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from tests.protect_support import LABELS, NOW, FakeStore, envelope, principal, vault
 
+from causeway.authority import HmacSigner
 from causeway.contracts.delegation import Constraints, SignedDelegation
 from causeway.errors import (
     ConfigurationError,
@@ -25,7 +26,7 @@ CASE, ENTERPRISE = MemoryScope.CASE, MemoryScope.ENTERPRISE
 
 def plane() -> tuple[MemoryPlane, FakeStore]:
     store = FakeStore()
-    return MemoryPlane(store=store, labels=LABELS), store  # type: ignore[arg-type]
+    return MemoryPlane(store=store, labels=LABELS, signer=HmacSigner()), store  # type: ignore[arg-type]
 
 
 def write(

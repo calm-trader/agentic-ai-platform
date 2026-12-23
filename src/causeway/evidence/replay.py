@@ -71,7 +71,6 @@ def reconstruct(store: Store, run_id: str) -> RunReconstruction:
     Verifies first. A story told from a broken chain would be worse than none,
     because it would look reliable.
     """
-    store.verify()
     run = RunReconstruction(run_id=run_id)
     groups = {
         "judgment": run.judgments,
@@ -81,7 +80,7 @@ def reconstruct(store: Store, run_id: str) -> RunReconstruction:
         "human": run.approvals,
         "policy": run.decisions,
     }
-    for event in store.events(run_id=run_id):
+    for event in _verified(store, run_id):
         run.timeline.append(event)
         run.tenant = run.tenant or event.tenant
         entry = {"event_type": event.event_type, "action_id": event.action_id, **event.payload}
@@ -103,8 +102,22 @@ def reconstruct(store: Store, run_id: str) -> RunReconstruction:
             group.append(entry)
         if event.action_id is not None:
             _apply_to_action(run.actions.setdefault(event.action_id, {"status": "unknown"}), event)
-    run.principal_id = _principal(store, run.timeline)
+    run.principal_id = _principal(run.timeline)
     return run
+
+
+def _verified(store: Store, run_id: str | None = None) -> list[EvidenceEvent]:
+    """Every event of the verified chain, or those of one run.
+
+    The filter is here and not in the query. A query may use an index, and whoever can
+    write the database can empty an index and leave the chain, and so the anchor, whole.
+    """
+    store.verify()
+    return _of_run(store.events(), run_id)
+
+
+def _of_run(events: Sequence[EvidenceEvent], run_id: str | None) -> list[EvidenceEvent]:
+    return [event for event in events if run_id is None or event.run_id == run_id]
 
 
 def _apply_to_action(action: dict[str, Any], event: EvidenceEvent) -> None:
@@ -140,7 +153,7 @@ def forensic_package(
     except EvidenceChainBroken as exc:
         error = str(exc)
     head = store.head()
-    run_events = store.events(run_id=run_id)
+    run_events = _of_run(store.events(), run_id)
     if not run_events:
         raise ContractViolation(f"there is no evidence for run {run_id!r}")
     store.append(
@@ -186,13 +199,15 @@ class HistoryEntry:
 
     at: datetime
     kind: str
-    """``accessed``, ``may_have_accessed``, ``shown_to_model``, ``reviewed``,
-    ``disclosed``, ``may_have_been_disclosed`` or ``evidence_read``."""
+    """``accessed``, ``may_have_accessed``, ``shown_to_model``,
+    ``may_have_been_shown_to_model``, ``opened_for_review``, ``reviewed``, ``disclosed``,
+    ``may_have_been_disclosed`` or ``evidence_read``."""
     on_behalf_of: str
     """The person or service responsible: the principal, the reviewer or the reader.
 
     ``queue:<name>`` means the people who work that review queue. An item waiting there
-    can be seen by any of them, and the platform records votes, not looks."""
+    may have been seen by any of them. Whoever opened it through
+    ``HumanDecisionService.look`` is listed by name as well."""
     run_id: str
     event_type: str
     sequence: int
@@ -211,6 +226,7 @@ _HISTORY: Final = {
     names.MEMORY_READ: "accessed",
     names.MODEL_CALLED: "shown_to_model",
     names.APPROVAL_REQUESTED: "may_have_accessed",
+    names.PACKET_OPENED: "opened_for_review",
     names.VOTE_CAST: "reviewed",
     names.EMERGENCY_REVIEW_OPENED: "may_have_accessed",
     names.DISCLOSURE_RECORDED: "disclosed",
@@ -220,8 +236,17 @@ _SETTLES: Final = frozenset(
     {names.ACTION_SUCCEEDED, names.ACTION_UNVERIFIED, names.ACTION_NOT_EXECUTED}
 )
 _SHOWN_TO_A_QUEUE: Final = frozenset({names.APPROVAL_REQUESTED, names.EMERGENCY_REVIEW_OPENED})
-"""Anyone who works that queue may have opened the item, and opening it is not recorded."""
-_ACTOR_IS_THE_PERSON: Final = frozenset({names.VOTE_CAST, names.PROTECTED_READ})
+"""Anyone who works that queue may have seen the item, on a screen that reads the store
+itself. An opening through ``HumanDecisionService.look`` has its own event."""
+_ACTOR_IS_THE_PERSON: Final = frozenset(
+    {names.VOTE_CAST, names.PROTECTED_READ, names.PACKET_OPENED}
+)
+_NOBODY_NAMED: Final = {
+    names.MODEL_CALLED: "may_have_been_shown_to_model",
+    names.MEMORY_READ: "may_have_accessed",
+}
+"""A run about nobody in particular can still act on somebody's record. What its model saw
+after that may be about them, and its events cannot say."""
 
 
 def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
@@ -231,24 +256,43 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
     reported back is listed as ``may_have_accessed``. A proposal or a denial is not
     listed, because nobody received anything. A disclosure recorded as uncertain says
     so until the action is reconciled. Reviewers are listed when their vote is
-    on an action about this person.
+    on an action about this person. A search or a note that gave nothing back is left out.
+
+    Everything comes from the chain ``verify`` has just checked. The table of actions is
+    not asked, because it is not in the chain and anyone who can write it could name
+    somebody else.
 
     It is as complete as the events are: an access outside the guard, or an event
     written without a ``subject_ref``, is not here.
     """
-    store.verify()
-    about = store.events(subject_ref=subject_ref)
+    chain = _verified(store)
+    about = [e for e in chain if e.subject_ref == subject_ref]
     actions = {e.action_id for e in about if e.action_id is not None}
     seen = {e.sequence for e in about}
-    runs = {run_id: store.events(run_id=run_id) for run_id in {e.run_id for e in about}}
+    first = {e.run_id: e.sequence for e in reversed(about)}
+    runs: dict[str, list[EvidenceEvent]] = {run_id: [] for run_id in first}
+    for event in chain:
+        if event.run_id in runs:
+            runs[event.run_id].append(event)
+    proposers = {
+        e.action_id: e.actor for e in chain if e.event_type == names.ACTION_PROPOSED
+    }
     votes = [
         e
         for run in runs.values()
         for e in run
         if e.event_type == names.VOTE_CAST and e.action_id in actions and e.sequence not in seen
     ]
-    events = sorted([*about, *votes], key=lambda e: e.sequence)
-    principals = {run_id: _principal(store, run) for run_id, run in runs.items()}
+    unnamed = [
+        e
+        for run_id, run in runs.items()
+        for e in run
+        if e.event_type in _NOBODY_NAMED
+        and e.subject_ref is None
+        and e.sequence > first[run_id]
+    ]
+    events = sorted([*about, *votes, *unnamed], key=lambda e: e.sequence)
+    principals = {run_id: _principal(run) for run_id, run in runs.items()}
     reconciled = {
         e.action_id: bool(e.payload.get("landed"))
         for e in events
@@ -267,6 +311,10 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
             event.event_type == names.ACTION_STARTED and event.action_id in settled
         ):
             continue
+        if _came_back_empty(event):
+            continue
+        if event.subject_ref is None:
+            kind = _NOBODY_NAMED.get(event.event_type, kind)
         if event.payload.get("certain") is False:
             landed = reconciled.get(event.action_id)
             if landed is False:
@@ -277,7 +325,7 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
         if event.event_type in _SHOWN_TO_A_QUEUE:
             person = f"queue:{event.payload.get('queue', 'unknown')}"
         elif event.event_type not in _ACTOR_IS_THE_PERSON:
-            person = principals[event.run_id] or event.actor
+            person = proposers.get(event.action_id) or principals[event.run_id] or event.actor
         entries.append(
             HistoryEntry(
                 at=event.recorded_at,
@@ -295,13 +343,63 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
     return tuple(entries)
 
 
-def _principal(store: Store, run: Sequence[EvidenceEvent]) -> str | None:
+def _came_back_empty(event: EvidenceEvent) -> bool:
+    """Whether a search or a note gave nothing, so that nobody received anything."""
+    payload = event.payload
+    match event.event_type:
+        case names.MEMORY_READ:
+            return "public_code" in payload or payload.get("returned_count") == 0
+        case names.RETRIEVAL_PERFORMED:
+            return payload.get("returned") == 0
+    return False
+
+
+def _principal(run: Sequence[EvidenceEvent]) -> str | None:
     """Who a run acted for.
 
-    Taken from a stored action when there is one, because an event's actor may be the
-    agent's service or the guard. A run that never acted has only its start event.
+    A proposal says it best, because the guard writes the person into it. A run that never
+    acted has the minted envelope or the start of its workflow. The actor of any other
+    event may be the agent's service or the guard.
     """
-    for event in run:
-        if event.event_type == names.ACTION_PROPOSED and event.action_id is not None:
-            return store.action(event.action_id).intent.principal_id
-    return next((e.actor for e in run if e.event_type == names.RUN_STARTED), None)
+    for wanted in (names.ACTION_PROPOSED, names.DELEGATION_MINTED, names.RUN_STARTED):
+        for event in run:
+            if event.event_type == wanted:
+                return event.actor
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class HiddenValues:
+    """How often one person's agents wrote protected values nobody had shown them."""
+
+    principal_id: str
+    tenant: str
+    subject_ref: str | None
+    times: int
+    runs: int
+    last_at: datetime
+
+
+def hidden_values_written(store: Store) -> tuple[HiddenValues, ...]:
+    """Possible guessing, per person and subject over all runs, most frequent first.
+
+    Nothing was refused and the agent was told nothing, so this list is the only sign.
+    One or two are usually a value the person typed in. A long row is worth a question.
+    """
+    found: dict[tuple[str, str, str | None], list[EvidenceEvent]] = {}
+    for event in _verified(store):
+        if event.event_type == names.HIDDEN_VALUE_WRITTEN:
+            key = (event.actor, event.tenant, event.subject_ref)
+            found.setdefault(key, []).append(event)
+    rows = [
+        HiddenValues(
+            principal_id=actor,
+            tenant=tenant,
+            subject_ref=ref,
+            times=len(group),
+            runs=len({event.run_id for event in group}),
+            last_at=group[-1].recorded_at,
+        )
+        for (actor, tenant, ref), group in found.items()
+    ]
+    return tuple(sorted(rows, key=lambda row: (-row.times, row.principal_id)))

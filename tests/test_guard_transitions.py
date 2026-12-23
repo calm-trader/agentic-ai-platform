@@ -243,6 +243,7 @@ def test_events_of_a_whole_life_are_in_order(desk: Desk) -> None:
         events.ACTION_PROPOSED,
         events.POLICY_EVALUATED,
         events.APPROVAL_REQUESTED,
+        events.PACKET_OPENED,
         events.VOTE_CAST,
         events.ACTION_STARTED,
         events.ACTION_SUCCEEDED,

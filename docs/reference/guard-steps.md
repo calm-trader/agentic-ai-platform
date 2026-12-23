@@ -93,6 +93,7 @@ careless change to the guard looks like.
 | Check | What holds when it passes |
 |---|---|
 | CW-APP-01 | every capability that policy can allow has an ordinary call that works |
+| CW-APP-02 | the platform that runs has the shipped guard and parts, and the rules that were tested |
 | CW-REG-01 | an unregistered capability cannot run |
 | CW-ID-01 | a forged or edited envelope is refused |
 | CW-ID-02 | an expired envelope is refused |

@@ -4,21 +4,25 @@ from . import events
 from .anchor import Anchor, anchor, read_anchor, verify_anchor, write_anchor
 from .export import export_jsonl, verify_jsonl
 from .replay import (
+    HiddenValues,
     HistoryEntry,
     RunReconstruction,
     forensic_package,
+    hidden_values_written,
     history_for,
     reconstruct,
 )
 
 __all__ = [
     "Anchor",
+    "HiddenValues",
     "HistoryEntry",
     "RunReconstruction",
     "anchor",
     "events",
     "export_jsonl",
     "forensic_package",
+    "hidden_values_written",
     "history_for",
     "read_anchor",
     "reconstruct",

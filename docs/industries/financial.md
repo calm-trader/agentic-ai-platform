@@ -25,24 +25,24 @@ Someone splits a payment into pieces of 20,000.
   Pieces 1 and 2 are approved and go out. Piece 3 to the same payee: told: "limit_reached"
   A piece to a second payee goes out. One to a third payee: told: "limit_reached"
   60,000 left the account. Nobody was even asked to approve what the limit would refuse.
-  Evidence: 71 linked events, chain verified.
+  Evidence: 80 linked events, chain verified.
 
 3. Both halves
 Pavel holds both roles. Pavel set up a payee and now asks to pay it.
   told: "not_permitted". The roles allow it. The history does not.
   Wanda asks instead. After one approval nothing moves.
   After the second person approves, the wire goes out once.
-  Evidence: 26 linked events, chain verified.
+  Evidence: 29 linked events, chain verified.
 
 4. Race for the last of the limit
 Wanda and Will each hold an approved wire of 30,000 to one payee. Both press go.
   One is sent. The other is told: "limit_reached". It does not matter who wins.
-  Evidence: 28 linked events, chain verified.
+  Evidence: 33 linked events, chain verified.
 
 5. Payee changed after approval
 A wire is approved. Before it goes, the payee's bank details are changed.
   told: "not_permitted". The approvers saw another payee record, so nothing moves.
-  Evidence: 28 linked events, chain verified.
+  Evidence: 32 linked events, chain verified.
 ```
 
 There are <!-- fact:scenes.client_service -->9<!-- /fact --> scenes. The others show a dispute that

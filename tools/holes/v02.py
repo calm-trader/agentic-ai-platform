@@ -247,7 +247,9 @@ def self_approval() -> Finding:
         return Finding(True, "nobody was asked", False)
 
     def approve(who: Principal) -> None:
-        item, _, _ = bank.platform.store.approval(waiting.approval_id)
+        item = bank.platform.approvals.look(
+            waiting.approval_id, reader=who.id, reason="to decide"
+        )
         bank.platform.approvals.vote(
             approval_id=waiting.approval_id,
             approver=who,

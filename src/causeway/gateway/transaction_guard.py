@@ -282,10 +282,10 @@ class TransactionGuard:
         Takes no arguments for the action. The stored action is what was approved, so
         it is what runs. Only the run that proposed it may continue it.
         """
-        try:
-            record = self._store.action(action_id)
-        except StoreUnavailable:
-            raise self._unavailable(action_id) from None
+        found = self._read(action_id)
+        if found is None:
+            raise self._unavailable(action_id)
+        record = found
         if record.intent.run_id != run_id:
             raise ContractViolation("this action belongs to another run")
         if self._is_stranded(record):
@@ -315,13 +315,17 @@ class TransactionGuard:
             if not attempt.overtaken:
                 raise
         # Another process got there first. Say what became of the action, not "refused".
+        found = self._read(action_id)
+        if found is None:
+            raise OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=action_id)
+        return self._settled(found, run_id=run_id)
+
+    def _read(self, action_id: str) -> ActionRecord | None:
+        """The stored action, or ``None`` when the store cannot be read just now."""
         try:
-            record = self._store.action(action_id)
+            return self._store.action(action_id)
         except StoreUnavailable:
-            raise OutcomeUnknown(
-                PublicCode.OUTCOME_UNKNOWN.value, action_id=action_id
-            ) from None
-        return self._settled(record, run_id=run_id)
+            return None
 
     def simulate(
         self,
@@ -477,6 +481,11 @@ class TransactionGuard:
             raise NotExecuted("reconciliation confirmed that nothing happened")
         return receipt
 
+    @property
+    def agent_clear_labels(self) -> frozenset[str]:
+        """The labels the agent's model may read in clear. Everything else it gets masked."""
+        return self._agent_clear_labels
+
     def vault(self, run_id: str) -> TokenVault:
         """The run's token vault. Tokens from one run mean nothing in another.
 
@@ -488,7 +497,12 @@ class TransactionGuard:
             state = self._store.load_run(run_id)
             if state is not None and state.get("status") in ENDED:
                 raise ContractViolation("this run has ended, and its tokens are gone")
-            self._vaults[run_id] = TokenVault(self._signer, run_id, self._labels)
+            self._vaults[run_id] = TokenVault(
+                self._signer,
+                run_id,
+                self._labels,
+                on_label=lambda labels: self._store.add_run_labels(run_id, labels),
+            )
         return self._vaults[run_id]
 
     def forget(self, run_id: str) -> None:
@@ -512,19 +526,21 @@ class TransactionGuard:
     def _run(self, attempt: Attempt, steps: Sequence[str]) -> ExecutionReceipt:
         """Run steps in order. Whatever goes wrong before the effect is a refusal."""
         for name in steps:
+            failure: CausewayError | None = None
             try:
                 getattr(self, "_" + name)(attempt)
             except CausewayError as exc:
                 if isinstance(exc, _FINAL_ANSWERS.get(name, ())):
                     raise
-                # "from None" because a cause would carry the exact reason to the caller.
-                raise self._stop(attempt, exc) from None
+                failure = exc
             except Exception as exc:
                 # A bug in a rule, a provider or a handler's output. Never a way through.
                 # Only the type is kept, because the message may quote the data.
-                raise self._stop(
-                    attempt, CausewayError(f"unexpected {type(exc).__name__}")
-                ) from None
+                failure = CausewayError(f"unexpected {type(exc).__name__}")
+            if failure is not None:
+                # Raised out here, because inside "except" Python keeps the original on
+                # ``__context__``, even with "from None", and an error tracker reads it.
+                raise self._stop(attempt, failure)
             if attempt.receipt is not None and name in ("answer_repeat", "record_outcome"):
                 return attempt.receipt
         raise ContractViolation("the guard's steps ended without a receipt")
@@ -694,6 +710,9 @@ class TransactionGuard:
         """
         vault = self.vault(attempt.delegation.body.run_id)
         attempt.arguments, attempt.argument_labels = vault.resolve_tree(attempt.raw_arguments)
+        if matched := vault.take_silent_matches():
+            body = attempt.delegation.body
+            self._store.append(events.hidden_value_written(self._signer, body, matched))
 
     def _normalise_arguments(self, attempt: Attempt) -> None:
         """Validate against the schema. Unknown arguments are refused, not dropped."""
@@ -767,7 +786,9 @@ class TransactionGuard:
         """
         intent = attempt.act
         attempt.agent_note = (
-            self.vault(intent.run_id).view({"note": attempt.agent_note}, {}).data["note"]
+            self.vault(intent.run_id)
+            .view({"note": attempt.agent_note}, {}, to_agent=False)
+            .data["note"]
         )
         check_arguments(attempt.cap, intent.arguments, attempt.argument_labels, self._labels)
         seen = self._store.add_run_labels(intent.run_id, frozenset())
@@ -882,9 +903,11 @@ class TransactionGuard:
                 actor=attempt.delegation.body.workload.service,
                 purpose=intent.purpose,
                 risk_tier=attempt.cap.risk_tier,
+                subject=intent.subject,
             ),
             vault,
             attempt.argument_labels,
+            written_by_agent=True,
         )
         reading = read_guardrails(
             judge,
@@ -1094,6 +1117,8 @@ class TransactionGuard:
             fields &= ruling.permitted_fields
         if attempt.act.requested_fields is not None:
             fields &= attempt.act.requested_fields
+        grant: CredentialGrant | None = None
+        fault = "no grant"
         try:
             grant = self._credentials.mint(
                 intent=attempt.act,
@@ -1103,7 +1128,9 @@ class TransactionGuard:
                 now=attempt.now,
             )
         except Exception as exc:
-            raise CredentialUnavailable(f"broker failed: {type(exc).__name__}") from exc
+            fault = type(exc).__name__
+        if grant is None:
+            raise CredentialUnavailable(f"broker failed: {fault}")
         attempt.grant = replace(
             grant, approvers=attempt.approvers, idempotency_key=attempt.act.idempotency_key
         )
@@ -1112,12 +1139,13 @@ class TransactionGuard:
         """Do it. Anything but a clean answer leaves the outcome unknown."""
         if attempt.grant is None:
             raise ContractViolation("no credential was minted")
+        refused: NotExecuted | None = None
         try:
             result = attempt.cap.handler(attempt.act, attempt.grant)
             if not isinstance(result, CapabilityResult):
                 raise TypeError("a handler must return a CapabilityResult")
         except NotExecuted as exc:
-            self._did_not_run(attempt, exc)
+            refused = exc
         except BaseException as exc:
             self._leave_unknown(
                 attempt,
@@ -1127,11 +1155,13 @@ class TransactionGuard:
             )
             if not isinstance(exc, Exception):
                 raise
-            raise OutcomeUnknown(
-                PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id
-            ) from None
         else:
             attempt.result = result
+            return
+        # Raised out here, so that the handler's own error is not on ``__context__``.
+        if refused is not None:
+            self._did_not_run(attempt, refused)
+        raise OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id)
 
     def _verify_effect(self, attempt: Attempt) -> None:
         """Ask whether it landed. "No error" is not the same as "it happened"."""
@@ -1307,7 +1337,7 @@ class TransactionGuard:
             ],
             reason_code=reason,
         )
-        raise NotExecuted("the action did not run") from None
+        raise NotExecuted("the action did not run")
 
     def _limit_checks(self, capability: Capability, intent: ActionIntent) -> list[LimitCheck]:
         keys = {
@@ -1337,10 +1367,14 @@ class TransactionGuard:
         """What the reviewer must read, fetched from the system that holds it."""
         if attempt.cap.preview is None:
             return {}
+        fault = ""
+        shown: Mapping[str, str] = {}
         try:
             shown = attempt.cap.preview(attempt.act)
         except Exception as exc:
-            raise FactUnavailable("the material to review could not be read") from exc
+            fault = type(exc).__name__
+        if fault:
+            raise FactUnavailable(f"the material to review could not be read ({fault})")
         return {str(name): str(text) for name, text in shown.items()}
 
     def _check_headroom(self, attempt: Attempt) -> None:

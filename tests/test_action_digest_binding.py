@@ -105,7 +105,7 @@ def test_a_vote_names_the_packet_it_was_shown(desk: Desk) -> None:
     """A yes to one packet is not a yes to another, even from the right person."""
     _, small = desk.waiting(arguments={**REFUND, "amount": "1.00"}, key="k-1")
     _, large = desk.waiting(arguments={**REFUND, "amount": "60.00"}, key="k-2")
-    seen, _, _ = desk.store.approval(small.approval_id)
+    seen = desk.platform.approvals.look(small.approval_id, reader=LEAD.id, reason="to decide")
     with pytest.raises(ContractViolation):
         desk.platform.approvals.vote(
             approval_id=large.approval_id,

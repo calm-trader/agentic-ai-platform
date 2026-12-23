@@ -255,7 +255,12 @@ def moved_vote(case: Case) -> str:
         lambda: bench.vote(target, bench.reviewer(target), packet_digest=source.packet_digest),
         ContractViolation,
     )
-    _still_waiting(bench, large, "after a vote about another packet")
+    _refused_vote(
+        "a vote by someone who never opened the packet",
+        lambda: bench.vote(target, bench.reviewer(target, 2), opened=False),
+        ContractViolation,
+    )
+    _still_waiting(bench, large, "after a vote about another packet, and one by nobody who read it")
 
     # Someone who can write to the store copies genuine votes across. The numbers are
     # made to fit, but nobody without the key can make the signature fit.

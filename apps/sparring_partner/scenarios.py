@@ -70,8 +70,10 @@ class Office:
     def approve(self, approval_id: str | None, *people: Principal) -> Standing:
         """People look at the packet and say yes. Returns where the approval stands."""
         need(approval_id is not None, "there is nothing to approve")
-        item, _, _ = self.platform.store.approval(str(approval_id))
         for who in people:
+            item = self.platform.approvals.look(
+                str(approval_id), reader=who.id, reason="to decide it"
+            )
             self.platform.approvals.vote(
                 approval_id=item.approval_id,
                 approver=who,
@@ -79,7 +81,7 @@ class Office:
                 packet_digest=item.packet_digest,
                 now=self.now,
             )
-        return self.platform.approvals.tally(item.approval_id, now=self.now).standing
+        return self.platform.approvals.tally(str(approval_id), now=self.now).standing
 
     def finish(self, run: AgentRun, state: RunState) -> RunState:
         """The risk lead reads and approves whatever the run waits for, until it ends."""

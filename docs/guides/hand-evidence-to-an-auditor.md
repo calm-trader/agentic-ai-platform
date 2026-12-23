@@ -102,12 +102,13 @@ from pathlib import Path
 header, *events = Path("chain.jsonl").read_text().splitlines()
 kept = events[:3]
 first = json.loads(header) | {"events": 3, "head": json.loads(kept[-1])["event_hash"]}
-Path("cut.jsonl").write_text("\n".join([json.dumps(first), *kept]) + "\n")
+repaired = json.dumps(first, separators=(",", ":"), sort_keys=True)
+Path("cut.jsonl").write_text("\n".join([repaired, *kept]) + "\n")
 ```
 
 ```console run
 $ causeway evidence verify cut.jsonl
-intact: 3 events, ending in sha256:972bd17e3cef1f0a9b94da74179048dc8496a5013d10d03c1879c313fc81a5b0
+intact: 3 events, ending in sha256:99731d8b1687e6fba52ba4c511cb5118f6552cbca24b50137a77bad9e34e4d65
 No anchor was given. This shows the events agree with each other, not that none were cut off or that the whole chain was not rebuilt.
 $ causeway evidence verify cut.jsonl --anchor anchor.json --public-key public.pem
 BROKEN cut.jsonl: the chain ends before event 5, which an anchor proves existed
