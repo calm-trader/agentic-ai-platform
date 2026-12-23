@@ -555,12 +555,18 @@ class TransactionGuard:
         if not self._has_ended(run_id):
             raise ContractViolation("end the run first, with AgentRun.end")
         for status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
-            for record in self._store.actions(status=status, tenant=tenant):
-                if record.intent.run_id == run_id:
-                    # It may move first. Then it started before this, or it closed itself.
-                    with suppress(ContractViolation):
-                        self._abandon(record, "run_ended")
+            for record in self.actions_of(run_id, tenant=tenant, status=status):
+                # It may move first. Then it started before this, or it closed itself.
+                with suppress(ContractViolation):
+                    self._abandon(record, "run_ended")
         self._vaults.pop(run_id, None)
+
+    def actions_of(
+        self, run_id: str, *, tenant: str, status: ActionStatus
+    ) -> tuple[ActionRecord, ...]:
+        """The run's actions in one state, whichever of its subagents asked for them."""
+        found = self._store.actions(status=status, tenant=tenant)
+        return tuple(record for record in found if record.intent.run_id == run_id)
 
     def _output_vault(self, run_id: str) -> TokenVault:
         """The vault for what a finished handler returned.
@@ -633,7 +639,7 @@ class TransactionGuard:
 
     def _refuse(self, attempt: Attempt, exc: CausewayError) -> CausewayError:
         """Close the action, record the exact reason, and tell the caller very little."""
-        code = _public_code(exc)
+        code = public_code(exc)
         disclosed = isinstance(exc, PolicyDenied) and exc.disclosed
         waiting = attempt.status is ActionStatus.WAITING
         retryable = isinstance(
@@ -1630,7 +1636,7 @@ def _denied(decision: PolicyDecision) -> PolicyDenied:
     return denial
 
 
-def _public_code(exc: CausewayError) -> PublicCode:
+def public_code(exc: CausewayError) -> PublicCode:
     """Collapse an exact reason into the little a caller may know."""
     match exc:
         case LimitReached():

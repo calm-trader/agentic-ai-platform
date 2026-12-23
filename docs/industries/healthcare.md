@@ -35,7 +35,7 @@ Juniper Clinic. All people, organisations and data are invented.
 
  4. A treatment run tries to start a helper for another purpose.
     Refused three times. Treatment does not narrow to marketing, payment or operations.
-    Evidence: 2 events, chain verified.
+    Evidence: 5 events, chain verified.
 
  5. A coordinator asks for a refill, and a prescriber decides.
     Waited, a prescriber approved, one refill went out. The order itself is unchanged.

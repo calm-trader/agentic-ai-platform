@@ -236,17 +236,20 @@ def dispatch(
     """
     capability = _held(run, name)
     if capability is None:
-        return _not_held(run, name)
+        # A tool that does not exist and one this run lacks get the same words.
+        return _turned_away(run, "not_held", name, PublicCode.NOT_PERMITTED)
     try:
         if not isinstance(arguments, Mapping):
             raise TypeError("arguments must be an object")
         digest(arguments)
     except (TypeError, ValueError, RecursionError):
         # Such as half a character, or nesting without end. No store could keep it.
-        return _refused(PublicCode.INVALID_REQUEST)
+        return _turned_away(run, "unreadable_arguments", capability.id, PublicCode.INVALID_REQUEST)
     effect = capability.risk_tier.has_side_effect
     if effect and not key:
-        return _refused(PublicCode.INVALID_REQUEST)
+        return _turned_away(
+            run, "missing_idempotency_key", capability.id, PublicCode.INVALID_REQUEST
+        )
     waiting, run.pending = run.pending, None
     try:
         # ``pending`` makes a workflow step repeat itself exactly. A model that waits for
@@ -295,16 +298,18 @@ def _held(run: AgentRun, name: str) -> Capability | None:
     return found[0] if len(found) == 1 else None
 
 
-def _not_held(run: AgentRun, name: str) -> ToolResult:
-    """Refuse a tool that does not exist and one this run lacks in the same words."""
+def _turned_away(run: AgentRun, reason_code: str, name: str, code: PublicCode) -> ToolResult:
+    """Refuse a call that never gets to the guard. It costs budget and leaves a record,
+    or trying tools until one works would be free and unseen."""
     try:
         run.budget.charge_tool_call()
-        run.record("app.tool_not_held", protected={"asked_for": ascii(name)[:200]})
-    except BudgetExhausted:
+        run.reject(reason_code, name, code=code)
+    except BudgetExhausted as spent:
+        run.reject(spent.reason_code, name, code=PublicCode.LIMIT_REACHED)
         return _refused(PublicCode.LIMIT_REACHED)
     except CausewayError:
         return _refused(PublicCode.UNAVAILABLE)
-    return _refused(PublicCode.NOT_PERMITTED)
+    return _refused(code)
 
 
 def _safely(

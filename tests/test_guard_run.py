@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import replace
 from decimal import Decimal
 from typing import Any
@@ -16,14 +17,17 @@ from causeway.contracts.store import ActionStatus
 from causeway.errors import (
     ApprovalRequired,
     AttenuationViolation,
+    BudgetExhausted,
     ContractViolation,
     NotExecuted,
+    OutcomeUnknown,
     PolicyDenied,
     StoreUnavailable,
 )
 from causeway.evidence import events
 from causeway.evidence.replay import forensic_package
 from causeway.registry.capability import OutputSpec
+from causeway.runtime.budgets import RunBudget
 from causeway.runtime.workflow import (
     ENDED,
     RESUMABLE,
@@ -610,3 +614,173 @@ def test_what_a_bug_leaves_waiting_is_closed_when_the_workflow_fails(desk: Desk)
 
 def test_every_run_status_either_continues_or_has_ended() -> None:
     assert set(RunStatus) == ENDED | RESUMABLE and not ENDED & RESUMABLE
+
+
+# -- a step that forgets what it waits for ------------------------------------------
+
+
+@pytest.mark.parametrize("handed_on", [False, True])
+def test_a_step_cannot_leave_its_action_waiting(desk: Desk, handed_on: bool) -> None:
+    """The run would complete while people can still approve the action, and its key would
+    stay taken."""
+    entered: list[int] = []
+
+    def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        entered.append(1)
+        if len(entered) == 1:
+            run.act("refund_deposit", REFUND, key="refund-1")
+        return StepOutcome.finish(served=True)
+
+    def swallow(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        with suppress(ApprovalRequired):
+            run.act("refund_deposit", REFUND, key="refund-1")
+        return StepOutcome.finish(served=True)
+
+    runner = WorkflowRunner(workflow(swallow if handed_on else serve, "refund_deposit"))
+    run = desk.run()
+    state = runner.start(run)
+    if not handed_on:
+        assert state.status is RunStatus.WAITING
+        state = runner.resume(run)
+    assert (state.status, state.error) == (RunStatus.FAILED, "left_waiting")
+    assert "served" not in state.data
+    assert not desk.library.landed and desk.platform.approvals.pending() == ()
+    (record,) = desk.store.actions(status=ActionStatus.STALE)
+    assert record.reason_code == "run_ended"
+    # The key is free: a new run may ask again.
+    desk.waiting(key="refund-1")
+
+
+def test_a_step_cannot_forget_an_effect_that_is_in_doubt(desk: Desk) -> None:
+    desk.library.after = raising(TimeoutError("no answer"))
+    entered: list[int] = []
+
+    def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        entered.append(1)
+        if len(entered) == 1:
+            run.act("lend_tool", LEND, key="lend-1")
+        return StepOutcome.finish()
+
+    runner = WorkflowRunner(workflow(serve, "lend_tool"))
+    run = desk.run()
+    assert runner.start(run).status is RunStatus.BLOCKED
+    state = runner.resume(run)
+    assert (state.status, state.error) == (RunStatus.FAILED, "left_waiting")
+    # Failing the run does not decide what happened. That is still for ``reconcile``.
+    assert len(desk.store.actions(status=ActionStatus.UNKNOWN)) == 1
+
+
+def test_a_step_may_hand_a_doubt_to_someone(desk: Desk) -> None:
+    desk.library.after = raising(TimeoutError("no answer"))
+
+    def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        try:
+            run.act("lend_tool", LEND, key="lend-1")
+        except OutcomeUnknown as doubt:
+            return StepOutcome.finish(to_check=doubt.action_id)
+        return StepOutcome.finish()
+
+    state = WorkflowRunner(workflow(serve, "lend_tool")).start(desk.run())
+    assert state.status is RunStatus.COMPLETED and state.data["to_check"]
+
+
+# -- what never reaches the guard -----------------------------------------------------
+
+
+def rejected(desk: Desk) -> list[tuple[str, tuple[str, ...]]]:
+    """The reason and the capabilities of each refusal the guard did not see."""
+    found = []
+    for event in desk.events(events.DELEGATION_REJECTED):
+        detail = desk.store.protected(event.protected_ref or "", reader="auditor", reason="test")
+        found.append((detail["reason_code"], tuple(detail["capabilities"])))
+    return found
+
+
+def test_a_step_cannot_reach_further_through_a_subagent(desk: Desk) -> None:
+    kept: list[Any] = []
+    tried: list[str] = []
+
+    def attempt(run: Any, name: str, arguments: Any) -> None:
+        try:
+            run.act(name, arguments, key="k-1" if name != "read_member" else None)
+        except (PolicyDenied, AttenuationViolation) as refusal:
+            tried.append(refusal.reason_code)
+
+    def first(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        child = run.spawn(capabilities=frozenset({"lend_tool", "read_member"}))
+        kept.append(child)
+        attempt(child, "lend_tool", LEND)
+        attempt(child.spawn(capabilities=frozenset({"read_member"})), "lend_tool", LEND)
+        child.act("read_member", READ)
+        return StepOutcome.go("second")
+
+    def second(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        # Neither what this step may do nor what the first one might is enough alone.
+        attempt(kept[0], "read_member", READ)
+        attempt(kept[0], "lend_tool", LEND)
+        run.act("lend_tool", LEND, key="k-2")
+        return StepOutcome.finish()
+
+    steps = (
+        Step(
+            "first", first, edges=frozenset({"second"}), capabilities=frozenset({"read_member"})
+        ),
+        Step("second", second, capabilities=frozenset({"lend_tool"}), terminal=True),
+    )
+    state = WorkflowRunner(Workflow("desk", "1", "first", steps)).start(desk.run())
+    assert (state.status, state.error) == (RunStatus.COMPLETED, None)
+    assert tried == ["undeclared_in_step"] * 4
+    assert desk.library.did("lend_tool") == 1
+    reasons = [reason for reason, _ in rejected(desk)]
+    assert reasons == ["undeclared_in_step"] * 4
+
+
+def test_a_refusal_before_the_guard_is_on_record(desk: Desk) -> None:
+    run = desk.run(capabilities=frozenset({"read_member"}))
+    with pytest.raises(AttenuationViolation):
+        run.act("sell_tool", SELL, key="k-1")
+    with pytest.raises(AttenuationViolation):
+        run.act("no such tool, ask Wilhelmina", {}, key="k-1")
+    with pytest.raises(AttenuationViolation):
+        run.spawn(capabilities=frozenset({"sell_tool"}))
+    desk.wait(minutes=11)
+    with pytest.raises(AttenuationViolation):
+        run.act("read_member", READ)
+    assert rejected(desk) == [
+        ("attenuation_violation", ("sell_tool",)),
+        ("attenuation_violation", ("no such tool, ask Wilhelmina",)),
+        ("attenuation_violation", ("sell_tool",)),
+        ("attenuation_violation", ("read_member",)),
+    ]
+    for event in desk.events(events.DELEGATION_REJECTED):
+        assert event.run_id == run.run_id and dict(event.payload) == {
+            "public_code": "not_permitted"
+        }
+
+
+def test_a_spent_budget_is_said_once(desk: Desk) -> None:
+    run = desk.run(budget=RunBudget(max_tool_calls=1))
+    run.act("read_member", READ)
+    for _ in range(5):
+        with pytest.raises(BudgetExhausted):
+            run.act("read_member", READ)
+    assert rejected(desk) == [("budget_exhausted", ("read_member",))]
+
+
+def test_a_refusal_stands_when_it_cannot_be_recorded(desk: Desk) -> None:
+    run = desk.run(capabilities=frozenset({"read_member"}))
+    desk.store.fail_before, desk.store.stay_down = desk.store.writes + 1, True
+    with pytest.raises(AttenuationViolation):
+        run.act("sell_tool", SELL, key="k-1")
+
+
+def test_a_subagent_cannot_leave_its_action_waiting(desk: Desk) -> None:
+    def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        helper = run.spawn(capabilities=frozenset({"refund_deposit"}))
+        with suppress(ApprovalRequired):
+            helper.act("refund_deposit", REFUND, key="refund-1")
+        return StepOutcome.finish()
+
+    state = WorkflowRunner(workflow(serve, "refund_deposit")).start(desk.run())
+    assert (state.status, state.error) == (RunStatus.FAILED, "left_waiting")
+    assert desk.platform.approvals.pending() == ()

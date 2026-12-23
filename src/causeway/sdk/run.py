@@ -29,15 +29,18 @@ from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft
 from ..errors import (
     ApprovalRequired,
+    BudgetExhausted,
     CausewayError,
     ContractViolation,
     NotExecuted,
     OutcomeUnknown,
     PolicyDenied,
+    PublicCode,
     StoreUnavailable,
 )
 from ..evidence import events
 from ..gateway.model_gateway import RunContext
+from ..gateway.transaction_guard import public_code
 from ..knowledge.memory import MemoryEntry, MemoryScope
 from ..knowledge.retrieval import RetrievalResult
 from ..registry.capability import ArgumentSpec, ArgumentType
@@ -67,6 +70,7 @@ class AgentRun:
     """What the current step already asked for and got. A step that continues starts from
     the top, and may ask for these again."""
     _step_capabilities: frozenset[str] | None = field(default=None, repr=False)
+    _parent: AgentRun | None = field(default=None, repr=False)
 
     @property
     def run_id(self) -> str:
@@ -112,11 +116,13 @@ class AgentRun:
         must be the same if the same step runs again. ``note`` is shown to a reviewer
         marked as the agent's own words. ``board`` can only make the decision stricter.
         """
-        if self._step_capabilities is not None and capability_id not in self._step_capabilities:
-            raise PolicyDenied(
-                "this step does not declare that capability", reason_code="undeclared_in_step"
-            )
-        self.budget.charge_tool_call()
+        with self._noted(capability_id):
+            declared = self._declared()
+            if declared is not None and capability_id not in declared:
+                raise PolicyDenied(
+                    "this step does not declare that capability", reason_code="undeclared_in_step"
+                )
+            self.budget.charge_tool_call()
         asked = self._asked(capability_id, arguments, key)
         if self.pending is not None and self.pending["asked"] == asked and not self._is_ours():
             # Another run of this person holds the key. Only that run can continue the
@@ -136,12 +142,13 @@ class AgentRun:
             # ask once more. That is a new action, with every check and approval of its own.
         if self.pending is not None and asked not in self._done:
             raise ContractViolation("the step now asks for something else than it waited for")
-        scoped = self.platform.issuer.attenuate(
-            self.delegation,
-            capabilities=frozenset({capability_id}),
-            idempotency_key=key,
-            now=self.platform.clock(),
-        )
+        with self._noted(capability_id):
+            scoped = self.platform.issuer.attenuate(
+                self.delegation,
+                capabilities=frozenset({capability_id}),
+                idempotency_key=key,
+                now=self.platform.clock(),
+            )
 
         def submit() -> ExecutionReceipt:
             return self.platform.guard.submit(
@@ -228,6 +235,47 @@ class AgentRun:
             yield
         finally:
             self._step_capabilities = before
+
+    @contextmanager
+    def _noted(self, *capabilities: str) -> Iterator[None]:
+        """Put a refusal on record that the guard never gets to see."""
+        try:
+            yield
+        except CausewayError as refusal:
+            self.reject(
+                refusal.reason_code, *capabilities, code=public_code(refusal), detail=str(refusal)
+            )
+            raise
+
+    def reject(
+        self, reason_code: str, *asked: str, code: PublicCode, detail: str = ""
+    ) -> None:
+        """Record that something was refused before it reached the guard.
+
+        For an adapter that turns a call away itself. If the store is down the refusal
+        still stands, and only its record is missing.
+        """
+        over = self.budget.tool_calls - self.budget.budget.max_tool_calls
+        if reason_code == BudgetExhausted.reason_code and over > 1:
+            return  # Said once. After that, a loop would fill the store and nothing else.
+        with suppress(StoreUnavailable):
+            self.record(
+                events.DELEGATION_REJECTED,
+                {"public_code": code.value},
+                protected={
+                    "reason_code": reason_code,
+                    "detail": detail,
+                    "capabilities": [ascii(name)[1:-1][:200] for name in sorted(asked)],
+                },
+                domain=EventDomain.IDENTITY,
+            )
+
+    def _declared(self) -> frozenset[str] | None:
+        """What the current step may call, or ``None`` outside a workflow. A subagent is
+        held to the step that started it and to the step its parent is in now."""
+        found = [self._step_capabilities, self._parent._declared() if self._parent else None]
+        limits = [each for each in found if each is not None]
+        return frozenset.intersection(*limits) if limits else None
 
     # -- ending ---------------------------------------------------------------
 
@@ -488,20 +536,25 @@ class AgentRun:
 
         Widening is refused when the envelope is minted, so a subagent that is fully
         taken over still cannot reach what this run could not. It draws on this run's
-        budget, or ten subagents would mean ten budgets.
+        budget, or ten subagents would mean ten budgets. Inside a workflow step it gets
+        what the step declared and nothing else, or a step could reach through it.
         """
+        declared = self._declared()
+        if declared is not None and capabilities <= self.delegation.body.capabilities:
+            capabilities = capabilities & declared
         self.budget.charge_subagent()
         narrowed = self.delegation.body.constraints.meet(constraints or Constraints())
         if max_risk_tier is not None:
             narrowed = narrowed.meet(Constraints(max_risk_tier=max_risk_tier))
-        child = self.platform.issuer.attenuate(
-            self.delegation,
-            capabilities=capabilities,
-            constraints=narrowed,
-            purpose=purpose,
-            lifetime=lifetime,
-            now=self.platform.clock(),
-        )
+        with self._noted(*capabilities):
+            child = self.platform.issuer.attenuate(
+                self.delegation,
+                capabilities=capabilities,
+                constraints=narrowed,
+                purpose=purpose,
+                lifetime=lifetime,
+                now=self.platform.clock(),
+            )
         self.record(
             events.DELEGATION_ATTENUATED,
             {"depth": child.body.depth, "capabilities": sorted(capabilities)},
@@ -512,4 +565,6 @@ class AgentRun:
             delegation=child,
             budget=self.budget,
             parent_run_id=self.run_id,
+            _step_capabilities=declared,
+            _parent=self,
         )

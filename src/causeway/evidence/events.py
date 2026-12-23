@@ -45,6 +45,10 @@ RUN_FINISHED: Final = "run.finished"
 RUN_FAILED: Final = "run.failed"
 DELEGATION_MINTED: Final = "delegation.minted"
 DELEGATION_ATTENUATED: Final = "delegation.attenuated"
+DELEGATION_REJECTED: Final = "delegation.rejected"
+"""Refused before the guard saw it: the run does not hold the capability, its envelope ran
+out, or the workflow step did not declare it. ``why`` cannot help, as there is no action;
+the reason is in the protected detail."""
 
 # Models and judgment
 MODEL_CALLED: Final = "model.called"
@@ -247,6 +251,7 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     RUN_FAILED: _WORKFLOW | _STEPS,
     DELEGATION_MINTED: _DELEGATION,
     DELEGATION_ATTENUATED: _DELEGATION,
+    DELEGATION_REJECTED: frozenset({"public_code"}),
     MODEL_CALLED: _MODEL,
     MODEL_ANSWERED: _MODEL,
     MODEL_REFUSED: _MODEL | {"public_code"},

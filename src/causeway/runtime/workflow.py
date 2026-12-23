@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from ..contracts.store import ENDED_RUNS
+from ..contracts.store import ENDED_RUNS, ActionStatus
 from ..errors import (
     ApprovalRequired,
     CausewayError,
@@ -277,6 +277,10 @@ class WorkflowRunner:
                 detail = f"{type(exc).__name__}: {exc}"
                 break
 
+            if self._left_open(run, state, last=outcome.next_step is None):
+                state.status, state.error = RunStatus.FAILED, "left_waiting"
+                detail = f"step {step.id!r} returned while its action is still open"
+                break
             state.pending = run.pending = None
             state.data.update(outcome.data)
             if outcome.next_step is None:
@@ -294,6 +298,24 @@ class WorkflowRunner:
         else:
             state.status, state.error = RunStatus.FAILED, "too_many_transitions"
         return run.close(state, detail=detail)
+
+    @staticmethod
+    def _left_open(run: AgentRun, state: RunState, *, last: bool) -> bool:
+        """Whether a step went on as if the action it waits for did not exist.
+
+        The run would then complete while people can still approve the action, and its key
+        stays taken. A step may catch an unknown outcome and hand it to someone. It may not
+        forget to ask about one.
+        """
+        if run.pending is None:
+            # A subagent may have asked, and only the store knows of that.
+            return last and bool(
+                run.platform.guard.actions_of(
+                    run.run_id, tenant=run.tenant, status=ActionStatus.WAITING
+                )
+            )
+        never_asked = run.pending is state.pending
+        return never_asked or not run.pending.get("unknown")
 
     def _wait(self, run: AgentRun, state: RunState, status: RunStatus, code: str) -> RunState:
         """Stop the clock, remember what is being waited for, and let go."""

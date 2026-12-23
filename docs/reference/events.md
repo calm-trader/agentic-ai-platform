@@ -16,6 +16,7 @@ into the protected part.
 | --- | --- |
 | `delegation.attenuated` | `algorithm`, `break_glass`, `capabilities`, `capability_count`, `child_run_id`, `delegation_id`, `depth`, `expires_at`, `key_id`, `parent_hash`, `purpose` |
 | `delegation.minted` | `algorithm`, `break_glass`, `capabilities`, `capability_count`, `child_run_id`, `delegation_id`, `depth`, `expires_at`, `key_id`, `parent_hash`, `purpose` |
+| `delegation.rejected` | `public_code` |
 | `disclosure.recorded` | `capability`, `capability_version`, `certain`, `field_count`, `purpose`, `recipient_kind` |
 | `evidence.exported` | `event_count`, `format`, `include_protected` |
 | `hold.lifted` | `hold_id` |
