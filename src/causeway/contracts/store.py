@@ -268,7 +268,8 @@ class Store(Protocol):
         """Append one event to the chain.
 
         A ``platform.started`` event is refused with ``ContractViolation`` when one of its
-        policy packs is on record with the same label and another digest. Checked in the
+        policy packs is on record with the same label and another digest, or when an
+        earlier start had another ``tag_key_check``. Checked in the
         same transaction, so of two processes that start at once only one can win.
         """
         ...

@@ -20,6 +20,7 @@ from causeway.authority.ecdsa import EcdsaSigner
 from causeway.authority.signer import HmacSigner
 from causeway.cli import main
 from causeway.cli.check import _prove, _run_tests
+from causeway.cli.loading import read_key
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
 from causeway.evidence import anchor, export_jsonl, read_anchor, write_anchor
@@ -378,7 +379,7 @@ def test_export_writes_over_nothing_and_exports_nothing_broken(run: Run, tmp_pat
     assert run(*export)[0] == 2
     assert run(*export, "--app", APP)[0] == 2  # a fresh sandbox has no evidence to give
     store = SqliteStore(path)
-    acted(store, HmacSigner())
+    acted(store, HmacSigner({"k1": bytes(range(32))}, "k1"))
     store.close()
     out.write_text("earlier evidence")
     assert run(*export, "--store", str(path))[0] == 2
@@ -402,7 +403,7 @@ def test_evidence_verify_does_not_create_what_it_should_check(run: Run, tmp_path
     assert run("evidence", "verify")[0] == 2
     path = tmp_path / "store.db"
     store = SqliteStore(path)
-    acted(store, HmacSigner())
+    acted(store, HmacSigner({"k1": bytes(range(32))}, "k1"))
     store.close()
     assert run("evidence", "verify", "--store", str(path))[0] == 0
 
@@ -434,7 +435,10 @@ def test_reconcile_asks_the_other_system(
 
     path = tmp_path / "store.db"
     store = SqliteStore(path)
-    platform = Platform.build(slow_shop.build(), store=store)
+    key = tmp_path / "key"
+    key.write_text("0123456789abcdef" * 4)
+    key.chmod(0o600)
+    platform = Platform.build(slow_shop.build(), store=store, signer=read_key(key))
     work = platform.begin(
         principal=staff("agent-1", "care_agent"),
         workload=WorkloadIdentity("test", "1", "test"),
@@ -457,6 +461,11 @@ def test_reconcile_asks_the_other_system(
     store.close()
 
     ask = ("reconcile", "--app", "slow_shop:build", "--store", str(path))
+    assert run(*ask)[0] == 2, "with a key made up for this process it would forget every key"
+    ask = (*ask, "--key-file", str(key))
+    key.chmod(0o644)
+    assert run(*ask)[0] == 2, "a key that anyone can read is not one"
+    key.chmod(0o600)
     code, document = run(*ask)  # the reconciler itself fails: there is no bank.txt
     assert code == 1 and document["actions"][0]["result"].startswith("still unknown")
     (tmp_path / "bank.txt").write_text("cannot say")

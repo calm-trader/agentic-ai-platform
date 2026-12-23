@@ -30,6 +30,12 @@ from .loading import HELP, CannotRun, Outcome
 __all__ = ["build_parser", "main"]
 
 
+KEY_HELP = (
+    "with --store: a file with 32 or more random characters, the same one at every start, "
+    "or repeats are not recognised. Make one with: openssl rand -hex 32"
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Every command and its options."""
     parser = argparse.ArgumentParser(
@@ -154,6 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     settle.add_argument("action", nargs="*", help="action ids; all unknown ones if left out")
     settle.add_argument("--store", metavar="FILE", help="the SQLite store to work on")
+    settle.add_argument("--key-file", metavar="FILE", help=KEY_HELP)
     settle.add_argument(
         "--recover",
         action="store_true",
@@ -168,6 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--session", required=True, metavar="FILE", help="who the server acts for, and why"
     )
     serve.add_argument("--store", metavar="FILE", help="keep state in this SQLite file")
+    serve.add_argument("--key-file", metavar="FILE", help=KEY_HELP)
     serve.set_defaults(func=act.serve_mcp)
 
     play = commands.add_parser(

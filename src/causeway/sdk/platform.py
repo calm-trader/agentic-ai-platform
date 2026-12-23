@@ -118,6 +118,13 @@ class Platform:
                 spec.capabilities, (profile.guardrails, *spec.domain_packs), profile.labels
             )
         ]
+        if active_store.durable and getattr(active_signer, "made_up", False):
+            problems.append(
+                "the store outlives this process and the signing key does not. After a restart "
+                "every repeat would look new and happen again. Pass the same key at each start: "
+                "signer=HmacSigner({'k1': key}, 'k1', tag_key=other_key), or an EcdsaSigner "
+                "with a tag_key; on the command line, --key-file FILE"
+            )
         if environment == PRODUCTION:
             problems += _production_problems(
                 spec, active_store, active_signer, models, judge_model_id, clock().date()
@@ -188,7 +195,8 @@ class Platform:
     def _record_start(self, pack: PolicyPack, *, judge_offline: bool) -> None:
         """Write down what is in force from now on, for whoever asks later.
 
-        Refuses to start when a pack was changed and kept its version. There is no list
+        Refuses to start when a pack was changed and kept its version, or when the tag key
+        is not the one this store was filled with. There is no list
         of exceptions, because production has none: it meets the profile or does not start.
         """
         spec = self.spec
@@ -214,6 +222,7 @@ class Platform:
                         "capability_count": len(self.registry.ids()),
                         "store_durable": self.store.durable,
                         "signer_algorithm": self.signer.algorithm,
+                        "tag_key_check": self.signer.tag("idempotency", "causeway/tag-key"),
                         "default_retention": spec.profile.default_retention,
                         "judge_offline": judge_offline,
                     },

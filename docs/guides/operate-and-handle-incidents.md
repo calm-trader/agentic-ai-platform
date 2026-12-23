@@ -83,7 +83,7 @@ usual sign of an injection.
 ## Unknown outcomes
 
 ```console
-$ causeway reconcile --app your_app.app:live --store state.db
+$ causeway reconcile --app your_app.app:live
 ```
 
 This asks the other system about each open action. Add `--recover` once after a crash, when nothing

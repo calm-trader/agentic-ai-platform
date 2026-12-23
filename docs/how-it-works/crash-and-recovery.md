@@ -28,7 +28,7 @@ running action unknown.
 
 `reconcile` asks your system: did you see this key? [What the answers do](states.md#getting-out-of-unknown).
 
-On the command line: `causeway reconcile --app your_app.app:build --store FILE --recover`.
+On the command line: `causeway reconcile --app your_app.app:build --store FILE --key-file FILE --recover`.
 
 ## Try it
 

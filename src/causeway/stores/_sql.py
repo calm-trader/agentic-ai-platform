@@ -616,7 +616,7 @@ class SqlStore:
                     "SELECT payload FROM events WHERE run_id = ? AND event_type = ?",
                     (names.PLATFORM, names.PLATFORM_STARTED),
                 )
-                _rules.check_packs(event, (codec.loads(row[0], dict) for row in earlier))
+                _rules.check_start(event, [codec.loads(row[0], dict) for row in earlier])
             return self._append(db, event)
 
     def events(

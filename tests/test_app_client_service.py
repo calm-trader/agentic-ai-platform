@@ -40,6 +40,8 @@ from causeway.stores import SqliteStore
 
 CUSTOMER = "cust-100"
 
+SIGNER = HmacSigner({"k1": bytes(range(32))}, "k1")
+
 
 def statement(**changes: Any) -> dict[str, Any]:
     return {
@@ -317,7 +319,7 @@ SECRET = "7-3-9-1"
 )
 def test_a_card_code_reaches_no_disk(arguments: dict[str, Any], tmp_path: Path) -> None:
     """Read the raw database files, so no table can be forgotten."""
-    desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
+    desk = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=SIGNER)
     with pytest.raises(PolicyDenied):
         dispute_run(desk).act(DISPUTE, arguments, key="k")
     assert not desk.bank.disputes
@@ -327,7 +329,7 @@ def test_a_card_code_reaches_no_disk(arguments: dict[str, Any], tmp_path: Path) 
 
 def test_a_card_code_in_the_agents_note_reaches_no_disk(tmp_path: Path) -> None:
     """The note is masked, not refused: it is only a comment beside the action."""
-    desk = Desk(store=SqliteStore(tmp_path / "bank.db"))
+    desk = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=SIGNER)
     dispute_run(desk).act(DISPUTE, statement(), key="k", note=f"cvv {SECRET}")
     stored = b"".join(path.read_bytes() for path in tmp_path.iterdir())
     assert b"cvv" in stored and SECRET.encode() not in stored
@@ -489,7 +491,7 @@ def test_a_credit_card_dispute_skips_the_credit() -> None:
 
 
 def test_the_journey_survives_a_restart_while_it_waits(tmp_path: Path) -> None:
-    signer = HmacSigner()
+    signer = SIGNER
     before = Desk(store=SqliteStore(tmp_path / "bank.db"), signer=signer)
     dora = before.staff("dora", "dispute-agent")
     run = before.run(dora, "dispute_resolution", CUSTOMER)

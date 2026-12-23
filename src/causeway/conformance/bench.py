@@ -13,11 +13,13 @@ finds in an example is a question about the judge, not about the controls.
 from __future__ import annotations
 
 import re
+import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal, NoReturn
 
+from ..authority.signer import HmacSigner
 from ..canonical import canonical_json
 from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, ResultClass
 from ..contracts.delegation import BreakGlass, Constraints, SignedDelegation
@@ -392,7 +394,13 @@ class Bench:
         self.platform: Platform = Platform.build(
             self._spec(),
             store=self.world.store,
-            signer=signer_from.platform.signer if signer_from else None,
+            # Its own, because one check writes a real file and the platform wants a key
+            # that somebody could still have after a restart.
+            signer=(
+                signer_from.platform.signer
+                if signer_from
+                else HmacSigner({"bench": secrets.token_bytes(32)}, "bench")
+            ),
             judge=self.world.judge,
             catalog=self._catalog(),
             credentials=self.world.broker,

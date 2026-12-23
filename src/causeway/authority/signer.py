@@ -58,6 +58,10 @@ class Signer(Protocol):
 
         The same value always gives the same tag, so records about one person can be
         found together. Without the key nobody can test guesses against it.
+
+        The tag key is part of idempotency: a stored idempotency key is a tag. Keep it for
+        as long as the store, also when signing keys rotate. With another tag key every
+        repeat looks new, and the effect happens twice.
         """
         ...
 
@@ -87,8 +91,13 @@ def check_key(name: str, key: bytes) -> bytes:
 class HmacSigner:
     """HMAC-SHA256 with keys held in this process. Sandbox and tests only.
 
-    The tag key is separate from the signing keys and does not rotate with them.
-    If it did, a person's history would split in two on the day of the rotation.
+    Without ``keys`` it makes one up, which is gone when the process ends. A platform
+    refuses to put such a signer on a durable store.
+
+    The tag key is separate from the signing keys and does not rotate with them. If it
+    did, a person's history would split in two on the day of the rotation, and a repeat
+    of an old request would run again. Give ``tag_key`` from the start if signing keys
+    will rotate. Left out, it follows from the first key.
     """
 
     def __init__(
@@ -98,6 +107,7 @@ class HmacSigner:
         *,
         tag_key: bytes | None = None,
     ) -> None:
+        self._made_up = not keys
         self._keys = dict(keys) if keys else {active_key_id: secrets.token_bytes(MIN_KEY_BYTES)}
         for key_id, key in self._keys.items():
             check_key(f"key {key_id!r}", key)
@@ -126,6 +136,11 @@ class HmacSigner:
     def shared_secret(self) -> bool:
         """Always ``True``: a verifier could forge."""
         return True
+
+    @property
+    def made_up(self) -> bool:
+        """Whether the key was generated for this process and nobody else has it."""
+        return self._made_up
 
     def add_key(self, key_id: str, secret: bytes) -> None:
         """Add a key for verification without signing with it."""

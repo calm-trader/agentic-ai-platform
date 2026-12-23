@@ -225,6 +225,7 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
             "capability_count",
             "store_durable",
             "signer_algorithm",
+            "tag_key_check",
             "default_retention",
             "judge_offline",
         }

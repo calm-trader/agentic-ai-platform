@@ -55,5 +55,5 @@ an unknown action still counts against its limit, because it may have moved.
 If the answer is `False`, the action becomes `not_executed` and the same step of a run may ask once
 more. That is a new action. It gets every check again, and a new approval if a person is needed.
 
-`causeway reconcile --app your_app.app:build --store FILE` does this for all of them. See
-[operate and handle an incident](../guides/operate-and-handle-incidents.md).
+`causeway reconcile --app your_app.app:build --store FILE --key-file FILE` does this
+for all of them. See [operate and handle an incident](../guides/operate-and-handle-incidents.md).

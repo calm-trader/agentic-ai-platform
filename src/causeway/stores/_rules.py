@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from decimal import ROUND_CEILING, Decimal, localcontext
@@ -98,12 +98,19 @@ def check_approval(record: ActionRecord, item: ApprovalItem | None, *, spent: bo
         raise DigestMismatch(f"approval {item.approval_id} is for a different action")
 
 
-def check_packs(event: EventDraft, earlier: Iterable[Mapping[str, Any]]) -> None:
-    """Refuse a start whose policy pack is on record with the same label and other rules.
+def check_start(event: EventDraft, earlier: Sequence[Mapping[str, Any]]) -> None:
+    """Refuse a start that would make what is stored here mean something else.
 
     Every decision names its pack by label. If one label could mean two sets of rules,
-    nobody could say later which of them was in force.
+    nobody could say later which of them was in force. And every idempotency key is a tag:
+    with another tag key no repeat would be recognised.
     """
+    tag = event.payload.get("tag_key_check")
+    if any(payload.get("tag_key_check", tag) != tag for payload in earlier):
+        raise ContractViolation(
+            "this store was filled with another tag key, so it would not recognise a repeat; "
+            "use the signer's old tag_key"
+        )
     known = {
         label: found
         for payload in earlier
