@@ -67,7 +67,7 @@ careless change to the guard looks like.
 | The judge is called directly, past the model gateway | CW-DATA-04, CW-DATA-07, CW-POL-03* |
 | A judge that fails counts as nothing found | CW-POL-03 |
 | A fact with no record counts as a yes | CW-FACT-01 |
-| The start is stored after the handler ran | CW-HUM-08, CW-RUN-04, CW-RUN-05, CW-RUN-06, CW-RUN-07, CW-EV-01, CW-EV-04 |
+| The start is stored after the handler ran | CW-RUN-04, CW-RUN-05, CW-RUN-06, CW-RUN-07, CW-EV-01, CW-EV-04 |
 | The evidence chain is not recomputed | CW-EV-02 |
 | A release that timed out is recorded as certain | CW-EV-04 |
 | Legal holds are not stored | CW-EV-05 |
