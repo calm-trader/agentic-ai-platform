@@ -99,10 +99,12 @@ Now somebody removes the end of the file and repairs its first line, so that the
 import json
 from pathlib import Path
 
+from causeway.canonical import canonical_json
+
 header, *events = Path("chain.jsonl").read_text().splitlines()
 kept = events[:3]
 first = json.loads(header) | {"events": 3, "head": json.loads(kept[-1])["event_hash"]}
-Path("cut.jsonl").write_text("\n".join([json.dumps(first), *kept]) + "\n")
+Path("cut.jsonl").write_text("\n".join([canonical_json(first), *kept]) + "\n")
 ```
 
 ```console run

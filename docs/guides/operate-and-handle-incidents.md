@@ -67,11 +67,11 @@ is an event, with who and why.
 |---|---|
 | Did the payment go out? | `platform.store.action(action_id).status`. If it is `unknown`, ask with `reconcile` |
 | Why was it refused? | `platform.why(action_id, reader=..., reason=...)` |
-| What did the approver see? | `platform.store.approval(approval_id)` returns the packet and the votes |
+| What was put before the approver? | `platform.approvals.look(approval_id, reader=..., reason=...)`. Opening it is on record. Who opened it before is in the events of the run |
 | Who touched this person's data? | `history_for(store, subject_ref)` |
 | A record an auditor can check alone | [Hand evidence to an auditor](hand-evidence-to-an-auditor.md) |
 | Everything for an investigator | `forensic_package(store, run_id, reader=..., reason=...)` |
-| Is the record whole? | `causeway evidence verify --store FILE --anchor FILE --public-key KEY` |
+| Is the record whole, up to the anchor? | `causeway evidence verify --store FILE --anchor FILE --public-key KEY` |
 
 The skill [`causeway-incident-replay`](../development-cycle.md) does this in order. It says "may
 have" where nobody knows, and it does not close the incident while an outcome is unknown.
@@ -83,14 +83,18 @@ usual sign of an injection.
 ## Unknown outcomes
 
 ```console
-$ causeway reconcile --app your_app.app:live --store state.db
+$ causeway reconcile --app your_app.app:live
 ```
 
-This asks the other system about each open action. Add `--recover` once after a crash, when nothing
-else is running. If the other system cannot tell, a person has to look there. Until then the money
-counts against its limit, and the key stays taken.
+This asks the other system about each action that is `unknown` or `unverified`. `live` is a function
+that [returns your running platform](../how-it-works/crash-and-recovery.md#two-kinds-of-factory), with
+its own store and keys. Add `--recover` once after a crash, when nothing else is running.
 
-Look at the number of unknown actions every day. It should be zero. If it is not, a reconciler or a
+If the other system cannot tell, a person has to look there. The key stays taken until then. The
+amount [counts against its limit](../how-it-works/states.md#getting-out-of-unknown) until the action is
+settled as not executed, or until it leaves the time window of the limit.
+
+Look at the number of unknown and unverified actions every day. It should be zero. If it is not, a reconciler or a
 connection needs work.
 
 ## Every day, week and quarter

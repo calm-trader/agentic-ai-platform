@@ -10,7 +10,9 @@ Three things in a page belong to this script:
   The blocks of one page run in order and share their names, as a reader would run them;
 * the lines under each ``$ command`` in a ``console run`` block.
 
-A ``python file NAME`` block is written to that file, for the blocks after it to use.
+A ``python file NAME`` block is written to that file, and ``python add NAME`` goes on with
+it, for the blocks after it to use. ``json`` works too. A page with ``<!-- after: PAGE -->``
+starts with the files of that page.
 
 Nobody types a count by hand, so nobody can forget to change one.
 """
@@ -29,7 +31,7 @@ import sys
 import tempfile
 import types
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -40,9 +42,11 @@ FACT = re.compile(r"(<!-- fact:([\w.-]+) -->)(.*?)(<!-- /fact -->)", re.S)
 BLOCKS = re.compile(
     r"(```python run\n(.*?)```\n)(?:(\s*```text output\n)(.*?)(```))?"
     r"|(```console run\n)(.*?)(```)"
-    r"|```python file ([\w./]+)\n(.*?)```",
+    r"|```(?:python|json) (file|add) ([\w./]+)\n(.*?)```",
     re.S,
 )
+AFTER = re.compile(r"<!-- after: ([\w./-]+) -->")
+"""A page that goes on from another one: it starts with the files that page made."""
 
 VARIES = (
     (re.compile(r"\[([A-Z][A-Z_.]*):[a-z]{10}\]"), r"[\1:]"),
@@ -276,6 +280,41 @@ def _decisions() -> str:
     return table(("", "Decision", "Status"), rows)
 
 
+@fact("production.table")
+def _production() -> str:
+    """What each profile asks before it starts in production, read from the profiles."""
+    from causeway.profiles import load_profile
+
+    names = ("general", "healthcare", "financial", "government")
+    needs = [load_profile(name).requirements for name in names]
+
+    def row(what: str, each: Sequence[bool | str]) -> tuple[str, ...]:
+        said = {True: "refused", False: "allowed"}
+        return (what, *(cell if isinstance(cell, str) else said[cell] for cell in each))
+
+    def regions(allowed: Collection[str]) -> bool | str:
+        return f"refused unless {', '.join(sorted(allowed))}" if allowed else False
+
+    return table(
+        ("", *(f"`{name}`" for name in names)),
+        [
+            row("A store that does not survive a restart", [n.durable_store for n in needs]),
+            row("A signing key that is shared", [n.asymmetric_signer for n in needs]),
+            row("The offline judge", [n.forbid_offline_judge for n in needs]),
+            row("A model that is not validated", [n.validated_models for n in needs]),
+            row("A model in another region", [regions(n.model_residency) for n in needs]),
+            row(
+                "A model with an agreement missing",
+                [
+                    "gets tokens only" if n.agreements_by_label else bool(n.model_agreements)
+                    for n in needs
+                ],
+            ),
+            row("A use case past its review date", [True] * len(needs)),
+        ],
+    )
+
+
 @fact("charts.count")
 def _charts() -> str:
     return str(len(list((DOCS / "charts").glob("*.svg"))))
@@ -344,6 +383,15 @@ def _has(module: str) -> bool:
         return False
 
 
+def _write(match: re.Match[str]) -> None:
+    """A ``file`` block starts a file, and an ``add`` block goes on with it."""
+    path, start = Path(match[10]), match[9] == "file"
+    if start == path.is_file():
+        raise RuntimeError(f"{path} {'is there already' if start else 'was never started'}")
+    before = "" if start else path.read_text(encoding="utf-8") + "\n\n"
+    path.write_text(before + match[11], encoding="utf-8")
+
+
 def _run_blocks(page: Path, text: str) -> str:
     """Do what a reader would do: run the page's blocks in order, in one empty folder."""
     module = types.ModuleType("docs_" + page.stem.replace("-", "_"))
@@ -374,7 +422,7 @@ def _run_blocks(page: Path, text: str) -> str:
 
     def run(match: re.Match[str]) -> str:
         if match[9]:
-            Path(match[9]).write_text(match[10], encoding="utf-8")
+            _write(match)
             return match[0]
         return python(match) if match[1] else console(match)
 
@@ -384,8 +432,15 @@ def _run_blocks(page: Path, text: str) -> str:
         os.chdir(folder)
         sys.path.insert(0, folder)
         try:
+            for earlier in AFTER.findall(text):
+                for match in BLOCKS.finditer((page.parent / earlier).read_text(encoding="utf-8")):
+                    if match[9]:
+                        _write(match)
             return BLOCKS.sub(run, text)
         finally:
+            for name, loaded in list(sys.modules.items()):
+                if str(getattr(loaded, "__file__", None) or "").startswith(folder):
+                    del sys.modules[name]  # the next page may write a file of that name
             sys.path.remove(folder)
             os.chdir(before)
 

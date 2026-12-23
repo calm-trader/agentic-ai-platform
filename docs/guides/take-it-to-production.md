@@ -11,17 +11,30 @@ undone.
 ## What the platform refuses by itself
 
 With `environment="production"`, `Platform.build` checks what your profile demands. It lists every
-problem at once and does not start.
+problem at once and does not start. What it demands differs:
 
-| It refuses | Because |
-|---|---|
-| A store that does not survive a restart | A crash would erase what was started |
-| A shared signing key | Whoever can check a vote could then make one |
-| The offline judge | It knows a few phrases. It is for tests |
-| A model that is not validated, runs in the wrong region, or has no agreement on file | It is a place where data goes |
-| A use case whose review date has passed | Nobody is looking at it any more |
+<!-- fact:production.table -->
 
-The `general` profile demands less than the three industry profiles.
+|  | `general` | `healthcare` | `financial` | `government` |
+| --- | --- | --- | --- | --- |
+| A store that does not survive a restart | refused | refused | refused | refused |
+| A signing key that is shared | allowed | refused | refused | refused |
+| The offline judge | refused | refused | refused | refused |
+| A model that is not validated | refused | refused | refused | refused |
+| A model in another region | allowed | refused unless us | allowed | refused unless us |
+| A model with an agreement missing | allowed | gets tokens only | refused | refused |
+| A use case past its review date | refused | refused | refused | refused |
+
+<!-- /fact -->
+
+
+Three of these need a word.
+
+- **`general` accepts a shared signing key.** Whoever can check a vote could then make one. If votes or
+  anchors have to convince somebody outside your team, use `EcdsaSigner` there too.
+- **In `healthcare`, a model without the agreement still starts.** It is never cleared for that label, so
+  it gets a token in place of each such value.
+- **Only `production` checks this.** The default environment is `sandbox`, and it checks none of the table.
 
 ## What you decide
 

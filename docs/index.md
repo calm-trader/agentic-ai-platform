@@ -45,7 +45,8 @@ it.
 ## To judge it
 
 [Threat model](threat-model.md) · [What the first version got
-wrong](what-the-first-version-got-wrong.md) · [Decisions, and what they
+wrong](what-the-first-version-got-wrong.md) · [What the second attack
+found](what-the-second-attack-found.md) · [Decisions, and what they
 cost](decisions/README.md) · [The development cycle](development-cycle.md) · [How this was
 built](how-this-was-built.md)
 

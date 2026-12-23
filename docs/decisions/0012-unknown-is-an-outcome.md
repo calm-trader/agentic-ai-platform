@@ -14,7 +14,7 @@ An action whose outcome nobody knows is `unknown`, and it stays so until someone
 unknown:
 
 - the key stays taken, so the same request cannot run again;
-- the amount counts against the limit, as if it had gone;
+- the amount counts against the limit, as if it had gone, for as long as the limit looks back;
 - a disclosure is on record as "may have been sent";
 - the workflow stops at this step.
 

@@ -1,7 +1,8 @@
 # Threat model
 
 **For:** security, privacy and risk. **Status:** written by the team that built it, and reviewed by
-other AI agents. No outside firm has tested it.
+other AI agents and models. No outside firm has tested it. [What the last attack
+found](what-the-second-attack-found.md).
 [Up: all pages](index.md) · [How this was built](how-this-was-built.md)
 
 ![Two ways to run the guard. In one process, a fooled model is contained and hostile code is not. In its own process under its own user, both are. Hostile code in the guard is contained in neither.](charts/where-to-run.svg)
@@ -26,7 +27,7 @@ other AI agents. No outside firm has tested it.
 | Two people working together | One asks, one approves | **No.** The record names both |
 | Hostile code in the agent's process | A package that was tampered with | **No.** It can read memory and call your systems directly |
 | The same code, with the guard under another user | | **Yes,** if the network also lets only the guard through |
-| Someone who can write to the store | Deletes the last events | **Not prevented.** It shows when you check an anchor from before |
+| Someone who can write to the store | Deletes the last events, or puts back an older copy | **Not prevented.** The edit can be found if you check an anchor from before. Without one it looks fine |
 | Someone with the signing key | Makes votes | **No** |
 | Whoever changes the policy files | Adds an allow rule | **Not by the guard.** `causeway policy diff` shows it in review |
 | Your identity provider, when it is wrong | Says that someone is a privacy officer | **No.** Everything is built on it |
@@ -60,7 +61,8 @@ A process under the same user is **separation, not isolation**.
 | Two servers, one approval | It is spent once, in one transaction | `CW-RUN-04` |
 | The judge is made to time out | No answer is a no | `CW-POL-03` |
 | A protected value said in other words | What the run has seen decides where it may send | `CW-DATA-04` |
-| Learning a secret from a refusal | One short code for all of them | `CW-POL-07` |
+| Learning the exact reason from a refusal | One of seven short codes. The reason is in the protected record | `CW-POL-07` |
+| Trying values until one is recognised | The guard does not react to a value the agent was never shown. [Limits](#guessing-a-hidden-value) | `tests/test_protect_vault.py` |
 | Reading secrets in the log | A fixed list of open fields | `CW-EV-03` |
 
 Each check runs on your own application with `causeway conformance`. [All of
@@ -71,7 +73,7 @@ them](reference/checks.md).
 These stay open after everything above works. Somebody in your organisation should accept them by
 name.
 
-- **An approver clicks without reading.** The screen is right, and nobody looks at it.
+- **An approver clicks without reading.** The packet is right and was opened, and nobody read it with care.
 - **A fact is wrong.** The registry says that consent is there, and it is not.
 - **A label is missing.** A field without a label is treated as harmless.
 - **A handler lies or goes around.** It is your code and it is trusted. Review it.
@@ -82,6 +84,25 @@ name.
   the run narrow this. The approver who reads the message is the last line.
 - **The judge misses an injection.** It will. Do not count on it alone.
 - **Cost and load.** Budgets stop one run. They do not stop someone who starts a thousand.
+
+## Guessing a hidden value
+
+The guard does not tell an agent that a guess is right. That is less than it sounds like. Five things stay
+true:
+
+1. **Guessing is not prevented. Only the guard's confirmation is.** Your own systems can still confirm. If a
+   capability, a fact or a rule gives a different result depending on the hidden value, an agent can learn
+   the value from the result. "Is this the patient's birth date?" is such a capability.
+2. **Matching is exact.** When an agent was shown a value and writes it in another form or in other words,
+   the guard does not recognise it. The control for that is the mark on the run, which limits where it may
+   send. The mark is only as good as the label on the text that was shown.
+3. **A run and all its helpers count as one reader.** What one of them was shown, all of them were shown.
+4. **Tokens show equality.** Within a run, two equal values have the same token. The agent learns that they
+   are equal.
+5. **The guard knows only what it showed.** If the agent got a value some other way, for example from the
+   user or from its training, the guard does not know that.
+
+How long an answer takes can also differ. We did not measure it.
 
 ## What we did not look at
 

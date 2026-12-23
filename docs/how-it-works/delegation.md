@@ -58,6 +58,9 @@ refused: purpose 'marketing' is not a narrowing of 'treatment'
 A purpose can narrow to one below it. `treatment` may become `treatment.referral`. It may not become
 `payment`, although a hospital does both. A new purpose needs a new run, started by a person.
 
+Narrowing changes the envelope and grants nothing. An `allow` rule for `treatment` does not cover
+`treatment.referral`. [Why, and what about a deny](../guides/write-a-policy-pack.md#a-purpose-reads-differently-for-yes-and-for-no).
+
 ## One run, one person
 
 `subject` ties a run to one patient, customer or claimant. An action about someone else is refused

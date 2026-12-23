@@ -17,18 +17,63 @@ the time. So the guard does not guess.
 ## After a restart
 
 ```python
-platform.guard.recover()          # once, before you take new work
-for record in platform.store.actions(status=ActionStatus.UNKNOWN):
-    platform.guard.reconcile(record.intent.action_id)
+platform.guard.recover()  # once, before you take new work
+for status in (ActionStatus.UNKNOWN, ActionStatus.UNVERIFIED):
+    for record in platform.store.actions(status=status):
+        try:
+            platform.guard.reconcile(record.intent.action_id)
+        except NotExecuted:
+            ...  # certain: it did not happen
+        except OutcomeUnknown:
+            ...  # still open: a person has to look in the other system
 ```
 
-`recover` turns every action that was left at "started" into `unknown`, and closes the ones that
-never started. Call it once, when no other process is running actions. Otherwise it would call a
-running action unknown.
+What `recover` does depends on where the action stood:
+
+| It was | After `recover` | Why |
+|---|---|---|
+| `proposed` | `denied`, and the key is free | It never started, so nothing happened |
+| `waiting` | `waiting` | The approval is in the store. A person can still decide |
+| `started` | `unknown`, and the key stays taken | The handler may have finished its work |
+| `unverified`, `unknown` | The same | Only the other system knows. That is what `reconcile` is for |
+| Ended | The same | |
+
+Call it once, when no other process is running actions. Otherwise it would call a running action
+unknown.
 
 `reconcile` asks your system: did you see this key? [What the answers do](states.md#getting-out-of-unknown).
 
-On the command line: `causeway reconcile --app your_app.app:build --store FILE --recover`.
+## Two kinds of factory
+
+On the command line, `causeway reconcile` does the loop above. `--app` names a function, and there are
+two kinds:
+
+| The function returns | You write | Good for |
+|---|---|---|
+| An `AppSpec`, by custom `build` | `causeway reconcile --app your_app.app:build --store state.db --key-file state.key --recover` | A laptop. The command makes a platform around it, with the store and the key that you name |
+| A `Platform`, by custom `live` | `causeway reconcile --app your_app.app:live --recover` | Everything real. It brings its own store and keys. `--store` and `--key-file` are then an error |
+
+The key matters as much as the store. The idempotency key that reaches the store and your payment system
+is made with the signer's secret, `tag_key`. If that changed with a restart, the same request would look
+new and could run a second time. So a platform does not start on a durable store with a key that was made
+up for this process. `openssl rand -hex 32 > state.key && chmod 600 state.key` makes one for a laptop.
+
+Real systems need `live`:
+
+```python
+def live() -> Platform:
+    return Platform.build(
+        build(),
+        environment="production",
+        store=SqliteStore("state.db"),
+        signer=EcdsaSigner(
+            active_key_id="2026-12", private_key=key_service.private(), tag_key=key_service.tag()
+        ),
+        ...
+    )
+```
+
+You may rotate the signing key. Keep `tag_key` the same for as long as a request could be repeated.
 
 ## Try it
 

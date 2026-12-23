@@ -169,6 +169,9 @@ print("result:", receipt.result_class, receipt.external_ref)
 result: success refund/1b0df9f3f191ff1d6f4cbf5d77709dedccea36eebd758ec11a46703bd7497ac2
 ```
 
+The vote is tied to this exact packet: if anything in it changes, the vote is worth nothing. It does not
+prove that the person read it with care.
+
 Making the same call with the same key finishes the action that was waiting. It does not start
 a second one. The key belongs to the thing you want done, so build it from the order or the
 request and never from the clock.
@@ -178,7 +181,7 @@ request and never from the clock.
 ```python run
 for event in platform.store.events():
     print(event.sequence, event.event_type)
-platform.store.verify()  # raises if any event was changed, removed or moved
+platform.store.verify()  # raises if the events do not fit together
 ```
 
 ```text output

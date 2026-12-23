@@ -7,18 +7,18 @@
 
 The chart shows every legal move. The store refuses any other. A test makes each move really
 happen, and [the script that draws the chart](../tools/charts.py) fails if the chart and the code
-disagree.
+disagree. A move that is missing on either side stops it.
 
 | State | What is true | Can it still change? |
 |---|---|---|
 | `proposed` | Written down, not decided | Yes |
 | `waiting` | A person has to decide. Nothing has happened | Yes |
 | `started` | The handler may be running | Yes |
-| `succeeded` | It happened, and a check confirmed it if the action has one | No |
+| `succeeded` | The handler said yes. If the action has a verifier, it agreed. If not, nobody checked. Only plain reads may go without one | No |
 | `unverified` | The handler said yes. The check afterwards did not | Only by reconciling |
 | `unknown` | It broke off part way. It may have happened | Only by reconciling |
 | `denied` | A rule, a fact, a limit or a person said no. Or the process died before the start | No |
-| `stale` | It was waiting, and then the world changed | No |
+| `stale` | It was waiting. Then the world changed, no answer came in time, or the run ended | No |
 | `not_executed` | It is certain that nothing happened | No |
 
 ## The key
@@ -49,11 +49,15 @@ If you are not sure, let the error through. A wrong `NotExecuted` is how somethi
 ## Getting out of unknown
 
 `platform.guard.reconcile(action_id)` asks your `reconciler`: did you see this key? It answers
-`True`, `False` or `None`. `None` means it cannot tell yet, and the action stays unknown. Money in
-an unknown action still counts against its limit, because it may have moved.
+`True`, `False` or `None`. `None` means it cannot tell yet, and the action stays unknown. 
+
+The amount of an unknown or unverified action counts against its limit, because the money may have
+moved. It stops counting in two cases: the action is settled as `not_executed`, or it started so long
+ago that it is outside the window of the limit, as any other payment would be. So a limit of 50,000 a
+day has room again the next day, while yesterday's payment may still be unknown.
 
 If the answer is `False`, the action becomes `not_executed` and the same step of a run may ask once
 more. That is a new action. It gets every check again, and a new approval if a person is needed.
 
-`causeway reconcile --app your_app.app:build --store FILE` does this for all of them. See
+`causeway reconcile` does this for all of them. See
 [operate and handle an incident](../guides/operate-and-handle-incidents.md).

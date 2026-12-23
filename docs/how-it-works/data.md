@@ -59,6 +59,23 @@ Before any rule, limit or person looks at the action, the guard puts the real va
 
 For some labels even "there is something here" says too much. There the agent sees `[withheld]`.
 
+## A right guess looks like a wrong one
+
+An agent that cannot read a value can still guess. It can write 32 possible diagnoses into one message
+and see whether the message is refused. In an earlier build it was refused exactly when one of them was
+right. Six calls were enough to find a hidden medication among 64.
+
+So the guard compares what an agent writes only with values that this agent was **shown in clear**. If
+it was shown a value and types it out again without its token, the guard recognises it and treats it by
+its label. If it writes a value it was never shown, nothing changes that the agent could notice: no
+refusal, no label, no token. The match goes into the protected record. A person can count them. One is
+usually innocent, because users type such things into their request. Many, from one person about one
+patient, look like guessing.
+
+Nothing is lost by this. A value that nobody showed the agent cannot be copied by it. What stays open is
+in the [threat model](../threat-model.md#guessing-a-hidden-value), and the options we did not take are in
+[decision 0016](../decisions/0016-a-guess-is-not-confirmed.md).
+
 ## If a model may see the value
 
 You can clear a model for a label, in its `ModelCard`. The provider's agreements must cover it,

@@ -36,7 +36,7 @@ class ConsentFacts:
   tell an employer.
 - `ref` must be something a person can look up later.
 - Do not cache longer than the shortest `max_age` that your rules use.
-- The guard asks twice when an action waits: before the wait and just before the effect.
+- The guard asks twice: when the action is proposed, and again just before the effect.
 
 ## The store
 
@@ -60,6 +60,13 @@ members.
 
 `tag_key` is a second secret. It makes the tokens and the references to people. Without it, someone
 with the evidence could test guesses such as "is this social security number in here?".
+
+**`tag_key` is part of idempotency.** A stored idempotency key is a tag made with it. Give the same
+`tag_key` at every start, for as long as you keep the store, also when you replace signing keys. With
+another one, every repeat looks new and the payment goes out twice. A platform does not start on a
+durable store with a key that was made up for this process, or with another `tag_key` than the store
+was filled with.
+
 
 ## Credentials
 
@@ -175,12 +182,21 @@ ends up in the conversation.
 **Over MCP**, start the guard as its own process and give the agent only the pipe.
 
 ```console
-$ causeway serve-mcp --app your_app.app:build --session session.json --store state.db
+$ causeway serve-mcp --app your_app.app:build --session session.json \
+      --store state.db --key-file state.key
 ```
+
+`state.key` holds 32 or more random characters, readable by its owner only. For production, let `--app`
+return a `Platform` that you built with your own signer, and leave out both options.
+[Both kinds of factory](../how-it-works/crash-and-recovery.md#two-kinds-of-factory).
 
 The session file says who the server acts for, for which purpose and about whom. A tool call that
 tries to name another person is a call with an unknown argument. Whoever starts the server must
 have signed that person in.
+
+It also needs an `id`. Keep it when the server restarts, and the client can repeat a call without a
+second effect. Give each new conversation a new one, because the same call in the same session
+happens once.
 
 This is **separation, not isolation**. Under the same operating system user, the agent's code can
 read the server's files. Start the server as another user, and the wall is real.
@@ -191,4 +207,5 @@ read the server's files. Start the server as another user, and the wall is real.
 - Make the handler time out after the effect. Run it again with the same key. Look in the other
   system: once.
 - Turn the judge off. Actions with side effects must stop.
-- Kill the process in the middle. Start it, run `recover`, then `reconcile`.
+- Kill the process in the middle. Start it, run `recover`, then `reconcile`. Send the same call again,
+  and look in the other system: once.

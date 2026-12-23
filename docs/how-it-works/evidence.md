@@ -12,10 +12,12 @@ cannot be made.
 
 Every event carries the hash of the one before it. Change one event and its hash no longer fits
 the next. Remove one from the middle and there is a gap. `platform.store.verify()` recomputes it.
+It is a check of **consistency**: do these events fit together?
 
 The chain alone has a weakness, and it is not small. Whoever can write to the database can cut the
-last hundred events off, or rebuild the whole chain with new hashes. Both results are perfectly
-consistent.
+last hundred events off, put last week's backup in its place, or rebuild the whole chain with new
+hashes. All three results are perfectly consistent, and `verify()` accepts them. An anchor catches all
+three.
 
 ## The anchor
 

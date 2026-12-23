@@ -5,7 +5,8 @@
 A new core. It is not compatible with 0.1. Code written for 0.1 has to be changed.
 
 **Why.** We attacked 0.1 and it failed in eleven ways.
-[What went wrong, and what holds now](docs/what-the-first-version-got-wrong.md).
+[What went wrong, and what holds now](docs/what-the-first-version-got-wrong.md). Then 0.2 was attacked
+before its release. [What that found](docs/what-the-second-attack-found.md).
 
 ### Added
 

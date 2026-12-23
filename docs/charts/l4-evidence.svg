@@ -44,17 +44,18 @@
 <text x="58" y="426.6" font-size="15" fill="#1f2328">Protected detail was swapped for other</text>
 <text x="58" y="446.4" font-size="15" fill="#1f2328">detail</text>
 <text x="44" y="475.2" font-size="16" fill="#1f2328" font-weight="650">•</text>
-<text x="58" y="475.2" font-size="15" fill="#1f2328">With an anchor: the end was cut off, or</text>
-<text x="58" y="495" font-size="15" fill="#1f2328">the whole chain was rebuilt</text>
-<text x="44" y="523.8" font-size="16" fill="#1f2328" font-weight="650">•</text>
-<text x="58" y="523.8" font-size="15" fill="#1f2328">An action started, even if the process</text>
-<text x="58" y="543.6" font-size="15" fill="#1f2328">died in the middle</text>
-<text x="44" y="572.4" font-size="16" fill="#1f2328" font-weight="650">•</text>
-<text x="58" y="572.4" font-size="15" fill="#1f2328">Who opened protected detail, and the</text>
-<text x="58" y="592.2" font-size="15" fill="#1f2328">reason they gave</text>
-<text x="44" y="621" font-size="16" fill="#1f2328" font-weight="650">•</text>
-<text x="58" y="621" font-size="15" fill="#1f2328">That content was disposed of, and on</text>
-<text x="58" y="640.8" font-size="15" fill="#1f2328">whose authority</text>
+<text x="58" y="475.2" font-size="15" fill="#1f2328">With an anchor: the end was cut off, an</text>
+<text x="58" y="495" font-size="15" fill="#1f2328">older copy was put back, or the chain</text>
+<text x="58" y="514.8" font-size="15" fill="#1f2328">was rebuilt</text>
+<text x="44" y="543.6" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="58" y="543.6" font-size="15" fill="#1f2328">An action started, even if the process</text>
+<text x="58" y="563.4" font-size="15" fill="#1f2328">died in the middle</text>
+<text x="44" y="592.2" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="58" y="592.2" font-size="15" fill="#1f2328">Who opened protected detail, and the</text>
+<text x="58" y="612" font-size="15" fill="#1f2328">reason they gave</text>
+<text x="44" y="640.8" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="58" y="640.8" font-size="15" fill="#1f2328">That content was disposed of, and on</text>
+<text x="58" y="660.6" font-size="15" fill="#1f2328">whose authority</text>
 <text x="386" y="378" font-size="16" fill="#1f2328" font-weight="650">•</text>
 <text x="400" y="378" font-size="15" fill="#1f2328">That an event was true when it was</text>
 <text x="400" y="397.8" font-size="15" fill="#1f2328">written</text>

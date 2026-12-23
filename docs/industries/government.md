@@ -10,7 +10,7 @@ The profile: [`profiles/government`](../../src/causeway/profiles/government)
 
 A wage file says that a person has income they did not report. The agent drafts a notice that reduces
 the benefit. It is refused, because nobody checked the match with the employer and the person had no
-time to answer. When both are done, a named official reads the letter itself and decides.
+time to answer. When both are done, a named official gets the letter itself and decides.
 
 The agent tried once more and left the match out of the letter. That did not help. The guard asks the
 case system about the case, and does not read what the agent says about it.

@@ -96,5 +96,7 @@ Now a script fills in every count and runs every example. A test fails when a pa
 
 ## What we expect
 
+A second attack, on 0.2 before its release, [found about 30 more](what-the-second-attack-found.md).
+
 There are holes in 0.2 that we have not found. The [threat model](threat-model.md) lists the ones we
 know and did not close. If you find another, a small failing example is the best present.

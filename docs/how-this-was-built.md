@@ -44,7 +44,9 @@ A plan that looks right is not right. These are from the advisor's reading of th
 - A credential service that was down used up the approval. The credential is now fetched before the
   approval is spent.
 
-TODO-LEAD: findings of the last review round, and how many were fixed, accepted or rejected.
+Then two agents who had not seen the work before attacked the finished code, and another vendor's model
+read it. They found about 30 more, with every test green. [What the second attack
+found](what-the-second-attack-found.md).
 
 ## What is hard to trust, and what we did about it
 

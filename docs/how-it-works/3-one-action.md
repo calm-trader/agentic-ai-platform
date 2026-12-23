@@ -22,12 +22,26 @@ them on the side. In 0.1 they could, and a limit checked one number while the pa
 If the rules and facts already say no, no data goes to a model.
 
 **A person is asked last.** Nobody has to look at a request that a rule would refuse anyway. And
-the person sees values, not tokens.
+the person is given values, not tokens.
 
 **Everything is checked again after the wait.** An approval may take an hour. In that hour consent
 can be withdrawn, a rule can change, a new version can be deployed, someone can pull the switch.
-So the guard reads the facts again and decides again. If anything got stricter, the action ends.
-A yes does not outlive its reason.
+So the guard looks again. If anything got stricter, the action ends. A yes does not outlive its reason.
+
+| Looked at again after the wait | |
+|---|---|
+| Switches, for this action, its domain and the tenant | At the start and once more just before the effect |
+| The envelope | Is the signature good, and was it live when the action was proposed? |
+| The capability | Is it still the same version? |
+| The votes | Are there enough, from the right roles, and is no approver in conflict? |
+| The packet | Would it read the same today? |
+| The facts | Fetched again from your systems |
+| The rules | Decided again, on the rules of now |
+| The limits | Taken in the transaction that starts the action |
+
+**One thing is not asked again: the judge.** The guard uses the answers that the model gave when the
+action was proposed. The arguments have not changed since, so the question would be the same. A better
+judge that you connect in the meantime does not look at actions that already wait.
 
 **The start is written before the effect.** One transaction checks the limits, spends the
 approval and writes "started". Only then does the handler run. That order is why a crash

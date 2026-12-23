@@ -7,7 +7,8 @@ out of it.
 
 Causeway is a Python framework that puts a gate between the agent and your systems. The agent
 asks for one named action. Code checks the rules, asks your records, and stops for a person
-when a person must decide. What happened goes into a record that shows if it was changed.
+when a person must decide. What happened goes into a record, and with a signed
+note kept elsewhere a change to that record can be found.
 
 ![Four inputs go into the guard: a proposal from the agent, a signal from a second model, a fact from your records, and an approval from a person. The guard allows, waits or refuses.](docs/charts/l0-idea.svg)
 
@@ -104,7 +105,7 @@ does and what you must do.
 
 | Claim | How to check it |
 |---|---|
-| The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->2,712<!-- /fact --> tests |
+| The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->2,727<!-- /fact --> tests |
 | Your own app is guarded, and not only the examples | `causeway conformance --app your_app.app:build` attacks it with <!-- fact:checks.count -->56<!-- /fact --> checks. [The list](docs/reference/checks.md) |
 | Each step of the guard is needed | A test takes out one step at a time and shows what goes wrong. [The steps](docs/reference/guard-steps.md) |
 | The holes of version 0.1 are closed | `make holes` runs the eleven old attacks against 0.1 and against this version |
@@ -126,18 +127,23 @@ Three of them:
 The [full table](docs/what-the-first-version-got-wrong.md) names the cause, the fix and the test
 that now fails if the hole comes back.
 
+Then we attacked 0.2 before its release, with all tests green, and reviewers found about 30 more.
+[What the second attack found](docs/what-the-second-attack-found.md) says which kind of hole each layer
+of checking cannot see. If you read one page about testing here, read that one.
+
 ## Limits you should know first
 
 - **Hostile code in the same process is not contained.** The guard contains a model that has
   been fooled. For agent code you do not trust, run the guard as another operating system
   user. See the [threat model](docs/threat-model.md).
-- **The record shows tampering. It does not prevent it**, and it cannot prove that a system
-  told the truth.
+- **The record can show tampering. It does not prevent it.** Without a signed anchor kept somewhere
+  else, an older copy put in its place looks fine. And it cannot prove that a system told the truth.
 - **It does not make you meet a law.** It supports controls. Your organisation must do the
   rest, and each profile lists that part. Nothing here is legal advice.
 - **It is version 0.2, and has not run in production anywhere.** The store is SQLite on one
   machine. The model judge in this repository is a stand-in for tests.
-- **A person can approve the wrong thing.** The screen shows the truth. Somebody has to read it.
+- **A person can approve the wrong thing.** The packet holds what your records say. A vote is
+  tied to that packet, and does not prove that somebody read it.
 
 ## Where to go next
 

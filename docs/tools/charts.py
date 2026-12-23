@@ -228,7 +228,7 @@ COMMIT_GROUPS: tuple[Group, ...] = (
     (
         COMMIT_STEPS[0:4],
         "Is it all still true?",
-        "Votes, facts, rules and switches are read again.",
+        "Votes, facts, rules and switches are read again. The judge is not asked again.",
         "Consent withdrawn meanwhile",
     ),
     (
@@ -295,7 +295,7 @@ def one_action() -> Chart:
         y = block(group, y)
     c.arrow((middle, y), (middle, y + 22))
     c.person(x, y + 24, w, 74, "A reviewer, if the rules ask for one",
-             "Sees the real values. Can take hours. Silence means no.")
+             "Gets the real values. Can take hours. Silence means no.")
     y += 100
     for group in COMMIT_GROUPS[:2]:
         y = block(group, y)
@@ -305,11 +305,15 @@ def one_action() -> Chart:
     y += 14
     for group in COMMIT_GROUPS[2:]:
         y = block(group, y)
-    c.arrow((middle - 100, y), (middle - 100, y + 28))
-    c.arrow((middle + 100, y), (middle + 100, y + 14), (552, y + 14), (552, y + 28))
-    c.paper(x, y + 30, 324, 66, "Receipt", "it happened, and it was confirmed")
-    c.guard(412, y + 30, 280, 66, "Outcome unknown", "recorded as doubt, never retried")
-    c.note(y + 118, "Every red stop means that nothing happened outside.")
+    c.arrow((132, y), (132, y + 28))
+    c.arrow((360, y), (360, y + 28))
+    c.arrow((430, y), (430, y + 14), (588, y + 14), (588, y + 28))
+    c.paper(28, y + 30, 208, 104, "Receipt",
+            "The handler said yes. If there is a check, it agreed.")
+    c.guard(256, y + 30, 208, 104, "Unverified", "The handler said yes. The check did not agree.")
+    c.guard(484, y + 30, 208, 104, "Unknown", "It broke off. It may have happened.")
+    c.note(y + 156, "Every red stop means that nothing happened outside. Unverified and unknown "
+                    "are recorded as doubt, and not tried again.")
     return c
 
 
@@ -328,8 +332,8 @@ def states() -> Chart:
     c.person(254, 190, 212, 76, "Waiting", "for a person")
     c.refuse(508, 190, 170, 76, "Stale", "approved, then the world changed")
     c.guard(254, 336, 212, 70, "Started", "written before the effect")
-    c.paper(28, 494, 150, 84, "Succeeded", "confirmed")
-    c.guard(194, 494, 158, 84, "Unverified", "ran, could not be confirmed")
+    c.paper(28, 494, 150, 84, "Succeeded", "yes, and any check agreed")
+    c.guard(194, 494, 158, 84, "Unverified", "said yes, check did not agree")
     c.guard(368, 494, 158, 84, "Unknown", "broke off part way")
     c.refuse(542, 494, 150, 84, "Not executed", "certain: nothing landed")
     c.guard(194, 632, 332, 62, "Reconcile", "ask the other system by its key", align="middle")
@@ -344,7 +348,8 @@ def states() -> Chart:
     c.arrow((468, 228), (506, 228), kind="refuse")
     c.arrow((360, 268), (360, 334), label="approved, and\nchecked again", at=(372, 298),
             anchor="start")
-    drawn |= {(s.STARTED, after) for after in TRANSITIONS[s.STARTED]}
+    drawn |= {(s.STARTED, s.SUCCEEDED), (s.STARTED, s.UNVERIFIED), (s.STARTED, s.UNKNOWN)}
+    drawn |= {(s.STARTED, s.NOT_EXECUTED)}  # by hand, or this part would agree with any code
     c.arrow((276, 408), (276, 440), (103, 440), (103, 492))
     c.arrow((330, 408), (330, 466), (273, 466), (273, 492))
     c.arrow((390, 408), (390, 466), (447, 466), (447, 492))
@@ -431,21 +436,23 @@ def data() -> Chart:
     c.person(188, 852, 160, 68, "Reviewer", "real value")
 
     x = 372
-    c.zone(x, 74, 320, 226, "Tokens", "guard")
+    c.zone(x, 74, 320, 288, "Tokens", "guard")
     y = c.para(x + 16, 124, 288, "The same value gives the same token, so the agent can tell that "
                "two fields match.", size=SMALL) + 10
     y = c.para(x + 16, y, 288, "A token from another run, or one the model made up, is refused.",
                size=SMALL) + 10
-    c.para(x + 16, y, 288, "For some labels even the token says too much. Then it is just "
-           "[withheld].", size=SMALL)
-    c.zone(x, 332, 320, 244, "If a model is cleared to see it", "model")
-    y = c.para(x + 16, 382, 288, "Then the run is marked: it has seen this label in clear.",
+    y = c.para(x + 16, y, 288, "For some labels even the token says too much. Then it is just "
+               "[withheld].", size=SMALL) + 10
+    c.para(x + 16, y, 288, "If the agent guesses a value it was never shown, the guard does not "
+           "tell it whether the guess is right.", size=SMALL)
+    c.zone(x, 376, 320, 244, "If a model is cleared to see it", "model")
+    y = c.para(x + 16, 426, 288, "Then the run is marked: it has seen this label in clear.",
                size=SMALL) + 10
     y = c.para(x + 16, y, 288, "From then on it may only send to places that accept the label. A "
                "model can restate what it read in words no pattern finds.", size=SMALL) + 10
     c.para(x + 16, y, 288, "The mark never comes off.", size=SMALL)
-    c.refuse(x, 604, 320, 74, "Wrong place", "label not accepted, or the run is marked")
-    c.arrow((330, 744), (532, 744), (532, 680), kind="refuse")
+    c.refuse(x, 638, 320, 70, "Wrong place", "label not accepted, or the run is marked")
+    c.arrow((330, 744), (532, 744), (532, 710), kind="refuse")
     c.store(x, 780, 320, 140, "Evidence", "Open part: no value and no token.\nProtected part: "
             "the value. Every read of it is recorded.")
     c.arrow((330, 786), (350, 786), (350, 850), (370, 850))
@@ -486,7 +493,7 @@ def evidence() -> Chart:
     points(44, (
         "An event was changed, removed or moved",
         "Protected detail was swapped for other detail",
-        "With an anchor: the end was cut off, or the whole chain was rebuilt",
+        "With an anchor: the end was cut off, an older copy was put back, or the chain was rebuilt",
         "An action started, even if the process died in the middle",
         "Who opened protected detail, and the reason they gave",
         "That content was disposed of, and on whose authority",
@@ -622,6 +629,7 @@ def financial() -> Chart:
     j.send(2, 1, "Yes to all, for both", kind="record")
     j.do(1, "guard", "Who set up this payee?", "not the person asking, so it may go on",
          wide=1.5)
+    j.do(1, "guard", "Room under the limit?", "for each one alone, yes", wide=1.5)
     j.send(1, 3, "Payee name, end of the account number, amount")
     j.send(3, 1, "Two different people approve A, and B", kind="person")
     j.time("both press go at the same moment")
@@ -630,8 +638,8 @@ def financial() -> Chart:
     j.send(1, 2, "Pay A, once, with this key")
     j.do(1, "refuse", "Wire B is refused", "Limit reached. It does not matter which was first.",
          wide=1.5)
-    c.note(j.end(), "If the limit were counted anywhere but in the starting transaction, "
-              "both could pass it at once.")
+    c.note(j.end(), "What is over the limit already stops before anyone is asked. Two that each "
+              "still fit can both be approved. The limit is taken only at the start.")
     return c
 
 
@@ -738,7 +746,7 @@ def where() -> Chart:
         ("A model fooled by a document", "contained", "contained"),
         ("Hostile code in the agent", "NOT contained", "contained"),
         ("Hostile code in the guard", "NOT contained", "NOT contained"),
-        ("Someone who edits the store", "can be found", "can be found"),
+        ("Someone who edits the store", "edit found, if anchored", "edit found, if anchored"),
     )
     y = 430
     c.text(286, y, "Same process", size=SMALL, bold=True, colour=MUTED)

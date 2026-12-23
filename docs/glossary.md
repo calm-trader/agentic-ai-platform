@@ -27,12 +27,12 @@ Short meanings, in the sense used here.
 | **Guard** | The code every action goes through. The only supported way to an effect |
 | **Guardrail pack** | Rules of the organisation that no application can loosen |
 | **Handler** | Your function that does the real work |
-| **Idempotency key** | The name of one intended effect. The same key never has two effects |
+| **Idempotency key** | The name of one intended effect. The same key never has two effects, as long as `tag_key` stays the same |
 | **Judge** | The model that answers narrow questions for the guard |
 | **Label** | The kind of protected data a value is |
 | **Model supervisor** | A model that criticises a proposal. Not a supervisor or principal under FINRA rules |
 | **Obligation** | Something that must also happen before or after an allowed action |
-| **Packet** | What an approver sees. The guard makes it |
+| **Packet** | What is put before an approver. The guard makes it, and each vote is tied to one |
 | **Profile** | A folder of labels, purposes, guardrails, retention times and sources for one industry |
 | **Proposal** | What an agent asks for. Trusted for nothing |
 | **Purpose** | The reason for using data or acting. From a fixed list |

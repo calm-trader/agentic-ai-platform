@@ -81,6 +81,18 @@ def test_charts_are_the_ones_the_script_draws() -> None:
     assert _load("charts").main(["--check"]) == 0
 
 
+def test_the_states_chart_fails_when_a_move_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It once read the moves after "started" from the table it was compared with."""
+    charts = _load("charts")
+    for before, after in charts.TRANSITIONS.items():
+        for gone in after:
+            fewer = {**charts.TRANSITIONS, before: after - {gone}}
+            with monkeypatch.context() as patch:
+                patch.setattr(charts, "TRANSITIONS", fewer)
+                with pytest.raises(ValueError, match="differ"):
+                    charts.states()
+
+
 # -- links and pictures ---------------------------------------------------------
 
 
@@ -151,7 +163,7 @@ def test_named_checks_and_rules_exist(page: Path) -> None:
 def _commands(page: Path) -> Iterator[str]:
     text = page.read_text(encoding="utf-8")
     for language, _, body in FENCE.findall(text):
-        for line in body.splitlines():
+        for line in re.sub(r"\\\n\s*", "", body).splitlines():  # a \ goes on with the line
             line = line.removeprefix("$ ").removeprefix("- run: ")
             if language in ("console", "yaml") and line.startswith("causeway "):
                 yield line
@@ -211,7 +223,7 @@ def _identifiers() -> set[str]:
 
 
 NAMES = _identifiers()
-OUTSIDE = {"crypto", "dev", "hipaa", "if"}
+OUTSIDE = {"crypto", "dev", "hipaa", "if", "permit_clark", "usd", "Usd"}
 """Words in code marks that are not ours: examples of what someone else might write."""
 
 

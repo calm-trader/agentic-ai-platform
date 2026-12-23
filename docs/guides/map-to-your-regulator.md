@@ -61,7 +61,7 @@ for your application.
 
 **Who is accountable for a decision?** Your organisation decides that. The record names the person who
 asked and each person who approved. It never names a model as the one who decided. The deciding official in the government
-example signs the letter that goes out.
+example is named on the letter that goes out.
 
 **Can the AI approve something?** No. An approver must be a person, signed in with two factors,
 with the right role, and not the one who asked. The framework has *model supervisors*. They are
@@ -69,7 +69,8 @@ models that criticise a proposal. They cannot vote. They are not supervisors or 
 sense of FINRA rules.
 
 **Can we show what happened in March?** Yes: who asked, for what purpose, which rules in which
-version, which facts with their record numbers, who approved, what they saw, and how it ended. As
+version, which facts with their record numbers, who approved, the exact
+packet their vote is tied to, and how it ended. Not whether they read it. As
 long as the retention time runs.
 
 **Is the audit log tamper-proof?** No. It is tamper-evident, and only together with an anchor that
@@ -96,7 +97,7 @@ undo it.
 | The controls, tested | `causeway conformance --app ... --json` |
 | Rules, and who agreed to a change | The policy pack in git, and `causeway policy diff` |
 | A sample of cases | `forensic_package` for each run |
-| Proof that the log was not cut | [Three files they can check alone](hand-evidence-to-an-auditor.md) |
+| Proof that the log was not cut before the last anchor | [Three files they can check alone](hand-evidence-to-an-auditor.md) |
 | The inventory entry | `UseCase` in the `AppSpec`: owner, impact, next review |
 | What is not covered | The `you_must` lines, and the [threat model](../threat-model.md) |
 

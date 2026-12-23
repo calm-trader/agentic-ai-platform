@@ -49,8 +49,8 @@
 <text x="286" y="540" font-size="16" fill="#b3261e" font-weight="650">NOT contained</text>
 <text x="500" y="540" font-size="16" fill="#b3261e" font-weight="650">NOT contained</text>
 <text x="28" y="578" font-size="15" fill="#1f2328">Someone who edits the store</text>
-<text x="286" y="578" font-size="16" fill="#1f2328" font-weight="650">can be found</text>
-<text x="500" y="578" font-size="16" fill="#1f2328" font-weight="650">can be found</text>
+<text x="286" y="578" font-size="16" fill="#1f2328" font-weight="650">edit found, if anchored</text>
+<text x="500" y="578" font-size="16" fill="#1f2328" font-weight="650">edit found, if anchored</text>
 <text x="28" y="624" font-size="16" fill="#1f2328" font-weight="650">The tool server gives you two processes. Only</text>
 <text x="28" y="645" font-size="16" fill="#1f2328" font-weight="650">your deployment can give them two identities.</text>
 </svg>

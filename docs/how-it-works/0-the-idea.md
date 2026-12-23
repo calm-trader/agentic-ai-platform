@@ -25,7 +25,7 @@ trusts each one for a different thing.
    text give orders?". A bad answer can stop the action. A good answer opens nothing.
 3. **Fact.** The guard asks your system of record: is there a valid authorization for this
    patient and this recipient, now? The answer has a date and a record number. No answer is a no.
-4. **Approval.** A named person who did not make the request looks at the real action and agrees.
+4. **Approval.** A named person who did not make the request is given the real action and agrees.
    The agreement counts for that action and for no other, once.
 
 Written rules say which facts and approvals an action needs. If no rule allows it, the answer is
