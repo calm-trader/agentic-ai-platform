@@ -42,6 +42,7 @@ from ..knowledge.memory import MemoryEntry, MemoryScope
 from ..knowledge.retrieval import RetrievalResult
 from ..registry.capability import ArgumentSpec, ArgumentType
 from ..runtime.budgets import BudgetLedger
+from ..runtime.workflow import ENDED, RunState, RunStatus
 from ..verify.falsify import FalsificationReport, FalsificationSuite
 from ..verify.supervisors import BoardDecision, ReviewCase, Supervisor, SupervisorBoard
 
@@ -227,6 +228,67 @@ class AgentRun:
             yield
         finally:
             self._step_capabilities = before
+
+    # -- ending ---------------------------------------------------------------
+
+    def end(self, *, reason: str = "") -> RunState:
+        """End this run, for every process that holds it. Calling it again changes nothing.
+
+        From here on the guard refuses any action of the run, and what waited for an
+        approval is closed. An action that had already started is not undone: it finishes,
+        or is settled with ``reconcile``. A workflow that was still going is cancelled.
+        """
+        raw = self.platform.store.load_run(self.run_id)
+        if raw is None:
+            state = RunState(
+                run_id=self.run_id,
+                workflow_id="",
+                workflow_version="",
+                status=RunStatus.COMPLETED,
+                current_step="",
+                owner=self.identity(),
+            )
+        else:
+            state = RunState.from_json(raw)
+            if state.status not in ENDED:
+                state.status, state.error = RunStatus.CANCELLED, "cancelled"
+        return self.close(state, detail=reason)
+
+    def close(self, state: RunState, *, detail: str = "") -> RunState:
+        """The one way a run ends. The workflow runner calls it with the final state; you
+        want ``end``.
+
+        The end is stored first. Every action checks for it after it is on file and before
+        it waits or starts, so whatever the sweep below misses still finds out. If this
+        stops halfway, calling it again does the rest. Returns the end that is on file,
+        which is an earlier one if someone else was first.
+        """
+        if state.status not in ENDED:
+            raise ContractViolation("a run is closed with a final status")
+        self.budget.pause()
+        state.budget = self.budget.snapshot()
+        store = self.platform.store
+        try:
+            store.save_run(self.run_id, state.as_json())
+        except ContractViolation:
+            raw = store.load_run(self.run_id)
+            if raw is None or raw["status"] not in ENDED:
+                raise
+            state = RunState.from_json(raw)
+        self.pending = None
+        self.platform.guard.end_run(self.run_id, tenant=self.tenant)
+        ends = (events.RUN_FINISHED, events.RUN_FAILED)
+        if not any(event.event_type in ends for event in store.events(run_id=self.run_id)):
+            self.record(
+                events.RUN_FINISHED if state.status is RunStatus.COMPLETED else events.RUN_FAILED,
+                {
+                    "status": state.status.value,
+                    "step": state.current_step,
+                    "steps": len(state.history),
+                },
+                protected={"error": state.error, "detail": detail, "budget": state.budget},
+            )
+        return state
 
     # -- judging --------------------------------------------------------------
 

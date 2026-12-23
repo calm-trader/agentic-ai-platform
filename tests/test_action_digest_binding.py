@@ -134,8 +134,9 @@ def test_nobody_can_hand_the_guard_a_decision() -> None:
         "resume": {"action_id", "run_id"},
         "reconcile": {"action_id"},
         "recover": set(),
+        "end_run": {"run_id", "tenant"},
     }
-    reads = {"simulate", "vault", "forget"}
+    reads = {"simulate", "vault"}
     public = {
         name
         for name, item in vars(TransactionGuard).items()

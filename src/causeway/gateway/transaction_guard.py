@@ -404,17 +404,23 @@ class TransactionGuard:
         return tuple(found)
 
     def _abandon(self, record: ActionRecord, reason_code: str) -> ActionRecord:
-        """Close a proposal nobody is working on. It never started, so nothing happened,
-        and closing it frees its idempotency key."""
+        """Close an action that has not started. Nothing happened, and closing it frees
+        its idempotency key. An approval item closes with it."""
+        ended = reason_code == "run_ended"
+        code = PublicCode.NOT_PERMITTED if ended else PublicCode.UNAVAILABLE
         return self._store.move_action(
             record.intent.action_id,
-            expected=ActionStatus.PROPOSED,
-            to=ActionStatus.DENIED,
+            expected=record.status,
+            to=(
+                ActionStatus.STALE
+                if record.status is ActionStatus.WAITING
+                else ActionStatus.DENIED
+            ),
             events=[
                 self._event(
                     record.intent,
                     events.POLICY_DENIED,
-                    {"public_code": PublicCode.UNAVAILABLE.value, "retryable": True},
+                    {"public_code": code.value, "retryable": not ended},
                     protected={"reason_code": reason_code},
                 )
             ],
@@ -483,26 +489,46 @@ class TransactionGuard:
         the run saw, so its labels would be lost on them. That is why the guard refuses
         a new action of an ended run instead.
         """
+        if self._has_ended(run_id):
+            # Another process may have ended it. Then this copy goes too.
+            self._vaults.pop(run_id, None)
+            raise ContractViolation("this run has ended, and its tokens are gone")
         if run_id not in self._vaults:
-            state = self._store.load_run(run_id)
-            if state is not None and state.get("status") in ENDED:
-                raise ContractViolation("this run has ended, and its tokens are gone")
             self._vaults[run_id] = TokenVault(self._signer, run_id, self._labels)
         return self._vaults[run_id]
 
-    def forget(self, run_id: str) -> None:
-        """Drop the protected values held for a run. The workflow runner calls this once
-        the run's end is on file. Evidence and receipts do not need them."""
+    def _has_ended(self, run_id: str) -> bool:
+        """Read from the store each time, because another process may have ended it."""
+        state = self._store.load_run(run_id)
+        return state is not None and state.get("status") in ENDED
+
+    def end_run(self, run_id: str, *, tenant: str) -> None:
+        """Close what a run left open, and drop the protected values held for it.
+
+        ``AgentRun.end`` calls this once the end is on file. Evidence and receipts do not
+        need the values. Proposals go first: one that starts to wait in the meantime is
+        then found among the waiting.
+        """
+        if not self._has_ended(run_id):
+            raise ContractViolation("end the run first, with AgentRun.end")
+        for status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
+            for record in self._store.actions(status=status, tenant=tenant):
+                if record.intent.run_id == run_id:
+                    # It may move first. Then it started before this, or it closed itself.
+                    with suppress(ContractViolation):
+                        self._abandon(record, "run_ended")
         self._vaults.pop(run_id, None)
 
     def _output_vault(self, run_id: str) -> TokenVault:
         """The vault for what a finished handler returned.
 
-        The effect has happened, so this must not fail. An action may finish after its
-        run was cancelled, and then its output is masked and the values are not kept.
+        The effect has happened, so this must not fail. A run may end while its handler
+        works, and then the output is masked and the values are not kept.
         """
         try:
             return self.vault(run_id)
+        except StoreUnavailable:
+            return self._vaults.get(run_id) or TokenVault(self._signer, run_id, self._labels)
         except CausewayError:
             return TokenVault(self._signer, run_id, self._labels)
 
@@ -661,7 +687,8 @@ class TransactionGuard:
         attempt.capability = self._registry.get(attempt.capability_id)
 
     def _check_switches(self, attempt: Attempt) -> None:
-        """Refuse anything an operator has turned off."""
+        """Refuse anything an operator has turned off, and anything of a run that ended."""
+        self._check_run(attempt)
         body = attempt.delegation.body
         scope = self._store.switched_off(
             [
@@ -943,6 +970,7 @@ class TransactionGuard:
             or Obligation.REQUIRE_HUMAN_APPROVAL in ruling.obligations
         ):
             return
+        self._check_run(attempt)
         self._check_headroom(attempt)
         item = self._approvals.open(
             intent=attempt.act,
@@ -1077,8 +1105,14 @@ class TransactionGuard:
         )
         attempt.status = ActionStatus.STARTED
 
+    def _check_run(self, attempt: Attempt) -> None:
+        """An ended run acts no more, whichever process ended it."""
+        if self._has_ended(attempt.delegation.body.run_id):
+            raise PolicyDenied("this run has ended", reason_code="run_ended")
+
     def _recheck_switches(self, attempt: Attempt) -> None:
-        """The last look before the effect. An operator may have just pulled the plug."""
+        """The last look before the effect. An operator may have just pulled the plug, or
+        somebody ended the run."""
         self._check_switches(attempt)
 
     def _mint_credential(self, attempt: Attempt) -> None:

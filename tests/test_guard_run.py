@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from decimal import Decimal
 from typing import Any
@@ -12,6 +12,7 @@ import pytest
 from causeway.contracts.action import ResultClass
 from causeway.contracts.delegation import BreakGlass, Constraints
 from causeway.contracts.risk import RiskTier
+from causeway.contracts.store import ActionStatus
 from causeway.errors import (
     ApprovalRequired,
     AttenuationViolation,
@@ -23,16 +24,28 @@ from causeway.errors import (
 from causeway.evidence import events
 from causeway.evidence.replay import forensic_package
 from causeway.registry.capability import OutputSpec
-from causeway.runtime.workflow import RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
+from causeway.runtime.workflow import (
+    ENDED,
+    RESUMABLE,
+    RunState,
+    RunStatus,
+    Step,
+    StepOutcome,
+    Workflow,
+    WorkflowRunner,
+)
+from causeway.sdk import AgentRun
 from guard_kit import (
     CLERK,
     LEND,
     OTHER_CLERK,
     READ,
     REFUND,
+    SECOND_LEAD,
     SELL,
     WORKLOAD,
     Desk,
+    assert_says_little,
     fields_only,
     nothing_ran,
     raising,
@@ -365,32 +378,14 @@ def test_an_ended_run_starts_nothing_new(desk: Desk) -> None:
     remark = {**LEND, "remark": f"for {state.data['name']}"}
     for handle in (run, rejoined(desk, run)):
         assert desk.refused(lambda h=handle: h.act("lend_tool", remark, key="k-9")) == (  # type: ignore[misc]
-            "contract_violation"
+            "run_ended"
         )
         assert desk.refused(lambda h=handle: h.act("read_member", READ)) == (  # type: ignore[misc]
-            "contract_violation"
+            "run_ended"
         )
         with pytest.raises(ContractViolation):
             handle.recall("anything")
     assert len(desk.library.landed) == count and desk.guard._vaults == {}
-
-
-def test_an_action_that_outlives_its_cancelled_run_keeps_its_result(desk: Desk) -> None:
-    """The effect lands after the end. Masking its output must neither fail nor remember."""
-    masks = Desk(
-        desk.store,
-        change=fields_only(
-            "refund_deposit",
-            lambda c: replace(c, outputs=(OutputSpec("reference", "personal"),)),
-        ),
-    )
-    runner, run = WorkflowRunner(workflow(_refund, "refund_deposit")), masks.run()
-    state = runner.start(run)
-    masks.vote(state.pending_approval_id or "")
-    runner.cancel(run, reason="the member left")
-    receipt = masks.guard.resume(state.pending_action_id, run_id=run.run_id)
-    assert receipt.verified is True and receipt.output["reference"].startswith("[")
-    assert masks.guard._vaults == {}
 
 
 def test_a_run_that_meets_another_runs_doubt_is_not_stuck_on_it(desk: Desk) -> None:
@@ -405,3 +400,213 @@ def test_a_run_that_meets_another_runs_doubt_is_not_stuck_on_it(desk: Desk) -> N
     desk.guard.reconcile(state.pending_action_id)
     assert runner.resume(second).status is RunStatus.COMPLETED
     assert desk.library.did("lend_tool") == 1
+
+
+def in_another_process(desk: Desk) -> Desk:
+    """A second platform over the same store and systems, with its own memory."""
+    return Desk(desk.store, desk.library, now=desk.now)
+
+
+ENDS: Mapping[str, Callable[[AgentRun], RunState]] = {
+    "by hand": lambda run: run.end(reason="done"),
+    "by a workflow": lambda run: WorkflowRunner(
+        workflow(lambda r, state: StepOutcome.finish())
+    ).start(run),
+}
+
+
+@pytest.mark.parametrize("how", ENDS)
+def test_an_end_holds_everywhere(desk: Desk, how: str) -> None:
+    """In this process, in one that still holds the run, and after a restart."""
+    run, other = desk.run(), in_another_process(desk)
+    twin = AgentRun(other.platform, run.delegation, run.budget)
+    twin.act("read_member", READ)
+    assert run.run_id in other.guard._vaults
+    state = ENDS[how](run)
+    assert state.status is RunStatus.COMPLETED
+    landed = len(desk.library.landed)
+    for where, handle in (
+        (desk, run),
+        (other, twin),
+        (other, rejoined(other, run)),
+        (in_another_process(desk), None),
+    ):
+        handle = handle or rejoined(where, run)
+        for capability, asked in (("lend_tool", LEND), ("read_member", READ)):
+            call = lambda h=handle, c=capability, a=asked: h.act(c, a, key="k")  # noqa: E731
+            assert where.refused(call) == "run_ended"
+        with pytest.raises(ContractViolation):
+            handle.recall("anything")
+        assert run.run_id not in where.guard._vaults
+    assert len(desk.library.landed) == landed
+
+
+def test_ending_twice_changes_nothing(desk: Desk) -> None:
+    run = desk.run()
+    run.act("lend_tool", LEND, key="k")
+    first = run.end(reason="done")
+    count = len(desk.store.events())
+    assert run.end(reason="again") == first
+    assert WorkflowRunner(LENDING).cancel(run, reason="late") == first
+    assert len(desk.store.events()) == count
+    (event,) = desk.events(events.RUN_FINISHED)
+    detail = desk.store.protected(event.protected_ref or "", reader="auditor", reason="test")
+    assert (event.run_id, detail["detail"]) == (run.run_id, "done")
+
+
+@pytest.mark.parametrize("turn", [1, 2, 3])
+def test_an_end_that_broke_off_is_finished_by_the_next(desk: Desk, turn: int) -> None:
+    """The end, the sweep and the event are three writes, and the store may fail at each."""
+    run, pause = desk.approved()
+    desk.store.fail_before = desk.store.writes + turn
+    with pytest.raises(StoreUnavailable):
+        run.end()
+    desk.store.heal()
+    if turn > 1:
+        assert desk.refused(lambda: run.act("lend_tool", LEND, key="k-2")) == "run_ended"
+    run.end()
+    assert desk.status(pause.action_id) is ActionStatus.STALE
+    assert len(desk.events(events.RUN_FINISHED)) == 1
+
+
+@pytest.mark.parametrize("votes", [0, 1])
+def test_what_waited_is_closed_with_the_run(desk: Desk, votes: int) -> None:
+    """Also when the approval is complete. Nobody may still decide it, or spend it."""
+    run, pause = desk.waiting()
+    if votes:
+        desk.vote(pause.approval_id)
+    _, other = desk.waiting(key="k-2", run=desk.run())
+    run.end()
+    assert desk.status(pause.action_id) is ActionStatus.STALE
+    assert desk.why(pause.action_id) == "run_ended"
+    assert [i.approval_id for i in desk.platform.approvals.pending()] == [other.approval_id]
+    with pytest.raises(ContractViolation, match="closed"):
+        desk.vote(pause.approval_id, SECOND_LEAD)
+    with pytest.raises(PolicyDenied):
+        desk.resume(pause)
+    assert not desk.library.landed
+    # Another run of the same person is not touched, and the key is free again.
+    desk.vote(other.approval_id)
+    assert desk.resume(other).verified is True
+    assert desk.waiting(key="k-1", run=desk.run())[1].action_id != pause.action_id
+
+
+@pytest.mark.parametrize("what", ["lend_tool", "refund_deposit"])
+def test_an_end_reaches_an_action_that_is_being_checked(desk: Desk, what: str) -> None:
+    """The run ends elsewhere while the judge thinks. Nothing may start, or wait."""
+    run = desk.run()
+    twin = AgentRun(in_another_process(desk).platform, run.delegation, run.budget)
+
+    def ends() -> None:
+        twin.end()
+
+    desk.judge.when_asked = ends
+    with pytest.raises(PolicyDenied) as caught:
+        run.act(what, LEND if what == "lend_tool" else REFUND, key="k")
+    assert_says_little(caught.value)
+    assert desk.status(str(caught.value.action_id)) is ActionStatus.DENIED
+    assert desk.platform.approvals.pending() == () and not desk.library.landed
+
+
+def test_an_end_while_the_question_is_put_closes_it(desk: Desk) -> None:
+    """The run ends after the last check, with the item already in the queue. Only the
+    sweep can catch this one, while the action is still a proposal."""
+    run, save = desk.run(), desk.store.save_approval
+    seen: list[ActionStatus] = []
+
+    def ends_after(item: Any) -> None:
+        save(item)
+        run.end()
+        seen.append(desk.status(item.action_id))
+
+    desk.store.save_approval = ends_after
+    with pytest.raises(PolicyDenied):
+        run.act("refund_deposit", REFUND, key="k")
+    assert seen == [ActionStatus.DENIED]
+    assert desk.platform.approvals.pending() == ()
+
+
+def test_nothing_starts_to_wait_once_the_end_is_on_file(desk: Desk) -> None:
+    """The end is stored while the judge thinks, and the sweep has not come by yet."""
+    run = desk.run()
+    state = RunState(run.run_id, "", "", RunStatus.COMPLETED, "", run.identity())
+    desk.judge.when_asked = lambda: desk.store.save_run(run.run_id, state.as_json())
+    call = lambda: run.act("refund_deposit", REFUND, key="k")  # noqa: E731
+    assert desk.refused(call) == "run_ended"
+    assert desk.platform.approvals.pending() == ()
+
+
+def test_an_end_just_before_the_effect_is_seen(desk: Desk) -> None:
+    """The end is on file and the sweep has not come by yet. The last look must find it."""
+    run, pause = desk.approved()
+    fetch = desk.platform.guard._facts.gather
+
+    def ends_first(*asked: Any, **how: Any) -> Any:
+        state = RunState(run.run_id, "", "", RunStatus.COMPLETED, "", run.identity())
+        desk.store.save_run(run.run_id, state.as_json())
+        return fetch(*asked, **how)
+
+    desk.guard._facts.gather = ends_first
+    assert desk.refused(lambda: desk.resume(pause)) == "run_ended"
+    assert desk.status(pause.action_id) is ActionStatus.STALE
+
+
+def test_a_run_that_ends_while_its_handler_works_keeps_the_result(desk: Desk) -> None:
+    """The effect cannot be undone. Its output is masked, and its values are not kept."""
+    masks = Desk(
+        desk.store,
+        change=fields_only(
+            "lend_tool",
+            lambda c: replace(c, outputs=(OutputSpec("reference", "personal"),)),
+        ),
+    )
+    run = masks.run()
+
+    def ends() -> None:
+        run.end()
+
+    masks.library.after = ends
+    receipt = run.act("lend_tool", LEND, key="k")
+    assert receipt.verified is True and receipt.output["reference"].startswith("[")
+    assert masks.status(receipt.action_id) is ActionStatus.SUCCEEDED
+    assert masks.guard._vaults == {}
+
+
+@pytest.mark.parametrize("ending", ["finishes", "goes on", "waits"])
+def test_a_workflow_cannot_undo_an_end_it_did_not_hear_of(desk: Desk, ending: str) -> None:
+    """Another process cancels the run while a step works. The step's checkpoint loses."""
+
+    def first(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        AgentRun(in_another_process(desk).platform, run.delegation, run.budget).end(reason="stop")
+        if ending == "waits":
+            raise ApprovalRequired("x", action_id="a", approval_id="b", run_id=run.run_id)
+        return StepOutcome.finish() if ending == "finishes" else StepOutcome.go("last")
+
+    steps = (
+        Step("first", first, edges=frozenset({"last"}), terminal=True),
+        Step("last", lambda run, state: StepOutcome.finish(), terminal=True),
+    )
+    runner = WorkflowRunner(Workflow(id="desk", version="1", start="first", steps=steps))
+    run = desk.run()
+    state = runner.start(run)
+    assert (state.status, state.error) == (RunStatus.CANCELLED, "cancelled")
+    raw = desk.store.load_run(run.run_id)
+    assert raw is not None and raw["status"] == "cancelled"
+    assert len(desk.events(events.RUN_FAILED)) == 1 and not desk.events(events.RUN_FINISHED)
+    with pytest.raises(ContractViolation):
+        runner.resume(run)
+
+
+def test_what_a_bug_leaves_waiting_is_closed_when_the_workflow_fails(desk: Desk) -> None:
+    def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
+        with pytest.raises(ApprovalRequired):
+            run.act("refund_deposit", REFUND, key="refund-1")
+        raise ValueError
+
+    state = WorkflowRunner(workflow(serve, "refund_deposit")).start(desk.run())
+    assert state.status is RunStatus.FAILED
+    assert desk.platform.approvals.pending() == ()
+
+
+def test_every_run_status_either_continues_or_has_ended() -> None:
+    assert set(RunStatus) == ENDED | RESUMABLE and not ENDED & RESUMABLE

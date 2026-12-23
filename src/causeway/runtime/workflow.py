@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from ..contracts.store import ENDED_RUNS
 from ..errors import (
     ApprovalRequired,
     CausewayError,
@@ -52,8 +53,8 @@ RESUMABLE = frozenset({RunStatus.RUNNING, RunStatus.WAITING, RunStatus.BLOCKED})
 """``RUNNING`` is here because that is what a killed process leaves behind."""
 
 
-ENDED = frozenset(RunStatus) - RESUMABLE
-"""Nothing continues from here. The guard has forgotten the run's protected values."""
+ENDED = frozenset(RunStatus(status) for status in ENDED_RUNS)
+"""Nothing continues from here. See ``AgentRun.end``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,14 +241,10 @@ class WorkflowRunner:
         return self._drive(run, state)
 
     def cancel(self, run: AgentRun, *, reason: str) -> RunState:
-        """Stop a run on purpose. An action that waits for approval stays unapproved."""
-        raw = run.platform.store.load_run(run.run_id)
-        if raw is None:
+        """Stop a run on purpose. An action that waits for approval is closed."""
+        if run.platform.store.load_run(run.run_id) is None:
             raise ContractViolation(f"run {run.run_id} was never started")
-        state = RunState.from_json(raw)
-        state.status, state.error = RunStatus.CANCELLED, "cancelled"
-        self._finish(run, state, detail=reason)
-        return state
+        return run.end(reason=reason)
 
     def _drive(self, run: AgentRun, state: RunState) -> RunState:
         """Take steps until the graph ends, waits, or something stops it."""
@@ -255,7 +252,8 @@ class WorkflowRunner:
         for _ in range(self._max_transitions):
             step = self.workflow.step(state.current_step)
             state.history.append(step.id)
-            self._save(run, state)
+            if not self._save(run, state):
+                return self._stored(run)
             try:
                 run.budget.charge_step()
                 run.budget.check_time()
@@ -295,35 +293,37 @@ class WorkflowRunner:
             state.current_step = outcome.next_step
         else:
             state.status, state.error = RunStatus.FAILED, "too_many_transitions"
-        self._finish(run, state, detail=detail)
-        return state
+        return run.close(state, detail=detail)
 
     def _wait(self, run: AgentRun, state: RunState, status: RunStatus, code: str) -> RunState:
         """Stop the clock, remember what is being waited for, and let go."""
         run.budget.pause()
         state.status, state.error, state.pending = status, code, run.pending
-        self._save(run, state)
+        if not self._save(run, state):
+            return self._stored(run)
         run.record(events.RUN_PAUSED, {"status": status.value, "step": state.current_step})
         return state
 
-    def _finish(self, run: AgentRun, state: RunState, *, detail: str = "") -> None:
-        run.budget.pause()
-        self._save(run, state)
-        run.record(
-            events.RUN_FINISHED if state.status is RunStatus.COMPLETED else events.RUN_FAILED,
-            {
-                "status": state.status.value,
-                "step": state.current_step,
-                "steps": len(state.history),
-            },
-            protected={"error": state.error, "detail": detail, "budget": state.budget},
-        )
-        run.platform.guard.forget(run.run_id)
+    @staticmethod
+    def _stored(run: AgentRun) -> RunState:
+        """What the store says about a run that someone ended while a step ran here."""
+        raw = run.platform.store.load_run(run.run_id)
+        if raw is None:
+            raise ContractViolation(f"run {run.run_id} was never started")
+        return RunState.from_json(raw)
 
     @staticmethod
-    def _save(run: AgentRun, state: RunState) -> None:
+    def _save(run: AgentRun, state: RunState) -> bool:
+        """Checkpoint. ``False`` if the run has ended in the meantime, and stays so."""
         state.budget = run.budget.snapshot()
-        run.platform.store.save_run(state.run_id, state.as_json())
+        try:
+            run.platform.store.save_run(state.run_id, state.as_json())
+        except ContractViolation:
+            raw = run.platform.store.load_run(state.run_id)
+            if raw is not None and raw["status"] in ENDED_RUNS:
+                return False
+            raise
+        return True
 
 
 __all__ = [
