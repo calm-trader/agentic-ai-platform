@@ -29,6 +29,7 @@ from ..contracts.policy import PublicCode
 from ..contracts.store import EventDraft, Store
 from ..errors import ConfigurationError, ContractViolation, PolicyDenied
 from ..evidence.events import hidden_value_written, subject_ref
+from ..protect.detect import Detector, detect, detector_labels
 from ..protect.egress import ProtectionRefused
 from ..protect.vault import TokenVault
 from .access import EnvelopeCheck, class_within, open_envelope
@@ -77,6 +78,9 @@ class MemoryEntry:
     provenance: str
     """Where it came from: a source system, or the model that summarised it."""
     labels: frozenset[str] = frozenset()
+    shapes: frozenset[str] = frozenset()
+    """Labels of what the detectors found in the text, such as an email address. They tie
+    the entry to its subject like ``labels``. When it is read only the shapes are masked."""
     subject: str | None = None
     confidence: float = 1.0
     expires_at: datetime | None = None
@@ -110,6 +114,7 @@ class MemoryPlane:
         self._signer = signer
         self._store = store
         self._labels = labels or LabelScheme()
+        self._label_for = detector_labels(self._labels)
         self._check = check
         self._entries: dict[_Owner, dict[str, MemoryEntry]] = {}
 
@@ -148,7 +153,15 @@ class MemoryPlane:
             self._evidence().append(hidden_value_written(self._signer, body, matched))
         carried = labels | found.get("value", frozenset())
         carried |= self._evidence().add_run_labels(body.run_id, frozenset())
-        for label in sorted(carried):
+        # In the text with its tokens. What a token stands for has its label already, and an
+        # answer that depends on it would tell the agent something about the value.
+        shapes = self._shapes(value)
+        if None in shapes | (named := self._shapes(key)):
+            self._refused(body, MEMORY_WRITTEN, scope, "undeclared_identifier")
+            raise ProtectionRefused(
+                "memory may not hold a card code", reason_code="undeclared_identifier"
+            )
+        for label in sorted(filter(None, carried | shapes | named)):
             if not self._labels.get(label).storable:
                 self._refused(body, MEMORY_WRITTEN, scope, "label_not_storable")
                 raise ProtectionRefused(
@@ -166,11 +179,13 @@ class MemoryPlane:
             written_at=moment,
             provenance=provenance,
             labels=carried,
+            shapes=frozenset(filter(None, shapes)),
             subject=body.subject,
             confidence=confidence,
             expires_at=moment + lifetime if lifetime is not None else None,
         )
         self._record(body, MEMORY_WRITTEN, scope, {"operation": "write"}, {"key": key})
+        self._purge(moment)
         self._entries.setdefault(owner, {})[key] = entry
         # The text as it was given, tokens and all. The resolved text would let a run turn
         # any token into its value by writing it down, and a new token for the text would
@@ -230,9 +245,11 @@ class MemoryPlane:
         if self._check is not None:
             self._check(delegation)
         body = delegation.body
-        owner = (body.tenant, MemoryScope.TASK, body.run_id)
-        self._record(body, MEMORY_WRITTEN, MemoryScope.TASK, {"operation": "forget"}, {})
-        return len(self._entries.pop(owner, {}))
+        # Deleted first. If the store is down, a note must not stay because of that.
+        gone = self._entries.pop((body.tenant, MemoryScope.TASK, body.run_id), {})
+        if gone:
+            self._record(body, MEMORY_WRITTEN, MemoryScope.TASK, {"operation": "forget"}, {})
+        return len(gone)
 
     # -- for people who curate ------------------------------------------------
 
@@ -255,9 +272,9 @@ class MemoryPlane:
         """
         if not curator.strip():
             raise ContractViolation("an enterprise entry needs a named curator")
-        for label in labels:
-            if not self._labels.get(label).storable:
-                raise ContractViolation(f"memory may not hold {label!r}")
+        for label in labels | self._shapes(value) | self._shapes(key):
+            if label is None or not self._labels.get(label).storable:
+                raise ContractViolation(f"memory may not hold {label or 'a card code'!r}")
         moment = now or datetime.now(UTC)
         entry = MemoryEntry(
             key=key,
@@ -314,11 +331,30 @@ class MemoryPlane:
 
     def _visible(self, entry: MemoryEntry, body: Delegation) -> bool:
         """Ownership is settled; this keeps one person's data out of another's run."""
-        if entry.labels and entry.subject is not None and entry.subject != body.subject:
+        labels = entry.labels | entry.shapes
+        if labels and entry.subject is not None and entry.subject != body.subject:
             return False
-        return not entry.labels or class_within(
-            body, self._labels.data_class(entry.labels), default=DataClass.REGULATED
+        return not labels or class_within(
+            body, self._labels.data_class(labels), default=DataClass.REGULATED
         )
+
+    def _shapes(self, text: str) -> frozenset[str | None]:
+        """The labels of what the detectors find. ``None`` for a card code that the profile
+        has no label for: that one may not be kept, whatever the profile forgot."""
+        hits = [(hit.detector, self._label_for(hit.detector)) for hit in detect(text)]
+        return frozenset(
+            label
+            for detector, label in hits
+            if label is not None or detector is Detector.CARD_CODE
+        )
+
+    def _purge(self, now: datetime) -> None:
+        """Drop what ran out. An entry nobody may read any more has no reason to stay."""
+        for owner, notes in list(self._entries.items()):
+            for key in [key for key, entry in notes.items() if not entry.is_live(now)]:
+                del notes[key]
+            if not notes:
+                del self._entries[owner]
 
     @staticmethod
     def _same_run(body: Delegation, vault: TokenVault) -> None:
@@ -383,7 +419,8 @@ def _shown(entry: MemoryEntry, vault: TokenVault) -> MemoryEntry:
     written = entry.scope is not MemoryScope.ENTERPRISE
     if entry.labels:
         return replace(
-            entry, value=vault.protect_all(entry.value, entry.labels, written=written)
+            entry,
+            value=vault.protect_all(entry.value, entry.labels | entry.shapes, written=written),
         )
     view = vault.view({"value": entry.value}, {}, written=lambda _: written)
     return replace(entry, value=str(view.data["value"]))

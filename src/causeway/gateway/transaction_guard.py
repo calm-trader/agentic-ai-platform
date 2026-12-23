@@ -143,21 +143,24 @@ validator, and is handled like any failure."""
 
 @dataclass(slots=True)
 class Attempt:
-    """One action on its way through. Steps read and fill this in."""
+    """One action on its way through. Steps read and fill this in.
+
+    An error tracker prints local variables, so nothing that can hold a value is in its
+    ``repr``. The same goes for the intent, the record and the approval item."""
 
     capability_id: str
-    raw_arguments: Mapping[str, Any]
+    raw_arguments: Mapping[str, Any] = field(repr=False)
     delegation: SignedDelegation
     now: datetime
-    idempotency_key: str | None = None
-    agent_note: str = ""
+    idempotency_key: str | None = field(default=None, repr=False)
+    agent_note: str = field(default="", repr=False)
     advice: Mapping[str, float] = field(default_factory=dict)
     action_id: str = field(default_factory=new_action_id)
 
     capability: Capability | None = None
-    arguments: dict[str, Any] = field(default_factory=dict)
+    arguments: dict[str, Any] = field(default_factory=dict, repr=False)
     argument_labels: dict[str, frozenset[str]] = field(default_factory=dict)
-    written: Mapping[str, Any] = field(default_factory=dict)
+    written: Mapping[str, Any] = field(default_factory=dict, repr=False)
     request_tag: str = ""
     intent: ActionIntent | None = None
     status: ActionStatus | None = None
@@ -176,7 +179,7 @@ class Attempt:
     grant: CredentialGrant | None = None
     result: CapabilityResult | None = None
     verified: bool | None = None
-    output: dict[str, Any] = field(default_factory=dict)
+    output: dict[str, Any] = field(default_factory=dict, repr=False)
     clear_labels: frozenset[str] = frozenset()
     """Labels of what ``output`` holds in clear."""
     receipt: ExecutionReceipt | None = None
@@ -843,13 +846,32 @@ class TransactionGuard:
 
     def _normalise_arguments(self, attempt: Attempt) -> None:
         """Validate against the schema. Unknown arguments are refused, not dropped."""
-        attempt.arguments = attempt.cap.normalise(attempt.arguments)
+        attempt.arguments = self._same_answer(
+            attempt, lambda: attempt.cap.normalise(attempt.arguments)
+        )
         attempt.argument_labels = imply_labels(
             attempt.cap, attempt.arguments, attempt.argument_labels
         )
 
+    def _same_answer(self, attempt: Attempt, read: Callable[[], Any]) -> Any:
+        """``check_labels`` will refuse a hidden value where its label may not go. If the
+        value also does not fit, that must not be the answer: "invalid" for one value and
+        "not permitted" for another tells the agent something about the one it holds."""
+        try:
+            return read()
+        except Exception as exc:
+            failed = exc
+        # Raised out here, so that neither error is on the other's ``__context__``.
+        names = {spec.name for spec in attempt.cap.arguments}
+        held = {name: found for name, found in attempt.argument_labels.items() if name in names}
+        check_arguments(attempt.cap, {}, held, self._labels)
+        raise failed
+
     def _derive_intent(self, attempt: Attempt) -> None:
         """Read every value policy cares about out of the arguments themselves."""
+        self._same_answer(attempt, lambda: self._read_intent(attempt))
+
+    def _read_intent(self, attempt: Attempt) -> None:
         capability, arguments = attempt.cap, attempt.arguments
         body, bind = attempt.delegation.body, capability.bindings
 
@@ -1473,7 +1495,8 @@ class TransactionGuard:
         if Obligation.REDACT_PROTECTED_FIELDS in attempt.ruling.obligations:
             clear = frozenset()
         vault = self._output_vault(attempt.act.run_id)
-        shown = vault.view(released, by_field, clear=clear, typed=vault.typed_in(attempt.written))
+        sent = vault.typed_in(attempt.written, attempt.act.arguments)
+        shown = vault.view(released, by_field, clear=clear, typed=sent)
         attempt.output, attempt.clear_labels = shown.data, shown.clear
         if shown.clear:
             self._store.add_run_labels(attempt.act.run_id, shown.clear)

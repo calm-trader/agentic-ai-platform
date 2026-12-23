@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Protocol, runtime_checkable
 
 from ..authority.signer import Signer
@@ -45,7 +45,7 @@ from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
 from ..errors import CausewayError, ContractViolation, JudgmentUnavailable
 from ..evidence.events import subject_ref
-from ..judgment.validation import validate_answers
+from ..judgment.validation import in_our_words, validate_answers
 from ..protect.vault import FieldLabels, Path, TokenVault, View
 from ..registry.models import ModelCard, ModelCatalog, ModelRefused
 
@@ -132,6 +132,10 @@ class ModelGateway:
     def judge_model_id(self) -> str:
         """The catalog id of the judge."""
         return self._judge_model_id
+
+    def card(self, model_id: str) -> ModelCard:
+        """The terms one approved model may be used under."""
+        return self._catalog.get(model_id)
 
     def judge_for(
         self,
@@ -240,6 +244,7 @@ class ModelGateway:
         try:
             result = self._judge.ask(outbound.data, safe)
             validate_answers(safe, result)
+            result = in_our_words(safe, result)
         except JudgmentUnavailable:
             self._record_failure(run, outbound, "judgment_unavailable")
             raise
@@ -255,7 +260,8 @@ class ModelGateway:
             result.usage.output_tokens,
             {"served_by": result.model, "answers": _plain(result.answers)},
         )
-        return result
+        # What the provider calls itself is text as well. The caller gets our name for it.
+        return replace(result, model=self._judge_model_id)
 
     def _prepare(
         self,
@@ -272,7 +278,7 @@ class ModelGateway:
     ) -> _Outbound:
         """Steps 1 to 4: check, mask, and raise the mark. Raises without sending."""
         try:
-            card = self._choose(run, model_id, fallback=fallback)
+            card = self._choose(run, model_id, fallback=fallback, read=vault.data_class)
         except ModelRefused as exc:
             self._record_refusal(run, model_id, exc.reason_code, exc.detail)
             raise
@@ -286,7 +292,9 @@ class ModelGateway:
         )
         # Kept apart from ``data``: a label on an argument called "criteria" must not
         # match the criteria of a question.
-        rest: View = vault.view(unlabelled, {}, clear=clear, written=written, to_agent=False)
+        rest: View = vault.view(
+            unlabelled, {}, clear=clear, written=written, to_agent=False, unkept=view.unkept
+        )
         shown = view.clear | rest.clear
         data_class = max(self._labels.data_class(shown), _BASELINE, key=lambda item: item.rank)
         if not card.permits(data_class=data_class, risk_tier=run.risk_tier, labels=shown):
@@ -304,7 +312,12 @@ class ModelGateway:
             },
         )
 
-    def _choose(self, run: RunContext, model_id: str, *, fallback: bool) -> ModelCard:
+    def _choose(
+        self, run: RunContext, model_id: str, *, fallback: bool, read: DataClass
+    ) -> ModelCard:
+        """``read`` is the class of the documents the run has read. Whatever it sends now
+        may restate them, so the model has to be allowed that class."""
+        floor = max(read, _BASELINE, key=lambda item: item.rank)
         off = self._store.switched_off(["all", f"tenant:{run.tenant}"])
         if off is not None:
             raise ModelRefused(f"{off} is switched off", reason_code="kill_switch")
@@ -315,7 +328,7 @@ class ModelGateway:
         card = self._catalog.get(model_id)
         if fallback:
             return self._catalog.resolve(
-                model_id, data_class=_BASELINE, risk_tier=run.risk_tier, available=available
+                model_id, data_class=floor, risk_tier=run.risk_tier, available=available
             )
         # The judge is one client for one model, so there is nothing to fall back to.
         if not available(card.id):
@@ -326,6 +339,8 @@ class ModelGateway:
                 f"{run.risk_tier.label}",
                 reason_code="model_not_fit_for_tier",
             )
+        if floor is not _BASELINE and not card.allows_class(floor, frozenset()):
+            raise ModelRefused(floor.value, reason_code="data_class_not_allowed")
         return card
 
     # -- evidence -------------------------------------------------------------

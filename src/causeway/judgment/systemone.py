@@ -32,7 +32,7 @@ from ..contracts.judgment import (
     Usage,
 )
 from ..errors import ConfigurationError, JudgmentUnavailable
-from .validation import validate_answers
+from .validation import in_our_words, validate_answers
 
 DEFAULT_MODEL = "jev"
 
@@ -80,7 +80,7 @@ def _parse_answer(key: str, raw: Any) -> Answer:
             return ScoreAnswer(
                 score=_number(key, raw, "score"),
                 probabilities=_distribution(key, raw),
-                legend={str(k): str(v) for k, v in dict(_get(raw, "legend") or {}).items()},
+                legend={},  # filled in from the question, not from what the judge says
                 confidence=_number(key, raw, "confidence"),
             )
     raise JudgmentUnavailable(f"question {key!r} returned an unrecognised answer type")
@@ -153,4 +153,4 @@ class HostedSystemOne:
             ),
         )
         validate_answers(questions, result)
-        return result
+        return in_our_words(questions, result)

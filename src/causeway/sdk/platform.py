@@ -20,7 +20,7 @@ from ..authority.signer import HmacSigner, Signer
 from ..authority.verifier import DelegationVerifier
 from ..contracts.delegation import BreakGlass, Constraints
 from ..contracts.evidence import EventDomain
-from ..contracts.identity import Principal, WorkloadIdentity
+from ..contracts.identity import DataClass, Principal, WorkloadIdentity
 from ..contracts.judgment import SystemOne
 from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
@@ -463,6 +463,7 @@ def offline_catalog(spec: AppSpec) -> ModelCatalog:
                 agreements=frozenset().union(
                     *spec.profile.requirements.agreements_by_label.values()
                 ),
+                allowed_data_classes=frozenset(DataClass),
                 permitted_labels=frozenset(
                     label.id for label in spec.profile.labels.all() if label.storable
                 ),

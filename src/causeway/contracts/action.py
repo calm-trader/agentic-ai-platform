@@ -33,6 +33,9 @@ class ActionIntent:
     ``amount``) are derived from the validated arguments through the capability's
     bindings. A caller cannot state them separately. In 0.1 it could, so a 500 cap
     checked one number while the handler paid another.
+
+    ``repr`` leaves out every value that comes from the arguments, so that a log line or an
+    error tracker does not keep them.
     """
 
     action_id: str
@@ -40,16 +43,16 @@ class ActionIntent:
     tenant: str
     capability: str
     capability_version: str
-    arguments: Mapping[str, Any]
+    arguments: Mapping[str, Any] = field(repr=False)
     """Validated, normalised, and with tokens already resolved to real values."""
     purpose: str
     principal_id: str
-    salt: str
+    salt: str = field(repr=False)
     """Random per action. Keeps the digest from being guessed back to a small argument."""
-    resource: str | None = None
-    subject: str | None = None
-    destination: str | None = None
-    amount: Decimal | None = None
+    resource: str | None = field(default=None, repr=False)
+    subject: str | None = field(default=None, repr=False)
+    destination: str | None = field(default=None, repr=False)
+    amount: Decimal | None = field(default=None, repr=False)
     currency: str | None = None
     requested_fields: frozenset[str] | None = None
     labels: frozenset[str] = frozenset()
@@ -123,7 +126,7 @@ class CredentialGrant:
     grant_id: str
     audience: str
     scope: frozenset[str]
-    resource: str | None
+    resource: str | None = field(repr=False)
     expires_at: datetime
     fields: frozenset[str] | None = None
     """Output fields the handler may fetch. Minimum necessary starts at the source
@@ -166,7 +169,7 @@ class ExecutionReceipt:
     """``True`` confirmed, ``False`` checked and not confirmed, ``None`` nobody checked."""
     compensation_capability: str | None = None
     notes: tuple[str, ...] = field(default_factory=tuple)
-    output: Mapping[str, Any] = field(default_factory=dict)
+    output: Mapping[str, Any] = field(default_factory=dict, repr=False)
     """What the caller may see: declared fields only, protected values tokenised."""
     external_ref: str | None = None
 

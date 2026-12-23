@@ -86,7 +86,9 @@ The guard does not tell an agent that a guess is right. Eight limits remain:
 
 1. **Guessing is not prevented. Only the guard's confirmation is.** Your own systems can still confirm. If a
    capability, a fact or a rule gives a different result depending on the hidden value, an agent can learn
-   the value from the result. "Is this the patient's birth date?" is such a capability.
+   the value from the result. "Is this the patient's birth date?" is such a capability. An argument that
+   accepts the label also still checks the form of the value, so an agent can learn whether it fits. Where
+   the label is not accepted, the refusal is the same for every value.
 2. **Matching is exact.** When an agent was shown a value and writes it in another form or in other words,
    the guard does not recognise it. The control for that is the mark on the run, which limits where it may
    send. The mark is only as good as the label on the text that was shown.
@@ -98,11 +100,18 @@ The guard does not tell an agent that a guess is right. Eight limits remain:
 6. **`run.ask` takes the agent's words as yours.** If your workflow puts text that the agent wrote into its
    state, a right guess there marks the run and a wrong one does not. A later refusal shows which.
 7. **An output without a label is judged by its words.** When a handler repeats an argument in such an
-   output, the guard takes the repeated part as the agent's own words and leaves it as typed. It cannot see
-   where a text came from. If a record holds exactly what the agent typed as a whole argument, and the field
-   has no label, that part comes back in clear, where another guess would have left a token. And if a
-   handler puts two arguments together, or changes the words, a right guess can still become a token. Give a
-   label to every field that comes out of a record.
+   output, the guard leaves what the agent typed as typed, and puts each token it sent back as that token,
+   also for a short value and for a number in another spelling. But it cannot see where a text came from:
+   - If a record holds exactly what the agent typed as a whole argument, and the field has no label, that
+     part comes back in clear, where another guess would have left a token.
+   - If something else in the same output is equal to a value sent as a token, it becomes that token too.
+     An agent that knows what stood there then knows the value.
+   - If a handler takes an argument apart, joins a list or changes the words, a right guess can still become
+     a token, and a value behind a token can come back in a form the guard does not know.
+   - A plain yes or no comes back as it is.
+
+   A value shorter than four characters is looked for only in the output of the action that was sent its
+   token. Give a label to every field that comes out of a record.
 8. **A labelled output that repeats an argument** gives an equal value the same token, as in point 4. Do not
    put a label on a field that only repeats what the agent wrote.
 

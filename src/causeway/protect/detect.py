@@ -108,14 +108,7 @@ def _is_ssn(area: str, group: str, serial: str) -> bool:
     return area not in ("000", "666") and area < "900" and group != "00" and serial != "0000"
 
 
-def _luhn(digits: str) -> bool:
-    total = 0
-    for position, char in enumerate(reversed(digits)):
-        value = int(char)
-        if position % 2:
-            value = value * 2 - 9 if value > 4 else value * 2
-        total += value
-    return total % 10 == 0
+_DOUBLED = tuple(value * 2 - 9 if value > 4 else value * 2 for value in range(10))
 
 
 def _cards(run: str) -> list[tuple[int, int]]:
@@ -124,16 +117,24 @@ def _cards(run: str) -> list[tuple[int, int]]:
     A card number is often followed by an expiry date or preceded by a line number
     with only a space between, so every whole-group window is tried.
     """
-    groups = [(m.start(), m.end()) for m in re.finditer(r"\d+", run)]
+    groups = [(m.start(), m.end(), m.group()) for m in re.finditer(r"\d+", run)]
     hits: list[tuple[int, int]] = []
-    for first, (start, _) in enumerate(groups):
+    for first, (start, _, _) in enumerate(groups):
         if run[start] not in "23456":
             continue
-        for _, end in groups[first:]:
-            digits = re.sub(r"\D", "", run[start:end])
-            if len(digits) > 19:
+        # No copy of what follows and no second look at a digit: a long column of numbers
+        # would take minutes. ``total`` is the Luhn sum, ``other`` the one that doubles
+        # the last digit, and each further digit swaps them.
+        count = total = other = 0
+        for index in range(first, len(groups)):
+            _, end, group = groups[index]
+            count += len(group)
+            if count > 19:
                 break
-            if len(digits) >= 13 and _luhn(digits):
+            for char in group:
+                value = int(char)
+                total, other = other + value, total + _DOUBLED[value]
+            if count >= 13 and total % 10 == 0:
                 hits.append((start, end))
     return hits
 
@@ -157,6 +158,10 @@ def detect(text: str, *, context: str = "") -> tuple[Detection, ...]:
     folded, origin = fold(text)
     # Field names use underscores, which would hide word boundaries.
     hints = f"{context.replace('_', ' ').lower()} {folded}"
+    # Looked up once, not once for each number in the text.
+    about_ssn = _SSN_CONTEXT.search(hints) is not None
+    about_aba = _ABA_CONTEXT.search(hints) is not None
+    bare = folded.strip()
     found: list[Detection] = []
 
     def add(detector: Detector, match: re.Match[str]) -> None:
@@ -169,10 +174,10 @@ def detect(text: str, *, context: str = "") -> tuple[Detection, ...]:
             add(Detector.SSN, match)
     for match in _NINE.finditer(folded):
         digits = match.group()
-        alone = folded.strip() == digits
-        if _SSN_CONTEXT.search(hints) and _is_ssn(digits[:3], digits[3:5], digits[5:]):
+        alone = bare == digits
+        if about_ssn and _is_ssn(digits[:3], digits[3:5], digits[5:]):
             add(Detector.SSN, match)
-        elif _is_aba(digits) and (_ABA_CONTEXT.search(hints) or not alone):
+        elif _is_aba(digits) and (about_aba or not alone):
             add(Detector.ABA_ROUTING, match)
     for match in _DIGIT_RUN.finditer(folded):
         for start, end in _cards(match.group()):

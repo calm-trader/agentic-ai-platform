@@ -127,7 +127,16 @@ could end up in the open log. [Every event and its open fields](../reference/eve
 
 ## Memory and retrieval
 
-`run.retrieve` filters by tenant, right, purpose, person and label *before* it searches. So a
-result count cannot hint at a document the person may not see. A document that is handed out in clear marks the
-run, like any other clear value. `run.remember` keys every note to its tenant and its run,
-person or case. The memory in this repository lives in the process. For real use, connect your own.
+`run.retrieve` filters by tenant, right, purpose, person, case, class and label *before* it searches. So a
+result count cannot hint at a document the person may not see. A document that is handed out in clear marks
+the run, like any other clear value.
+
+- A document about a person or a case goes only to a run that names this person or case.
+- A document whose class is not on the card of your app's `agent_model` is left out. If the app names no such
+  model, your own code is the reader and gets it.
+- After that, no model whose card is lower gets anything from this run. The run forgets the class when the
+  process restarts. It does not forget a label, so use one where that matters.
+
+`run.remember` keys every note to its tenant and its run, person or case. It refuses a card security code.
+Working notes go when the run ends. The memory in this repository lives in the process. For real use,
+connect your own.

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, NoReturn
 
 from ..contracts.judgment import (
@@ -58,6 +59,21 @@ def validate_answers(questions: Mapping[str, Question], result: JudgmentResult) 
                 _within(key, "confidence", answer.confidence, 0.0, 1.0)
             case _:
                 _reject(key, "answered with the wrong type")
+
+
+def in_our_words(questions: Mapping[str, Question], result: JudgmentResult) -> JudgmentResult:
+    """A valid result with every legend taken from the question that was asked.
+
+    The legend is the only free text in an answer. A judge that was fooled by what it read
+    could put it there, and whoever asked may not be cleared for it.
+    """
+    answers = dict(result.answers)
+    for key, question in questions.items():
+        answer = answers[key]
+        if isinstance(question, Score) and isinstance(answer, ScoreAnswer):
+            legend = {str(level): text for level, text in enumerate(question.criteria)}
+            answers[key] = replace(answer, legend=legend)
+    return replace(result, answers=answers)
 
 
 def _distribution(key: str, probabilities: Mapping[str, float], options: set[str]) -> None:

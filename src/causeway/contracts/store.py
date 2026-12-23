@@ -115,7 +115,7 @@ class EventDraft:
     actor: str
     payload: Mapping[str, Any] = field(default_factory=dict)
     """Open facts. Only the keys allow-listed for this event type are accepted."""
-    protected: Mapping[str, Any] | None = None
+    protected: Mapping[str, Any] | None = field(default=None, repr=False)
     """Restricted detail. Stored apart from the chain, reachable by reference."""
     action_id: str | None = None
     subject_ref: str | None = None
@@ -156,7 +156,7 @@ class ActionRecord:
     obligations: frozenset[str] = frozenset()
     """What the first decision required. A later one that requires more is stale."""
     approval_id: str | None = None
-    agent_note: str = ""
+    agent_note: str = field(default="", repr=False)
     receipt: ExecutionReceipt | None = None
     reason_code: str = ""
     retention_class: str | None = None
@@ -171,7 +171,7 @@ class ActionRecord:
     """Keyed digest of what the agent wrote: capability, purpose and arguments, with each
     token as a token. A repeat is compared by this and never by the real values, or a
     typed guess under a used key would be told right from wrong."""
-    written: Mapping[str, Any] = field(default_factory=dict)
+    written: Mapping[str, Any] = field(default_factory=dict, repr=False)
     """The arguments as the agent wrote them, tokens and all. Says later which words in
     an output are the agent's own."""
     resource_tag: str = ""
