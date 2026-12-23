@@ -31,6 +31,9 @@ checks it, and policy believes it.
 ## Make it yours
 
 1. Put your own system behind `Agency` in `facts.py`. Leave `AgencyFacts` answering yes or no.
+   **Replace `ai_uses` first.** It says that your agency approved this use of AI. That is invented.
+   It has an end date, 90 days after you made this app. From then on every letter is refused and
+   the tests that send one fail, until your own AI use inventory answers.
 2. Add a capability: one narrow action, its arguments, a verifier, a reconciler.
 3. Add the rule that allows it. Without one it is refused.
 4. Add a `Sample` in `app.py`, a test for the refusal you care about most, and run the list above.

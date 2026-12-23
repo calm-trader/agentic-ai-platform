@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from threading import Barrier
 
 import pytest
 
+from causeway.templates import write_template
 from causeway.templates.financial.facts import Bank
 from causeway.templates.general.facts import Shop
 
@@ -42,3 +46,13 @@ def test_the_same_request_again_is_not_a_second_refund() -> None:
     assert not shop.refund("k", "ORD-1001", Decimal(10))
     assert not shop.refund("other", "ORD-1001", Decimal(-5))
     assert [r.amount for r in shop.refunds.values()] == [Decimal(25)]
+
+
+def test_the_invented_approval_of_the_government_starter_ends_soon(tmp_path: Path) -> None:
+    """It once said yes for ever, and nothing told the person who copied it."""
+    write_template("government", "my_app", tmp_path)
+    text = (tmp_path / "my_app" / "facts.py").read_text()
+    (found,) = re.findall(r"approved_until=date\((\d+), (\d+), (\d+)\)", text)
+    left = date(*map(int, found)) - datetime.now(UTC).date()
+    assert timedelta(days=88) < left <= timedelta(days=90)
+    assert "Replace `ai_uses` first" in (tmp_path / "my_app" / "README.md").read_text()

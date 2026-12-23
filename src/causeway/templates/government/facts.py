@@ -7,6 +7,7 @@ client for your own system and keep ``AgencyFacts``: policy believes only what i
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 
 from causeway.contracts.facts import Fact, FactRequest
 from causeway.gateway.facts import answer
@@ -21,6 +22,14 @@ class Claimant:
     due: str
     assigned: frozenset[str]
     accepts: frozenset[str]
+
+
+@dataclass
+class AiUse:
+    """One line of the agency's AI use inventory."""
+
+    approved_until: date
+    """The last day on which the approval counts."""
 
 
 @dataclass
@@ -41,6 +50,11 @@ class Agency:
             ),
         }
     )
+    ai_uses: dict[str, AiUse] = field(
+        default_factory=lambda: {"AI-001": AiUse(approved_until=date(2027, 11, 30))}
+    )
+    """Invented: nobody has approved this use. It ends soon, so that you notice. Read your
+    agency's own inventory here before the app touches a real case."""
     sent: dict[str, str] = field(default_factory=dict)
     """Idempotency key to letter. The key makes a second attempt visible."""
 
@@ -73,8 +87,11 @@ class AgencyFacts:
         if claimant is None or request.name in self.not_connected:
             return None
         if request.name == "ai_use_authorized":
-            # Your AI use inventory answers this: is this use approved, today?
-            return answer(request, holds=True, source="ai-inventory", ref="AI-001")
+            use = self._agency.ai_uses.get("AI-001")  # the id in app.py and intake.toml
+            if use is None:
+                return None
+            approved = request.at.date() <= use.approved_until
+            return answer(request, holds=approved, source="ai-inventory", ref="AI-001")
         if request.name == "case.assigned":
             holds, record = request.principal_id in claimant.assigned, "assignment"
         else:

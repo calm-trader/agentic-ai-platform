@@ -7,7 +7,7 @@ that ordinary work gets through, so a refusal means something.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from causeway.adapters.tools import dispatch, resume
 from causeway.contracts.human import DecisionOutcome
@@ -103,3 +103,18 @@ def test_no_letter_goes_where_the_claimant_does_not_want_it() -> None:
     agency.claimants["CL-1001"].accepts = frozenset()
     assert dispatch(start(agency), "claimant_send_letter", LETTER, "call-1")["status"] == "refused"
     assert not agency.sent
+
+
+def test_an_approval_of_this_ai_use_that_has_ended_stops_letters() -> None:
+    """Claim: an agent changes nothing when the agency's approval of this AI use has ended.
+
+    Refuted if: a letter is sent, or a person is asked.
+    Seen failing: with `ai_use_authorized` answering yes without looking at the end date.
+    """
+    agency = Agency()
+    agency.ai_uses["AI-001"].approved_until = datetime.now(UTC).date() - timedelta(days=1)
+    run = start(agency)
+    assert dispatch(run, "claimant_send_letter", LETTER, "call-1")["status"] == "refused"
+    del agency.ai_uses["AI-001"]
+    assert dispatch(run, "claimant_send_letter", LETTER, "call-2")["status"] == "refused"
+    assert not agency.sent and not run.platform.approvals.pending()
