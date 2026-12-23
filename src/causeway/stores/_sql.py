@@ -41,6 +41,7 @@ from ..errors import (
     ContractViolation,
     DigestMismatch,
     EvidenceChainBroken,
+    KeyConflict,
     ReplayDetected,
     StoreUnavailable,
 )
@@ -299,7 +300,7 @@ class SqlStore:
             if intent.idempotency_key is not None and self._holder(
                 db, intent.tenant, intent.capability, intent.principal_id, intent.idempotency_key
             ):
-                raise ContractViolation("another live action holds this idempotency key")
+                raise KeyConflict("another live action holds this idempotency key")
             db.execute(
                 "INSERT INTO actions (action_id, action_digest, run_id, tenant, capability, "
                 " principal_id, subject, resource, amount, currency, idempotency_key, status, body)"

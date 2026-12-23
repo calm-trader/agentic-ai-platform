@@ -9,6 +9,7 @@ from __future__ import annotations
 import keyword
 import re
 import sys
+from datetime import UTC, date, datetime, timedelta
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
@@ -25,6 +26,12 @@ _FILES = (
     "session.json",
     "test_app.py",
 )
+
+_REVIEW_BY = "date(2027, 12, 1)"
+
+
+def _as_source(day: date) -> str:
+    return f"date({day.year}, {day.month}, {day.day})"
 
 
 def available_templates() -> tuple[str, ...]:
@@ -49,10 +56,14 @@ def write_template(profile: str, name: str, parent: Path) -> tuple[Path, ...]:
         folder.mkdir(parents=True)
     except FileExistsError:
         raise ConfigurationError(f"{folder} already exists, and nothing was changed") from None
+    review_by = datetime.now(UTC).date() + timedelta(days=365)
     written = []
     for file in _FILES:
         text = source.joinpath(file).read_text(encoding="utf-8")
         text = text.replace("starter_app", name).replace("starter-app", name.replace("_", "-"))
+        if file == "app.py":
+            # The first review is due a year from the day the app is made.
+            text = text.replace(_REVIEW_BY, _as_source(review_by))
         (folder / file).write_text(text, encoding="utf-8")
         written.append(folder / file)
     return tuple(written)
