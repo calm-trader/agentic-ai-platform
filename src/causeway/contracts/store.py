@@ -80,6 +80,9 @@ HOLDS_KEY = frozenset(
 )
 """States that keep an idempotency key taken. Only a certain non-effect frees it."""
 
+ENDED_RUNS = frozenset({"completed", "failed", "cancelled"})
+"""Run statuses nothing continues from."""
+
 SETTLED = frozenset(
     {
         ActionStatus.SUCCEEDED,
@@ -239,7 +242,7 @@ class Store(Protocol):
     # -- approvals ------------------------------------------------------------
 
     def save_approval(self, item: ApprovalItem) -> None:
-        """Open one approval item."""
+        """Open one approval item, for an action that can still use one."""
         ...
 
     def approval(self, approval_id: str) -> tuple[ApprovalItem, tuple[Vote, ...], bool]:
@@ -247,11 +250,16 @@ class Store(Protocol):
         ...
 
     def add_vote(self, vote: Vote, event: EventDraft) -> None:
-        """Record one vote and its event. One vote per person per item."""
+        """Record one vote and its event. One vote per person per item.
+
+        An item closes with its action. Once that is neither proposed nor waiting, a
+        vote is refused. A review after the fact stays open.
+        """
         ...
 
     def approvals(self, *, queue: str | None = None) -> tuple[ApprovalItem, ...]:
-        """Unspent items, oldest first."""
+        """Items somebody can still decide, oldest first. Not those closed with their
+        action."""
         ...
 
     # -- evidence -------------------------------------------------------------
@@ -313,7 +321,12 @@ class Store(Protocol):
     # -- runs and switches ----------------------------------------------------
 
     def save_run(self, run_id: str, state: Mapping[str, Any]) -> None:
-        """Checkpoint a workflow run as canonical JSON."""
+        """Checkpoint a run as canonical JSON.
+
+        A run that has ended stays ended. Once the stored ``status`` is one of
+        ``ENDED_RUNS``, any later save raises ``ContractViolation``, checked in the same
+        transaction, so a process that did not hear about the end cannot undo it.
+        """
         ...
 
     def load_run(self, run_id: str) -> Mapping[str, Any] | None:

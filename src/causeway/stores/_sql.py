@@ -30,6 +30,7 @@ from ..contracts.human import ApprovalItem, Vote
 from ..contracts.limits import LimitCheck
 from ..contracts.store import (
     COUNTS_TOWARD_LIMITS,
+    ENDED_RUNS,
     HOLDS_KEY,
     SETTLED,
     ActionRecord,
@@ -534,8 +535,10 @@ class SqlStore:
                 "SELECT 1 FROM approvals WHERE approval_id = ?", (item.approval_id,)
             ).fetchone():
                 raise ContractViolation(f"approval {item.approval_id} already exists")
-            if self._load_action(db, item.action_id).intent.digest != item.action_digest:
+            action = self._load_action(db, item.action_id)
+            if action.intent.digest != item.action_digest:
                 raise DigestMismatch("the approval item describes a different action")
+            _rules.check_votable(item, action)
             db.execute(
                 "INSERT INTO approvals (approval_id, action_id, queue, after_the_fact, body)"
                 " VALUES (?, ?, ?, ?, ?)",
@@ -563,8 +566,10 @@ class SqlStore:
             item, spent = self._load_approval(db, vote.approval_id)
             if spent:
                 raise ReplayDetected(f"approval {vote.approval_id} was already spent")
-            if self._load_action(db, item.action_id).redacted:
+            action = self._load_action(db, item.action_id)
+            if action.redacted:
                 raise ContractViolation("what this item was about has been disposed of")
+            _rules.check_votable(item, action)
             if (vote.action_digest, vote.packet_digest) != (item.action_digest, item.packet_digest):
                 raise DigestMismatch("the vote is about something else")
             if db.execute(
@@ -579,12 +584,14 @@ class SqlStore:
             self._append(db, event)
 
     def approvals(self, *, queue: str | None = None) -> tuple[ApprovalItem, ...]:
-        """Unspent items, oldest first. Without those whose content was disposed of."""
+        """Items somebody can still decide, oldest first. See ``Store.approvals``."""
         where, values = _where(spent=0, queue=queue)
         with self._reading() as db:
             rows = db.execute(
                 f"SELECT body FROM approvals{where} AND action_id NOT IN"
-                " (SELECT action_id FROM actions WHERE redacted = 1) ORDER BY n",
+                " (SELECT action_id FROM actions WHERE redacted = 1)"
+                " AND (after_the_fact = 1 OR action_id IN (SELECT action_id FROM actions"
+                f" WHERE status IN ({_sql_set(_rules.VOTABLE)}))) ORDER BY n",
                 values,
             ).fetchall()
         return tuple(codec.loads(row[0], ApprovalItem) for row in rows)
@@ -961,9 +968,12 @@ class SqlStore:
     # -- runs and switches ----------------------------------------------------
 
     def save_run(self, run_id: str, state: Mapping[str, Any]) -> None:
-        """Checkpoint a workflow run. Contract types and Decimals come back as they were."""
+        """Checkpoint a run. Contract types and Decimals come back as they were."""
         text = codec.dumps(dict(state))
         with self._transaction() as db:
+            row = db.execute("SELECT state FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if row is not None and codec.loads(row[0], dict).get("status") in ENDED_RUNS:
+                raise ContractViolation(f"run {run_id} has ended")
             db.execute(
                 "INSERT OR REPLACE INTO runs VALUES (?, ?, ?)",
                 (run_id, to_rfc3339(self._clock()), text),

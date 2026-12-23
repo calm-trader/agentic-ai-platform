@@ -30,6 +30,9 @@ MUTABLE: Final = frozenset(
 """What may change after creation. The intent, the delegation and the agent's note
 may not: they are what policy judged and what the approver read."""
 
+VOTABLE: Final = frozenset({ActionStatus.PROPOSED, ActionStatus.WAITING})
+"""While an action is here, a decision about it can still change something."""
+
 SCOPE_FIELD: Final[Mapping[LimitScope, str]] = {
     LimitScope.PRINCIPAL: "principal_id",
     LimitScope.SUBJECT: "subject",
@@ -93,6 +96,15 @@ def check_approval(record: ActionRecord, item: ApprovalItem | None, *, spent: bo
         or item.action_digest != record.intent.digest
     ):
         raise DigestMismatch(f"approval {item.approval_id} is for a different action")
+
+
+def check_votable(item: ApprovalItem, record: ActionRecord) -> None:
+    """Refuse to open or decide an item whose action is over.
+
+    A review after the fact is about something that already happened, so it stays open.
+    """
+    if not item.after_the_fact and record.status not in VOTABLE:
+        raise ContractViolation(f"approval {item.approval_id} closed with its action")
 
 
 def check_limit_matches(check: LimitCheck, intent: ActionIntent) -> None:
