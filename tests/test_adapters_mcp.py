@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ import pytest
 from causeway.adapters.mcp import MAX_MESSAGE, McpServer
 from causeway.adapters.session import Session, load_session
 from causeway.contracts.human import DecisionOutcome
+from causeway.contracts.risk import RiskTier
 from causeway.errors import ConfigurationError
 from causeway.sdk.platform import Platform
 from causeway.templates.general.app import build, staff
@@ -262,6 +264,60 @@ def test_the_client_cannot_vote_or_reach_the_guard(client: Client, folder: Path)
         answer = client.ask("tools/call", {"name": name, "arguments": REFUND})
         assert answer["error"] == {"code": -32602, "message": "Unknown tool"}
     assert refunds(folder) == []
+
+
+def test_an_unknown_tool_name_never_runs_anything(client: Client, folder: Path) -> None:
+    """The id behind a tool is not its name. It once ran the refund and then said "Unknown
+    tool", and the honest retry under the right name paid it a second time."""
+    def by_id() -> None:
+        answer = client.ask("tools/call", {"name": "refund.issue", "arguments": REFUND})
+        assert answer["error"] == {"code": -32602, "message": "Unknown tool"}
+
+    by_id()
+    assert not reviewer(folder).approvals.pending(), "nobody is asked about an unknown tool"
+    client.call("refund_issue", REFUND)
+    approve(reviewer(folder))
+    by_id()
+    assert refunds(folder) == []
+    assert client.call("refund_issue", REFUND)["status"] == "done"
+    by_id()
+    assert refunds(folder) == ["25"]
+
+
+def test_an_unknown_tool_name_costs_budget_and_is_on_record(folder: Path) -> None:
+    file = folder / "session.json"
+    file.write_text(json.dumps({**SESSION, "max_tool_calls": 2}))
+    platform = reviewer(folder)
+    server = McpServer(platform, load_session(file))
+
+    def ask(name: str) -> dict[str, Any]:
+        params = {"name": name, "arguments": ORDER, "_meta": META}
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+        answer = server.answer(line.encode())
+        assert answer is not None
+        return answer
+
+    assert ask("order.read")["error"] == ask("nothing")["error"]
+    rejected = [e for e in platform.store.events() if e.event_type == "delegation.rejected"]
+    assert len(rejected) == 2
+    assert ask("order_read")["result"]["structuredContent"]["code"] == "limit_reached"
+
+
+def test_a_call_to_a_prohibited_tool_is_unknown_and_on_record_by_its_reason() -> None:
+    app = build()
+    reader, refunder = app.capabilities
+    never = replace(refunder, risk_tier=RiskTier.R5_PROHIBITED, handler=None)
+    platform = Platform.build(replace(app, capabilities=(reader, never)))
+    session = Session(staff("agent-1", "care_agent"), load_workload(), "customer_service")
+    server = McpServer(platform, session)
+    params = {"name": "refund_issue", "arguments": REFUND, "_meta": META}
+    line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+    answer = server.answer(line.encode())
+    assert answer is not None and answer["error"]["message"] == "Unknown tool"
+    (refused,) = [e for e in platform.store.events() if e.event_type == "policy.denied"]
+    assert refused.action_id is not None
+    why = platform.why(refused.action_id, reader="operator", reason="test")
+    assert why == "prohibited_autonomy"
 
 
 @pytest.mark.parametrize(
