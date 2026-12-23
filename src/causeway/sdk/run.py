@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
@@ -29,15 +29,18 @@ from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft
 from ..errors import (
     ApprovalRequired,
+    CausewayError,
     ContractViolation,
     NotExecuted,
     OutcomeUnknown,
     PolicyDenied,
+    StoreUnavailable,
 )
 from ..evidence import events
 from ..gateway.model_gateway import RunContext
 from ..knowledge.memory import MemoryEntry, MemoryScope
 from ..knowledge.retrieval import RetrievalResult
+from ..registry.capability import ArgumentSpec, ArgumentType
 from ..runtime.budgets import BudgetLedger
 from ..verify.falsify import FalsificationReport, FalsificationSuite
 from ..verify.supervisors import BoardDecision, ReviewCase, Supervisor, SupervisorBoard
@@ -113,11 +116,23 @@ class AgentRun:
                 "this step does not declare that capability", reason_code="undeclared_in_step"
             )
         self.budget.charge_tool_call()
-        asked = digest({"capability": capability_id, "arguments": dict(arguments), "key": key})
+        asked = self._asked(capability_id, arguments, key)
+        if self.pending is not None and self.pending["asked"] == asked and not self._is_ours():
+            # Another run of this person holds the key. Only that run can continue the
+            # action, so ask again under the same key and hear what became of it.
+            self.pending = None
         if self.pending is not None and self.pending["asked"] == asked:
-            return self._attempt(
-                asked, lambda: self.platform.guard.resume(self._pending_id(), run_id=self.run_id)
-            )
+            unsure = bool(self.pending.get("unknown"))
+            try:
+                return self._attempt(
+                    asked,
+                    lambda: self.platform.guard.resume(self._pending_id(), run_id=self.run_id),
+                )
+            except NotExecuted:
+                if not unsure:
+                    raise
+            # It was in doubt, and now it is certain that nothing happened. So the step may
+            # ask once more. That is a new action, with every check and approval of its own.
         if self.pending is not None and asked not in self._done:
             raise ContractViolation("the step now asks for something else than it waited for")
         scoped = self.platform.issuer.attenuate(
@@ -141,10 +156,34 @@ class AgentRun:
         # The guard answers a repeat from the store, and the wait is not over.
         return submit() if self.pending is not None else self._attempt(asked, submit)
 
+    def _asked(self, capability_id: str, arguments: Mapping[str, Any], key: str | None) -> str:
+        """What a call asks for, so that a step can be held to it. 40 and 40.00 are one."""
+        plain = dict(arguments)
+        for spec in self._numbers(capability_id):
+            if spec.name in plain:
+                # A bad number stays as it is. The guard refuses it and says so on file.
+                with suppress(CausewayError):
+                    plain[spec.name] = spec.normalise(plain[spec.name])
+        return digest({"capability": capability_id, "arguments": plain, "key": key})
+
+    def _numbers(self, capability_id: str) -> list[ArgumentSpec]:
+        if capability_id not in self.platform.registry.ids():
+            return []
+        specs = self.platform.registry.get(capability_id).arguments
+        return [spec for spec in specs if spec.type is ArgumentType.DECIMAL]
+
     def _pending_id(self) -> str:
         if self.pending is None:
             raise ContractViolation("nothing is pending")
         return str(self.pending["action_id"])
+
+    def _is_ours(self) -> bool:
+        """Whether the pending action was proposed by this run."""
+        try:
+            record = self.platform.store.action(self._pending_id())
+        except StoreUnavailable:
+            return True  # the guard will say that it is unavailable
+        return record.intent.run_id == self.run_id
 
     def _attempt(self, asked: str, call: Any) -> ExecutionReceipt:
         """Run a guard call, and remember what to wait for if it does not finish."""
@@ -161,6 +200,7 @@ class AgentRun:
         except OutcomeUnknown as unknown:
             self.pending = {
                 "action_id": unknown.action_id,
+                "unknown": True,
                 "asked": asked,
                 "done": list(self._done),
             }
