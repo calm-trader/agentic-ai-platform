@@ -34,8 +34,12 @@ again, or a new one?
 - The same request means the same words. `40` and `40.00` are one amount. A token and the value behind it are
   two requests, or a repeat would tell the agent whether it guessed the value. A new version of the capability
   does not make an old request new. An action that was waiting for a person then goes `stale`.
+- Two equal requests in the same moment are one request. The second hears what became of the first.
+- A repeat gives the answer that is on file, masked for the model the agent has now. A helper that may not ask
+  for the action itself cannot finish it either.
 - A read has no key and is never answered from memory. If the same run repeats a read that waits for a person,
-  that read continues, with every check.
+  that read continues, with every check. If a run was interrupted and resumes a read that was done, the facts
+  and rules are asked again before it gets the answer.
 - `unknown` holds its key. In 0.1 a timeout freed it, and the retry paid twice.
 - A key belongs to one person and one capability, so nobody can block a colleague's payment by using the key
   first. It also means that a colleague with the same key starts a second action.

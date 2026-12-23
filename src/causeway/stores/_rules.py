@@ -36,6 +36,8 @@ MUTABLE: Final = frozenset(
         "receipt",
         "reason_code",
         "retention_class",
+        "released",
+        "clear_labels",
     }
 )
 """What may change after creation. The intent, the delegation and the agent's note
@@ -119,6 +121,12 @@ def check_not_stopped(*, run_status: str | None, switched_off: str | None) -> No
         raise PolicyDenied(f"{switched_off} is switched off", reason_code="kill_switch")
 
 
+def good_yes(votes: Sequence[Vote], now: datetime) -> tuple[str, ...]:
+    """Everyone whose yes is good at ``now``, sorted."""
+    yes = DecisionOutcome.APPROVED
+    return tuple(sorted({v.approver_id for v in votes if v.outcome is yes and now < v.expires_at}))
+
+
 def check_people(
     record: ActionRecord,
     item: ApprovalItem | None,
@@ -142,12 +150,8 @@ def check_people(
         raise PolicyDenied("approval denied", reason_code="approval_denied")
     if now >= item.expires_at:
         raise PolicyDenied("approval expired", reason_code="approval_expired")
-    approvers = {
-        vote.approver_id
-        for vote in votes
-        if vote.outcome is DecisionOutcome.APPROVED and now < vote.expires_at
-    }
-    if approvers & behind:
+    approvers = good_yes(votes, now)
+    if behind.intersection(approvers):
         raise PolicyDenied(
             "an approver has since done a conflicting step", reason_code="separation_of_duties"
         )

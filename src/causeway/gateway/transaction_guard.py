@@ -56,11 +56,12 @@ from ..errors import (
     ValidationFailed,
 )
 from ..evidence import events
-from ..human.decisions import HumanDecisionService, Standing
+from ..human.decisions import FALLBACK_REQUIREMENT, HumanDecisionService, Standing
 from ..ids import new_action_id, new_nonce
 from ..judgment.questions import read_guardrails
 from ..policy.engine import PolicyEngine, fact_request, released_fields
 from ..protect import TokenVault, check_arguments, check_egress, imply_labels, project_output
+from ..protect.vault import _TOKEN, WITHHELD
 from ..registry.capability import Capability, CapabilityRegistry, CapabilityResult
 from ..runtime.workflow import ENDED
 from ..stores._rules import check_headroom
@@ -128,6 +129,7 @@ _NEVER_STARTED: Final = frozenset({"proposal_expired", "process_stopped"})
 
 _FINAL_ANSWERS: Final[Mapping[str, tuple[type[CausewayError], ...]]] = {
     "answer_repeat": (ApprovalRequired, OutcomeUnknown, NotExecuted, PolicyDenied),
+    "open_action": (ApprovalRequired, OutcomeUnknown, NotExecuted, PolicyDenied),
     "require_approval": (ApprovalRequired,),
     "recheck_approval": (ApprovalRequired,),
     "commit_start": (ApprovalRequired,),
@@ -167,11 +169,19 @@ class Attempt:
     first_obligations: frozenset[str] | None = None
     approval_id: str | None = None
     approvers: tuple[str, ...] = ()
+    preview: Mapping[str, str] | None = None
+    """What the approvers read, if the capability shows them something."""
+    released: frozenset[str] | None = None
+    """The fields the rules let it give out, once it may start."""
     grant: CredentialGrant | None = None
     result: CapabilityResult | None = None
     verified: bool | None = None
     output: dict[str, Any] = field(default_factory=dict)
+    clear_labels: frozenset[str] = frozenset()
+    """Labels of what ``output`` holds in clear."""
     receipt: ExecutionReceipt | None = None
+    looks_new: bool = False
+    """Nobody held its key when ``answer_repeat`` looked."""
     overtaken: bool = False
     """Another process moved this action first."""
 
@@ -301,14 +311,28 @@ class TransactionGuard:
             record = self._expire(record)
         if record.status is not ActionStatus.WAITING:
             return self._settled(record, run_id=run_id)
-        attempt = Attempt(
+        attempt = self._again(record)
+        try:
+            return self._run(attempt, ("find_capability", "check_switches", *self.commit_steps))
+        except (PolicyDenied, OutcomeUnknown):
+            if not attempt.overtaken:
+                raise
+        # Another process got there first. Say what became of the action, not "refused".
+        found = self._read(action_id)
+        if found is None:
+            raise OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=action_id)
+        return self._settled(found, run_id=run_id)
+
+    def _again(self, record: ActionRecord) -> Attempt:
+        """A stored action, taken up where it stands."""
+        return Attempt(
             capability_id=record.intent.capability,
             raw_arguments=record.intent.arguments,
             delegation=record.delegation,
             now=self._clock(),
             idempotency_key=record.intent.idempotency_key,
             agent_note=record.agent_note,
-            action_id=action_id,
+            action_id=record.intent.action_id,
             arguments=dict(record.intent.arguments),
             written=record.written,
             request_tag=record.request_tag,
@@ -320,16 +344,6 @@ class TransactionGuard:
             first_obligations=record.obligations,
             approval_id=record.approval_id,
         )
-        try:
-            return self._run(attempt, ("find_capability", "check_switches", *self.commit_steps))
-        except (PolicyDenied, OutcomeUnknown):
-            if not attempt.overtaken:
-                raise
-        # Another process got there first. Say what became of the action, not "refused".
-        found = self._read(action_id)
-        if found is None:
-            raise OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=action_id)
-        return self._settled(found, run_id=run_id)
 
     def _read(self, action_id: str) -> ActionRecord | None:
         """The stored action, or ``None`` when the store cannot be read just now."""
@@ -410,7 +424,9 @@ class TransactionGuard:
                             {"cause": "restart"},
                             protected=stopped,
                         ),
-                        *self._disclosure(record.intent, record.obligations, certain=False),
+                        *self._disclosure(
+                            record.intent, record.obligations, record.released, certain=False
+                        ),
                     ],
                     reason_code="process_stopped",
                 )
@@ -526,13 +542,17 @@ class TransactionGuard:
             to=to,
             events=[
                 self._event(record.intent, events.ACTION_RECONCILED, {"landed": landed}),
-                *(self._disclosure(record.intent, record.obligations) if landed else ()),
+                *(
+                    self._disclosure(record.intent, record.obligations, record.released)
+                    if landed
+                    else ()
+                ),
             ],
             receipt=receipt if landed else None,
         )
         if not landed:
             raise NotExecuted("reconciliation confirmed that nothing happened")
-        return receipt
+        return replace(receipt, output=self._masked(record, receipt.output, capability))
 
     @property
     def agent_clear_labels(self) -> frozenset[str]:
@@ -603,6 +623,13 @@ class TransactionGuard:
     # -- running the steps ----------------------------------------------------
 
     def _run(self, attempt: Attempt, steps: Sequence[str]) -> ExecutionReceipt:
+        """Run steps in order, up to a receipt."""
+        self._walk(attempt, steps)
+        if attempt.receipt is None:
+            raise ContractViolation("the guard's steps ended without a receipt")
+        return attempt.receipt
+
+    def _walk(self, attempt: Attempt, steps: Sequence[str]) -> None:
         """Run steps in order. Whatever goes wrong before the effect is a refusal."""
         for name in steps:
             failure: CausewayError | None = None
@@ -620,9 +647,8 @@ class TransactionGuard:
                 # Raised out here, because inside "except" Python keeps the original on
                 # ``__context__``, even with "from None", and an error tracker reads it.
                 raise self._stop(attempt, failure)
-            if attempt.receipt is not None and name in ("answer_repeat", "record_outcome"):
-                return attempt.receipt
-        raise ContractViolation("the guard's steps ended without a receipt")
+            if attempt.receipt is not None:
+                return
 
     def _stop(self, attempt: Attempt, exc: CausewayError) -> CausewayError:
         """Before the effect, a failure is a refusal. After it, the outcome is unknown."""
@@ -651,7 +677,9 @@ class TransactionGuard:
                         {"cause": cause},
                         protected={"reason_code": reason_code, **protected},
                     ),
-                    *self._disclosure(attempt.act, attempt.first_obligations, certain=False),
+                    *self._disclosure(
+                        attempt.act, attempt.first_obligations, attempt.released, certain=False
+                    ),
                 ],
                 reason_code=reason_code,
             )
@@ -689,6 +717,7 @@ class TransactionGuard:
             action_id=attempt.action_id,
             payload={"public_code": code.value, "retryable": retryable},
             protected=protected,
+            retention_class=self._kept_for(attempt),
         )
         try:
             self._close(attempt, exc, event, keep=waiting and retryable)
@@ -716,6 +745,18 @@ class TransactionGuard:
         refusal.public_code = code
         refusal.retryable = retryable
         return refusal
+
+    def _kept_for(self, attempt: Attempt) -> str | None:
+        """The retention class the rules give this action, known before they decide. So a
+        refusal is kept as long as what it refused would have been."""
+        if attempt.intent is None or attempt.capability is None:
+            return None
+        try:
+            return self._policy.retention_class(
+                intent=attempt.intent, delegation=attempt.delegation, capability=attempt.capability
+            )
+        except Exception:
+            return None  # a rule with a bug refuses the action where it decides, not here
 
     def _close(
         self, attempt: Attempt, exc: CausewayError, event: EventDraft, *, keep: bool
@@ -935,17 +976,38 @@ class TransactionGuard:
             self._expire(prior)
             # Look again: someone else may have taken the key, or moved that action on.
             prior = holder(intent.idempotency_key)
+        attempt.looks_new = prior is None
         if prior is None:
             return
         if not prior.redacted and prior.request_tag != attempt.request_tag:
             raise KeyConflict("this idempotency key was used for a different action")
+        beyond = self._beyond(attempt, prior)
+        if beyond is not None and prior.status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
+            raise self._refuse(attempt, beyond)
         self._note_repeat(intent, prior)
         if prior.status is ActionStatus.WAITING:
             if prior.intent.run_id != intent.run_id:
                 raise KeyConflict("this action is waiting for a person in another run")
             attempt.receipt = self.resume(prior.intent.action_id, run_id=intent.run_id)
         else:
-            attempt.receipt = self._settled(prior, run_id=intent.run_id)
+            attempt.receipt = self._settled(prior, run_id=intent.run_id, whole=beyond is None)
+
+    def _beyond(self, attempt: Attempt, prior: ActionRecord) -> PolicyDenied | None:
+        """Why this caller may not have what ``prior`` asked for, or ``None`` if they may.
+
+        A helper that holds less must not finish what a wider one asked for. Whoever holds
+        at least as much may, and so may anyone who could have asked for it themselves.
+        """
+        body, held = attempt.delegation.body, prior.delegation.body
+        if held.constraints.narrows(body.constraints) and body.subject in (None, held.subject):
+            return None
+        early = self._policy.precheck(
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            authority_at=attempt.authority_at or attempt.now,
+        )
+        return None if early is None else _denied(early)
 
     def _note_repeat(self, intent: ActionIntent, prior: ActionRecord) -> None:
         self._store.append(
@@ -980,7 +1042,22 @@ class TransactionGuard:
         return None
 
     def _open_action(self, attempt: Attempt) -> None:
-        """Store the proposal. This spends the delegation's nonce."""
+        """Store the proposal. This spends the delegation's nonce.
+
+        The same request may arrive twice in one moment, and then both found nobody with
+        the key. The one that comes second here is answered as the repeat it is.
+        """
+        if attempt.looks_new:
+            with suppress(KeyConflict):
+                self._propose(attempt)
+                return
+            self._answer_repeat(attempt)
+            if attempt.receipt is not None:
+                return
+            # Whoever held the key let go of it in between. So it is free to take.
+        self._propose(attempt)
+
+    def _propose(self, attempt: Attempt) -> None:
         intent = attempt.act
         self._store.create_action(
             ActionRecord(
@@ -992,6 +1069,7 @@ class TransactionGuard:
                 agent_note=attempt.agent_note,
                 request_tag=attempt.request_tag,
                 written=attempt.written,
+                retention_class=self._kept_for(attempt),
                 resource_tag=(
                     self._signer.tag(
                         "subject", canonical_json(["resource", intent.tenant, intent.resource])
@@ -1097,16 +1175,7 @@ class TransactionGuard:
                     "policy_version": ruling.policy_version,
                     "tier_reached": ruling.tier_reached.value,
                 },
-                protected={
-                    "obligations": sorted(attempt.first_obligations),
-                    "signals": ruling.signals,
-                    "facts": [
-                        {"name": f.name, "holds": f.holds, "source": f.source, "ref": f.ref}
-                        for f in ruling.facts
-                    ],
-                    "waived_facts": sorted(ruling.waived_facts),
-                    "rules": ruling.matched_rules,
-                },
+                protected=_grounds(ruling),
             )
         )
 
@@ -1219,7 +1288,7 @@ class TransactionGuard:
             raise PolicyDenied("what would be released has changed", reason_code="stale_preview")
         if dict(tally.item.packet.preview) != self._preview(attempt):
             raise PolicyDenied("what was approved has changed", reason_code="stale_preview")
-        attempt.approvers = tuple(sorted(approvers))
+        attempt.preview = dict(tally.item.packet.preview) or None
 
     def _recheck_world(self, attempt: Attempt) -> None:
         """Read the facts again and decide again, on today's rules.
@@ -1235,6 +1304,13 @@ class TransactionGuard:
             if ruling.waived_facts - set(item.packet.waived_facts):
                 raise PolicyDenied(
                     "the approvers were not told that a check is skipped",
+                    reason_code="stale_decision",
+                )
+            asked, now = item.requirement, attempt.cap.approval or FALLBACK_REQUIREMENT
+            quorum = 2 if Obligation.REQUIRE_DUAL_CONTROL in ruling.obligations else 1
+            if asked.quorum < max(quorum, now.quorum) or not asked.authority <= now.authority:
+                raise PolicyDenied(
+                    "more people, or others, have to approve this now",
                     reason_code="stale_decision",
                 )
         added = {o.value for o in ruling.obligations} - (attempt.first_obligations or frozenset())
@@ -1255,6 +1331,9 @@ class TransactionGuard:
         ruling = attempt.ruling
         if attempt.status is None:
             raise ContractViolation("an action must be stored before it starts")
+        attempt.released = self._releases(attempt)
+        if ruling.permitted_fields is not None:
+            attempt.released &= ruling.permitted_fields
         record = self._store.begin_action(
             attempt.action_id,
             expected=attempt.status,
@@ -1271,18 +1350,22 @@ class TransactionGuard:
                 attempt.act,
                 events.ACTION_STARTED,
                 {"capability": attempt.cap.id, "decision_id": ruling.decision_id},
-                protected=(
-                    {"waived_facts": sorted(ruling.waived_facts)} if ruling.waived_facts else None
-                ),
+                # The receipt names this decision, and it is not the one from before the
+                # wait. So what it rests on goes on file with the start, or not at all.
+                protected=_grounds(ruling),
             ),
             policy_version=ruling.policy_version,
             decision_id=ruling.decision_id,
             signals=attempt.signals,
             obligations=attempt.first_obligations or frozenset(),
             retention_class=ruling.retention_class,
+            released=attempt.released,
         )
         attempt.status = ActionStatus.STARTED
         attempt.now = record.updated_at
+        attempt.approvers = record.approvers
+        if attempt.grant is not None:
+            attempt.grant = replace(attempt.grant, approvers=record.approvers)
 
     def _facts_expire_at(self, attempt: Attempt) -> datetime | None:
         """When the first fact this decision used stops being fresh enough."""
@@ -1333,7 +1416,7 @@ class TransactionGuard:
         if grant is None:
             raise CredentialUnavailable(f"broker failed: {fault}")
         attempt.grant = replace(
-            grant, approvers=attempt.approvers, idempotency_key=attempt.act.idempotency_key
+            grant, preview=attempt.preview, idempotency_key=attempt.act.idempotency_key
         )
 
     def _run_handler(self, attempt: Attempt) -> None:
@@ -1391,7 +1474,7 @@ class TransactionGuard:
             clear = frozenset()
         vault = self._output_vault(attempt.act.run_id)
         shown = vault.view(released, by_field, clear=clear, typed=vault.typed_in(attempt.written))
-        attempt.output = shown.data
+        attempt.output, attempt.clear_labels = shown.data, shown.clear
         if shown.clear:
             self._store.add_run_labels(attempt.act.run_id, shown.clear)
 
@@ -1433,12 +1516,15 @@ class TransactionGuard:
                 retention_class=retention,
             )
         ]
+        told = attempt.result.disclosed if attempt.result else ()
+        gone = frozenset(told) or attempt.released
+        if not told and intent.requested_fields is None and attempt.output:
+            gone = frozenset(attempt.output)
         closing += self._disclosure(
             intent,
             attempt.first_obligations,
+            gone,
             certain=confirmed,
-            what=(attempt.result.disclosed if attempt.result else ())
-            or sorted(intent.requested_fields or attempt.output),
             retention_class=retention,
         )
         self._store.move_action(
@@ -1447,6 +1533,8 @@ class TransactionGuard:
             to=ActionStatus.SUCCEEDED if confirmed else ActionStatus.UNVERIFIED,
             events=closing,
             receipt=receipt,
+            released=gone,
+            clear_labels=attempt.clear_labels,
         )
         if not confirmed:
             raise OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id)
@@ -1586,15 +1674,16 @@ class TransactionGuard:
         self,
         intent: ActionIntent,
         obligations: frozenset[str] | None,
+        fields: frozenset[str] | None,
         *,
         certain: bool = True,
-        what: Sequence[str] = (),
         retention_class: str | None = None,
     ) -> list[EventDraft]:
         """The entry for "who received this person's data?", when policy asks for one.
 
         Written for an unknown outcome too, marked uncertain. A release that timed out
         may have arrived, and the person it is about is owed the answer either way.
+        ``fields`` is what went out, or what the rules let out while nobody knows.
         """
         if Obligation.RECORD_DISCLOSURE.value not in (obligations or ()):
             return []
@@ -1606,17 +1695,24 @@ class TransactionGuard:
                 protected={
                     "subject": intent.subject,
                     "recipient": intent.destination or intent.principal_id,
-                    "what": sorted(what or self._at_most(intent) or intent.arguments),
+                    "what": sorted(self._gone_out(intent, fields)),
                 },
                 retention_class=retention_class,
             )
         ]
 
-    def _at_most(self, intent: ActionIntent) -> frozenset[str]:
-        """What may have gone out, for an outcome nobody knows."""
-        if not self._registry.has(intent.capability):
-            return intent.requested_fields or frozenset()
-        return released_fields(intent, self._registry.get(intent.capability))
+    def _gone_out(
+        self, intent: ActionIntent, fields: frozenset[str] | None
+    ) -> frozenset[str]:
+        """What to name in a disclosure. An action without fields gives its arguments out."""
+        if fields:
+            return fields
+        most = intent.requested_fields or frozenset()
+        if self._registry.has(intent.capability):
+            most = released_fields(intent, self._registry.get(intent.capability))
+        if not most:
+            return frozenset(intent.arguments)
+        return most if fields is None else fields
 
     def _open_emergency_review(self, attempt: Attempt) -> None:
         """Every use of an emergency is looked at afterwards, by someone else.
@@ -1672,15 +1768,81 @@ class TransactionGuard:
         declared = attempt.delegation.body.break_glass
         return declared.reason if declared is not None else None
 
-    def _settled(self, record: ActionRecord, *, run_id: str) -> ExecutionReceipt:
-        """What to say about an action that is no longer waiting."""
+    def _answer(self, record: ActionRecord, receipt: ExecutionReceipt) -> dict[str, Any]:
+        """The stored output, as far as it may still be given.
+
+        A write says what it did, and that does not change. A read has no key, and its
+        answer is data. So the facts and the rules are asked again, as for a new read.
+        """
+        output = dict(receipt.output)
+        ruling: PolicyDecision | None = None
+        if record.intent.idempotency_key is None:
+            attempt = self._again(record)
+            self._walk(attempt, ("find_capability", "check_switches", "recheck_world"))
+            ruling = attempt.ruling
+            if ruling.permitted_fields is not None:
+                output = {k: v for k, v in output.items() if k in ruling.permitted_fields}
+        if not output or not self._registry.has(record.intent.capability):
+            return {}  # without the capability nobody can say what needs a mask
+        capability = self._registry.get(record.intent.capability)
+        redact = ruling is not None and Obligation.REDACT_PROTECTED_FIELDS in ruling.obligations
+        return self._masked(record, output, capability, redact=redact)
+
+    def _masked(
+        self,
+        record: ActionRecord,
+        output: Mapping[str, Any],
+        capability: Capability,
+        *,
+        redact: bool = False,
+    ) -> dict[str, Any]:
+        """A stored output, for the model the agent has now.
+
+        It was masked for the model of that time. When this one may see less, or nobody
+        wrote down what was left in clear, it is masked again. If that fails, it is empty.
+        """
+        clear = frozenset() if redact else self._agent_clear_labels
+        if (
+            record.clear_labels is not None
+            and record.clear_labels <= clear
+            and record.intent.capability_version == capability.version
+        ):
+            return dict(output)
+        try:
+            kept, _ = project_output(capability, output, None, None)
+            by_field = {s.name: s.label for s in capability.outputs if s.label}
+            # A token stays the token it is. This vault may not know it, and a token for a
+            # token would be filed somewhere as a value.
+            done = {
+                name: value
+                for name, value in kept.items()
+                if name in by_field
+                and isinstance(value, str)
+                and (value == WITHHELD or _TOKEN.fullmatch(value))
+            }
+            rest = {name: value for name, value in kept.items() if name not in done}
+            vault = self._output_vault(record.intent.run_id)
+            shown = vault.view(rest, by_field, clear=clear, typed=vault.typed_in(record.written))
+            if shown.clear:
+                self._store.add_run_labels(record.intent.run_id, shown.clear)
+            return {name: done.get(name, shown.data.get(name)) for name in kept}
+        except Exception:
+            return {}
+
+    def _settled(
+        self, record: ActionRecord, *, run_id: str, whole: bool = True
+    ) -> ExecutionReceipt:
+        """What to say about an action that is no longer waiting. Without ``whole`` that it
+        happened, and not what it returned."""
         action_id = record.intent.action_id
         match record.status:
             case ActionStatus.SUCCEEDED if record.receipt is not None:
                 duplicate = replace(record.receipt, result_class=ResultClass.DUPLICATE)
                 # Another run gets the fact that it happened, not what it returned.
-                own = record.intent.run_id == run_id
-                return duplicate if own else replace(duplicate, output={})
+                own = whole and record.intent.run_id == run_id
+                return replace(
+                    duplicate, output=self._answer(record, record.receipt) if own else {}
+                )
             case ActionStatus.PROPOSED | ActionStatus.STARTED:
                 raise OutcomeUnknown("this action is still in progress", action_id=action_id)
             case ActionStatus.UNKNOWN | ActionStatus.UNVERIFIED:
@@ -1748,6 +1910,22 @@ class TransactionGuard:
             ),
             retention_class=retention_class,
         )
+
+
+def _grounds(ruling: PolicyDecision) -> dict[str, Any]:
+    """What a decision rests on, for the protected part of the event that names it."""
+    return {
+        "effect": ruling.effect.value,
+        "policy_version": ruling.policy_version,
+        "obligations": sorted(o.value for o in ruling.obligations),
+        "signals": ruling.signals,
+        "facts": [
+            {"name": f.name, "holds": f.holds, "source": f.source, "ref": f.ref}
+            for f in ruling.facts
+        ],
+        "waived_facts": sorted(ruling.waived_facts),
+        "rules": ruling.matched_rules,
+    }
 
 
 def _closed_as(status: ActionStatus, reason_code: str) -> ActionStatus:

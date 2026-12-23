@@ -91,7 +91,14 @@ def _one_transaction(place: Place) -> str:
     before, now = store.head().sequence, make.now()
     said = allowed(
         "a start with everything in order",
-        partial(begin, at=now, decision_id="decision-1", signals={"odd": 0.25}),
+        partial(
+            begin,
+            at=now,
+            decision_id="decision-1",
+            signals={"odd": 0.25},
+            released=frozenset({"name"}),
+            clear_labels=frozenset({"account"}),
+        ),
     )
     seen = place.second().action(item.intent.action_id)
     if said != seen:
@@ -104,6 +111,8 @@ def _one_transaction(place: Place) -> str:
         {"odd": 0.25},
     ):
         fail("a started action lacks its status, approval, time or changes")
+    if (seen.released, seen.clear_labels) != (frozenset({"name"}), frozenset({"account"})):
+        fail("a started action does not say what it may give out, or what is in clear")
     if (seen.written, seen.request_tag) != (item.written, item.request_tag):
         fail("a started action lost what the agent wrote, or the tag that repeats are compared by")
     if not store.approval(approval.approval_id)[2]:
@@ -248,6 +257,12 @@ def _votes_now(place: Place) -> str:
     votes, spent = store.approval(asked.approval_id)[1:]
     if spent and any(vote.outcome is DecisionOutcome.DENIED for vote in votes):
         fail("an action started, and there is a denial on the approval it used")
+
+    renewed, asked = make.waiting(store, "supervisor-2")
+    short = make.cast(other, asked, "supervisor-1", expires_at=make.now() + timedelta(minutes=5))
+    allowed("a start with one of two votes", lambda: begin(renewed, asked, at=short.expires_at))
+    if store.action(renewed.intent.action_id).approvers != ("supervisor-2",):
+        fail("a started action does not name exactly those whose yes was good at the start")
     return "votes were counted again at the start, and a denial just before it won"
 
 

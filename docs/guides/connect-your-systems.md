@@ -45,7 +45,8 @@ readable by its owner only. It is not encrypted. Put it on an encrypted disk.
 For [more than one machine](../decisions/0018-one-machine.md) you need your own store. `begin_action`
 must change everything in one transaction or nothing. Inside it, everything that can change after the
 decision is read again: the votes, the kill switches, the end of the run, conflicting steps, the limits and
-the time. Then it spends the approval, moves the action to started and adds the event. A database that
+the time. Then it spends the approval, moves the action to started and adds the event. It also puts
+everyone whose yes was good at that time into `approvers`, because a letter may name them. A database that
 cannot do this will not work here.
 
 `add_vote` refuses a second vote of one person while their first one stands. A no always stands, and so

@@ -129,7 +129,11 @@ class CredentialGrant:
     """Output fields the handler may fetch. Minimum necessary starts at the source
     system, not by trimming a full record afterwards."""
     approvers: tuple[str, ...] = ()
-    """Who approved, for a document that must name its deciding official."""
+    """Whose yes let this start, for a document that must name its deciding official."""
+    preview: Mapping[str, str] | None = field(default=None, repr=False)
+    """The text the approvers read, or ``None`` if nobody read one. It was compared with
+    the system of record before the start, and that system can still change. So compare it
+    once more in the same step that sends, or send this text."""
     idempotency_key: str | None = None
     """To be passed to the downstream system, so its own duplicate check helps too."""
     # The secret material itself is never stored on the grant. Reference

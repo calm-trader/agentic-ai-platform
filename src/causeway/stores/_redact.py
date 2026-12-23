@@ -42,6 +42,8 @@ def action(record: ActionRecord, *, action_digest: str) -> ActionRecord:
         request_tag="",
         written={},
         reason_code="",
+        released=None,
+        clear_labels=None,
         receipt=None
         if record.receipt is None
         else replace(record.receipt, output={}, output_digest=None, external_ref=None, notes=()),

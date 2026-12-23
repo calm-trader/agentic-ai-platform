@@ -177,6 +177,15 @@ class ActionRecord:
     resource_tag: str = ""
     """Keyed stand-in for the resource. It survives disposal, so whoever set up a payee
     is still known as such when the payee's name is gone."""
+    approvers: tuple[str, ...] = ()
+    """Whose yes let it start, sorted. Only ``begin_action`` sets it, from the votes it
+    counted: one may lapse and another arrive after the guard last looked."""
+    released: frozenset[str] | None = None
+    """The fields the rules allowed it to give out, set when it starts, and what went out
+    once that is known. ``None`` on a record from before this was kept."""
+    clear_labels: frozenset[str] | None = None
+    """Labels of what the stored answer holds in clear. The agent's model may be another
+    one when the answer is asked for again. ``None`` means unknown."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,6 +279,7 @@ class Store(Protocol):
         transaction counts, and whatever comes after it is too late. Something that is on
         file by the time ``conditions.clock`` is read was recorded before. Every end counts
         from its exact moment, and ``updated_at`` becomes the time the clock gave.
+        ``approvers`` becomes everyone whose yes was good at that time.
 
         Raises the refusal that fits, and then changes nothing:
 

@@ -223,6 +223,13 @@ def _disposal(place: Place) -> str:
         fail("an event that no rule gave a class does not have the default one")
     if store.action(due.intent.action_id).retention_class != "standard":
         fail("an action that no rule gave a class does not have the default one")
+    turned_down = replace(make.action(run_id="run-refused"), retention_class="long")
+    store.create_action(turned_down, [make.proposal(turned_down)])
+    store.move_action(
+        turned_down.intent.action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.DENIED
+    )
+    if store.action(turned_down.intent.action_id).retention_class != "long":
+        fail("a refused action lost the class that it was stored with")
 
     before = {what: _content(place, record) for what, record in kept.items()}
     dispose = partial(store.dispose, retention_class="standard", authority="schedule-3")

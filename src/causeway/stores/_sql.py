@@ -417,10 +417,11 @@ class SqlStore:
             if approval_id is not None:
                 db.execute("UPDATE approvals SET spent = 1 WHERE approval_id = ?", (approval_id,))
                 changes["approval_id"] = approval_id
+            approvers = _rules.good_yes(self._votes(db, approval_id), now) if approval_id else ()
             record = _rules.moved(
                 record, expected=expected, to=ActionStatus.STARTED, at=now, changes=changes
             )
-            self._save_action(db, record)
+            record = self._save_action(db, replace(record, approvers=approvers))
             db.execute(
                 "UPDATE actions SET started_at = ? WHERE action_id = ?",
                 (to_rfc3339(now), action_id),

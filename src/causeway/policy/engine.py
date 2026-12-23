@@ -332,6 +332,16 @@ class PolicyEngine:
         rules = self._matching(intent, delegation, capability)
         return released_fields(intent, capability, permitted=_permitted(rules))
 
+    def retention_class(
+        self, *, intent: ActionIntent, delegation: SignedDelegation, capability: Capability
+    ) -> str | None:
+        """How long the rules that match say to keep this, also if they then refuse it.
+        ``None`` if they do not say, or do not agree."""
+        try:
+            return self._retention(self._matching(intent, delegation, capability))
+        except _Denied:
+            return None
+
     def evaluate(
         self,
         *,

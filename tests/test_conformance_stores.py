@@ -577,6 +577,32 @@ class LosesTheWordsAtTheStart(SqliteStore):
         return super()._save_action(db, replace(record, written={}))
 
 
+class LosesWhatItMayRelease(SqliteStore):
+    """Has no column for the fields that an action may give out."""
+
+    def _save_action(self, db: Any, record: Any) -> Any:
+        return super()._save_action(db, replace(record, released=None))
+
+
+class NamesEveryVoter(SqliteStore):
+    """Names all who ever said yes, also when their yes had lapsed."""
+
+    def _save_action(self, db: Any, record: Any) -> Any:
+        if record.approvers:
+            votes = self._votes(db, record.approval_id)
+            record = replace(record, approvers=tuple(sorted({v.approver_id for v in votes})))
+        return super()._save_action(db, record)
+
+
+class ForgetsHowLongToKeepIt(SqliteStore):
+    """Gives an action the default class when it is refused."""
+
+    def move_action(self, action_id: str, *, to: Any, **how: Any) -> Any:
+        if to is ActionStatus.DENIED:
+            how["retention_class"] = "standard"
+        return super().move_action(action_id, to=to, **how)
+
+
 class KeepsWhatWasWritten(SqliteStore):
     """Blanks the arguments and overlooks the copy in the agent's own words."""
 
@@ -711,6 +737,8 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-09", ChecksTheEventAfterwards, "left something behind"),
     ("CW-STO-09", WritesNoStart, "the evidence does not say so"),
     ("CW-STO-09", LosesTheWordsAtTheStart, "lost what the agent wrote"),
+    ("CW-STO-09", LosesWhatItMayRelease, "does not say what it may give out"),
+    ("CW-STO-11", NamesEveryVoter, "does not name exactly those"),
     ("CW-STO-09", SpendsNothing, "its approval is not spent"),
     ("CW-STO-09", TakesAnyEvent, "the event of another action was accepted"),
     ("CW-STO-09", DropsWhatItDoesNotKnow, "swaps what was judged was accepted"),
@@ -758,6 +786,7 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-17", CountsLateVotes, "closed with its action was accepted"),
     ("CW-STO-18", StartsOnAnyRules, "kept its label was accepted"),
     ("CW-STO-18", ComparesRulesFirst, "two platforms started with one label"),
+    ("CW-STO-19", ForgetsHowLongToKeepIt, "lost the class that it was stored with"),
     ("CW-STO-19", DisposesOfWhatIsHeld, "in a run on hold"),
     ("CW-STO-19", DisposesOfEveryClass, "kept under another class"),
     ("CW-STO-19", KeepsTheRun, "is still there"),
