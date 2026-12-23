@@ -151,7 +151,7 @@ def test_a_missing_package_is_explained(monkeypatch: pytest.MonkeyPatch) -> None
         return real(name, *rest)
 
     monkeypatch.setattr(importlib, "import_module", absent)
-    with pytest.raises(ConfigurationError, match=r"causeway\[crypto\]"):
+    with pytest.raises(ConfigurationError, match=r"pip install -e '\.\[crypto\]'"):
         EcdsaSigner(active_key_id="k1")
 
 
