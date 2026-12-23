@@ -14,13 +14,15 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
 from datetime import datetime
-from typing import Any, Final
+from typing import Any, Final, TypeVar
 
 from ..contracts.store import ActionRecord, Store
 from ..errors import CausewayError, EvidenceChainBroken, StoreUnavailable
 from ..evidence.chain import check_links
 from . import _store_records as make
 from .bench import NotApplicable, _plain, fail
+
+_Result = TypeVar("_Result")
 
 OpenStore = Callable[[str], Store]
 """Opens the store of that name: empty the first time, the same data every time after."""
@@ -143,7 +145,7 @@ def refused(
         fail(f"{what} was refused, but it left something behind")
 
 
-def allowed(what: str, call: Callable[[], ActionRecord]) -> ActionRecord:
+def allowed(what: str, call: Callable[[], _Result]) -> _Result:
     """``call`` goes through. A store that refuses everything keeps no promise either."""
     try:
         return call()

@@ -11,12 +11,14 @@ from functools import partial
 from typing import Any
 
 from ..contracts.evidence import EventDomain
+from ..contracts.human import ApprovalItem, DecisionOutcome
 from ..contracts.store import ENDED_RUNS, ActionRecord, ActionStatus, EventDraft, Store
-from ..errors import ContractViolation, DigestMismatch, ReplayDetected
+from ..errors import ApprovalRequired, ContractViolation, DigestMismatch, ReplayDetected
 from ..evidence import events
 from . import _store_records as make
 from ._store_bench import (
     Place,
+    allowed,
     both,
     chain_length,
     promise,
@@ -233,6 +235,8 @@ def _disposal(place: Place) -> str:
 
     if store.action(due.intent.action_id).written:
         fail("a disposed action still has the arguments as the agent wrote them")
+    if store.action(due.intent.action_id).request_tag:
+        fail("a disposed action still has the tag of what the agent wrote")
     text = repr(_content(place, due))
     if CANARY in text:
         fail("the content of an action, its approval, its evidence or its run is still there")
@@ -414,3 +418,80 @@ def _race(run_id: str, was: dict[str, str] | None, *stores: Store) -> None:
         fail(f"{len(won)} of two connections were told that they saved from the same checkpoint")
     if stores[0].load_run(run_id) != {"by": won[0]}:
         fail("the checkpoint that is stored is not that of the connection told that it saved")
+
+
+@promise("CW-STO-22", "a yes that has lapsed can be renewed once, and no other vote is replaced")
+def _renewed(place: Place) -> str:
+    store, other = place.store, place.second()
+    hour, tick = timedelta(hours=1), timedelta(microseconds=1)
+    who = "supervisor-1"
+
+    def not_again(what: str, item: ApprovalItem, **again: Any) -> None:
+        refused(
+            store,
+            what,
+            partial(make.cast, store, item, who, **again),
+            ContractViolation,
+            ReplayDetected,
+        )
+
+    action, item = make.waiting(store, quorum=2)
+    lapses = make.now() + hour
+    first = make.cast(other, item, who, expires_at=lapses)
+    before = {"decided_at": lapses - tick, "expires_at": lapses + hour}
+    not_again("a second yes while the first one stands", item, **before)
+    not_again("a no while the yes stands", item, outcome=DecisionOutcome.DENIED, **before)
+    second = allowed(
+        "a renewal from the moment the first yes lapsed",
+        partial(make.cast, store, item, who, decided_at=lapses, expires_at=lapses + hour),
+    )
+    if other.approval(item.approval_id)[1] != (first, second):
+        fail("a renewed yes and the one before it do not both come back, in the order cast")
+    not_again(
+        "a third yes while the second one stands",
+        item,
+        decided_at=lapses + tick,
+        expires_at=lapses + hour,
+    )
+    # The second moment is that of a machine whose clock is a little behind. Both are good there.
+    for at in (lapses, lapses - tick):
+        refused(
+            store,
+            "a start with one person who renewed, where two people are needed,",
+            partial(make.start, store, action, item, at=at),
+            ApprovalRequired,
+            about=[action],
+        )
+    make.cast(other, item, "supervisor-2", expires_at=lapses + hour)
+    allowed(
+        "a start with a renewed yes and one of somebody else",
+        lambda: make.start(store, action, item, at=lapses),
+    )
+
+    late = {"decided_at": lapses + hour, "expires_at": lapses + 2 * hour}
+    _, denied = make.waiting(store)
+    make.cast(other, denied, who, outcome=DecisionOutcome.DENIED, expires_at=lapses)
+    not_again("a yes after a no", denied, **late)
+    done = make.proposed(store)
+    make.start(store, done)
+    make.finish(store, done, ActionStatus.SUCCEEDED)
+    review = make.approval(done, after_the_fact=True)
+    store.save_approval(review)
+    make.cast(other, review, who, expires_at=lapses)
+    not_again("a second answer to a review after the fact", review, **late)
+
+    for one, two in both(place):
+        _, raced = make.waiting(one)
+        make.cast(one, raced, who, expires_at=lapses)
+        said = together(
+            [
+                partial(until_free, partial(make.cast, each, raced, who, **late))
+                for each in (one, two)
+            ]
+        )
+        for error in said:
+            if error is not None and not isinstance(error, (ContractViolation, ReplayDetected)):
+                fail(f"two renewals at once raised {type(error).__name__}: {_plain(error)}")
+        if said.count(None) != 1 or len(one.approval(raced.approval_id)[1]) != 2:
+            fail(f"{said.count(None)} of two renewals of one yes were kept, and not one")
+    return "a yes was renewed from the moment it lapsed, and one person stayed one person"

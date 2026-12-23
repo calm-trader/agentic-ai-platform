@@ -372,6 +372,7 @@ class Store(Protocol):
         disposal is visible and the chain still verifies. Skips anything on hold,
         anything not settled, and an emergency nobody has reviewed. Refuses a cutoff
         inside the longest limit window, because blank amounts would create headroom.
+        ``written`` and ``request_tag`` go too: both come from what the agent wrote.
         Returns how many things were removed.
         """
         ...

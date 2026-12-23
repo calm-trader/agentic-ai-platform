@@ -635,6 +635,67 @@ class ComparesAndThenSwaps(SqliteStore):
         return True
 
 
+class KeepsTheRequestTag(SqliteStore):
+    """Blanks the arguments and keeps the digest of them."""
+
+    def dispose(self, **how: Any) -> int:
+        removed = super().dispose(**how)
+        with self._transaction() as db:
+            for (action_id,) in db.execute("SELECT action_id FROM actions").fetchall():
+                record = replace(self._load_action(db, action_id), request_tag="kept")
+                self._save_action(db, record)
+        return removed
+
+
+def votes_again(
+    stands: Callable[[Any, Any, Any], bool], *, beforehand: bool = False
+) -> type[SqliteStore]:
+    """A store with its own idea of when an earlier vote still ``stands`` in the way."""
+
+    class VotesAgain(CountsLateVotes):
+        def add_vote(self, vote: Any, event: Any) -> None:
+            with self._lock:
+                self._compare(vote)
+                if not beforehand:
+                    return super().add_vote(vote, event)
+            time.sleep(PAUSE)
+            return super().add_vote(vote, event)
+
+        def _compare(self, vote: Any) -> None:
+            item, votes, _ = self.approval(vote.approval_id)
+            mine = [earlier for earlier in votes if earlier.approver_id == vote.approver_id]
+            if any(stands(earlier, item, vote.decided_at) for earlier in mine):
+                raise ContractViolation("voted already")
+
+    return VotesAgain
+
+
+class KeepsTheLastVoteOnly(SqliteStore):
+    """Writes a renewal over the yes that somebody gave before."""
+
+    def add_vote(self, vote: Any, event: Any) -> None:
+        super().add_vote(vote, event)
+        with self._transaction() as db:
+            db.execute(
+                "DELETE FROM votes WHERE approver_id = ? AND approval_id = ?"
+                " AND n < (SELECT max(n) FROM votes)",
+                (vote.approver_id, vote.approval_id),
+            )
+
+
+class ReturnsTheNewestVoteFirst(SqliteStore):
+    """Turns the order of the votes around."""
+
+    def approval(self, approval_id: str) -> Any:
+        item, votes, spent = super().approval(approval_id)
+        return item, votes[::-1], spent
+
+
+COUNTS_VOTES_NOT_PEOPLE = misreads(
+    votes=lambda votes: [replace(vote, approver_id=f"row-{n}") for n, vote in enumerate(votes)]
+)
+
+
 BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-01", StoresInTwoSteps, "left something behind"),
     ("CW-STO-01", drops("written", {}), "does not come back as it was stored"),
@@ -703,6 +764,7 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-19", ForgetsWhoSetItUp, "set up a payee is forgotten"),
     ("CW-STO-19", ForgetsTheWindows, "inside the longest limit window"),
     ("CW-STO-19", KeepsWhatWasWritten, "still has the arguments as the agent wrote them"),
+    ("CW-STO-19", KeepsTheRequestTag, "still has the tag of what the agent wrote"),
     ("CW-STO-20", ListsTheNewestFirst, "oldest first"),
     ("CW-STO-20", SaysNothingWhenItKnowsNothing, "an unknown action was accepted"),
     ("CW-STO-21", SwapsWithoutLooking, "a checkpoint that does not exist was accepted"),
@@ -710,6 +772,33 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-21", SavesAndSaysNo, "left something behind"),
     ("CW-STO-21", SwapsAfterTheEnd, "a swap in a run that is cancelled was accepted"),
     ("CW-STO-21", ComparesAndThenSwaps, "2 of two connections were told that they saved"),
+    ("CW-STO-22", votes_again(lambda *_: False), "a second yes while the first one stands"),
+    ("CW-STO-22", votes_again(lambda *_: True), "a renewal from the moment the first yes lapsed"),
+    (
+        "CW-STO-22",
+        votes_again(lambda vote, item, now: vote.stands(item, now - timedelta(microseconds=1))),
+        "a renewal from the moment the first yes lapsed",
+    ),
+    ("CW-STO-22", KeepsTheLastVoteOnly, "do not both come back"),
+    ("CW-STO-22", ReturnsTheNewestVoteFirst, "in the order cast"),
+    ("CW-STO-22", COUNTS_VOTES_NOT_PEOPLE, "one person who renewed, where two people are needed"),
+    (
+        "CW-STO-22",
+        votes_again(lambda vote, item, now: now < vote.expires_at),
+        "a yes after a no was accepted",
+    ),
+    (
+        "CW-STO-22",
+        votes_again(
+            lambda vote, item, now: vote.stands(replace(item, after_the_fact=False), now)
+        ),
+        "a second answer to a review after the fact was accepted",
+    ),
+    (
+        "CW-STO-22",
+        votes_again(lambda vote, item, now: vote.stands(item, now), beforehand=True),
+        "2 of two renewals of one yes were kept",
+    ),
 )
 """The check, a store with one mistake, and what the check has to say about it."""
 
