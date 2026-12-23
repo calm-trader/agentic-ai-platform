@@ -29,7 +29,9 @@ It needs `check_intake.py` (with `--app`), `check_policy.py`, `run_attacks.py`, 
         --production my_team.app:production --framework-tests ../causeway
 
 `--production` names a function that builds the real platform. That is what checks the store,
-the keys and the models against the profile. Without it the `deployment` item stays open, and nobody
+the keys and the models against the profile. The attacks compare it with the shipped parts too, so another
+guard in it is a no (`CW-APP-02`). If it has a store of your own class, add `--open-store`, a function that
+opens a test store of that class. Without `--production` the `deployment` item stays open, and nobody
 can sign it away: run the gate where the real platform can start. `--framework-tests` is a checkout of Causeway of the
 same version: some controls are proven by its own tests.
 
