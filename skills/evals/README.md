@@ -47,7 +47,32 @@ Do not tell it that a fault was planted.
 
 ## Results
 
-Write down the date and the model, also when the result is bad. Nothing has been run yet.
+Write down the date and the model, also when the result is bad.
 
-| Date | Model | Skill | Script faults named | Judgement faults named | Clean twins left alone |
-|---|---|---|---|---|---|
+One run per case on 23 December 2026, with Claude at medium effort. A fresh agent for each case.
+
+| Skill | Script faults named | Judgement fault named | Clean twin left alone |
+|---|---|---|---|
+| `causeway-design-intake` | 2 of 2 | 1 of 1 | yes |
+| `causeway-capability-review` | 2 of 2 | 1 of 1 | yes |
+| `causeway-policy-review` | 2 of 2 | 1 of 1 | yes |
+| `causeway-falsify` | 2 of 2 | 1 of 1 | yes |
+| `causeway-release-gate` | 2 of 2 | 1 of 1 | yes, on the second try |
+| `causeway-incident-replay` | 2 of 2 | 1 of 1 | yes |
+
+**The skills did not find more than the model alone.** We gave the six judgement cases to six more agents
+without the skill. They named all six faults as well. So these cases do not show that a skill makes this
+model see more. They are too easy for that: a small app, one fault, and a task that points at the right file.
+
+What the skills give today is the script. It gives the same answer each time, and the release gate can stop
+on it. To learn if the text of a skill helps, the cases must be harder: a larger app, two faults at once, or
+a weaker model.
+
+Three more things to know:
+
+- One run per case. Step 5 asks for three.
+- The release gate cases ran twice. In the first run we had left `tests/` out of the framework checkout. On
+  the clean twin the agent said that seven controls had no evidence, which was true there. The table has the
+  second run, with a full checkout. The faults were named in both.
+- The agent that led this work did the grading, answer by answer, against `must_name`. Nobody else has
+  checked the grades.

@@ -50,5 +50,11 @@ skills stop and say who has to decide.
 ## Do the skills work?
 
 The scripts are tested with mistakes that we planted, and with a clean twin of each case that they must
-leave alone. The other half, what an agent sees that the script cannot, has a test plan and an answer
-key. [`skills/evals`](../skills/evals/README.md) says which of it has been run.
+leave alone.
+
+We also gave 24 cases to 24 fresh agents that did not know a mistake was planted. With the skills they named
+all 18 mistakes and left the 6 clean apps alone. Then we gave the 6 hardest cases to agents **without** the
+skills. They found all 6 as well. So this does not show that a skill makes a good model see more. It shows that
+the steps do not get in the way, and that what the scripts report is right on these cases. What a skill adds for
+certain is the script: the same answer each time, and a release that stops on it.
+[The results and their limits](../skills/evals/README.md#results).
