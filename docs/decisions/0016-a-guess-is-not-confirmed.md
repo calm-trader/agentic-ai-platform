@@ -51,7 +51,10 @@ and tells the agent that it was right.
   answered as a repeat and a wrong one as a conflict. So the guard compares what the agent wrote, with each
   token as a token. A typed value never equals a token, right or wrong.
 - **Give every text a token.** If an agent got a token for its own words, it could compare it with the token
-  of the hidden value. So its own text never gets a token that matches one.
+  of the hidden value. So its own text never gets a token that matches one. This holds for a search and for
+  a note as well.
+- **Say "invalid" for a hidden value that does not fit.** An argument that does not accept a label answered
+  "invalid request" or "not permitted", depending on the value behind the token. Now it is always the second.
 
 ## What it costs
 
