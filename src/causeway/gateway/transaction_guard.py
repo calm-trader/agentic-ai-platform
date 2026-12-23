@@ -892,7 +892,10 @@ class TransactionGuard:
 
     def _ask_guardrail_judge(self, attempt: Attempt) -> None:
         """Look for injection and leakage. The guard asks; the caller cannot skip it."""
+        advice = {k: v for k, v in attempt.advice.items() if k in TIGHTENING_ADVICE}
         if not attempt.cap.risk_tier.has_side_effect and attempt.act.destination is None:
+            # No judge is needed for a plain read, but a stated concern still counts.
+            attempt.signals = advice
             return
         intent = attempt.act
         vault = self.vault(intent.run_id)
@@ -918,7 +921,6 @@ class TransactionGuard:
             egress_permitted_class=self._labels.data_class(attempt.cap.labels).value,
             propose_risk_tier=True,
         )
-        advice = {k: v for k, v in attempt.advice.items() if k in TIGHTENING_ADVICE}
         attempt.signals = {**advice, **reading.signals}
 
     def _decide_with_signals(self, attempt: Attempt) -> None:
