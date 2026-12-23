@@ -18,7 +18,11 @@ result. This page says who did what, what each check found, and what nobody has 
 - A security team with models from two vendors, after the work was thought to be finished.
 - Pushes go to one work branch, which this person allowed. Merging is this person's decision.
 
-<!-- OWNER-ACCOUNT: the owner's own words about these choices go here. -->
+In the owner's own words:
+
+> Causeway is a planning document to lead the enterprise AI adoption “the right way”. It provides checks and
+> guardrails for successful implementation of agentic systems. This is a work-in-progress document to improve
+> the process as we move forward.
 
 ## Who built what
 
