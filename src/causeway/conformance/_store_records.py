@@ -85,7 +85,15 @@ def action(**changes: Any) -> ActionRecord:
         subject="customer-1",
         now=created,
     )
-    return ActionRecord(intent, delegation, ActionStatus.PROPOSED, created, created)
+    return ActionRecord(
+        intent,
+        delegation,
+        ActionStatus.PROPOSED,
+        created,
+        created,
+        request_tag="request-tag",
+        written={"amount": Decimal("40.10"), "to": "[ACCOUNT:synthetic]", "tags": ["a", "b"]},
+    )
 
 
 def event(event_type: str, *, run_id: str = RUN, **changes: Any) -> EventDraft:

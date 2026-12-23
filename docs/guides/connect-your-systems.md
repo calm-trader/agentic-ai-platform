@@ -72,7 +72,7 @@ print(run_store_contract(open_test_store).as_text())
 ```text output
 Store contract of SqliteStore
 ========================================
-20 promises tested, 0 broken.
+21 promises tested, 0 broken.
 Not tested: power loss, rows edited behind the store's back, what stays on the disk
 after disposal, more than one machine, and other settings than the ones used here.
 
@@ -96,6 +96,7 @@ ok   CW-STO-17  an approval is open for as long as its action can use it
 ok   CW-STO-18  a platform does not start on rules or keys that contradict the evidence
 ok   CW-STO-19  disposal removes what is due, keeps what is not, and leaves its trace
 ok   CW-STO-20  lists are complete and oldest first, and an unknown id is an error
+ok   CW-STO-21  of two that save from one checkpoint of a run, one is told to load it again
 ```
 
 Use a test database. The names begin with `cw_`, and nothing is cleaned up. The text under each

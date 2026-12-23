@@ -104,6 +104,8 @@ def _one_transaction(place: Place) -> str:
         {"odd": 0.25},
     ):
         fail("a started action lacks its status, approval, time or changes")
+    if (seen.written, seen.request_tag) != (item.written, item.request_tag):
+        fail("a started action lost what the agent wrote, or the tag that repeats are compared by")
     if not store.approval(approval.approval_id)[2]:
         fail("the action started and its approval is not spent")
     added = [(event.event_type, event.action_id) for event in store.events()[before:]]
