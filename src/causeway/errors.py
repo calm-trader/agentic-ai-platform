@@ -51,6 +51,12 @@ class ContractViolation(CausewayError):
     reason_code = "contract_violation"
 
 
+class KeyConflict(ContractViolation):
+    """An idempotency key is already held, by another action or in another run."""
+
+    reason_code = "idempotency_key_conflict"
+
+
 class AuthorityError(CausewayError):
     """Base class for anything wrong with identity, delegation or approval."""
 

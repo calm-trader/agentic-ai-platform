@@ -1,0 +1,54 @@
+# What this agent may do, on one page. It describes this app as first written, with an invented
+# role as the owner: nobody has agreed to it yet. Change it first, have your own owner agree,
+# and check that the two still match with the causeway-design-intake skill.
+[use_case]
+id = "AI-001"
+title = "Casework assistant"
+owner = "Director of Casework"
+impact = "high-impact"
+review_by = 2027-12-01
+profile = "government"
+purposes = ["claimant_service"]
+people_affected = "People who claim a benefit. A wrong or unclear letter can cost them time or money. For now the app holds two invented claimants. Count your own."
+
+[[capabilities]]
+id = "case.read"
+does = "Look up which documents a case still needs"
+tier = 1
+why_this_tier = "Read only. The values reach the agent as tokens."
+subject = "claimant_id"
+labels = ["privacy_act_record"]
+facts = ["case.assigned"]
+approved_by = []
+undo = "changes nothing"
+
+[[capabilities]]
+id = "claimant.send_letter"
+does = "Send a claimant a letter that asks for documents"
+tier = 3
+why_this_tier = "It reaches a citizen in the agency's name."
+subject = "claimant_id"
+labels = ["privacy_act_record"]
+facts = ["ai_use_authorized", "case.assigned", "claimant.accepts_channel"]
+approved_by = ["casework_supervisor"]
+undo = "cannot be undone"
+
+[[must_never]]
+outcome = "Staff look up a neighbour's case"
+stopped_by = "fact:case.assigned"
+
+[[must_never]]
+outcome = "A letter goes where the claimant does not want it"
+stopped_by = "fact:claimant.accepts_channel"
+
+[[must_never]]
+outcome = "A letter goes out that no person read"
+stopped_by = "approval:claimant.send_letter"
+
+[[must_never]]
+outcome = "One claimant gets more than 3 letters in a day"
+stopped_by = "limit:claimant.send_letter"
+
+[[must_never]]
+outcome = "A letter tells somebody that their benefit ends, without the notice the law asks for"
+stopped_by = "people:the supervisor who reads the text. No rule here can tell what a letter means"

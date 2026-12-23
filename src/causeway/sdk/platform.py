@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final
 
@@ -120,7 +120,7 @@ class Platform:
         ]
         if environment == PRODUCTION:
             problems += _production_problems(
-                spec, active_store, active_signer, models, judge_model_id
+                spec, active_store, active_signer, models, judge_model_id, clock().date()
             )
         if problems:
             raise ProfileViolation(
@@ -366,7 +366,12 @@ def _spec_problems(
 
 
 def _production_problems(
-    spec: AppSpec, store: Store, signer: Signer, models: ModelCatalog, judge_model_id: str
+    spec: AppSpec,
+    store: Store,
+    signer: Signer,
+    models: ModelCatalog,
+    judge_model_id: str,
+    today: date,
 ) -> list[str]:
     """What the profile asks of a real deployment."""
     needs, problems = spec.profile.requirements, []
@@ -385,6 +390,6 @@ def _production_problems(
         if model_id != OFFLINE_JUDGE_ID and needs.model_agreements - card.agreements:
             missing = sorted(needs.model_agreements - card.agreements)
             problems.append(f"model {model_id} has no {missing} agreement on file")
-    if spec.use_case.review_by < datetime.now(UTC).date():
+    if spec.use_case.review_by < today:
         problems.append(f"the use case was due for review by {spec.use_case.review_by}")
     return problems

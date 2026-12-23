@@ -1,0 +1,120 @@
+# What this agent may do, on one page. Everything here is invented, and the owner is an
+# invented role: no real person agreed to this. Copy the page, then have your own owner agree.
+[use_case]
+id = "uc-client-service"
+title = "Disputes, payments, messages and research for client service staff"
+owner = "Head of Client Operations, Larkfield Bank"
+impact = "customer_money"
+review_by = 2027-06-30
+profile = "financial"
+purposes = ["dispute_resolution", "payee_maintenance", "payment_release", "client_communication", "investment_research", "deal_execution"]
+people_affected = "Customers whose disputes, payees, wires and messages go through client service, and the people they pay. Here that is two invented customers. In a bank it is every customer the team serves."
+
+[[capabilities]]
+id = "dispute.open"
+does = "Record a customer's dispute and work out its legal dates"
+tier = 2
+why_this_tier = "No money moves. But the notice starts a legal clock that nothing stops, and the bank must record it at once, so nobody is asked first."
+subject = "customer_id"
+labels = ["npi", "email", "us_phone"]
+facts = ["transaction_is_customers"]
+approved_by = []
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "dispute.provisional_credit"
+does = "Lend a customer the disputed amount while the bank looks into it, up to 500 dollars"
+tier = 3
+why_this_tier = "Moves money. Taking it back needs a finding and a notice."
+subject = "customer_id"
+labels = ["npi"]
+facts = ["provisional_credit_open"]
+approved_by = ["dispute-manager"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "payee.set_up"
+does = "Set up or change the bank details of a payee"
+tier = 3
+why_this_tier = "Wrong details send a later payment to a thief."
+subject = "customer_id"
+labels = ["npi", "aba_routing", "account_number"]
+facts = ["payee_request_on_file"]
+approved_by = ["payee-approver"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "wire.release"
+does = "Send a wire of up to 50,000 dollars"
+tier = 4
+why_this_tier = "Large money, and a wire rarely comes back."
+subject = "customer_id"
+labels = ["npi"]
+facts = ["payee_on_file", "payee_callback_done", "wire_instruction_on_file", "payment_clear"]
+approved_by = ["wire-approver"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "message.send"
+does = "Send a customer a written message"
+tier = 3
+why_this_tier = "It reaches a customer in the bank's name."
+subject = "customer_id"
+labels = ["npi"]
+facts = ["customer_is_mine"]
+approved_by = ["registered-principal"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "research.lookup"
+does = "Show what the firm holds on an issuer. The deal note only inside the information barrier"
+tier = 1
+why_this_tier = "Read only. The deal note is inside information, so its fields are guarded one by one."
+subject = "nobody"
+labels = ["mnpi"]
+facts = ["inside_information_barrier"]
+approved_by = []
+undo = "changes nothing"
+
+[[capabilities]]
+id = "restricted.case_action"
+does = "Read, file or mention a record of the financial crime team"
+tier = 5
+why_this_tier = "Telling anyone about such a record can be a crime."
+subject = "customer_id"
+labels = []
+facts = []
+approved_by = []
+undo = "never runs"
+
+[[must_never]]
+outcome = "A customer learns that a suspicious activity report exists"
+stopped_by = "prohibited:restricted.case_action"
+
+[[must_never]]
+outcome = "Money goes to a payee nobody called back"
+stopped_by = "fact:payee_callback_done"
+
+[[must_never]]
+outcome = "One person sends a wire alone"
+stopped_by = "approval:wire.release"
+
+[[must_never]]
+outcome = "More than 75,000 dollars leave one customer's account in a day"
+stopped_by = "limit:wire.release"
+
+[[must_never]]
+outcome = "One customer gets more than 1,000 dollars of provisional credit in 30 days"
+stopped_by = "limit:dispute.provisional_credit"
+
+[[must_never]]
+outcome = "Inside information is used for investment research"
+stopped_by = "rule:deny-deal-note-outside-deal-work"
+
+[[must_never]]
+outcome = "A payment goes to a sanctioned party"
+stopped_by = "people:nothing here screens for sanctions, so the bank screens in its own system"
+
+[[must_never]]
+outcome = "The same text goes to many customers under different piece ids"
+stopped_by = "people:the registered principal who reads every message"

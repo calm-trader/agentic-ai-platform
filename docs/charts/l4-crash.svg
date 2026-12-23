@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="932" viewBox="0 0 720 932" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>If the process dies, what do we still know?</title>
+<desc>A timeline of one payment with four places where the process may die: before the start is written, before the effect, after the effect, and after the outcome is written. The middle two look the same and end as unknown until the other system is asked.</desc>
+<rect x="1" y="1" width="718" height="930" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<rect x="318" y="310" width="374" height="256" rx="12" fill="#e4e7eb" fill-opacity="0.28" stroke="#58616b" stroke-width="1.6" stroke-dasharray="3 5"/>
+<path d="M28 862h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M60.0 138.0L60.0 217.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="60.0,224.0 64.5,214.0 55.5,214.0" fill="#1f2328"/>
+<path data-arrow="1" d="M60.0 308.0L60.0 387.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="60.0,394.0 64.5,384.0 55.5,384.0" fill="#1f2328"/>
+<path data-arrow="1" d="M60.0 478.0L60.0 557.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="60.0,564.0 64.5,554.0 55.5,554.0" fill="#1f2328"/>
+<path data-arrow="1" d="M60.0 648.0L60.0 709.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="60.0,716.0 64.5,706.0 55.5,706.0" fill="#1f2328"/>
+<path data-arrow="1" d="M264.0 180.0L309.0 180.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="316.0,180.0 306.0,175.5 306.0,184.5" fill="#b3261e"/>
+<path data-arrow="1" d="M264.0 350.0L309.0 350.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="316.0,350.0 306.0,345.5 306.0,354.5" fill="#b3261e"/>
+<path data-arrow="1" d="M264.0 520.0L309.0 520.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="316.0,520.0 306.0,515.5 306.0,524.5" fill="#b3261e"/>
+<path data-arrow="1" d="M264.0 682.0L309.0 682.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="316.0,682.0 306.0,677.5 306.0,686.5" fill="#b3261e"/>
+<path data-arrow="1" d="M505.0 422.0L505.0 437.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="505.0,444.0 509.5,434.0 500.5,434.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">If the process dies, what do we still know?</text>
+<g data-shape="28,74,240,62" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="74" width="240" height="62" rx="4"/><rect x="28" y="74" width="7" height="62" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="100.53" font-size="16" fill="#1f2328" data-in="28,74,240,62" font-weight="650">Decide</text>
+<text x="46" y="120.35" font-size="15" fill="#1f2328" data-in="28,74,240,62">facts, rules, votes</text>
+<g data-shape="28,226,240,80" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 234v64a120 8 0 0 0 240 0v-64a120 8 0 0 0 -240 0a120 8 0 0 0 240 0"/></g>
+<text x="148" y="269.53" font-size="16" fill="#1f2328" data-in="28,226,240,80" font-weight="650" text-anchor="middle">Write &quot;started&quot;</text>
+<text x="148" y="289.35" font-size="15" fill="#1f2328" data-in="28,226,240,80" text-anchor="middle">approval spent, limit taken</text>
+<g data-shape="28,396,240,80" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="396" width="240" height="80" rx="4"/><path d="M28 407h240"/><circle cx="37" cy="401.7" r="1.3"/><circle cx="44" cy="401.7" r="1.3"/></g>
+<text x="148" y="437.03" font-size="16" fill="#1f2328" data-in="28,396,240,80" font-weight="650" text-anchor="middle">Pay</text>
+<text x="148" y="456.85" font-size="15" fill="#1f2328" data-in="28,396,240,80" text-anchor="middle">the bank&#x27;s system acts</text>
+<g data-shape="28,566,240,80" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 574v64a120 8 0 0 0 240 0v-64a120 8 0 0 0 -240 0a120 8 0 0 0 240 0"/></g>
+<text x="148" y="609.53" font-size="16" fill="#1f2328" data-in="28,566,240,80" font-weight="650" text-anchor="middle">Write the outcome</text>
+<text x="148" y="629.35" font-size="15" fill="#1f2328" data-in="28,566,240,80" text-anchor="middle">confirmed, with a receipt</text>
+<text x="32" y="738" font-size="15" fill="#4b535d">Later requests</text>
+<text x="84" y="186" font-size="15" fill="#b3261e" font-weight="650">✕ the process dies: A</text>
+<text x="84" y="356" font-size="15" fill="#b3261e" font-weight="650">✕ the process dies: B</text>
+<text x="84" y="526" font-size="15" fill="#b3261e" font-weight="650">✕ the process dies: C</text>
+<text x="84" y="688" font-size="15" fill="#b3261e" font-weight="650">✕ the process dies: D</text>
+<g data-shape="318,146,374,68" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="330,146 680,146 692,158 692,202 680,214 330,214 318,202 318,158"/></g>
+<text x="505" y="165.78" font-size="16" fill="#1f2328" data-in="318,146,374,68" font-weight="650" text-anchor="middle">Nothing happened</text>
+<text x="505" y="185.6" font-size="15" fill="#1f2328" data-in="318,146,374,68" text-anchor="middle">The proposal is closed. The</text>
+<text x="505" y="205.1" font-size="15" fill="#1f2328" data-in="318,146,374,68" text-anchor="middle">same key may try again.</text>
+<text x="332" y="334" font-size="15" fill="#58616b" font-weight="650">B and C look the same from inside</text>
+<g data-shape="334,348,342,72" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="334" y="348" width="342" height="72" rx="4"/><rect x="334" y="348" width="7" height="72" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="352" y="369.78" font-size="16" fill="#1f2328" data-in="334,348,342,72" font-weight="650">&quot;Unknown&quot; after the restart</text>
+<text x="352" y="389.6" font-size="15" fill="#1f2328" data-in="334,348,342,72">not repeated, and it still</text>
+<text x="352" y="409.1" font-size="15" fill="#1f2328" data-in="334,348,342,72">counts against the limit</text>
+<g data-shape="334,446,342,62" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="334" y="446" width="342" height="62" rx="4"/><path d="M334 457h342"/><circle cx="343" cy="451.7" r="1.3"/><circle cx="350" cy="451.7" r="1.3"/></g>
+<text x="505" y="478.03" font-size="16" fill="#1f2328" data-in="334,446,342,62" font-weight="650" text-anchor="middle">Ask the bank</text>
+<text x="505" y="497.85" font-size="15" fill="#1f2328" data-in="334,446,342,62" text-anchor="middle">&quot;did you see this key?&quot;</text>
+<text x="505" y="530" font-size="15" fill="#1f2328" text-anchor="middle">Yes: succeeded.  No: not executed.</text>
+<text x="505" y="551" font-size="15" fill="#1f2328" text-anchor="middle">Cannot tell: still unknown, ask again.</text>
+<g data-shape="318,646,374,74" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M318 646h360l14 14v60h-374z"/><path d="M678 646v14h14" fill="none"/></g>
+<text x="505" y="668.78" font-size="16" fill="#1f2328" data-in="318,646,374,74" font-weight="650" text-anchor="middle">It happened once</text>
+<text x="505" y="688.6" font-size="15" fill="#1f2328" data-in="318,646,374,74" text-anchor="middle">The same key gets the same</text>
+<text x="505" y="708.1" font-size="15" fill="#1f2328" data-in="318,646,374,74" text-anchor="middle">receipt, never a second payment.</text>
+<g data-shape="28,758,664,84" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="758" width="664" height="84" rx="4"/><rect x="28" y="758" width="7" height="84" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="785.78" font-size="16" fill="#1f2328" data-in="28,758,664,84" font-weight="650">Why the start is written first</text>
+<text x="46" y="805.6" font-size="15" fill="#1f2328" data-in="28,758,664,84">If only the end were written, a crash at C would leave a payment and</text>
+<text x="46" y="825.1" font-size="15" fill="#1f2328" data-in="28,758,664,84">no trace of it. This way the worst case is a trace and no payment.</text>
+<text x="28" y="890" font-size="16" fill="#1f2328" font-weight="650">A test kills a real process after the effect and before</text>
+<text x="28" y="911" font-size="16" fill="#1f2328" font-weight="650">the receipt, reopens the store, and finds one effect.</text>
+</svg>

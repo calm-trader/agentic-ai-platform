@@ -93,6 +93,11 @@ _COMMON_WORDS = frozenset(
 )
 
 
+def current_day() -> date:
+    """Today. On its own so that a test can hold it still."""
+    return datetime.now(UTC).date()
+
+
 def lint_app(
     spec: AppSpec, *, source_paths: Iterable[str | Path] = (), today: date | None = None
 ) -> LintReport:
@@ -114,7 +119,7 @@ def lint_app(
     owner = spec.use_case.owner
     if _is_alias(owner):
         found.append(finding("CWL210", where, 0, f"{owner!r} does not name who answers for this"))
-    day = today or datetime.now(UTC).date()
+    day = today or current_day()
     if spec.use_case.review_by < day:
         found.append(finding("CWL211", where, 0, f"the review was due {spec.use_case.review_by}"))
     return places.report(found)

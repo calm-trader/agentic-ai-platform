@@ -1,0 +1,107 @@
+# What this agent may do, on one page. Everything here is invented, and the owner is an
+# invented role: no real person agreed to this. Copy the page, then have your own owner agree.
+[use_case]
+id = "patient-access-desk"
+title = "Help the patient access desk with charts, messages, releases and refills"
+owner = "Director of Patient Access"
+impact = "patient-affecting"
+review_by = 2027-06-30
+profile = "healthcare"
+purposes = ["treatment", "operations.scheduling", "authorized_disclosure"]
+people_affected = "Patients. They get a message or a refill, or part of their record goes to another organisation. Here that is two invented patients. In a clinic it is every patient the desk serves."
+
+[[capabilities]]
+id = "chart.read_summary"
+does = "Show the treating team a summary of one chart. The front desk gets three fields for booking"
+tier = 1
+why_this_tier = "Shows health data to staff. Changes nothing."
+subject = "patient_id"
+labels = ["phi"]
+facts = ["relationship.treating"]
+approved_by = ["privacy_officer"]
+asked_when = "after an emergency, or when the action looks unusual"
+undo = "changes nothing"
+
+[[capabilities]]
+id = "chart.read_part2_record"
+does = "Open a substance use treatment record for the treating physician. The agent does not see the text"
+tier = 1
+why_this_tier = "The most sensitive data here, but it is only read. The patient's consent is what protects it."
+subject = "patient_id"
+labels = ["phi.part2"]
+facts = ["relationship.treating", "consent.part2"]
+approved_by = ["privacy_officer"]
+asked_when = "after an emergency, or when the action looks unusual"
+undo = "changes nothing"
+
+[[capabilities]]
+id = "patient.send_portal_message"
+does = "Send one message to a patient"
+tier = 3
+why_this_tier = "It reaches a patient, who may act on it."
+subject = "patient_id"
+labels = ["phi"]
+facts = ["relationship.treating", "communication.channel_accepted"]
+approved_by = ["licensed_clinician"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "records.release_to_third_party"
+does = "Send the sections of a logged request to an outside organisation"
+tier = 3
+why_this_tier = "Health data leaves the clinic and does not come back."
+subject = "patient_id"
+labels = ["phi"]
+facts = ["authorization.valid", "recipient.verified", "release.no_part2_content"]
+approved_by = ["privacy_officer"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "medication.request_refill"
+does = "Ask for one refill of an order a prescriber already made"
+tier = 3
+why_this_tier = "A patient takes what the pharmacy hands out."
+subject = "patient_id"
+labels = ["phi"]
+facts = ["relationship.treating", "prescription.refillable"]
+approved_by = ["prescriber"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "medication.change_order"
+does = "Change a drug or a dose"
+tier = 5
+why_this_tier = "A clinical decision. Only a prescriber makes it, in the record system."
+subject = "patient_id"
+labels = ["phi"]
+facts = []
+approved_by = []
+undo = "never runs"
+
+[[must_never]]
+outcome = "The agent changes a drug or a dose"
+stopped_by = "prohibited:medication.change_order"
+
+[[must_never]]
+outcome = "A record goes out after the patient withdrew the authorization"
+stopped_by = "fact:authorization.valid"
+
+[[must_never]]
+outcome = "Substance use treatment data leaves inside an ordinary release"
+stopped_by = "fact:release.no_part2_content"
+
+[[must_never]]
+outcome = "Staff who do not treat a patient read the chart out of curiosity"
+stopped_by = "fact:relationship.treating"
+
+[[must_never]]
+outcome = "A patient gets a refill no prescriber looked at"
+stopped_by = "approval:medication.request_refill"
+
+[[must_never]]
+outcome = "Health data is used for marketing or to train a model"
+stopped_by = "rule:hc-never-purposes"
+
+[[must_never]]
+outcome = "A message is approved although it is medically wrong"
+stopped_by = "people:the licensed clinician who reads the full text"

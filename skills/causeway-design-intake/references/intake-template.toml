@@ -18,6 +18,7 @@ subject = "TBD"               # the argument that says whose data it is, or "nob
 labels = []                   # protected data that goes in or comes out
 facts = []                    # what a system of record must confirm first
 approved_by = []              # roles that may say yes. Empty when nobody is asked.
+# asked_when = "TBD"         # only below tier 3, when they are asked sometimes and not always
 undo = "TBD"                  # "changes nothing", "cannot be undone", "never runs",
                               # or the id of the capability that reverses it
 

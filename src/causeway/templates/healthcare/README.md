@@ -7,6 +7,10 @@ The agent works with tokens: it can put the time of a visit in a message without
 Read in this order: `capabilities.py` (what can happen), `policy.json` (who may, and when),
 `facts.py` (what policy asks your systems), `app.py` (all of it as one value).
 
+Two files are for people. `intake.toml` is the page your owner agrees to: what the agent may do,
+who approves, what must never happen. `policy_cases.json` says who gets a yes and who gets a no.
+Causeway's skills (the `skills/` folder of its repository) check that both still match the code.
+
 Run these from the folder above this one:
 
 ```
@@ -29,6 +33,8 @@ checks it, and policy believes it.
 2. Add a capability: one narrow action, its arguments, a verifier, a reconciler.
 3. Add the rule that allows it. Without one it is refused.
 4. Add a `Sample` in `app.py`, a test for the refusal you care about most, and run the list above.
+5. Put your own owner, people and capabilities in `intake.toml`, and a yes and a no for each
+   capability in `policy_cases.json`.
 
 ## Not done yet
 

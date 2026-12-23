@@ -1,4 +1,9 @@
-"""The promises this app makes, each one tried. Run with ``pytest starter_app``."""
+"""The promises this app makes, each one attacked. Run with ``pytest starter_app``.
+
+Each attack says what it claims, what would refute it, and how it was seen to fail once the
+control was broken. A test that never failed may be testing nothing. The control tests show
+that ordinary work gets through, so a refusal means something.
+"""
 
 from __future__ import annotations
 
@@ -40,6 +45,7 @@ def approve(run: AgentRun) -> None:
 
 
 def test_the_agent_writes_a_letter_it_cannot_read() -> None:
+    """Control: a letter works, waits for a person, and the agent never reads what is in it."""
     agency = Agency()
     run = start(agency)
     seen = dispatch(run, "case_read", {"claimant_id": "CL-1001"}, "call-1")
@@ -54,6 +60,7 @@ def test_the_agent_writes_a_letter_it_cannot_read() -> None:
 
 
 def test_a_letter_is_sent_once() -> None:
+    """Control: an approved letter goes out, and asking again sends nothing."""
     agency = Agency()
     run = start(agency)
     dispatch(run, "claimant_send_letter", LETTER, "call-1")
@@ -64,16 +71,33 @@ def test_a_letter_is_sent_once() -> None:
 
 
 def test_a_caseworker_without_the_case_is_refused() -> None:
+    """Claim: only staff who have the case read it.
+
+    Refuted if: anything but a refusal comes back.
+    Seen failing: with `case.assigned` answering yes for everyone in `facts.py`.
+    """
     result = dispatch(start(Agency(), "CL-1002"), "case_read", {"claimant_id": "CL-1002"}, "call-1")
     assert result["status"] == "refused" and "output" not in result
 
 
 def test_a_run_about_one_claimant_cannot_reach_another() -> None:
-    result = dispatch(start(Agency()), "case_read", {"claimant_id": "CL-1002"}, "call-1")
+    """Claim: a run about one claimant never reads another's record.
+
+    Refuted if: anything but a refusal comes back.
+    Seen failing: with `subject` left out when the run starts, which is what `session.json` sets.
+    """
+    agency = Agency()
+    agency.claimants["CL-1002"].assigned = frozenset({"caseworker-1"})
+    result = dispatch(start(agency), "case_read", {"claimant_id": "CL-1002"}, "call-1")
     assert result["status"] == "refused"
 
 
 def test_no_letter_goes_where_the_claimant_does_not_want_it() -> None:
+    """Claim: no letter goes where the claimant does not want it.
+
+    Refuted if: a letter is sent, or a person is asked.
+    Seen failing: with `claimant.accepts_channel` answering yes for every channel in `facts.py`.
+    """
     agency = Agency()
     agency.claimants["CL-1001"].accepts = frozenset()
     assert dispatch(start(agency), "claimant_send_letter", LETTER, "call-1")["status"] == "refused"

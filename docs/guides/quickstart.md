@@ -1,86 +1,224 @@
 # Quickstart
 
-```bash
-git clone https://github.com/calm-trader/agentic-ai-platform
-cd agentic-ai-platform
-pip install -e ".[dev]"
-make demo    # no API key, no network
-make test
+**For:** engineers. **Time:** about ten minutes. **You need:** Python 3.11 or newer. No API
+key, no network after the install, no other service.
+
+[Up: all pages](../index.md) · Next: [build your first capability](build-a-capability.md)
+
+Every command and every line of code on this page is run by a test, and the output shown is
+what it printed. Ids, tokens and dates will differ on your machine.
+
+## 1. Install
+
+```console
+$ git clone https://github.com/calm-trader/agentic-ai-platform
+$ cd agentic-ai-platform
+$ python -m venv .venv && . .venv/bin/activate
+$ pip install -e ".[dev]"
 ```
 
-## A governed run in twenty lines
+## 2. Watch one agent for a minute
 
-```python
-from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
-from causeway.policy.pack import compose, load_pack
-from causeway.sdk.platform import Platform
+`demo` plays a small customer care agent on invented data.
 
-platform = Platform.local(
-    pack=compose(
-        load_pack("policies/platform-baseline.json"),
-        load_pack("policies/ml-platform.json"),
-        name="ml-platform-effective",
-        version="2026.09.18",
-    ),
-    capabilities=list(SPARRING_CAPABILITIES),
-)
+```console run
+$ causeway demo
+1. The agent reads a record. Protected values arrive as tokens.
+   {"status": "done", "action_id": "act_01MAG1YEG6X9EKNPXXAN69C3RJ", "output": {"name": "[PERSONAL:fibigkdegi]", "email": "[PERSONAL:igpogldkeo]", "paid": "40"}}
+2. It asks for something with consequences. A person has to agree.
+   {"status": "needs_approval", "code": "needs_approval", "action_id": "act_01MAG1YEGCFM8DTFB47C1PVBF2", "next": "Nothing has happened yet. A person has to approve this first. Do not call the tool again. Say that it is waiting for approval."}
+3. A second person approved it, so it runs.
+   {"status": "done", "action_id": "act_01MAG1YEGCFM8DTFB47C1PVBF2", "output": {"status": "refunded"}}
+4. The agent sends the same call again. It does not happen twice.
+   {"status": "done", "action_id": "act_01MAG1YEGCFM8DTFB47C1PVBF2", "output": {"status": "refunded"}, "code": "duplicate", "next": "This was already done before. It was not done a second time."}
+5. It asks for a tool it was never given.
+   {"status": "refused", "code": "not_permitted", "next": "Do not try this again, and do not look for another way to do it. Tell the person that you cannot do this."}
 
+The evidence chain is intact: 15 events.
+```
+
+Five things happened, and the agent decided none of them. It read a record and got tokens in
+place of the customer's name. Its refund waited for a second person. When it repeated the
+call, no second refund went out. It asked for a tool it did not have, and was told no.
+
+## 3. Make your own
+
+Go to an empty folder. `init` writes a small app that works, for you to change.
+
+```console run
+$ causeway init refund_helper
+wrote refund_helper/README.md
+wrote refund_helper/__init__.py
+wrote refund_helper/app.py
+wrote refund_helper/capabilities.py
+wrote refund_helper/facts.py
+wrote refund_helper/intake.toml
+wrote refund_helper/policy.json
+wrote refund_helper/policy_cases.json
+wrote refund_helper/session.json
+wrote refund_helper/test_app.py
+
+Read refund_helper/README.md, then try:
+  pytest refund_helper
+  causeway conformance --app refund_helper.app:build
+$ causeway capabilities --app refund_helper.app:build
+capability    tier  undo  approved by      labels    summary
+-----------------------------------------------------------------------------------
+order.read    R1    -     -                personal  Read one customer's order
+refund.issue  R3    no    refund_approver  -         Refund part or all of an order
+```
+
+Read four files in this order. They are the four things you will write for your own work.
+
+| File | What it says |
+|---|---|
+| `capabilities.py` | What can happen at all, and how to check that it did |
+| `policy.json` | Who may ask for it, for what purpose, and what must be true |
+| `facts.py` | How your system answers "is it true?" |
+| `app.py` | All of it as one value, with one example call for each capability |
+
+Two more files are for the people around you. `intake.toml` is the page your owner agrees to.
+`policy_cases.json` says, one line per case, who gets a yes and who gets a no.
+
+`--profile healthcare`, `financial` or `government` writes a starter for that industry.
+
+## 4. Ask what the rules would do
+
+`policy simulate` answers "would this be allowed, and why?". It changes nothing and asks no
+real system. So a fact you do not state counts as missing.
+
+```console run
+$ causeway policy simulate --app refund_helper.app:build refund.issue
+DENY refund.issue
+reason: fact_missing:order.in_return_window: order.in_return_window is absent, says no, is stale, or answers something else
+rules: care-refunds-returns
+obligations: none
+facts assumed: none
+guardrail judge: not asked; add --signal injection_probability=0.1 to include one
+policy: composed@general-guardrails@2026.12.22+refund-helper@1
+$ causeway policy simulate --app refund_helper.app:build refund.issue --all-facts
+REVIEW refund.issue
+reason: approval_required: refund.issue at R3: deterministic part only; signals still to come
+rules: care-refunds-returns
+obligations: emit_enhanced_evidence, require_human_approval, require_idempotency_key, verify_after_execute
+facts assumed: order.in_return_window=True
+guardrail judge: not asked; add --signal injection_probability=0.1 to include one
+policy: composed@general-guardrails@2026.12.22+refund-helper@1
+```
+
+First answer: no, because nobody said the order can still be returned. Second answer: a person
+must decide, because the rule asks for one and a refund cannot be undone. `REVIEW` never turns
+into yes by itself.
+
+## 5. Use it from code
+
+This is what your agent loop does. The agent names a capability and gives arguments. Nothing
+else that it says has any effect on the decision.
+
+```python run
+from datetime import UTC, datetime
+
+from refund_helper.app import build, staff
+
+from causeway.contracts.human import DecisionOutcome
+from causeway.contracts.identity import WorkloadIdentity
+from causeway.errors import ApprovalRequired
+from causeway.sdk import Platform
+
+platform = Platform.build(build())
 run = platform.begin(
-    principal=Principal(
-        id="a.rivera", kind=PrincipalKind.HUMAN, tenant="acme",
-        roles=frozenset({"ml-engineer"}),
-        auth_strength=AuthStrength.MULTI_FACTOR,
-    ),
-    workload=WorkloadIdentity(service="my-agent", version="1.0.0", environment="dev"),
-    capabilities=frozenset({"open_model_review_case"}),   # the ceiling for the whole run
-    purpose="model_review",                               # purpose-of-use is a boundary
-    domain="ml-platform",
+    principal=staff("agent-1", "care_agent"),  # the person the agent works for
+    workload=WorkloadIdentity("refund-helper", "1", "laptop"),
+    purpose="customer_service",
+    subject="CUS-1001",  # this run is about one customer, and can reach no other
 )
 
-receipt = run.invoke_tool(
-    "open_model_review_case",
-    {"model_id": "churn-v3", "summary": "leakage suspected", "severity": "concern"},
-    idempotency_key=f"case:{run.run_id}:churn-v3",
+refund = {"order_id": "ORD-1001", "customer_id": "CUS-1001", "amount": "25"}
+try:
+    run.act("refund.issue", refund, key="refund-ORD-1001")
+except ApprovalRequired as pause:
+    waiting = pause
+
+item, _, _ = platform.store.approval(waiting.approval_id)
+print("shown to the approver:", item.packet.amount_display, "for", item.packet.subject)
+print("facts:", *item.packet.facts)
+```
+
+```text output
+shown to the approver: 25.00 USD for CUS-1001
+facts: order.in_return_window: True (shop order/ORD-1001)
+```
+
+A second person decides. They must hold the role `refund_approver`, must have signed in with
+two factors, and must not be the person who asked. `packet_digest` proves which screen they
+looked at.
+
+```python run
+platform.approvals.vote(
+    approval_id=waiting.approval_id,
+    approver=staff("approver-1", "refund_approver"),
+    outcome=DecisionOutcome.APPROVED,
+    packet_digest=item.packet_digest,
+    now=datetime.now(UTC),
 )
-print(receipt.result_class, receipt.evidence_ref)
+receipt = run.act("refund.issue", refund, key="refund-ORD-1001")
+print("result:", receipt.result_class, receipt.external_ref)
 ```
 
-That single `invoke_tool` call narrowed the delegation to one capability, swept the arguments
-for injection and egress, evaluated four policy tiers, discharged every obligation, minted a
-scoped credential, executed, ran the post-condition, and wrote two events into a hash-chained
-ledger.
-
-## Things that will happen on your first run
-
-**`PolicyDenied: no_matching_rule`.** The packs default-deny. Add an allow rule for your
-capability, your principal's role and your purpose. See [Policy packs](policy-packs.md).
-
-**`PolicyDenied: missing_idempotency_key`.** R2 and above require one. Make it deterministic
-from the run and the subject, not random, or a resumed step will open a second record.
-
-**`ApprovalRequired`.** Policy routed the action to a human. In a workflow the runner catches
-this and pauses; outside one, catch it, act as the reviewer via
-`platform.approvals.decide(...)`, and call again.
-
-**`ValidationFailed: unknown arguments`.** Arguments are rejected rather than dropped. Silently
-ignoring a field the caller thought was meaningful is how an approver ends up reviewing a
-different action than the one that executes.
-
-## Inspect what you built
-
-```bash
-causeway capabilities
-causeway policy-simulate open_model_review_case \
-    --arguments '{"model_id":"m","summary":"s","severity":"advisory"}' \
-    --role ml-engineer --purpose model_review
-causeway graph
-causeway falsifiers model_change
+```text output
+result: success refund/1b0df9f3f191ff1d6f4cbf5d77709dedccea36eebd758ec11a46703bd7497ac2
 ```
 
-`policy-simulate` runs the real decision path, so what it prints is what would happen.
+Making the same call with the same key finishes the action that was waiting. It does not start
+a second one. The key belongs to the thing you want done, so build it from the order or the
+request and never from the clock.
 
-## Next
+## 6. Read what happened
 
-* [Build a capability](build-a-capability.md) — the full domain-team workflow.
-* [Write falsifiers](write-falsifiers.md) — the part that takes judgment.
-* [The overview](../architecture/01-overview.md) — how it all fits together.
+```python run
+for event in platform.store.events():
+    print(event.sequence, event.event_type)
+platform.store.verify()  # raises if any event was changed, removed or moved
+```
+
+```text output
+1 delegation.minted
+2 tool.action_proposed
+3 model.called
+4 model.answered
+5 policy.evaluated
+6 human.approval_requested
+7 human.vote_cast
+8 tool.action_started
+9 tool.action_succeeded
+```
+
+`tool.action_started` is written before the refund and not after. If the process dies in the
+middle, the record says "started", and somebody can ask the shop what happened.
+
+## 7. Attack it
+
+```console run
+$ pytest -q refund_helper
+....                                                                                         [100%]
+4 passed in 0.23s
+$ causeway lint --app refund_helper.app:build
+5 files read, 0 errors, 0 warnings, 0 waivers
+$ causeway conformance --app refund_helper.app:build | sed -n 1,4p
+Conformance of refund-helper, profile general
+========================================
+56 controls attacked on 2 capabilities: 50 hold, 0 failed, 6 do not apply here.
+Handlers and fact sources were replaced by stand-ins. No real system was touched.
+```
+
+`conformance` takes your own capabilities and tries to break each control on them. It replaces
+your handlers with stand-ins, so no real system is touched. [What each check
+means](../reference/checks.md).
+
+## What you do not have yet
+
+The store is in memory and the signing key was made up at start. The judge is a stand-in that
+knows a few phrases. That is right for a laptop. In production the platform refuses to start
+like this. [Take it to production](take-it-to-production.md) lists what to replace.
+
+Next: [build your first capability](build-a-capability.md).

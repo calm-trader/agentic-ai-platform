@@ -1,0 +1,94 @@
+# Level 4: protected data
+
+**Level 4 of 4.** One part of [one action](3-one-action.md), in full.
+[Up: all pages](../index.md)
+
+![A case number is swapped for a token before the agent sees it. The agent uses the token. The guard puts the value back, checks whether it may go there, and only then hands it to the target system and the reviewer.](../charts/l4-data.svg)
+
+## Labels come from the source
+
+A field gets a label because of where it comes from, not because of how it looks. The list of
+labels belongs to the profile: `phi` in a hospital, `account_number` in a bank, `ssn` in an agency.
+You put the label on the output of the capability that reads the field.
+
+```python
+outputs=(
+    OutputSpec("income", "privacy_act_record"),
+    OutputSpec("case_status"),
+)
+```
+
+Only fields you declare come back. If your handler returns more, the rest is dropped.
+
+## The agent works with tokens
+
+```python run
+from apps.patient_access.app import PHYSICIAN, WORKLOAD, build
+from causeway.errors import PolicyDenied
+from causeway.sdk import Platform
+
+clinic = Platform.build(build())
+run = clinic.begin(
+    principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment", subject="PT-1001"
+)
+chart = run.act("chart.read_summary", {"patient_id": "PT-1001"})
+print("the agent sees:", chart.output["next_appointment"])
+
+# A token the model made up means nothing.
+made_up = {
+    "patient_id": "PT-1001",
+    "channel": "patient-portal",
+    "body": "See you on [PHI:aaaaaaaaaa].",
+}
+try:
+    run.act("patient.send_portal_message", made_up, key="message-1")
+except PolicyDenied as refusal:
+    print("made-up token:", refusal)
+```
+
+```text output
+the agent sees: [PHI:jmfpakcooa]
+made-up token: invalid_request
+```
+
+The same value gives the same token within one run, so the agent can see that two fields match. A
+token from another run is refused. When a workflow ends, its tokens are dropped and the run can start
+nothing new.
+
+Before any rule, limit or person looks at the action, the guard puts the real values back.
+
+For some labels even "there is something here" says too much. There the agent sees `[withheld]`.
+
+## If a model may see the value
+
+You can clear a model for a label, in its `ModelCard`. The provider's agreements must cover it,
+and a provider that keeps your data or trains on it is never cleared.
+
+Then the run is marked: it has seen this label in clear. From that moment it can only send to
+places that accept the label. The mark never comes off. The reason is simple. A model that has
+read a diagnosis can repeat it in words that no pattern will find. You cannot check what is in the
+text, so the control is on where the text may go.
+
+## Patterns are a backstop
+
+The framework also looks for the shape of US social security numbers, card numbers, bank routing
+numbers, email addresses, US phone numbers, and a card security code next to its name. It catches
+some accidents. It does not find names, addresses or diagnoses. Do not call it detection of
+health information, and do not build a control on it.
+
+## What goes into the record
+
+| Part | Holds | Who can read it |
+|---|---|---|
+| Open | Ids, codes, counts, times. A fixed list for each kind of event | Whoever can read the store |
+| Protected | Arguments, exact reasons, facts, results | Asked for with a name and a reason. Each read is an event |
+
+A field that is not on the list for its event is an error, not a warning. In 0.1 a social security
+number could end up in the open log. [Every event and its open fields](../reference/events.md).
+
+## Memory and retrieval
+
+`run.retrieve` filters by tenant, right, purpose, person and label *before* it searches. So a
+result count cannot hint at a document the person may not see. `run.remember` keys every note to
+its tenant and its run, person or case. The memory in this repository lives in the process. For
+real use, connect your own.

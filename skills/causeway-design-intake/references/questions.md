@@ -12,7 +12,8 @@
 - Whose data or money is it? Which argument says so? That argument is the `subject`.
 - Which protected data goes in or comes out? Use the profile's label names.
 - What has to be true first, and which system knows it? That is a fact. "The user said so" is not.
-- Who may say yes? Not the role that asks for it.
+- Who may say yes? Not the role that asks for it. Always, or only sometimes? If only sometimes, write
+  the moment in `asked_when`, so that the owner sees that it usually happens without a person.
 - How is it undone, by whom, and does the person get back what they lost?
 
 ## Choosing a tier

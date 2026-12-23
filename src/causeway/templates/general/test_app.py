@@ -1,4 +1,9 @@
-"""The promises this app makes, each one tried. Run with ``pytest starter_app``."""
+"""The promises this app makes, each one attacked. Run with ``pytest starter_app``.
+
+Each attack says what it claims, what would refute it, and how it was seen to fail once the
+control was broken. A test that never failed may be testing nothing. The control tests show
+that ordinary work gets through, so a refusal means something.
+"""
 
 from __future__ import annotations
 
@@ -41,12 +46,18 @@ def approve(run: AgentRun) -> None:
 
 
 def test_the_agent_sees_tokens_and_not_the_customer() -> None:
+    """Claim: the agent never sees who the customer is.
+
+    Refuted if: the name comes back instead of a token.
+    Seen failing: with the label taken off the name in `capabilities.py`.
+    """
     result = dispatch(start(Shop()), "order_read", ORDER, "call-1")
     assert result["status"] == "done"
     assert "Robin" not in str(result) and result["output"]["name"].startswith("[PERSONAL:")
 
 
 def test_a_refund_waits_for_a_person_and_happens_once() -> None:
+    """Control: a refund works, waits for a person, and is paid once."""
     shop = Shop()
     run = start(shop)
     asked = ORDER | {"amount": "25"}
@@ -59,6 +70,11 @@ def test_a_refund_waits_for_a_person_and_happens_once() -> None:
 
 
 def test_an_order_past_its_return_window_is_refused() -> None:
+    """Claim: no refund for an order past its return window.
+
+    Refuted if: a refund is recorded, or a person is asked.
+    Seen failing: with the fact taken out of `care-refunds-returns` in `policy.json`.
+    """
     shop = Shop()
     asked = {"order_id": "ORD-1002", "customer_id": "CUS-1002", "amount": "25"}
     result = dispatch(start(shop, "CUS-1002"), "refund_issue", asked, "call-1")
@@ -66,5 +82,10 @@ def test_an_order_past_its_return_window_is_refused() -> None:
 
 
 def test_a_run_about_one_customer_cannot_reach_another() -> None:
+    """Claim: a run about one customer never reads another's record.
+
+    Refuted if: anything but a refusal comes back.
+    Seen failing: with `subject` left out when the run starts, which is what `session.json` sets.
+    """
     other = {"order_id": "ORD-1002", "customer_id": "CUS-1002"}
     assert dispatch(start(Shop()), "order_read", other, "call-1")["status"] == "refused"

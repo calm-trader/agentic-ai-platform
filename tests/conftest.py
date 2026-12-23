@@ -8,12 +8,21 @@ asks for it by name.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from causeway.lint import declarations
 from guard_kit import Desk, WatchedMemory, WatchedSqlite
+
+
+@pytest.fixture(autouse=True)
+def _before_the_apps_are_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sample apps carry a review date. The linter reports it when it passes, which is
+    right for an app and wrong for a test suite, so the linter's day is held still."""
+    monkeypatch.setattr(declarations, "current_day", lambda: date(2026, 6, 1))
 
 
 @pytest.fixture(params=["memory", "sqlite"])

@@ -1,0 +1,131 @@
+# Operate, and handle an incident
+
+**For:** whoever is on duty, and whoever investigates later.
+[Up: all pages](../index.md) · How it works: [evidence](../how-it-works/evidence.md), [crash and
+recovery](../how-it-works/crash-and-recovery.md)
+
+## Something is wrong right now
+
+1. **Stop it.** Use the narrowest switch that covers the problem.
+2. **Do not retry anything.** A failed action may have happened.
+3. **Keep the evidence.** Put a hold on the run or the person, so that nothing is deleted.
+4. Then find out what happened.
+
+Here are all four on the clinic from the other pages.
+
+```python run
+from apps.patient_access.app import PHYSICIAN, WORKLOAD, build
+from causeway.errors import PolicyDenied
+from causeway.evidence import reconstruct
+from causeway.sdk import Platform
+
+clinic = Platform.build(build())
+run = clinic.begin(
+    principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment", subject="PT-1001"
+)
+run.act("chart.read_summary", {"patient_id": "PT-1001"})
+
+# 1. Stop. Scopes: all, tenant:x, domain:x, capability:x, model:x
+clinic.store.set_switch(
+    "capability:chart.read_summary", off=True, by="on-call-3", reason="Incident 42"
+)
+try:
+    run.act("chart.read_summary", {"patient_id": "PT-1001"})
+except PolicyDenied as refusal:
+    print("now:", refusal)
+
+# 3. Keep. Nothing about this run is deleted until the hold is lifted.
+clinic.store.set_hold(
+    hold_id="incident-42", active=True, authority="General Counsel", run_id=run.run_id
+)
+
+# 4. Find out.
+story = reconstruct(clinic.store, run.run_id)
+print("actions that ran, or may have:", len(story.possible_side_effects))
+for event in story.timeline:
+    print(" ", event.event_type)
+```
+
+```text output
+now: not_permitted
+actions that ran, or may have: 1
+  delegation.minted
+  tool.action_proposed
+  policy.evaluated
+  tool.action_started
+  tool.action_succeeded
+  policy.denied
+  hold.set
+```
+
+A switch works at once, also for actions that are already waiting for a person. The switch itself
+is an event, with who and why.
+
+## Questions, and where the answer is
+
+| Question | How |
+|---|---|
+| Did the payment go out? | `platform.store.action(action_id).status`. If it is `unknown`, ask with `reconcile` |
+| Why was it refused? | `platform.why(action_id, reader=..., reason=...)` |
+| What did the approver see? | `platform.store.approval(approval_id)` returns the packet and the votes |
+| Who touched this person's data? | `history_for(store, subject_ref)` |
+| A record an auditor can check alone | [Hand evidence to an auditor](hand-evidence-to-an-auditor.md) |
+| Everything for an investigator | `forensic_package(store, run_id, reader=..., reason=...)` |
+| Is the record whole? | `causeway evidence verify --store FILE --anchor FILE --public-key KEY` |
+
+The skill [`causeway-incident-replay`](../development-cycle.md) does this in order. It says "may
+have" where nobody knows, and it does not close the incident while an outcome is unknown.
+
+**An action can be permitted and still be wrong.** Compare three things: what the agent noted, what
+the arguments were, and what the approver was shown. Text in a document that gives orders is the
+usual sign of an injection.
+
+## Unknown outcomes
+
+```console
+$ causeway reconcile --app your_app.app:live --store state.db
+```
+
+This asks the other system about each open action. Add `--recover` once after a crash, when nothing
+else is running. If the other system cannot tell, a person has to look there. Until then the money
+counts against its limit, and the key stays taken.
+
+Look at the number of unknown actions every day. It should be zero. If it is not, a reconciler or a
+connection needs work.
+
+## Every day, week and quarter
+
+| When | What |
+|---|---|
+| Every hour, or more often | Take an anchor and send it to another place. How often is how much you can lose |
+| Every day | Unknown and unverified actions. Emergency reviews that are open |
+| Every week | Refusals by reason. Approvals per person. Approvals that ran out without an answer |
+| Every quarter | Check an old anchor. Use a switch in a drill. Read twenty approvals with the people who gave them |
+| At `review_by` | Decide if the use case should go on. In production the platform does not start after that date |
+
+**Numbers worth a second look**
+
+- *Nobody ever says no.* Then the approval is a click. Send fewer, with more on the screen.
+- *The same reason for refusal, all day.* A rule is wrong, a fact source is down, or somebody is
+  trying doors.
+- *Many `unavailable`.* The guard refuses while a system is down. That is right, and your users
+  will look for another way around it. Fix the system.
+
+## Keys
+
+Add the new key, start to sign with it, and keep the old public key until every approval and every
+anchor that it signed is no longer needed. If a private key may have leaked, treat every vote and
+anchor since the last safe moment as unproven.
+
+## Deleting on time
+
+`store.dispose(before=..., retention_class=..., authority=...)` deletes what a class no longer
+needs. It skips anything on hold, anything not settled, and emergencies without a review. The chain
+stays whole and shows that something was removed, when, and on whose authority. Causeway does not
+run this for you. Your records schedule decides.
+
+## After an incident
+
+Write one test that repeats it and fails before the repair. Then decide where the repair belongs:
+the declaration, a rule, a fact or the handler. If the only thing that would stop it is a sentence
+in a prompt, it is not repaired.

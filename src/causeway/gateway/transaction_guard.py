@@ -45,6 +45,7 @@ from ..errors import (
     CredentialUnavailable,
     FactUnavailable,
     JudgmentUnavailable,
+    KeyConflict,
     LimitReached,
     NotExecuted,
     OutcomeUnknown,
@@ -828,13 +829,15 @@ class TransactionGuard:
         if prior is None:
             return
         if not prior.redacted and prior.intent.effect_digest != intent.effect_digest:
-            raise ContractViolation("this idempotency key was used for a different action")
+            raise KeyConflict("this idempotency key was used for a different action")
         self._store.append(
             self._event(
                 intent, events.ACTION_DUPLICATE, {"original_action_id": prior.intent.action_id}
             )
         )
         if prior.status is ActionStatus.WAITING:
+            if prior.intent.run_id != intent.run_id:
+                raise KeyConflict("this action is waiting for a person in another run")
             attempt.receipt = self.resume(prior.intent.action_id, run_id=intent.run_id)
         else:
             attempt.receipt = self._settled(prior, run_id=intent.run_id)
