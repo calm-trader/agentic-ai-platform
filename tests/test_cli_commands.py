@@ -330,8 +330,10 @@ def test_an_auditor_checks_an_export_without_the_platform(
 
     export = ("evidence", "export", "--store", str(path), str(away / "chain.jsonl"))
     assert run(*export, "--by", "auditor-1", "--reason", " ")[0] == 2
+    # The second ``anchor`` started the platform once more, and that is on the record too.
+    before = SqliteStore(path).head().sequence
     code, document = run(*export, "--by", "auditor-1", "--reason", "yearly sample")
-    assert code == 0 and document["events"] == anchored + 1, "taking the copy is on the record"
+    assert code == 0 and document["events"] == before + 1, "taking the copy is on the record"
     assert "evidence.exported" in (away / "chain.jsonl").read_text()
     assert "Robin" not in (away / "chain.jsonl").read_text()
     path.unlink()
@@ -498,3 +500,31 @@ def test_serve_mcp_without_a_session_does_not_start(tmp_path: Path) -> None:
         check=False,
     )
     assert done.returncode == 2 and done.stdout == b"" and b"gone.json" in done.stderr
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("capabilities", "--app", "causeway.templates.general.app:build"),
+        ("capabilities", "--app", "causeway.templates.general.app:build", "--json"),
+        ("capabilities", "--app", "nowhere:build", "--json"),
+        ("--help",),
+    ],
+)
+def test_a_reader_who_leaves_early_gets_no_traceback(arguments: tuple[str, ...]) -> None:
+    """``causeway ... | head``: the pipe is closed before anything is written to it."""
+    reading, writing = os.pipe()
+    os.close(reading)
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "causeway.cli", *arguments],
+            stdout=writing,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=os.environ | {"PYTHONPATH": str(Path(__file__).parents[1] / "src")},
+        )
+    finally:
+        os.close(writing)
+    assert "BrokenPipe" not in done.stderr and "Traceback" not in done.stderr
+    # Whoever looks at the exit code still learns what the command found.
+    assert done.returncode == (2 if "nowhere:build" in arguments else 0)

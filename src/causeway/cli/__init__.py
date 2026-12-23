@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from contextlib import redirect_stdout
@@ -184,7 +185,11 @@ def _anchor_options(parser: argparse.ArgumentParser) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """Run one command and return its exit code."""
-    args = build_parser().parse_args(argv)
+    try:
+        args = build_parser().parse_args(argv)
+    except SystemExit:
+        _say("")
+        raise
     try:
         # Whatever the app prints while it loads must not end up inside the JSON.
         with redirect_stdout(sys.stderr):
@@ -196,15 +201,27 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         return _could_not_run(f"{type(exc).__name__}: {exc}", as_json=args.json)
     if args.json and outcome.data is not None:
-        print(json.dumps(outcome.data, indent=2))
+        _say(json.dumps(outcome.data, indent=2) + "\n")
     elif outcome.text:
-        print(_printable(outcome.text))
+        _say(_printable(outcome.text) + "\n")
     return outcome.code
+
+
+def _say(text: str) -> None:
+    """Print, and mind nothing if the reader has left, as ``head`` does.
+
+    What is left in the buffer goes nowhere, or Python would complain about it on exit.
+    """
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
 def _could_not_run(problem: str, *, as_json: bool) -> int:
     if as_json:
-        print(json.dumps({"ok": False, "could_not_run": problem}, indent=2))
+        _say(json.dumps({"ok": False, "could_not_run": problem}, indent=2) + "\n")
     print(f"causeway: could not run: {_printable(problem)}", file=sys.stderr)
     return 2
 
