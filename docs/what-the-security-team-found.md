@@ -43,7 +43,16 @@ covered the example and not the cause: the disposal of old text worked in the pr
 not in a second one. The new code also had mistakes of its own. The team listed 41 more problems, none of
 them serious.
 
-<!-- SECOND-LOOK -->
+Those are fixed too, nearly all with a test that failed first. Four are not repaired but written down, because they
+only touch files made by an earlier build, and [nothing migrates between
+versions](guides/take-it-to-production.md). Fable's scripts were run once more on the result, and the holes
+they showed are closed. No reviewer has read this last round of fixes.
+
+| Still true after the fixes | Where it is written down |
+|---|---|
+| Two people in one team can both read an approval packet, whatever their role. Your screen has to decide who may | [Take it to production](guides/take-it-to-production.md) |
+| A model that may read a value in clear can say it in other words, in a field that no rule forbids | [Threat model](threat-model.md#guessing-a-hidden-value) |
+| Someone who can write to the database can start a waiting action, and an anchor does not show it | [Threat model](threat-model.md) |
 
 ## What we take from it
 
