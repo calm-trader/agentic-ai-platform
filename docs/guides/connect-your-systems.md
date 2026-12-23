@@ -18,6 +18,12 @@ as arguments.
 People and roles come from your sign-in. You build a `Principal` from what your identity provider says, and
 pass it to `platform.begin`. Causeway cannot check that it is true.
 
+**Pass the permanent id that your provider gives a person**, not an e-mail address or a name they typed, and
+the same one in every tool that starts work or takes a vote. "Did this person ask for it?" compares ids
+exactly, so "Kim" and "kim" are two people here, and one of them could approve what the other asked for. An
+id, a tenant or a role is refused if it has white space around it, holds a character that nobody can see, or
+is not in Unicode's composed form (NFC).
+
 ## Facts
 
 ```python
@@ -49,8 +55,9 @@ the time. Then it spends the approval, moves the action to started and adds the 
 cannot do this will not work here.
 
 `add_vote` refuses a second vote of one person while their first one stands. A no always stands, and so
-does the answer to a review after an emergency. A yes stands until it runs out. Then the new vote is added
-beside the old one, and `approval` returns both. Look at the old votes in the transaction that writes the
+does the answer to a review after an emergency. A yes stands until it runs out, and its person can take it
+back with a no before that. The new vote is added beside the old one, and `approval` returns both.
+`Vote.bars` says whether an old vote is in the way. Look at the old votes in the transaction that writes the
 new one. A unique key on person and approval is too strict.
 
 **Test it before you use it.** Write one function that takes a name and opens the store of that name:
@@ -97,7 +104,7 @@ ok   CW-STO-18  a platform does not start on rules or keys that contradict the e
 ok   CW-STO-19  disposal removes what is due, keeps what is not, and leaves its trace
 ok   CW-STO-20  lists are complete and oldest first, and an unknown id is an error
 ok   CW-STO-21  of two that save from one checkpoint of a run, one is told to load it again
-ok   CW-STO-22  a yes that has lapsed can be renewed once, and no other vote is replaced
+ok   CW-STO-22  a yes can be taken back, or renewed once it lapsed, and nothing else
 ```
 
 Use a test database. The names begin with `cw_`, and nothing is cleaned up. The text under each
@@ -182,6 +189,8 @@ catalog = ModelCatalog([
 This builds the clinic for production. First without the parts, to see what happens.
 
 ```python run
+import secrets
+
 from apps.patient_access.app import build
 from causeway.authority.ecdsa import EcdsaSigner
 from causeway.errors import ProfileViolation
@@ -213,12 +222,14 @@ class OurJudge:
         return default_judge().ask(state, questions)
 
 
-private_key, public_key = EcdsaSigner.generate()  # in real life: from your key service
+# In real life both come from your key service. Make each once, and keep it secret.
+private_key, public_key = EcdsaSigner.generate()
+tag_key = secrets.token_bytes(32)
 platform = Platform.build(
     build(),
     environment="production",
     store=SqliteStore("clinic.db"),
-    signer=EcdsaSigner(active_key_id="2026-12", private_key=private_key, tag_key=b"k" * 32),
+    signer=EcdsaSigner(active_key_id="2026-12", private_key=private_key, tag_key=tag_key),
     judge=OurJudge(),
     judge_model_id="our-judge-2",
     catalog=catalog,

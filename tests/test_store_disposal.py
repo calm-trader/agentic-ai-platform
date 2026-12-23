@@ -30,6 +30,7 @@ from store_helpers import (
     begin,
     check,
     draft,
+    reader,
     receipt_for,
     record,
     vote_event,
@@ -220,7 +221,7 @@ def test_nothing_about_the_person_is_left(store: AnyStore) -> None:
     assert back.receipt is not None and back.receipt.output == {}
     body = back.delegation
     assert not SIGNER.verify("delegation", body.body, body.signature, body.key_id)
-    assert store.load_run("run-1") is None
+    assert store.load_run("run-1") == {"status": "completed"}
     disposal = store.events()[-1]
     assert disposal.payload["action_ids"] == [intent.action_id]
     assert disposal.payload["run_ids"] == ["run-1"]
@@ -363,9 +364,9 @@ def test_a_hold_on_a_person_covers_runs_that_start_later_and_no_one_else(
     assert not store.action(mine.intent.action_id).redacted
     assert store.action(other.intent.action_id).redacted
     assert held is not None and free is not None
-    assert store.protected(held, reader="r", reason="t") == {"x": 1}
+    assert store.protected(held, reader=reader(), reason="t") == {"x": 1}
     with pytest.raises(ContractViolation, match="disposed"):
-        store.protected(free, reader="r", reason="t")
+        store.protected(free, reader=reader(), reason="t")
 
 
 def test_a_hold_that_would_hold_nothing_is_refused(store: AnyStore) -> None:
@@ -467,7 +468,7 @@ def test_a_run_waits_for_its_last_action(store: AnyStore) -> None:
     store.save_run("run-idle", {"status": "completed", "x": 1})  # never acted
     dispose(store)
     assert store.load_run("run-1") is not None
-    assert store.load_run("run-idle") is None
+    assert store.load_run("run-idle") == {"status": "completed"}
     store.move_action(
         waiting.intent.action_id,
         expected=ActionStatus.WAITING,
@@ -475,7 +476,7 @@ def test_a_run_waits_for_its_last_action(store: AnyStore) -> None:
         retention_class="7y",
     )
     dispose(store, "7y")
-    assert store.load_run("run-1") is None
+    assert store.load_run("run-1") == {"status": "completed"}
 
 
 def test_a_vote_cannot_carry_text_that_was_not_signed(store: AnyStore) -> None:
@@ -515,4 +516,5 @@ def test_a_run_that_can_go_on_keeps_its_state(store: AnyStore, status: str) -> N
     assert store.load_run("run-1") == state
     store.save_run("run-1", {**state, "status": "cancelled"})
     assert dispose(store) == 1
-    assert store.load_run("run-1") is None
+    assert store.load_run("run-1") == {"status": "cancelled"}  # and nobody starts it again
+    assert dispose(store) == 0

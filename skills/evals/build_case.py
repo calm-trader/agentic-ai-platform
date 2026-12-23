@@ -103,7 +103,7 @@ def record_day(*, slow: bool, note: str, about: str, tamper: bool) -> None:
             agent.act(capability, arguments, key=f"{capability}-1", note=note)
         except ApprovalRequired as wait:
             item = platform.approvals.look(
-                str(wait.approval_id), reader=supervisor().id, reason="to decide it"
+                str(wait.approval_id), reader=supervisor(), reason="to decide it"
             )
             platform.approvals.vote(
                 approval_id=item.approval_id,

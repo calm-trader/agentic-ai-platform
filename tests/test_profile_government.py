@@ -211,16 +211,19 @@ def note_taker(label: str, ran: list[str]) -> Platform:
     )
 
 
-def file_note(platform: Platform, purpose: str) -> None:
-    person = Principal(
+def caseworker() -> Principal:
+    return Principal(
         id="caseworker-1",
         kind=PrincipalKind.HUMAN,
         tenant="t",
         auth_strength=AuthStrength.HARDWARE_BOUND,
         authenticated_at=datetime.now(UTC),
     )
+
+
+def file_note(platform: Platform, purpose: str) -> None:
     workload = WorkloadIdentity("notes", "1", "sandbox", attested=True)
-    run = platform.begin(principal=person, workload=workload, purpose=purpose)
+    run = platform.begin(principal=caseworker(), workload=workload, purpose=purpose)
     run.act("note.file", {}, key="note")
 
 
@@ -240,7 +243,7 @@ def test_a_label_stops_the_action(label: str, purpose: str, reason: str) -> None
     with pytest.raises(PolicyDenied) as refusal:
         file_note(platform, purpose)
     assert refusal.value.action_id is not None
-    assert platform.why(refusal.value.action_id, reader="operator", reason="test") == reason
+    assert platform.why(refusal.value.action_id, reader=caseworker(), reason="test") == reason
     assert not ran
 
 

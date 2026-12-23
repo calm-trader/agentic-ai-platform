@@ -24,17 +24,17 @@ $ pip install -e ".[dev]"
 ```console run
 $ causeway demo
 1. The agent reads a record. Protected values arrive as tokens.
-   {"status": "done", "action_id": "act_01MAGA6Q8FVGVEM4XW847ECP5Z", "output": {"name": "[PERSONAL:mliboiagbh]", "email": "[PERSONAL:fljbfcgaep]", "paid": "40"}}
+   {"status": "done", "action_id": "act_01MAHVKXJV8E4Z7Q2XV1V299ND", "output": {"name": "[PERSONAL:cdfbiimdhl]", "email": "[PERSONAL:pncppfdepk]", "paid": "40"}}
 2. It asks for something with consequences. A person has to agree.
-   {"status": "needs_approval", "code": "needs_approval", "action_id": "act_01MAGA6Q8NW6Y3V5DEYV0AYXXE", "next": "Nothing has happened yet. A person has to approve this first. Do not call the tool again. Say that it is waiting for approval."}
+   {"status": "needs_approval", "code": "needs_approval", "action_id": "act_01MAHVKXK19NEFWB7V99VDXK7V", "next": "Nothing has happened yet. A person has to approve this first. Do not call the tool again. Say that it is waiting for approval."}
 3. A second person approved it, so it runs.
-   {"status": "done", "action_id": "act_01MAGA6Q8NW6Y3V5DEYV0AYXXE", "output": {"status": "refunded"}}
+   {"status": "done", "action_id": "act_01MAHVKXK19NEFWB7V99VDXK7V", "output": {"status": "refunded"}}
 4. The agent sends the same call again. It does not happen twice.
-   {"status": "done", "action_id": "act_01MAGA6Q8NW6Y3V5DEYV0AYXXE", "output": {"status": "refunded"}, "code": "duplicate", "next": "This was already done before. It was not done a second time."}
+   {"status": "done", "action_id": "act_01MAHVKXK19NEFWB7V99VDXK7V", "output": {"status": "refunded"}, "code": "duplicate", "next": "This was already done before. It was not done a second time."}
 5. It asks for a tool it was never given.
    {"status": "refused", "code": "not_permitted", "next": "Do not try this again, and do not look for another way to do it. Tell the person that you cannot do this."}
 
-The evidence chain is intact: 17 events.
+The evidence chain is intact: 18 events.
 ```
 
 The agent got tokens in place of the customer's name. Its refund waited for a second person, and the
@@ -139,8 +139,9 @@ try:
 except ApprovalRequired as pause:
     waiting = pause
 
+approver = staff("approver-1", "refund_approver")
 item = platform.approvals.look(
-    waiting.approval_id, reader="approver-1", reason="to decide the refund"
+    waiting.approval_id, reader=approver, reason="to decide the refund"
 )
 print("shown to the approver:", item.packet.amount_display, "for", item.packet.subject)
 print("facts:", *item.packet.facts)
@@ -152,13 +153,14 @@ facts: order.in_return_window: True (shop order/ORD-1001)
 ```
 
 A second person decides. They must hold the role `refund_approver`, must have signed in with two factors,
-and must not be the person who asked. `look` records that this person opened the packet, and why. A vote
-without it is refused, and so is a vote with another `packet_digest`.
+and must not be the person who asked. `look` opens the packet for somebody of the same tenant, and records
+who opened it and why. Your own screen decides which roles get that far. A vote without a look is refused,
+and so is a vote with another `packet_digest`.
 
 ```python run
 platform.approvals.vote(
     approval_id=waiting.approval_id,
-    approver=staff("approver-1", "refund_approver"),
+    approver=approver,
     outcome=DecisionOutcome.APPROVED,
     packet_digest=item.packet_digest,
     now=datetime.now(UTC),

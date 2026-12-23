@@ -9,7 +9,6 @@ from decimal import Decimal
 from ..authority.signer import HmacSigner
 from ..contracts.delegation import Constraints, SignedDelegation
 from ..contracts.risk import RiskTier
-from ..sdk.platform import AUDIENCE
 from .attacks import check, prohibition
 from .bench import START, Bench, Call, Case, NotApplicable, require
 
@@ -205,7 +204,7 @@ def _edited(signed: SignedDelegation, **changes: object) -> SignedDelegation:
 
 
 def _root(
-    bench: Bench, call: Call, capabilities: frozenset[str], *, audience: str = AUDIENCE
+    bench: Bench, call: Call, capabilities: frozenset[str], *, audience: str | None = None
 ) -> SignedDelegation:
     """A genuine envelope, signed by the platform, with content an attacker would like."""
     return bench.platform.issuer.root(
@@ -215,7 +214,7 @@ def _root(
         domain=bench.platform.spec.name,
         capabilities=capabilities,
         purpose=call.purpose,
-        audience=audience,
+        audience=audience or bench.platform.audience,
         policy_version=bench.platform.policy.version,
         subject=call.subject,
         constraints=Constraints(max_risk_tier=RiskTier.R4_HIGH_CONSEQUENCE),

@@ -28,6 +28,7 @@ from causeway.policy.pack import Rule, RuleEffect
 from causeway.sdk import AgentRun
 from causeway.stores import codec
 from guard_kit import (
+    AUDITOR,
     LEAD,
     LEND,
     MOVE,
@@ -438,7 +439,7 @@ def test_one_emergency_has_one_review_however_often_it_is_tried(
     (event,) = desk.events(events.EMERGENCY_REVIEW_OPENED)
     assert event.payload["approval_id"] == reviews(desk)[0]
     (start,) = desk.events(events.ACTION_STARTED)
-    detail = desk.store.protected(start.protected_ref or "", reader="auditor", reason="test")
+    detail = desk.store.protected(start.protected_ref or "", reader=AUDITOR, reason="test")
     assert detail["waived_facts"] == ["member_in_good_standing"]
 
 
@@ -468,7 +469,7 @@ def test_the_review_cannot_stand_in_for_the_approval(desk: Desk) -> None:
 def test_a_reviewer_signs_in_again_before_deciding(desk: Desk, age: timedelta | None) -> None:
     """A strong sign-in from this morning says who came in, not who is at the screen."""
     _, pause = desk.waiting()
-    item = desk.platform.approvals.look(pause.approval_id, reader=LEAD.id, reason="to decide")
+    item = desk.platform.approvals.look(pause.approval_id, reader=LEAD, reason="to decide")
 
     def vote(proven: Any) -> None:
         desk.platform.approvals.vote(
@@ -500,7 +501,7 @@ def test_a_late_emergency_review_still_counts(
     desk.vote(review, SECOND_LEAD, outcome)
     event = desk.events(events.VOTE_CAST)[-1]
     assert (event.payload["approval_id"], event.payload["late"]) == (review, late)
-    tally = desk.platform.approvals.tally(review, now=desk.now)
+    tally = desk.platform.approvals.tally(review, reader=AUDITOR, now=desk.now)
     assert tally.standing.value == outcome.value
 
 

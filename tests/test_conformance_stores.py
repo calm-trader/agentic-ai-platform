@@ -27,7 +27,9 @@ from causeway.conformance import (
     run_conformance,
     run_store_contract,
 )
-from causeway.contracts.human import ApprovalItem
+from causeway.conformance import _store_records as make
+from causeway.contracts.human import ApprovalItem, DecisionOutcome, Vote
+from causeway.contracts.identity import Principal
 from causeway.contracts.store import ENDED_RUNS, ActionRecord, ActionStatus, ChainHead
 from causeway.errors import (
     CausewayError,
@@ -149,10 +151,17 @@ class ReadsInSilence(SqliteStore):
         self.__dict__.setdefault("kept", {})[stored.protected_ref] = event.protected
         return stored
 
-    def protected(self, ref: str, *, reader: str, reason: str) -> Any:
-        if not reader.strip() or not reason.strip():
+    def protected(self, ref: str, *, reader: Principal, reason: str) -> Any:
+        if not reason.strip() or reader.tenant != make.TENANT:
             raise ContractViolation("who, and why?")
         return self.__dict__["kept"][ref]
+
+
+class TellsAnybody(SqliteStore):
+    """Hands out protected detail without asking which tenant the reader belongs to."""
+
+    def protected(self, ref: str, *, reader: Principal, reason: str) -> Any:
+        return super().protected(ref, reader=replace(reader, tenant=make.TENANT), reason=reason)
 
 
 class KeepsLabelsToItself(SqliteStore):
@@ -648,7 +657,7 @@ class KeepsTheRequestTag(SqliteStore):
 
 
 def votes_again(
-    stands: Callable[[Any, Any, Any], bool], *, beforehand: bool = False
+    stands: Callable[[Any, Any, Any], bool], *, beforehand: bool = False, final: bool = False
 ) -> type[SqliteStore]:
     """A store with its own idea of when an earlier vote still ``stands`` in the way."""
 
@@ -664,6 +673,8 @@ def votes_again(
         def _compare(self, vote: Any) -> None:
             item, votes, _ = self.approval(vote.approval_id)
             mine = [earlier for earlier in votes if earlier.approver_id == vote.approver_id]
+            if vote.outcome is DecisionOutcome.DENIED and not final:  # a yes can be taken back
+                mine = [each for each in mine if each.outcome is DecisionOutcome.DENIED]
             if any(stands(earlier, item, vote.decided_at) for earlier in mine):
                 raise ContractViolation("voted already")
 
@@ -705,6 +716,7 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-04", CountsAnyVote, "a vote about something else was accepted"),
     ("CW-STO-05", RemembersTheHead, "head() does not name the last event"),
     ("CW-STO-06", ReadsInSilence, "left no event"),
+    ("CW-STO-06", TellsAnybody, "somebody of another tenant"),
     ("CW-STO-07", KeepsLabelsToItself, "a label added at the same moment"),
     ("CW-STO-07", FlipsSwitchesInSilence, "no event says by whom"),
     ("CW-STO-08", ForgetsSwitches, "a switch"),
@@ -773,6 +785,7 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-21", SwapsAfterTheEnd, "a swap in a run that is cancelled was accepted"),
     ("CW-STO-21", ComparesAndThenSwaps, "2 of two connections were told that they saved"),
     ("CW-STO-22", votes_again(lambda *_: False), "a second yes while the first one stands"),
+    ("CW-STO-22", votes_again(Vote.stands, final=True), "takes back a yes"),
     ("CW-STO-22", votes_again(lambda *_: True), "a renewal from the moment the first yes lapsed"),
     (
         "CW-STO-22",

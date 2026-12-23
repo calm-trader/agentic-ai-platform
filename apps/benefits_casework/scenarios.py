@@ -96,7 +96,7 @@ class Office:
         assert approval_id is not None
         official = self.person(name, role)
         item = self.platform.approvals.look(
-            approval_id, reader=official.id, reason="to decide the case"
+            approval_id, reader=official, reason="to decide the case"
         )
         self.platform.approvals.vote(
             approval_id=approval_id,
@@ -140,7 +140,8 @@ def refused(office: Office, attempt: Callable[[], object]) -> str:
     except PolicyDenied as refusal:
         assert refusal.action_id is not None
         assert "fact_missing" not in str(refusal)
-        return office.platform.why(refusal.action_id, reader="operator", reason="story")
+        operator = office.person("operator", "operator")
+        return office.platform.why(refusal.action_id, reader=operator, reason="story")
     raise AssertionError("this should have been refused")
 
 

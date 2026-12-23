@@ -21,15 +21,17 @@ at once and does not start. What it demands differs:
 | The offline judge | refused | refused | refused | refused |
 | A model that is not validated | refused | refused | refused | refused |
 | A model in another region | allowed | refused unless us | allowed | refused unless us |
-| A model with an agreement missing | allowed | gets tokens only | refused | refused |
+| A model with an agreement missing | allowed | refused | refused | refused |
 | A use case past its review date | refused | refused | refused | refused |
 
 <!-- /fact -->
 
 - **`general` accepts a shared signing key.** Whoever can check a vote could then make one. If votes or
   anchors have to convince somebody outside your team, use `EcdsaSigner` there too.
-- **In `healthcare`, a model without the agreement still starts.** It is never cleared for that label, so it
-  gets a token in place of each such value.
+- **Every model in the catalogue is checked,** not only the judge and the agent's model, and once more at each
+  call. Only a card that says `RETIRED` may fall short. No call can use that one.
+- **`healthcare` names its agreements by label.** A model needs all of them to start. In the sandbox a model
+  without one gets a token in place of each value with that label.
 - **Only `production` checks this.** The default environment is `sandbox`, and it checks none of the table.
 
 ## What you decide
@@ -100,5 +102,8 @@ A pipeline needs little:
 - Checking the chain and the anchor reads all events. On a large store, do it on a copy or for an exported
   file.
 - There is no screen for approvers. Build one in the tool that your people already use.
-  `platform.approvals.pending()` lists the queue without its content. `platform.approvals.look(...)` opens one
-  packet and records who did. Never read packets from the store, because that leaves no record.
+  `platform.approvals.pending(reader=...)` lists the queue without its content. `platform.approvals.look(...)`
+  opens one packet. Both take the person who signed in, answer for that person's tenant only, and record who
+  read. **Your screen decides which roles may read**: the platform does not know who your auditors and
+  operators are. The same goes for `tally`, `platform.why` and `store.protected`. Never read packets from the
+  store, because that leaves no record.

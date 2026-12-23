@@ -577,13 +577,15 @@ def test_reading_protected_detail_needs_a_reader_and_a_reason(
     store = open_store(folder / "evidence.db")
     before = store.head()
     base = ("--store", "evidence.db", "--action", action, "--protected")
-    blank = ("--reader", " ", "--reason", "x")
-    for options in ((), ("--reader", "j.doe"), ("--reason", "x"), blank):
+    blank = ("--reader", " ", "--tenant", "example-mutual", "--reason", "x")
+    nowhere = ("--reader", "j.doe", "--reason", "x")
+    for options in ((), ("--reader", "j.doe"), ("--reason", "x"), blank, nowhere):
         answer = replay(folder, *base, *options)
         assert answer.code == 2 and answer.out == ""
     assert store.head() == before
 
-    answer = replay(folder, *base, "--reader", "j.doe", "--reason", "Incident 42")
+    who = ("--reader", "j.doe", "--tenant", "example-mutual")
+    answer = replay(folder, *base, *who, "--reason", "Incident 42")
     assert "'amount': '120'" in answer.out
     reads = [e for e in store.events() if e.event_type == "protected.read"]
     assert reads and {e.actor for e in reads} == {"j.doe"}

@@ -53,11 +53,12 @@ def with_handler(shop: Shop, handler: Any) -> AppSpec:
 
 def approve(run: AgentRun, outcome: DecisionOutcome = DecisionOutcome.APPROVED) -> None:
     approvals = run.platform.approvals
-    (waiting,) = approvals.pending()
-    item = approvals.look(waiting.approval_id, reader="approver-1", reason="to decide")
+    approver = staff("approver-1", "refund_approver")
+    (waiting,) = approvals.pending(reader=approver)
+    item = approvals.look(waiting.approval_id, reader=approver, reason="to decide")
     run.platform.approvals.vote(
         approval_id=item.approval_id,
-        approver=staff("approver-1", "refund_approver"),
+        approver=approver,
         outcome=outcome,
         packet_digest=item.packet_digest,
         now=run.platform.clock(),
@@ -134,7 +135,7 @@ def test_the_exact_reason_stays_with_the_operator() -> None:
         "next": NEXT[PublicCode.NOT_PERMITTED],
         "action_id": result["action_id"],
     }
-    why = run.platform.why(result["action_id"], reader="ops", reason="test")
+    why = run.platform.why(result["action_id"], reader=staff("ops", "operator"), reason="test")
     assert why not in json.dumps(result) and "fact" in why
     assert not shop.refunds
 
@@ -205,7 +206,7 @@ def test_call_ids_that_start_again_in_the_next_conversation_do_not_collide() -> 
             subject="CUS-1001",
         )
         assert dispatch(run, "refund_issue", REFUND, "call_0")["status"] == "needs_approval"
-    assert len(platform.approvals.pending()) == 2
+    assert len(platform.approvals.pending(reader=staff("ops", "operator"))) == 2
 
 
 def test_the_same_call_id_for_something_else_is_refused() -> None:
@@ -259,7 +260,7 @@ def test_losing_a_race_to_another_process_is_not_reported_as_nothing_happened(
     assert (result["status"], result["code"]) == ("done", "duplicate"), result
     record = store.action(waiting["action_id"])
     assert record.status is ActionStatus.SUCCEEDED, "the loser must not close the winner's action"
-    assert run.platform.why(record.intent.action_id, reader="ops", reason="test")
+    assert run.platform.why(record.intent.action_id, reader=staff("ops", "operator"), reason="test")
 
 
 def test_a_side_effect_without_a_call_id_is_refused() -> None:

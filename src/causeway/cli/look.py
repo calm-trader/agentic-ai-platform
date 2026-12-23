@@ -16,7 +16,7 @@ from ..lint.declarations import closest
 from ..policy.engine import SIGNAL_RANGES
 from ..policy.people import built_in_reasons, rule_reasons
 from ..registry.capability import Capability
-from ..sdk.platform import AUDIENCE, Platform
+from ..sdk.platform import Platform
 from .loading import CannotRun, Outcome, cli_workload, load_app, table
 
 
@@ -126,7 +126,7 @@ def simulate(args: argparse.Namespace) -> Outcome:
             domain=target.spec.name,
             capabilities=frozenset({args.capability}),
             purpose=purpose,
-            audience=AUDIENCE,
+            audience=platform.audience,
             policy_version=platform.policy.version,
             subject=args.subject or (sample.subject if sample else None),
             now=platform.clock(),

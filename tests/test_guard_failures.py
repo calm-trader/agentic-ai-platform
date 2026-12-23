@@ -428,7 +428,7 @@ def test_a_process_that_was_only_slow_loses_cleanly(desk: Desk, what: str) -> No
     assert (str(caught.value), caught.value.retryable) == ("unavailable", True)
     assert desk.library.did(what) == 1
     assert desk.status(str(caught.value.action_id)) is S.DENIED
-    assert desk.platform.approvals.pending() == ()
+    assert desk.queue() == ()
     again = slow.act(what, asked, key="k")
     assert (again.result_class, again.action_id) == (ResultClass.DUPLICATE, other[0])
     assert desk.library.did(what) == 1
@@ -479,7 +479,7 @@ def test_an_item_opened_just_before_the_action_was_lost_is_withdrawn(desk: Desk)
     assert (str(caught.value), caught.value.retryable) == ("unavailable", True)
     lost, kept = opened
     assert lost.action_id == caught.value.action_id
-    assert [i.approval_id for i in desk.platform.approvals.pending()] == [kept.approval_id]
+    assert [i.approval_id for i in desk.queue()] == [kept.approval_id]
     with pytest.raises(ContractViolation, match="closed with its action"):
         desk.vote(lost.approval_id)
     desk.vote(kept.approval_id)

@@ -9,7 +9,7 @@ at start-up is a failed deploy. The same problem found later is an incident.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final, Self
@@ -21,6 +21,7 @@ from ..contracts.delegation import BreakGlass, Constraints
 from ..contracts.evidence import EventDomain
 from ..contracts.identity import Principal, WorkloadIdentity
 from ..contracts.judgment import SystemOne
+from ..contracts.policy import PublicCode
 from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
 from ..errors import ConfigurationError, ContractViolation, ProfileViolation
@@ -46,7 +47,15 @@ from .app import AppSpec
 if TYPE_CHECKING:  # pragma: no cover
     from .run import AgentRun
 
-AUDIENCE: Final = "tool-gateway"
+
+def audience_for(app: str, environment: str) -> str:
+    """Who an envelope is for: the guard of one app in one environment.
+
+    Apps can share a signing key. With one name for all of them, what a person was given in
+    one app would be good in the next, and a sandbox would mint for production.
+    """
+    return f"tool-gateway:{environment}:{app}"
+
 
 SANDBOX: Final = "sandbox"
 PRODUCTION: Final = "production"
@@ -75,6 +84,11 @@ class Platform:
     retrieval: RetrievalGateway
     memory: MemoryPlane
     clock: Callable[[], datetime]
+
+    @property
+    def audience(self) -> str:
+        """The audience of every envelope of this platform. See ``audience_for``."""
+        return audience_for(self.spec.name, self.environment)
 
     @staticmethod
     def build(
@@ -152,7 +166,6 @@ class Platform:
             purposes=purposes,
             retention_days=profile.retention_days,
         )
-        active_store.use_default_retention(profile.default_retention)
         verifier = DelegationVerifier(active_signer)
         gateway = ModelGateway(
             models,
@@ -161,9 +174,15 @@ class Platform:
             signer=active_signer,
             judge=active_judge,
             judge_model_id=judge_model_id,
+            approved=lambda card: (
+                environment != PRODUCTION
+                or not _model_problems(spec, card, judge_model_id)
+            ),
         )
         approvals = HumanDecisionService(
-            store=active_store, signer=active_signer, sign_in_window=policy.step_up_window
+            store=active_store,
+            signer=active_signer,
+            sign_in_window=policy.step_up_window,
         )
         agent_card = models.get(spec.agent_model) if spec.agent_model else None
         guard = TransactionGuard(
@@ -180,7 +199,7 @@ class Platform:
             agent_clear_labels=(
                 models.cleared_labels(agent_card, profile.labels) if agent_card else frozenset()
             ),
-            audience=AUDIENCE,
+            audience=audience_for(spec.name, environment),
             clock=clock,
         )
         platform = Platform(
@@ -207,6 +226,8 @@ class Platform:
             clock=clock,
         )
         platform._record_start(pack, judge_offline=is_offline(active_judge))
+        # Last. A start that was refused leaves the store as it was.
+        active_store.use_default_retention(profile.default_retention)
         return platform
 
     def _record_start(self, pack: PolicyPack, *, judge_offline: bool) -> None:
@@ -243,6 +264,8 @@ class Platform:
                         "default_retention": spec.profile.default_retention,
                         "judge_offline": judge_offline,
                     },
+                    # The store still has the default of the last start.
+                    retention_class=spec.profile.default_retention,
                 )
             )
         except ContractViolation as exc:
@@ -281,6 +304,11 @@ class Platform:
 
         Also closes approvals that lapsed, of any run; see ``TransactionGuard.sweep``.
 
+        A person whose last emergency was not reviewed in time cannot declare another one
+        until somebody has answered that review. The refusal names it, so that whoever
+        depends on the next emergency knows what to ask for. The run itself still starts
+        without ``emergency``.
+
         A ``run_id`` that is already in use belongs to one person and one subject. Anyone
         else is refused: they would share its tokens, and its history would name the
         wrong person.
@@ -290,6 +318,10 @@ class Platform:
         unknown = sorted(ceiling - self.registry.ids())
         if unknown:
             raise ConfigurationError(f"unregistered capabilities: {unknown}")
+        if principal.tenant == events.PLATFORM:
+            raise ContractViolation("the tenant name 'platform' is kept for the platform itself")
+        if emergency is not None:
+            self._reviews_answered(principal)
         identifier = run_id or new_run_id()
         if run_id is not None:
             self._same_owner(run_id, principal, subject)
@@ -300,7 +332,7 @@ class Platform:
             domain=self.spec.name,
             capabilities=ceiling,
             purpose=purpose,
-            audience=AUDIENCE,
+            audience=self.audience,
             policy_version=self.policy.version,
             constraints=constraints,
             subject=subject,
@@ -331,6 +363,33 @@ class Platform:
             # puts them in order, and only the first one keeps it.
             self._same_owner(run_id, principal, subject)
         return run
+
+    def _reviews_answered(self, principal: Principal) -> None:
+        """Skipped checks are paid for with a review, so one that is overdue comes first."""
+        overdue = self.approvals.overdue_reviews(principal, now=self.clock())
+        if not overdue:
+            return
+        item = overdue[0]
+        self.store.append(
+            EventDraft(
+                domain=EventDomain.HUMAN,
+                event_type=events.POLICY_DENIED,
+                run_id=item.run_id,
+                tenant=item.tenant,
+                actor=principal.id,
+                payload={"public_code": PublicCode.NOT_PERMITTED.value, "retryable": True},
+                protected={
+                    "reason_code": "emergency_review_overdue",
+                    "approval_id": item.approval_id,
+                },
+            )
+        )
+        raise ContractViolation(
+            f"{principal.id} cannot declare another emergency yet: review {item.approval_id} "
+            f"in queue {item.requirement.queue!r} was due by {item.expires_at:%Y-%m-%d %H:%M} "
+            f"UTC and nobody has answered it ({len(overdue)} overdue). Somebody else has to "
+            "answer it now, or a colleague without an overdue review declares the emergency"
+        )
 
     def _same_owner(self, run_id: str, principal: Principal, subject: str | None) -> None:
         """Refuse a run id that somebody else, or a run about somebody else, holds."""
@@ -365,6 +424,9 @@ class Platform:
         raw = self.store.load_run(run_id)
         if raw is None:
             raise ContractViolation(f"run {run_id} was never started")
+        if "owner" not in raw:
+            # What a disposal leaves behind.
+            raise ContractViolation(f"run {run_id} has ended, and its state was disposed of")
         owner = raw["owner"]
         if (owner["principal_id"], owner["tenant"]) != (principal.id, principal.tenant):
             raise ContractViolation("only the person who started a run can continue it")
@@ -382,10 +444,11 @@ class Platform:
         run.budget.restore(raw["budget"])
         return run
 
-    def why(self, action_id: str, *, reader: str, reason: str) -> str:
+    def why(self, action_id: str, *, reader: Principal, reason: str) -> str:
         """The exact reason an action was refused, for an operator who may know it.
 
-        The read is recorded. Do not show the answer to the agent or the customer.
+        The read is recorded, and somebody of another tenant is refused. Check the reader's
+        role before you call this. Do not show the answer to the agent or the customer.
         """
         found = [
             event
@@ -478,6 +541,15 @@ def _spec_problems(
     return problems
 
 
+def _model_problems(spec: AppSpec, card: ModelCard, judge_model_id: str) -> tuple[str, ...]:
+    """What the profile holds against one model. The stand-in judge has no provider to have an
+    agreement with, and only counts as the stand-in while it is the judge."""
+    needs = spec.profile.requirements
+    if card.id == judge_model_id == OFFLINE_JUDGE_ID:
+        card = replace(card, agreements=card.agreements | needs.model_agreements)
+    return needs.model_problems(card)
+
+
 def _production_problems(
     spec: AppSpec,
     store: Store,
@@ -494,20 +566,27 @@ def _production_problems(
         problems.append("the store does not survive a restart; use SqliteStore or your own")
     if needs.asymmetric_signer and signer.shared_secret:
         problems.append("the signing key is shared; use an asymmetric signer")
+    if getattr(signer, "weak_key", False):
+        problems.append(
+            "the tag key is not random, so whoever has the evidence can find out who it is "
+            "about by trying ids; make one with secrets.token_bytes(32), once, and keep it "
+            "in your key service"
+        )
     if needs.forbid_offline_judge and judge_offline:
         problems.append(
             "the offline judge is a test stand-in, whatever name it is given; pass judge= and "
             "name a validated judge model"
         )
-    for model_id in filter(None, (judge_model_id, spec.agent_model)):
-        card = models.get(model_id)
-        if needs.validated_models and card.status is not ModelStatus.VALIDATED:
-            problems.append(f"model {model_id} is not validated")
-        if needs.model_residency and card.residency not in needs.model_residency:
-            problems.append(f"model {model_id} runs in {card.residency!r}, which is not allowed")
-        if model_id != OFFLINE_JUDGE_ID and needs.model_agreements - card.agreements:
-            missing = sorted(needs.model_agreements - card.agreements)
-            problems.append(f"model {model_id} has no {missing} agreement on file")
+    named = {judge_model_id, spec.agent_model}
+    for model_id in filter(None, named):
+        models.get(model_id)  # one that is not in the catalogue at all
+    for card in models.all():
+        # A retired card may stay for the record. No call can use it.
+        if card.status is ModelStatus.RETIRED and card.id not in named:
+            continue
+        problems += [
+            f"model {card.id} {problem}" for problem in _model_problems(spec, card, judge_model_id)
+        ]
     if spec.use_case.review_by < today:
         problems.append(f"the use case was due for review by {spec.use_case.review_by}")
     return problems

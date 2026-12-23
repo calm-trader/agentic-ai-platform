@@ -9,7 +9,7 @@ import pytest
 from causeway.errors import ContractViolation
 from causeway.evidence import events
 from causeway.stores import MemoryStore
-from store_helpers import SIGNER, draft
+from store_helpers import SIGNER, draft, reader
 
 CANARY = "canary-value"
 
@@ -90,7 +90,7 @@ def test_an_application_event_keeps_everything_protected() -> None:
         event = store.append(draft("app.case_opened", protected={"note": "free text is fine"}))
         assert event.payload == {}
         assert event.protected_ref is not None
-        assert store.protected(event.protected_ref, reader="r", reason="t") == {
+        assert store.protected(event.protected_ref, reader=reader(), reason="t") == {
             "note": "free text is fine"
         }
 

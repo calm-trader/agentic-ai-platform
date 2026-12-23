@@ -13,7 +13,13 @@ from typing import Any
 from ..contracts.evidence import EventDomain
 from ..contracts.human import ApprovalItem, DecisionOutcome
 from ..contracts.store import ENDED_RUNS, ActionRecord, ActionStatus, EventDraft, Store
-from ..errors import ApprovalRequired, ContractViolation, DigestMismatch, ReplayDetected
+from ..errors import (
+    ApprovalRequired,
+    ContractViolation,
+    DigestMismatch,
+    PolicyDenied,
+    ReplayDetected,
+)
 from ..evidence import events
 from . import _store_records as make
 from ._store_bench import (
@@ -307,7 +313,7 @@ def _content(place: Place, record: ActionRecord) -> tuple[Any, ...]:
         if event.protected_ref is not None:
             with suppress(ContractViolation):  # disposed of
                 details.append(
-                    store.protected(event.protected_ref, reader="auditor-1", reason="a check")
+                    store.protected(event.protected_ref, reader=make.AUDITOR, reason="a check")
                 )
         if (approval_id := event.payload.get("approval_id")) is not None:
             asked.append(store.approval(approval_id))
@@ -420,7 +426,7 @@ def _race(run_id: str, was: dict[str, str] | None, *stores: Store) -> None:
         fail("the checkpoint that is stored is not that of the connection told that it saved")
 
 
-@promise("CW-STO-22", "a yes that has lapsed can be renewed once, and no other vote is replaced")
+@promise("CW-STO-22", "a yes can be taken back, or renewed once it lapsed, and nothing else")
 def _renewed(place: Place) -> str:
     store, other = place.store, place.second()
     hour, tick = timedelta(hours=1), timedelta(microseconds=1)
@@ -440,7 +446,6 @@ def _renewed(place: Place) -> str:
     first = make.cast(other, item, who, expires_at=lapses)
     before = {"decided_at": lapses - tick, "expires_at": lapses + hour}
     not_again("a second yes while the first one stands", item, **before)
-    not_again("a no while the yes stands", item, outcome=DecisionOutcome.DENIED, **before)
     second = allowed(
         "a renewal from the moment the first yes lapsed",
         partial(make.cast, store, item, who, decided_at=lapses, expires_at=lapses + hour),
@@ -467,6 +472,21 @@ def _renewed(place: Place) -> str:
         "a start with a renewed yes and one of somebody else",
         lambda: make.start(store, action, item, at=lapses),
     )
+
+    regretted, asked = make.waiting(store)
+    make.cast(store, asked, who, expires_at=lapses)
+    allowed(
+        "a no that takes back a yes while it stands",
+        partial(make.cast, other, asked, who, outcome=DecisionOutcome.DENIED, **before),
+    )
+    refused(
+        store,
+        "a start after the yes was taken back",
+        partial(make.start, store, regretted, asked, at=lapses - tick),
+        PolicyDenied,
+        about=[regretted],
+    )
+    not_again("a yes after the yes was taken back", asked, **before)
 
     late = {"decided_at": lapses + hour, "expires_at": lapses + 2 * hour}
     _, denied = make.waiting(store)

@@ -74,7 +74,10 @@ def live() -> Platform:
 You may rotate the signing key. Keep `tag_key` the same for as long as a request could be repeated.
 
 A run's budget is stored before each piece of work is charged, so a restart does not refill it. Two tool servers on
-one session file share one budget, because each adds what it used to the number in the store. A workflow
+one session file share one budget, because each adds what it used to the number in the store. A workflow has
+one worker. If a second one resumes it, the first one stops at the next thing it is charged for, and gets back
+what is on file. A workflow does not finish while something a helper started is `unknown`. It is `blocked`
+until you `reconcile` that action. A workflow
 step that is run again must ask for the action it was waiting for. If it does not, the run fails with
 `left_waiting` and the action is closed.
 

@@ -39,6 +39,7 @@ from causeway.runtime.budgets import RunBudget
 from causeway.runtime.workflow import RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
 from causeway.stores import MemoryStore, SqliteStore, _redact
 from guard_kit import (
+    AUDITOR,
     AUTHORITY,
     CLERK,
     LEND,
@@ -344,7 +345,7 @@ def reading() -> Desk:
 
 
 def approve_all(desk: Desk) -> None:
-    for item in desk.platform.approvals.pending():
+    for item in desk.queue():
         if not desk.store.approval(item.approval_id)[1]:
             desk.vote(item.approval_id)
 
@@ -485,7 +486,7 @@ def test_a_call_after_the_end_is_refused_and_not_in_doubt(desk: Desk) -> None:
         assert client.call(name, arguments)["code"] == "not_permitted"
     assert desk.library.did("lend_tool") == 1
     rejected = [
-        desk.store.protected(event.protected_ref or "", reader="auditor", reason="test")
+        desk.store.protected(event.protected_ref or "", reader=AUDITOR, reason="test")
         for event in desk.events("delegation.rejected")
     ]
     assert {detail["reason_code"] for detail in rejected[:2]} == {"run_ended"}

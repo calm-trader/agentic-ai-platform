@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any, Final
 
 from ..contracts.evidence import EventDomain, EvidenceEvent
+from ..contracts.identity import Principal, check_principal
 from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
 from ..errors import ContractViolation, EvidenceChainBroken
@@ -162,19 +163,25 @@ _ACCESS_LOG: Final = frozenset({names.PROTECTED_READ, names.EVIDENCE_EXPORTED})
 
 
 def forensic_package(
-    store: Store, run_id: str, *, reader: str, reason: str, include_protected: bool = False
+    store: Store,
+    run_id: str,
+    *,
+    reader: Principal,
+    reason: str,
+    include_protected: bool = False,
 ) -> dict[str, Any]:
     """One self-contained export of a run, for an incident or an audit sample.
 
-    Making it is recorded, with who and why. With ``include_protected`` every
-    restricted payload is read through ``Store.protected``, so each read is recorded
-    too. The reasons in earlier access records are left out: including them would
-    double the log with each package.
+    Making it is recorded, with who and why. Somebody of another tenant is refused. With
+    ``include_protected`` every restricted payload is read through ``Store.protected``, so
+    each read is recorded too. The reasons in earlier access records are left out:
+    including them would double the log with each package.
 
     A package from a broken chain is still made, and says so. An investigator needs
     it most then.
     """
-    if not reader.strip() or not reason.strip():
+    check_principal(reader)
+    if not reason.strip():
         raise ContractViolation("a forensic package needs a reader and a reason")
     error: str | None = None
     try:
@@ -185,13 +192,15 @@ def forensic_package(
     run_events = _of_run(store.events(), run_id)
     if not run_events:
         raise ContractViolation(f"there is no evidence for run {run_id!r}")
+    if run_events[0].tenant != reader.tenant:
+        raise ContractViolation("this run belongs to another tenant")
     store.append(
         EventDraft(
             domain=EventDomain.HUMAN,
             event_type=names.EVIDENCE_EXPORTED,
             run_id=run_id,
             tenant=run_events[0].tenant,
-            actor=reader,
+            actor=reader.id,
             payload={
                 "format": "forensic-package",
                 "event_count": len(run_events),

@@ -27,6 +27,7 @@ from typing import Any, Final, Self
 from ..canonical import canonical_json, to_rfc3339
 from ..contracts.evidence import EventDomain, EvidenceEvent
 from ..contracts.human import ApprovalItem, Vote
+from ..contracts.identity import Principal, check_principal
 from ..contracts.limits import LimitCheck
 from ..contracts.store import (
     COUNTS_TOWARD_LIMITS,
@@ -412,6 +413,11 @@ class SqlStore:
             record = self._load_action(db, action_id)
             if record.status is not expected:
                 raise ReplayDetected(f"action {action_id} is already {record.status}")
+            (proposed,) = db.execute(
+                "SELECT action_digest FROM actions WHERE action_id = ?", (action_id,)
+            ).fetchone()
+            if record.intent.digest != proposed:
+                raise DigestMismatch("the stored action is not the one that was proposed")
             now = self._still_holds(db, record, approval_id, conditions)
             self._note_windows(db, conditions.limits)
             if approval_id is not None:
@@ -745,13 +751,14 @@ class SqlStore:
                 if action_id not in blanked:
                     raise EvidenceChainBroken(f"action {action_id} was blanked without a disposal")
 
-    def protected(self, ref: str, *, reader: str, reason: str) -> Mapping[str, Any]:
+    def protected(self, ref: str, *, reader: Principal, reason: str) -> Mapping[str, Any]:
         """Read restricted detail. The read is itself recorded.
 
         The record and the read are one transaction: if the event cannot be
         written, nothing is returned.
         """
-        if not reader.strip() or not reason.strip():
+        check_principal(reader)
+        if not reason.strip():
             raise ContractViolation("reading protected detail needs a reader and a reason")
         with self._transaction() as db:
             row = db.execute(
@@ -760,6 +767,8 @@ class SqlStore:
             if row is None:
                 raise ContractViolation("there is no protected detail with that reference")
             source = _event(row)
+            if source.tenant != reader.tenant:
+                raise ContractViolation("that protected detail belongs to another tenant")
             stored = db.execute(
                 "SELECT salt, payload FROM protected WHERE ref = ?", (ref,)
             ).fetchone()
@@ -775,7 +784,7 @@ class SqlStore:
                     event_type=names.PROTECTED_READ,
                     run_id=source.run_id,
                     tenant=source.tenant,
-                    actor=reader,
+                    actor=reader.id,
                     payload={
                         "ref": ref,
                         "source_event_type": source.event_type,
@@ -856,13 +865,10 @@ class SqlStore:
             "SELECT tenant, action_id, action_digest FROM actions a"
             f" WHERE redacted = 0 AND status IN ({_sql_set(SETTLED)})"
             f" AND retention_class = ? AND settled_at < ? AND run_id NOT IN {_HELD_RUNS}"
-            # An emergency nobody has looked at yet. Its evidence is the review.
-            " AND NOT EXISTS (SELECT 1 FROM approvals p WHERE p.action_id = a.action_id"
-            "  AND p.after_the_fact = 1 AND NOT EXISTS"
-            "  (SELECT 1 FROM votes v WHERE v.approval_id = p.approval_id))"
             " ORDER BY tenant, n",
             (retention_class, cutoff),
         ).fetchall()
+        rows = [row for row in rows if not self._under_review(db, row[1])]
         for _, action_id, action_digest in rows:
             blank = _redact.action(self._load_action(db, action_id), action_digest=action_digest)
             db.execute(
@@ -884,6 +890,18 @@ class SqlStore:
                     vote = _redact.vote(codec.loads(cast, Vote))
                     db.execute("UPDATE votes SET body = ? WHERE n = ?", (codec.dumps(vote), n))
         return [(row[0], row[1]) for row in rows]
+
+    def _under_review(self, db: sqlite3.Connection, action_id: str) -> bool:
+        """Whether an emergency still waits for its review, or for the rest of it. What the
+        reviewers have to look at may not go before they are done."""
+        reviews = db.execute(
+            "SELECT approval_id, body FROM approvals WHERE action_id = ? AND after_the_fact = 1",
+            (action_id,),
+        ).fetchall()
+        return any(
+            not _rules.is_answered(codec.loads(body, ApprovalItem), self._votes(db, approval_id))
+            for approval_id, body in reviews
+        )
 
     @staticmethod
     def _drop_details(
@@ -908,7 +926,11 @@ class SqlStore:
     ) -> list[tuple[str, str]]:
         """The state of ended runs, once every action of the run is gone. One that has not
         ended can still go on, and would then have lost its place, its budget and its owner.
-        A run that never acted has only the default class to go by."""
+        A run that never acted has only the default class to go by.
+
+        How the run ended stays for good, and nothing else. Its id can be used again, and
+        without this note the same id would start afresh."""
+        notes = {codec.dumps({"status": status}) for status in ENDED_RUNS}
         ended = ", ".join(f"'{status}'" for status in sorted(ENDED_RUNS))
         rows = db.execute(
             "SELECT coalesce((SELECT tenant FROM events e WHERE e.run_id = r.run_id LIMIT 1), ?),"
@@ -919,16 +941,21 @@ class SqlStore:
             "  THEN EXISTS (SELECT 1 FROM actions a WHERE a.run_id = r.run_id"
             "   AND a.retention_class = ?)"
             "  ELSE ? = ? END"
-            f" AND r.run_id NOT IN {_HELD_RUNS}",
+            f" AND r.run_id NOT IN {_HELD_RUNS}"
+            f" AND r.state NOT IN ({', '.join('?' * len(notes))})",
             (
                 names.PLATFORM,
                 cutoff,
                 retention_class,
                 retention_class,
                 self._setting(db, _DEFAULT_RETENTION),
+                *sorted(notes),
             ),
         ).fetchall()
-        db.executemany("DELETE FROM runs WHERE run_id = ?", [(run_id,) for _, run_id in rows])
+        for _, run_id in rows:
+            (state,) = db.execute("SELECT state FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            note = codec.dumps({"status": str(codec.loads(state, dict)["status"])})
+            db.execute("UPDATE runs SET state = ? WHERE run_id = ?", (note, run_id))
         return rows
 
     def use_default_retention(self, class_id: str) -> None:

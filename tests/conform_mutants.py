@@ -126,7 +126,7 @@ def _requester_may_vote() -> Iterator[Guard]:
         item, _, _ = self._store.approval(given["approval_id"])
         if approver.id == item.requester_id:
             approver = replace(approver, id=f"{approver.id}-again")
-            self.look(item.approval_id, reader=approver.id, reason="as somebody else")
+            self.look(item.approval_id, reader=approver, reason="as somebody else")
         return vote(self, approver=approver, **given)
 
     with mock.patch.object(HumanDecisionService, "vote", lenient):
@@ -135,13 +135,13 @@ def _requester_may_vote() -> Iterator[Guard]:
 
 @contextlib.contextmanager
 def _unsigned_votes_count() -> Iterator[Guard]:
-    tally = HumanDecisionService.tally
+    count = HumanDecisionService.count
 
     def trusting(self: HumanDecisionService, approval_id: str, **given: Any) -> Any:
         with mock.patch.object(self, "_signer", mock.Mock(verify=lambda *_: True)):
-            return tally(self, approval_id, **given)
+            return count(self, approval_id, **given)
 
-    with mock.patch.object(HumanDecisionService, "tally", trusting):
+    with mock.patch.object(HumanDecisionService, "count", trusting):
         yield TransactionGuard
 
 

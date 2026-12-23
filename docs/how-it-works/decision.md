@@ -72,7 +72,9 @@ If the action also needs an approval, the packet gives the declared reason and n
 skipped. Whoever voted on the action cannot do the review.
 
 The review has to be due within seven days. The action has already run, so a review that comes late is
-still taken, and its event says `late`.
+still taken, and its event says `late`. From its date until somebody answers it, the same person cannot
+declare another emergency. The refusal names the review, so that it can be answered at once. A colleague can
+still declare one.
 
 ## Why was this allowed in March?
 

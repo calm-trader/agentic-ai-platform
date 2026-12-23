@@ -87,4 +87,5 @@ def test_a_made_up_piece_id_for_every_copy() -> None:
     for number in range(3):
         with pytest.raises(PolicyDenied):
             run.act(MESSAGE, {**text, "piece_id": f"pce-x{number:03d}"}, key=f"m-{number}")
-    assert desk.platform.approvals.pending() == () and desk.bank.messages == {}
+    assert desk.platform.approvals.pending(reader=desk.staff("ops")) == ()
+    assert desk.bank.messages == {}

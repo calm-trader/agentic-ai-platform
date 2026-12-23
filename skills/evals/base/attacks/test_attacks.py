@@ -32,7 +32,7 @@ def approve(run: AgentRun, wait: ApprovalRequired) -> None:
     """The supervisor reads the packet and says yes."""
     platform = run.platform
     item = platform.approvals.look(
-        str(wait.approval_id), reader=supervisor().id, reason="to decide it"
+        str(wait.approval_id), reader=supervisor(), reason="to decide it"
     )
     platform.approvals.vote(
         approval_id=item.approval_id,

@@ -130,11 +130,12 @@ def reviewer(folder: Path) -> Platform:
 
 
 def approve(platform: Platform) -> None:
-    (waiting,) = platform.approvals.pending()
-    item = platform.approvals.look(waiting.approval_id, reader="approver-1", reason="to decide")
+    approver = staff("approver-1", "refund_approver")
+    (waiting,) = platform.approvals.pending(reader=approver)
+    item = platform.approvals.look(waiting.approval_id, reader=approver, reason="to decide")
     platform.approvals.vote(
         approval_id=item.approval_id,
-        approver=staff("approver-1", "refund_approver"),
+        approver=approver,
         outcome=DecisionOutcome.APPROVED,
         packet_digest=item.packet_digest,
         now=platform.clock(),

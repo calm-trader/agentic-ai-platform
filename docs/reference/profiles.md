@@ -95,7 +95,7 @@ All are needed, because one that was left out by accident would read as "not req
 | `durable_store` | needed | `true` or `false` | Refuse a store in memory |
 | `asymmetric_signer` | needed | `true` or `false` | Refuse a signing key that is shared |
 | `validated_models` | needed | `true` or `false` | Refuse a model whose card shows no validation |
-| `model_agreements` | needed | a list of names, may be empty, or an object from label to names | Agreements a model needs. By label: without one it gets tokens for that label |
+| `model_agreements` | needed | a list of names, may be empty, or an object from label to names | Agreements a model needs. By label: without one it also gets tokens for that label |
 | `model_residency` | needed | a list of names, may be empty | Where a model may run. Empty means anywhere |
 | `forbid_offline_judge` | needed | `true` or `false` | Refuse the stand-in judge |
 

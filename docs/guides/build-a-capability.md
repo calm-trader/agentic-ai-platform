@@ -311,7 +311,8 @@ class Desk:
         except ApprovalRequired:
             self.approve()
         except PolicyDenied as refusal:
-            why = self.platform.why(refusal.action_id, reader="clerk-1", reason="trying it out")
+            auditor = signed_in("auditor-1", "auditor")
+            why = self.platform.why(refusal.action_id, reader=auditor, reason="trying it out")
             return f"no: {why}"
         try:
             return f"paid: {run.act('permit.refund_fee', GOOD | changes, key=key).external_ref}"
@@ -319,15 +320,16 @@ class Desk:
             return "approved, and the office said no"
 
     def approve(self) -> None:
-        (waiting,) = self.platform.approvals.pending()
+        supervisor = signed_in("supervisor-1", "permit_supervisor")
+        (waiting,) = self.platform.approvals.pending(reader=supervisor)
         item = self.platform.approvals.look(  # opening it is on record, and a vote needs it
-            waiting.approval_id, reader="supervisor-1", reason="to decide the refund"
+            waiting.approval_id, reader=supervisor, reason="to decide the refund"
         )
         for name, text in item.packet.preview.items():
             print(f"    the supervisor reads: {name}: {text}")
         self.platform.approvals.vote(
             approval_id=item.approval_id,
-            approver=signed_in("supervisor-1", "permit_supervisor"),
+            approver=supervisor,
             outcome=DecisionOutcome.APPROVED,
             packet_digest=item.packet_digest,
             now=datetime.now(UTC),

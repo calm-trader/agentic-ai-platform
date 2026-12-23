@@ -315,10 +315,7 @@ def _production() -> str:
             row("A model in another region", [regions(n.model_residency) for n in needs]),
             row(
                 "A model with an agreement missing",
-                [
-                    "gets tokens only" if n.agreements_by_label else bool(n.model_agreements)
-                    for n in needs
-                ],
+                [bool(n.model_agreements) for n in needs],
             ),
             row("A use case past its review date", [True] * len(needs)),
         ],
@@ -382,7 +379,7 @@ _FIELDS = {
         "asymmetric_signer": "Refuse a signing key that is shared",
         "validated_models": "Refuse a model whose card shows no validation",
         "model_agreements": (
-            "Agreements a model needs. By label: without one it gets tokens for that label"
+            "Agreements a model needs. By label: without one it also gets tokens for that label"
         ),
         "model_residency": "Where a model may run. Empty means anywhere",
         "forbid_offline_judge": "Refuse the stand-in judge",

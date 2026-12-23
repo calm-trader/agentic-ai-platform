@@ -43,6 +43,7 @@ from causeway.sdk import AgentRun
 from causeway.verify.falsify import FalsificationSuite, Falsifier
 from causeway.verify.supervisors import Position, ReviewCase, SupervisorVerdict
 from guard_kit import (
+    AUDITOR,
     CLERK,
     LEND,
     OTHER_CLERK,
@@ -357,10 +358,10 @@ def test_evidence_does_not_need_the_vault(desk: Desk) -> None:
         for e in desk.events(events.ACTION_PROPOSED)
         if e.action_id == moved.intent.action_id
     ]
-    detail = desk.store.protected(proposed.protected_ref or "", reader="auditor", reason="test")
+    detail = desk.store.protected(proposed.protected_ref or "", reader=AUDITOR, reason="test")
     assert "Wilhelmina Ostrander" in detail["arguments"]["address"]
     package = forensic_package(
-        desk.store, run.run_id, reader="auditor", reason="test", include_protected=True
+        desk.store, run.run_id, reader=AUDITOR, reason="test", include_protected=True
     )
     assert package["chain_intact"] is True and "Wilhelmina Ostrander" in str(package)
     settled = desk.guard.resume(moved.intent.action_id, run_id=run.run_id)
@@ -457,7 +458,7 @@ def test_ending_twice_changes_nothing(desk: Desk) -> None:
     assert WorkflowRunner(LENDING).cancel(run, reason="late") == first
     assert len(desk.store.events()) == count
     (event,) = desk.events(events.RUN_FINISHED)
-    detail = desk.store.protected(event.protected_ref or "", reader="auditor", reason="test")
+    detail = desk.store.protected(event.protected_ref or "", reader=AUDITOR, reason="test")
     assert (event.run_id, detail["detail"]) == (run.run_id, "done")
 
 
@@ -486,7 +487,7 @@ def test_what_waited_is_closed_with_the_run(desk: Desk, votes: int) -> None:
     run.end()
     assert desk.status(pause.action_id) is ActionStatus.STALE
     assert desk.why(pause.action_id) == "run_ended"
-    assert [i.approval_id for i in desk.platform.approvals.pending()] == [other.approval_id]
+    assert [i.approval_id for i in desk.queue()] == [other.approval_id]
     with pytest.raises(ContractViolation, match="closed"):
         desk.vote(pause.approval_id, SECOND_LEAD)
     with pytest.raises(PolicyDenied):
@@ -512,7 +513,7 @@ def test_an_end_reaches_an_action_that_is_being_checked(desk: Desk, what: str) -
         run.act(what, LEND if what == "lend_tool" else REFUND, key="k")
     assert_says_little(caught.value)
     assert desk.status(str(caught.value.action_id)) is ActionStatus.DENIED
-    assert desk.platform.approvals.pending() == () and not desk.library.landed
+    assert desk.queue() == () and not desk.library.landed
 
 
 def test_an_end_while_the_question_is_put_closes_it(desk: Desk) -> None:
@@ -530,7 +531,7 @@ def test_an_end_while_the_question_is_put_closes_it(desk: Desk) -> None:
     with pytest.raises(PolicyDenied):
         run.act("refund_deposit", REFUND, key="k")
     assert seen == [ActionStatus.DENIED]
-    assert desk.platform.approvals.pending() == ()
+    assert desk.queue() == ()
 
 
 def test_nothing_starts_to_wait_once_the_end_is_on_file(desk: Desk) -> None:
@@ -540,7 +541,7 @@ def test_nothing_starts_to_wait_once_the_end_is_on_file(desk: Desk) -> None:
     desk.judge.when_asked = lambda: desk.store.save_run(run.run_id, state.as_json())
     call = lambda: run.act("refund_deposit", REFUND, key="k")  # noqa: E731
     assert desk.refused(call) == "run_ended"
-    assert desk.platform.approvals.pending() == ()
+    assert desk.queue() == ()
 
 
 def test_an_end_just_before_the_effect_is_seen(desk: Desk) -> None:
@@ -612,7 +613,7 @@ def test_what_a_bug_leaves_waiting_is_closed_when_the_workflow_fails(desk: Desk)
 
     state = WorkflowRunner(workflow(serve, "refund_deposit")).start(desk.run())
     assert state.status is RunStatus.FAILED
-    assert desk.platform.approvals.pending() == ()
+    assert desk.queue() == ()
 
 
 def test_every_run_status_either_continues_or_has_ended() -> None:
@@ -647,7 +648,7 @@ def test_a_step_cannot_leave_its_action_waiting(desk: Desk, handed_on: bool) -> 
         state = runner.resume(run)
     assert (state.status, state.error) == (RunStatus.FAILED, "left_waiting")
     assert "served" not in state.data
-    assert not desk.library.landed and desk.platform.approvals.pending() == ()
+    assert not desk.library.landed and desk.queue() == ()
     (record,) = desk.store.actions(status=ActionStatus.STALE)
     assert record.reason_code == "run_ended"
     # The key is free: a new run may ask again.
@@ -694,7 +695,7 @@ def rejected(desk: Desk) -> list[tuple[str, tuple[str, ...]]]:
     """The reason and the capabilities of each refusal the guard did not see."""
     found = []
     for event in desk.events(events.DELEGATION_REJECTED):
-        detail = desk.store.protected(event.protected_ref or "", reader="auditor", reason="test")
+        detail = desk.store.protected(event.protected_ref or "", reader=AUDITOR, reason="test")
         found.append((detail["reason_code"], tuple(detail["capabilities"])))
     return found
 
@@ -786,7 +787,7 @@ def test_a_subagent_cannot_leave_its_action_waiting(desk: Desk) -> None:
 
     state = WorkflowRunner(workflow(serve, "refund_deposit")).start(desk.run())
     assert (state.status, state.error) == (RunStatus.FAILED, "left_waiting")
-    assert desk.platform.approvals.pending() == ()
+    assert desk.queue() == ()
 
 
 # -- a budget holds across a restart -------------------------------------------------

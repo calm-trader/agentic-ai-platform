@@ -52,6 +52,9 @@ refused: child delegation requests capabilities the parent does not hold: ['medi
 refused: purpose 'marketing' is not a narrowing of 'treatment'
 ```
 
+A helper can be held to one case, one destination or one class of data, if the run names what it holds. A
+run that names none has none to hand on. Give `platform.begin` the constraints, then narrow them.
+
 ## Purposes form a tree
 
 A purpose can narrow to one below it. `treatment` may become `treatment.referral`. It may not become
@@ -88,8 +91,9 @@ Two clocks run on an approval:
 
 To renew a yes, the person opens the packet again and votes again. Both votes stay on record, and the
 person counts once. So two people who decide 31 minutes apart can still release an action: the first one
-renews. A yes that has run out can also become a no. A no is final. A
-[review after an emergency](decision.md#emergencies) is answered once, and that answer does not run out.
+renews. Whoever has second thoughts can turn their yes into a no until the action runs.
+A no is final. A [review after an emergency](decision.md#emergencies) is answered once, by one no or by as
+many yes as it needs. After that nobody can add to it.
 
 To continue a longer piece of work, the same person signs in again and `platform.rejoin` makes a new
 envelope with the old limits. What the run has used of its budget is kept, and the caller can only lower

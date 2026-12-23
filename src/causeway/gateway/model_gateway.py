@@ -7,8 +7,8 @@ same order:
 
 1. The run has not read, in clear, anything this model may not see. If it has, the
    text about to be sent may restate it in words no pattern finds, so nothing goes.
-2. The card allows this model for this data and this risk tier, and no operator has
-   switched the model off.
+2. The card allows this model for this data and this risk tier, and in production it
+   meets the profile. No operator has switched the model off.
 3. Values the model is not cleared for become tokens, in the data and the questions.
 4. The run's high-water mark records what the model is about to see in clear.
 5. ``model.called`` is written. Only then does the payload leave, so a crash cannot
@@ -119,14 +119,18 @@ class ModelGateway:
         signer: Signer,
         judge: SystemOne,
         judge_model_id: str,
+        approved: Callable[[ModelCard], bool] = lambda _: True,
     ) -> None:
-        """``signer`` makes the keyed reference to the person each call is about."""
+        """``signer`` makes the keyed reference to the person each call is about.
+        ``approved`` says whether a card meets what the deployment demands of every model.
+        It is asked at each call."""
         self._catalog = catalog
         self._store = store
         self._labels = labels
         self._signer = signer
         self._judge = judge
         self._judge_model_id = judge_model_id
+        self._approved = approved
 
     @property
     def judge_model_id(self) -> str:
@@ -310,7 +314,10 @@ class ModelGateway:
             raise ModelRefused(f"{off} is switched off", reason_code="kill_switch")
 
         def available(candidate: str) -> bool:
-            return self._store.switched_off([f"model:{candidate}"]) is None
+            return (
+                self._approved(self._catalog.get(candidate))
+                and self._store.switched_off([f"model:{candidate}"]) is None
+            )
 
         card = self._catalog.get(model_id)
         if fallback:
@@ -318,6 +325,10 @@ class ModelGateway:
                 model_id, data_class=_BASELINE, risk_tier=run.risk_tier, available=available
             )
         # The judge is one client for one model, so there is nothing to fall back to.
+        if not self._approved(card):
+            raise ModelRefused(
+                f"model {card.id!r} does not meet the profile", reason_code="no_approved_model"
+            )
         if not available(card.id):
             raise ModelRefused(f"model {card.id!r} is switched off", reason_code="kill_switch")
         if not card.informs(run.risk_tier):

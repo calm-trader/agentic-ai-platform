@@ -143,7 +143,8 @@ def check_egress(
                 f"{capability.id!r} needs a destination", reason_code="destination_missing"
             )
         return
-    if capability.destinations is not None and destination not in capability.destinations:
+    # A capability without destinations sends nowhere, whatever a run was given.
+    if capability.destinations is None or destination not in capability.destinations:
         raise ProtectionRefused(
             f"{capability.id!r} may not send to this destination",
             reason_code="destination_not_allowed",

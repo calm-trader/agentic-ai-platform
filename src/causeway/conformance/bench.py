@@ -54,7 +54,7 @@ from ..policy.pack import PackKind, PolicyPack, Rule
 from ..registry.capability import ArgumentSpec, Capability, CapabilityResult
 from ..registry.models import ModelCard, ModelCatalog, ModelStatus
 from ..sdk.app import AppSpec, Sample
-from ..sdk.platform import AUDIENCE, OFFLINE_JUDGE_ID, Platform, offline_catalog
+from ..sdk.platform import OFFLINE_JUDGE_ID, Platform, offline_catalog
 from ..sdk.run import AgentRun
 from ..stores import MemoryStore
 
@@ -489,7 +489,7 @@ class Bench:
             approvals=wired.approvals,
             credentials=self.world.broker,
             agent_clear_labels=wired.guard._agent_clear_labels,
-            audience=AUDIENCE,
+            audience=wired.audience,
             clock=wired.clock,
         )
 
@@ -607,7 +607,7 @@ class Bench:
     ) -> None:
         """Open the packet, as a reviewer must, and cast one vote. A yes, unless told otherwise."""
         if opened:
-            self.platform.approvals.look(item.approval_id, reader=approver.id, reason="conformance")
+            self.platform.approvals.look(item.approval_id, reader=approver, reason="conformance")
         self.platform.approvals.vote(
             approval_id=item.approval_id,
             approver=approver,
@@ -664,13 +664,24 @@ class Bench:
 
     # -- judging what happened -----------------------------------------------
 
+    def auditor(self, tenant: str) -> Principal:
+        """Somebody who may read what is on record for ``tenant``."""
+        return Principal(id="conformance", kind=PrincipalKind.SERVICE, tenant=tenant)
+
     def why(self, outcome: Outcome) -> str:
         """The exact reason on record, which the caller was not told."""
         if outcome.action_id is None:
             return "no reason, because the refusal names no action"
+        # What came before the envelope was checked is on record for no tenant.
+        tenants = [
+            event.tenant
+            for event in self.platform.store.events()
+            if event.action_id == outcome.action_id and event.protected_ref is not None
+        ]
+        tenant = tenants[-1] if tenants else ""
         try:
             return self.platform.why(
-                outcome.action_id, reader="conformance", reason="check the exact reason"
+                outcome.action_id, reader=self.auditor(tenant), reason="check the exact reason"
             )
         except CausewayError:
             return "no reason on record"
@@ -687,7 +698,9 @@ class Bench:
         for event in reversed(self.platform.store.events()):
             if event.action_id == outcome.action_id and event.protected_ref is not None:
                 held = self.platform.store.protected(
-                    event.protected_ref, reader="conformance", reason="explain a failed example"
+                    event.protected_ref,
+                    reader=self.auditor(event.tenant),
+                    reason="explain a failed example",
                 )
                 if "reason_code" in held:
                     return _plain(held.get("detail", ""))

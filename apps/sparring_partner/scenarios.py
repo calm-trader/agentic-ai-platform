@@ -72,7 +72,7 @@ class Office:
         need(approval_id is not None, "there is nothing to approve")
         for who in people:
             item = self.platform.approvals.look(
-                str(approval_id), reader=who.id, reason="to decide it"
+                str(approval_id), reader=who, reason="to decide it"
             )
             self.platform.approvals.vote(
                 approval_id=item.approval_id,
@@ -81,7 +81,9 @@ class Office:
                 packet_digest=item.packet_digest,
                 now=self.now,
             )
-        return self.platform.approvals.tally(str(approval_id), now=self.now).standing
+        return self.platform.approvals.tally(
+            str(approval_id), reader=people[0], now=self.now
+        ).standing
 
     def finish(self, run: AgentRun, state: RunState) -> RunState:
         """The risk lead reads and approves whatever the run waits for, until it ends."""
@@ -104,7 +106,7 @@ class Office:
             call()
         except PolicyDenied as refusal:
             return self.platform.why(
-                str(refusal.action_id), reader="auditor", reason="scenario check"
+                str(refusal.action_id), reader=RISK_LEAD, reason="scenario check"
             )
         raise AssertionError("this was not refused")
 

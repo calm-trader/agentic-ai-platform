@@ -34,6 +34,7 @@ from ..errors import ConfigurationError
 from ..policy import strict
 from ..policy.engine import PolicyEngine
 from ..policy.pack import PackKind, PolicyPack, compose, read_pack
+from ..registry.models import ModelCard, ModelStatus
 from .controls import Control, ControlStatus, Coverage, read_controls, refuse_claims
 
 __all__ = [
@@ -84,6 +85,22 @@ class DeploymentRequirements:
     forbid_offline_judge: bool
     agreements_by_label: Mapping[str, frozenset[str]] = field(default_factory=dict)
     """The same agreements by the label they protect, for a profile that says so."""
+
+    def model_problems(self, card: ModelCard) -> tuple[str, ...]:
+        """Why this model may not be used in a real deployment. Empty means that it may.
+
+        Asked about every card in the catalogue at the start, and again at each call,
+        because a catalogue can grow afterwards.
+        """
+        problems = []
+        if self.validated_models and card.status is not ModelStatus.VALIDATED:
+            problems.append("is not validated")
+        if self.model_residency and card.residency not in self.model_residency:
+            problems.append(f"runs in {card.residency!r}, which is not allowed")
+        missing = sorted(self.model_agreements - card.agreements)
+        if missing:
+            problems.append(f"has no {missing} agreement on file")
+        return tuple(problems)
 
 
 @dataclass(frozen=True, slots=True)

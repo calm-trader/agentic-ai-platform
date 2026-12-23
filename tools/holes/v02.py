@@ -248,7 +248,7 @@ def self_approval() -> Finding:
 
     def approve(who: Principal) -> None:
         item = bank.platform.approvals.look(
-            waiting.approval_id, reader=who.id, reason="to decide"
+            waiting.approval_id, reader=who, reason="to decide"
         )
         bank.platform.approvals.vote(
             approval_id=waiting.approval_id,

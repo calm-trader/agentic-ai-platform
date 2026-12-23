@@ -102,4 +102,4 @@ def test_nobody_is_asked_to_approve_what_the_limit_will_refuse() -> None:
     sliver = {**REFUND, "amount": "0.0000000000000000000000000014"}
     run = desk.run()
     assert desk.refused(lambda: run.act("refund_deposit", sliver, key="k-2")) == "limit_reached"
-    assert desk.platform.approvals.pending() == ()
+    assert desk.queue() == ()

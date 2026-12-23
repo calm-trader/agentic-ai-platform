@@ -46,6 +46,7 @@ from causeway.errors import (
 )
 from causeway.gateway.credentials import LocalCredentialBroker
 from causeway.gateway.facts import answer
+from causeway.human.decisions import QueueEntry
 from causeway.judgment import default_judge
 from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect
 from causeway.profiles import Profile, load_profile
@@ -80,6 +81,7 @@ def person(name: str, *roles: str, **changes: Any) -> Principal:
 CLERK = person("clerk-ines", "clerk")
 OTHER_CLERK = person("clerk-omar", "clerk", "lead")
 LEAD = person("lead-petra", "lead")
+AUDITOR = person("auditor", "auditor")
 SECOND_LEAD = person("lead-yusuf", "lead")
 WORKLOAD = WorkloadIdentity("library-agent", "1", "test", "sha256:x", attested=True)
 
@@ -488,7 +490,7 @@ class Desk:
         signed_in: datetime | None = None,
     ) -> None:
         """``who`` has just signed in again, unless ``signed_in`` says when."""
-        item = self.platform.approvals.look(approval_id, reader=who.id, reason="to decide")
+        item = self.platform.approvals.look(approval_id, reader=who, reason="to decide")
         self.platform.approvals.vote(
             approval_id=approval_id,
             approver=replace(who, authenticated_at=signed_in or self.now),
@@ -525,7 +527,11 @@ class Desk:
 
     def why(self, action_id: str | None) -> str:
         assert action_id is not None
-        return self.platform.why(action_id, reader="auditor", reason="test")
+        tenant = next(e.tenant for e in self.store.events() if e.action_id == action_id)
+        return self.platform.why(action_id, reader=replace(AUDITOR, tenant=tenant), reason="test")
+
+    def queue(self) -> tuple[QueueEntry, ...]:
+        return self.platform.approvals.pending(reader=AUDITOR)
 
     def events(self, kind: str) -> list[EvidenceEvent]:
         return [event for event in self.store.events() if event.event_type == kind]

@@ -38,6 +38,10 @@ from .risk import RiskTier
 Unbounded = None
 
 
+_NONE_WHEN_SILENT: Final = frozenset({"destinations", "resources", "data_classes"})
+"""Where an envelope that says nothing holds nothing it could hand on."""
+
+
 @dataclass(frozen=True, slots=True)
 class Constraints:
     """Resource, amount and destination bounds carried by a delegation.
@@ -54,7 +58,12 @@ class Constraints:
     max_risk_tier: RiskTier | None = None
 
     def narrows(self, parent: Constraints) -> bool:
-        """Whether ``self`` is at least as restrictive as ``parent``."""
+        """Whether ``self`` is at least as restrictive as ``parent``.
+
+        A parent that names no destination, resource or data class holds none that it could
+        hand on: retrieval, case memory and the policy read its silence as "none" or as a
+        low cap. So a child that names one asks for more, and is refused.
+        """
         if parent.max_amount is not None and (
             self.max_amount is None or self.max_amount > parent.max_amount
         ):
@@ -65,23 +74,28 @@ class Constraints:
             return False
         for name in ("currencies", "destinations", "resources", "data_classes"):
             parent_set: frozenset[str] | None = getattr(parent, name)
-            if parent_set is None:
-                continue
             child_set: frozenset[str] | None = getattr(self, name)
+            if parent_set is None:
+                if name in _NONE_WHEN_SILENT and child_set:
+                    return False
+                continue
             if child_set is None or not child_set <= parent_set:
                 return False
         return True
 
     def meet(self, other: Constraints) -> Constraints:
-        """Return the tightest constraint set implied by both.
+        """What is left of ``self``, the wider side, when ``other`` is asked for.
 
-        Used to fold a capability's registered bounds into a caller's request
-        without ever loosening either.
+        ``None`` on ``other`` changes nothing. ``None`` on ``self`` is "no bound" for an
+        amount, a tier or a currency. For destinations, resources and data classes it is
+        "none", as in ``narrows``, so asking for one there gives the empty set.
         """
         def tighter_set(
-            a: frozenset[str] | None, b: frozenset[str] | None
+            a: frozenset[str] | None, b: frozenset[str] | None, *, silent_is_none: bool = True
         ) -> frozenset[str] | None:
             if a is None:
+                if silent_is_none and b is not None:
+                    return frozenset()
                 return b
             if b is None:
                 return a
@@ -91,12 +105,23 @@ class Constraints:
         tiers = [v for v in (self.max_risk_tier, other.max_risk_tier) if v is not None]
         return Constraints(
             max_amount=min(amounts) if amounts else None,
-            currencies=tighter_set(self.currencies, other.currencies),
+            currencies=tighter_set(
+                self.currencies, other.currencies, silent_is_none=False
+            ),
             destinations=tighter_set(self.destinations, other.destinations),
             resources=tighter_set(self.resources, other.resources),
             data_classes=tighter_set(self.data_classes, other.data_classes),
             max_risk_tier=min(tiers) if tiers else None,
         )
+
+    def under(self, registered: Constraints) -> Constraints:
+        """These bounds together with those a capability is registered with.
+
+        An envelope that names no destination may use the ones the capability has.
+        """
+        if self.destinations is None:
+            return replace(self, destinations=registered.destinations).meet(registered)
+        return self.meet(registered)
 
     def permits_amount(self, amount: Decimal | None) -> bool:
         """Whether ``amount`` is within the declared bound."""
@@ -216,10 +241,13 @@ class Delegation:
 
         Refuses every widening: extra capabilities, looser constraints, a later
         expiry, a purpose that is not underneath the parent's, or a different
-        subject. Audience and workload cannot be changed at all; 0.1 allowed both,
-        and let a child take any purpose it liked.
+        subject. A child asked for before its parent starts begins with the parent.
+        Audience and workload cannot be changed at all; 0.1 allowed both, and let a child
+        take any purpose it liked.
         """
-        moment = now or datetime.now(UTC)
+        # Clocks differ. A child that counts from before its parent would be good while the
+        # parent is not.
+        moment = max(now or datetime.now(UTC), self.issued_at)
 
         child_capabilities = self.capabilities if capabilities is None else capabilities
         if not child_capabilities <= self.capabilities:

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from ..errors import ConfigurationError
-from .signer import check_key, keyed_tag, signing_input
+from .signer import check_key, is_weak, keyed_tag, signing_input
 
 
 def _library() -> Any:
@@ -63,6 +63,7 @@ class EcdsaSigner:
         if active_key_id not in self._public:
             raise ConfigurationError(f"no key was given for {active_key_id!r}")
         self._tag_key = None if tag_key is None else check_key("tag_key", tag_key)
+        self._weak = tag_key is not None and is_weak(tag_key)
 
     @staticmethod
     def generate() -> tuple[bytes, bytes]:
@@ -92,6 +93,11 @@ class EcdsaSigner:
     def shared_secret(self) -> bool:
         """Always ``False``: the public key cannot sign."""
         return False
+
+    @property
+    def weak_key(self) -> bool:
+        """Whether the tag key is plainly not random. A platform in production refuses that."""
+        return self._weak
 
     def public_key(self, key_id: str | None = None) -> bytes:
         """The public half as PEM: what an auditor needs, and all they need."""
