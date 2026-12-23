@@ -11,17 +11,21 @@ import pytest
 import conform_kit
 from causeway.conformance import APP_CHECK, CHECKS, THEMES, ConformanceReport, run_conformance
 from causeway.conformance.attacks import ATTACKS
+from causeway.conformance.catalogue import WIRING_CHECK
 from causeway.contracts.identity import Principal
 from causeway.errors import ConfigurationError, PolicyDenied
+from causeway.gateway.credentials import LocalCredentialBroker
 from causeway.gateway.transaction_guard import TransactionGuard
+from causeway.policy.engine import PolicyEngine
 from causeway.registry.capability import Capability
 from causeway.sdk.app import AppSpec, Sample
+from causeway.sdk.platform import Platform
 
 
 @pytest.fixture(scope="module")
 def report() -> ConformanceReport:
     conform_kit.TOUCHED.clear()
-    return run_conformance(conform_kit.build())
+    return run_conformance(Platform.build(conform_kit.build()))
 
 
 def _said(report: ConformanceReport, check_id: str = APP_CHECK) -> str:
@@ -42,13 +46,13 @@ def test_no_real_handler_or_system_was_touched(report: ConformanceReport) -> Non
 
 
 def test_every_check_has_an_attack_and_a_theme() -> None:
-    assert set(ATTACKS) | {APP_CHECK} == set(CHECKS)
+    assert set(ATTACKS) | {APP_CHECK, WIRING_CHECK} == set(CHECKS)
     assert all(check.theme in THEMES.values() for check in CHECKS.values())
     assert all(check.without_it for check in CHECKS.values())
 
 
 def test_two_runs_say_exactly_the_same(report: ConformanceReport) -> None:
-    again = run_conformance(conform_kit.build())
+    again = run_conformance(Platform.build(conform_kit.build()))
     assert again.as_text() == report.as_text()
     assert again.as_json() == report.as_json()
 
@@ -140,12 +144,125 @@ def test_no_capabilities_at_all_is_not_a_pass() -> None:
     assert not report.ok
 
 
+# -- the platform that runs is the one that was tested -------------------------
+
+
+class Hurried(TransactionGuard):
+    entry_steps = tuple(s for s in TransactionGuard.entry_steps if s != "require_approval")
+
+
+class YesEngine(PolicyEngine):
+    """Looks right, and is not what was tested."""
+
+
+def _with_guard(platform: Platform, guard: type[TransactionGuard], **changes: Any) -> Platform:
+    wiring: dict[str, Any] = {
+        "registry": platform.registry,
+        "policy": platform.policy,
+        "verifier": platform.verifier,
+        "signer": platform.signer,
+        "store": platform.store,
+        "labels": platform.spec.profile.labels,
+        "facts": platform.facts,
+        "models": platform.models,
+        "approvals": platform.approvals,
+        **changes,
+    }
+    platform.guard = guard(**wiring)
+    return platform
+
+
+def _wiring(app: AppSpec | Platform, **options: Any) -> tuple[str | None, str]:
+    report = run_conformance(app, only=(), **options)
+    (result,) = [r for r in report.results if r.check_id == WIRING_CHECK]
+    assert report.ok is (result.status != "fail")
+    return result.status, result.detail
+
+
+def _built() -> Platform:
+    return Platform.build(conform_kit.build())
+
+
+def test_a_platform_with_a_guard_that_skips_a_step_fails() -> None:
+    status, said = _wiring(_with_guard(_built(), Hurried))
+    assert status == "fail"
+    assert "Hurried" in said and "require_approval" in said
+
+
+def test_a_guard_that_only_has_another_name_fails_too() -> None:
+    class Same(TransactionGuard):
+        pass
+
+    assert _wiring(_with_guard(_built(), Same))[0] == "fail"
+
+
+def test_steps_taken_out_of_the_shipped_guard_are_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    platform = _built()
+    platform.guard.entry_steps = Hurried.entry_steps
+    assert "require_approval" in _wiring(platform)[1]
+    monkeypatch.setattr(TransactionGuard, "_check_labels", lambda self, attempt: None)
+    assert "_check_labels" in _wiring(_built())[1]
+
+
+@pytest.mark.parametrize("part", ["policy", "verifier", "store", "approvals", "memory"])
+def test_any_other_part_that_is_not_the_shipped_one_fails(part: str) -> None:
+    platform = _built()
+    other = type("Homemade", (type(getattr(platform, part)),), {})
+    stand_in = object.__new__(other)
+    stand_in.__dict__.update(getattr(platform, part).__dict__)
+    setattr(platform, part, stand_in)
+    status, said = _wiring(platform)
+    assert status == "fail"
+    assert f"its {part} is a Homemade" in said
+
+
+def test_a_shipped_guard_with_a_policy_of_its_own_fails() -> None:
+    platform = _built()
+    spec = platform.spec
+    loose = PolicyEngine(
+        platform.policy._pack, labels=spec.profile.labels, purposes=spec.profile.purposes
+    )
+    assert "another policy" in _wiring(_with_guard(platform, TransactionGuard, policy=loose))[1]
+
+
+def test_rules_that_are_not_in_the_spec_fail() -> None:
+    platform = _built()
+    fewer = replace(platform.spec, domain_packs=platform.spec.domain_packs[:0])
+    platform.spec = fewer
+    assert "other rules" in _wiring(platform)[1]
+
+
+def test_a_guard_that_shows_the_agent_more_than_its_model_may_see_fails() -> None:
+    label = next(iter(conform_kit.build().profile.labels.all())).id
+    platform = _with_guard(_built(), TransactionGuard, agent_clear_labels=frozenset({label}))
+    assert "not cleared for" in _wiring(platform)[1]
+
+
+def test_a_broker_of_your_own_is_expected_and_passes() -> None:
+    broker = LocalCredentialBroker()
+    platform = Platform.build(conform_kit.build(), credentials=broker)
+    assert _wiring(platform)[0] == "pass"
+
+
+def test_a_spec_alone_says_that_nobody_looked_at_the_platform() -> None:
+    status, said = _wiring(conform_kit.build())
+    assert status == "not_applicable"
+    assert "not looked at" in said
+
+
+def test_your_own_store_is_left_alone() -> None:
+    platform = _built()
+    before = platform.store.events()  # its own start is on record
+    run_conformance(platform)
+    assert platform.store.events() == before
+
+
 # -- asking for part of it -----------------------------------------------------
 
 
 def test_only_the_named_checks_run_and_the_samples_always_do() -> None:
     report = run_conformance(conform_kit.build(), only={"CW-ID-01"})
-    assert [check.id for check in report.checked()] == [APP_CHECK, "CW-ID-01"]
+    assert [check.id for check in report.checked()] == [APP_CHECK, WIRING_CHECK, "CW-ID-01"]
 
 
 def test_an_unknown_check_is_an_error_and_not_an_empty_success() -> None:

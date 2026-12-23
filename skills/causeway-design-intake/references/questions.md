@@ -27,8 +27,22 @@
 | 4 | Large money, access rights, filings | two people, and a fresh sign-in |
 | 5 | No agent may do this | always refused |
 
-If it cannot be undone, it is at least 3. In doubt take the higher one: a tier is easy to lower
+If it cannot be undone, it is at least 3, unless the owner acknowledges an exception. In doubt take the higher one: a tier is easy to lower
 later with evidence, and hard to raise after an incident.
+
+### An exception
+
+The tier measures how much harm a write can do. Whether it can be undone is a second question. A
+standard letter that takes nothing away cannot be unsent, and still does little harm. For such a
+write the owner can acknowledge an exception in `[[exceptions]]`. The script accepts it only if:
+
+- the code has the waiver `# causeway: allow CWL203 -- reason` at that capability;
+- it names the version in the code, so that a new version needs a new exception;
+- the owner of the use case acknowledges it;
+- the capability carries no amount and no free text.
+
+It stays visible as "look at" here, and as a condition in the release gate. Never write one for the
+owner. Nobody signs it with a key, so call it acknowledged and not signed.
 
 ## What must never happen
 - What would be in the newspaper?

@@ -14,9 +14,9 @@ people_affected = "Customers whose disputes, payees, wires and messages go throu
 id = "dispute.open"
 does = "Record a customer's dispute and work out its legal dates"
 tier = 2
-why_this_tier = "No money moves. But the notice starts a legal clock that nothing stops, and the bank must record it at once, so nobody is asked first."
+why_this_tier = "No money moves. But the notice starts a legal clock that nothing stops, and the bank must record it at once, so nobody is asked first. The bank's own dispute form holds the customer's words, so no free text goes through here."
 subject = "customer_id"
-labels = ["npi", "email", "us_phone"]
+labels = ["npi"]
 facts = ["transaction_is_customers"]
 approved_by = []
 undo = "cannot be undone"
@@ -86,6 +86,13 @@ labels = []
 facts = []
 approved_by = []
 undo = "never runs"
+
+# A write nobody can undo, below tier 3. The owner named here acknowledges it for this version.
+[[exceptions]]
+capability = "dispute.open"
+version = "2"
+rule = "CWL203"
+acknowledged_by = "Head of Client Operations, Larkfield Bank"
 
 [[must_never]]
 outcome = "A customer learns that a suspicious activity report exists"

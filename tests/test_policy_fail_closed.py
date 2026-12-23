@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
-from apps.sparring_partner.facts import ValidationRegister
+from apps.sparring_partner.facts import CaseSystem, ValidationRegister
 from apps.sparring_partner.records import synthetic_desk
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
@@ -169,6 +169,7 @@ def test_an_agent_never_handles_a_credential() -> None:
 
 def test_denied_actions_never_reach_a_handler() -> None:
     """Through the whole platform: a denial raises, and the handler is not called."""
+    desk = synthetic_desk()
     calls: list[str] = []
 
     def handler(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
@@ -191,7 +192,7 @@ def test_denied_actions_never_reach_a_handler() -> None:
             use_case=UseCase("U-1", "Review models", "Head of Models", "standard", date.max),
             capabilities=capabilities,
             domain_packs=(PACK,),
-            fact_providers=(ValidationRegister(synthetic_desk()),),
+            fact_providers=(ValidationRegister(desk), CaseSystem(desk)),
         )
     )
     run = platform.begin(

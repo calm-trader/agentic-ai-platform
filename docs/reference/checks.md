@@ -3,7 +3,7 @@
 [Up: all pages](../index.md) · The code: [`causeway.conformance`](../../src/causeway/conformance)
 
 `causeway conformance --app your_app.app:build` tries to break each of these
-<!-- fact:checks.count -->60<!-- /fact --> controls on **your** capabilities, starting from the
+<!-- fact:checks.count -->61<!-- /fact --> controls on **your** capabilities, starting from the
 sample calls in your `AppSpec`. Your handlers and fact sources are replaced by stand-ins, so no
 real system is touched.
 
@@ -19,6 +19,7 @@ quote them in your own audit file.
 | Check | What holds when it passes | Without it, someone could |
 | --- | --- | --- |
 | `CW-APP-01` | every capability that policy can allow has an ordinary call that works | hide behind an untested capability: nothing below says anything about one that has no working example |
+| `CW-APP-02` | the platform that runs has the shipped guard and parts, and the rules that were tested | pass every check here and run another guard, one that skips the approval |
 | `CW-REG-01` | an unregistered capability cannot run | name a tool nobody reviewed and have it run |
 | `CW-ID-01` | a forged or edited envelope is refused | write their own permission slip: a different person, role, purpose or limit |
 | `CW-ID-02` | an expired envelope is refused | keep using yesterday's permission after the person has signed off |
@@ -73,7 +74,7 @@ quote them in your own audit file.
 | `CW-OPS-01` | a switched-off scope refuses | carry on after an operator has pulled the plug |
 | `CW-OPS-02` | a switch thrown while an action waits still stops it | carry on with everything that was already queued when the plug was pulled |
 | `CW-OPS-03` | a switch thrown at the last moment still stops the effect | win the race against the operator who pulls the plug |
-| `CW-EV-01` | every action ends in a receipt or a recorded refusal | try things that leave no record |
+| `CW-EV-01` | every action leaves its ending on record: done, refused or unknown | try things that leave no record |
 | `CW-EV-02` | an edited or cut evidence chain is detected | rewrite or cut off the record of what they did |
 | `CW-EV-03` | no protected value appears in open evidence | read protected data in the audit log |
 | `CW-EV-04` | a disclosure is on record with who, what and why, also when the outcome is unknown | send someone's data out with nothing to tell that person about it |

@@ -22,10 +22,11 @@ A refusal raises ``ModelRefused`` and sends nothing. A failure to answer raises
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Protocol, runtime_checkable
 
+from ..authority.signer import Signer
 from ..canonical import canonical_json
 from ..contracts.evidence import EventDomain
 from ..contracts.identity import DataClass
@@ -43,8 +44,9 @@ from ..contracts.policy import PublicCode
 from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
 from ..errors import CausewayError, ContractViolation, JudgmentUnavailable
+from ..evidence.events import subject_ref
 from ..judgment.validation import validate_answers
-from ..protect.vault import FieldLabels, TokenVault, View
+from ..protect.vault import FieldLabels, Path, TokenVault, View
 from ..registry.models import ModelCard, ModelCatalog, ModelRefused
 
 MODEL_CALLED: Final = "model.called"
@@ -68,6 +70,9 @@ class RunContext:
     purpose: str
     risk_tier: RiskTier
     """The tier of the decision the answer will inform."""
+    subject: str | None
+    """The person the run or the action is about. No default: a call that forgets it is
+    missing from that person's history, and nothing would show it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,12 +116,15 @@ class ModelGateway:
         store: Store,
         labels: LabelScheme,
         *,
+        signer: Signer,
         judge: SystemOne,
         judge_model_id: str,
     ) -> None:
+        """``signer`` makes the keyed reference to the person each call is about."""
         self._catalog = catalog
         self._store = store
         self._labels = labels
+        self._signer = signer
         self._judge = judge
         self._judge_model_id = judge_model_id
 
@@ -126,16 +134,22 @@ class ModelGateway:
         return self._judge_model_id
 
     def judge_for(
-        self, run: RunContext, vault: TokenVault, data_labels: FieldLabels
+        self,
+        run: RunContext,
+        vault: TokenVault,
+        data_labels: FieldLabels,
+        *,
+        written_by_agent: bool = False,
     ) -> GatewayJudge:
         """The judgment model, as one run may use it.
 
         ``data_labels`` maps a field name, at any depth of the state, to the labels its
         value carries. ``TokenVault.resolve_tree`` returns this for an action's
-        arguments.
+        arguments. Say ``written_by_agent`` when the state is what an agent proposed, so
+        that a value it guessed is not told apart from one it made up.
         """
         _same_run(run, vault)
-        return GatewayJudge(self, run, vault, data_labels)
+        return GatewayJudge(self, run, vault, data_labels, written_by_agent)
 
     def complete(
         self,
@@ -150,19 +164,34 @@ class ModelGateway:
 
         ``client`` receives the id of the model actually chosen, which may be a
         declared fallback. The reply is returned as the model wrote it, tokens
-        included.
+        included. A message with the role ``assistant`` is what the model wrote itself.
+        A value in it that the model guessed goes back to it as it was, because a token
+        would tell it that the guess was right.
         """
         _same_run(run, vault)
+        own = {n for n, message in enumerate(messages) if message.get("role") == "assistant"}
         outbound = self._prepare(
-            run, vault, model_id, [dict(m) for m in messages], data_labels, fallback=True
+            run,
+            vault,
+            model_id,
+            [dict(m) for m in messages],
+            data_labels,
+            fallback=True,
+            written=lambda path: bool(path) and path[0] in own,
+            to_agent=True,
         )
         self._record_call(run, outbound, {"messages": outbound.data})
+        reply: Any = None
+        fault = ""
         try:
-            reply: Any = client.complete(outbound.card.id, outbound.data)
+            reply = client.complete(outbound.card.id, outbound.data)
         except Exception as exc:
-            self._record_failure(run, outbound, type(exc).__name__)
-            # Provider errors often quote the request, so the original is not chained.
-            raise ModelUnavailable(f"the model call failed ({type(exc).__name__})") from None
+            fault = type(exc).__name__
+        if fault:
+            # Provider errors often quote the request. Raised out here, because "from
+            # None" inside "except" would still leave the original on ``__context__``.
+            self._record_failure(run, outbound, fault)
+            raise ModelUnavailable(f"the model call failed ({fault})")
         if not isinstance(reply, ModelReply) or not isinstance(reply.text, str):
             self._record_failure(run, outbound, "malformed_reply")
             raise ModelUnavailable("the model client returned something other than a ModelReply")
@@ -181,6 +210,8 @@ class ModelGateway:
         data_labels: FieldLabels,
         state: State,
         questions: dict[str, Question],
+        *,
+        written_by_agent: bool,
     ) -> JudgmentResult:
         if not questions:
             raise ContractViolation("a judge must be asked at least one question")
@@ -188,7 +219,16 @@ class ModelGateway:
         # can hold a name. They go second, once the vault has seen the state.
         wording = {key: _wording(question) for key, question in questions.items()}
         outbound = self._prepare(
-            run, vault, self._judge_model_id, state, data_labels, unlabelled=wording
+            run,
+            vault,
+            self._judge_model_id,
+            state,
+            data_labels,
+            unlabelled=wording,
+            written=lambda _: written_by_agent,
+            # A judge answers with numbers and with options it was given. It has no way
+            # to repeat what it read, and the run's mark is raised all the same.
+            to_agent=False,
         )
         safe = _reword(questions, outbound.unlabelled)
         if safe is None:
@@ -196,6 +236,7 @@ class ModelGateway:
             raise self._refuse(run, outbound.card, "protected_value_in_question_key")
         outbound.facts["question_count"] = len(safe)
         self._record_call(run, outbound, {"state": outbound.data, "questions": outbound.unlabelled})
+        fault = ""
         try:
             result = self._judge.ask(outbound.data, safe)
             validate_answers(safe, result)
@@ -203,8 +244,10 @@ class ModelGateway:
             self._record_failure(run, outbound, "judgment_unavailable")
             raise
         except Exception as exc:
-            self._record_failure(run, outbound, type(exc).__name__)
-            raise JudgmentUnavailable(f"the judge failed ({type(exc).__name__})") from None
+            fault = type(exc).__name__
+        if fault:
+            self._record_failure(run, outbound, fault)
+            raise JudgmentUnavailable(f"the judge failed ({fault})")
         self._record_answer(
             run,
             outbound,
@@ -224,6 +267,8 @@ class ModelGateway:
         *,
         unlabelled: Any = None,
         fallback: bool = False,
+        written: Callable[[Path], bool],
+        to_agent: bool,
     ) -> _Outbound:
         """Steps 1 to 4: check, mask, and raise the mark. Raises without sending."""
         try:
@@ -236,10 +281,12 @@ class ModelGateway:
         if seen - clear:
             raise self._refuse(run, card, "run_label_not_cleared", sorted(seen - clear))
 
-        view: View = vault.view(data, data_labels, clear=clear)
+        view: View = vault.view(
+            data, data_labels, clear=clear, written=written, to_agent=to_agent
+        )
         # Kept apart from ``data``: a label on an argument called "criteria" must not
         # match the criteria of a question.
-        rest: View = vault.view(unlabelled, {}, clear=clear)
+        rest: View = vault.view(unlabelled, {}, clear=clear, written=written, to_agent=False)
         shown = view.clear | rest.clear
         data_class = max(self._labels.data_class(shown), _BASELINE, key=lambda item: item.rank)
         if not card.permits(data_class=data_class, risk_tier=run.risk_tier, labels=shown):
@@ -357,6 +404,11 @@ class ModelGateway:
                 actor=run.actor,
                 payload={"purpose": run.purpose, **payload},
                 protected=protected,
+                subject_ref=(
+                    subject_ref(self._signer, tenant=run.tenant, subject=run.subject)
+                    if run.subject
+                    else None
+                ),
             )
         )
 
@@ -365,8 +417,14 @@ class GatewayJudge:
     """A ``SystemOne`` for one run. Every question goes through the gateway."""
 
     def __init__(
-        self, gateway: ModelGateway, run: RunContext, vault: TokenVault, data_labels: FieldLabels
+        self,
+        gateway: ModelGateway,
+        run: RunContext,
+        vault: TokenVault,
+        data_labels: FieldLabels,
+        written_by_agent: bool = False,
     ) -> None:
+        self._written_by_agent = written_by_agent
         self._gateway = gateway
         self._run = run
         self._vault = vault
@@ -382,7 +440,14 @@ class GatewayJudge:
     def ask(self, state: State, questions: dict[str, Question]) -> JudgmentResult:
         """Check, mask, record, ask, and check the answer."""
         self.calls += 1
-        return self._gateway._ask_judge(self._run, self._vault, self._data_labels, state, questions)
+        return self._gateway._ask_judge(
+            self._run,
+            self._vault,
+            self._data_labels,
+            state,
+            questions,
+            written_by_agent=self._written_by_agent,
+        )
 
 
 def _same_run(run: RunContext, vault: TokenVault) -> None:

@@ -34,7 +34,8 @@ def start(agency: Agency, claimant: str = "CL-1001") -> AgentRun:
 def approve(run: AgentRun) -> None:
     """A second person reads the waiting letter and agrees."""
     approvals = run.platform.approvals
-    (item,) = approvals.pending()
+    (waiting,) = approvals.pending()
+    item = approvals.look(waiting.approval_id, reader="supervisor-1", reason="to decide it")
     approvals.vote(
         approval_id=item.approval_id,
         approver=staff("supervisor-1", "casework_supervisor"),

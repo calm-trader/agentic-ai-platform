@@ -23,6 +23,7 @@ into the protected part.
 | `hold.set` | `hold_id` |
 | `human.approval_requested` | `action_digest`, `after_the_fact`, `approval_id`, `capability`, `expires_at`, `packet_digest`, `queue`, `quorum`, `risk_tier` |
 | `human.emergency_review_opened` | `action_digest`, `after_the_fact`, `approval_id`, `capability`, `expires_at`, `packet_digest`, `queue`, `quorum`, `review_by`, `risk_tier` |
+| `human.packet_opened` | `action_digest`, `after_the_fact`, `approval_id`, `capability`, `expires_at`, `packet_digest`, `queue`, `quorum`, `risk_tier` |
 | `human.vote_cast` | `action_digest`, `after_the_fact`, `approval_id`, `auth_strength`, `capability`, `expires_at`, `key_id`, `late`, `outcome`, `packet_digest`, `queue`, `quorum`, `risk_tier` |
 | `judgment.answered` | `capability`, `clear_label_count`, `cost_usd`, `input_tokens`, `latency_ms`, `model_id`, `model_version`, `offline`, `output_tokens`, `provider`, `purpose`, `question_count`, `question_set`, `question_set_version`, `role`, `tokenised_count`, `validation_state`, `withheld_count` |
 | `judgment.board_deliberated` | `case_id`, `disagreement`, `members`, `model_id`, `outcome`, `veto` |
@@ -37,6 +38,7 @@ into the protected part.
 | `policy.denied` | `action_digest`, `capability`, `capability_version`, `decision_id`, `policy_version`, `public_code`, `retryable`, `risk_tier` |
 | `policy.evaluated` | `action_digest`, `capability`, `capability_version`, `decision_id`, `effect`, `fact_count`, `obligations`, `phase`, `policy_version`, `risk_tier`, `tier_reached` |
 | `protected.disposed` | `action_count`, `action_ids`, `count`, `disposed_class`, `refs`, `run_count`, `run_ids` |
+| `protected.hidden_value_written` | `purpose` |
 | `protected.read` | `ref`, `source_event_type`, `source_sequence` |
 | `retrieval.performed` | `delegation_id`, `filter_version`, `index_version`, `purpose`, `returned`, `withheld` |
 | `run.failed` | `agent_version`, `cost_usd`, `delegation_id`, `domain`, `elapsed_seconds`, `error_class`, `policy_version`, `public_code`, `purpose`, `status`, `step`, `steps`, `tool_calls`, `workflow`, `workflow_version` |

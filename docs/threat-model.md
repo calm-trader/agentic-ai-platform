@@ -61,6 +61,7 @@ A process under the same user is **separation, not isolation**.
 | The judge is made to time out | No answer is a no | `CW-POL-03` |
 | A protected value said in other words | What the run has seen decides where it may send | `CW-DATA-04` |
 | Learning a secret from a refusal | One short code for all of them | `CW-POL-07` |
+| Guessing a hidden value until the guard reacts | A right guess looks like a wrong one. It is counted for a person to read | `tests/test_data_promises.py`, not a check |
 | Reading secrets in the log | A fixed list of open fields | `CW-EV-03` |
 
 Each check runs on your own application with `causeway conformance`. [All of
@@ -80,6 +81,15 @@ name.
   a little. We did not measure it.
 - **Text is a way out.** An agent can put what it knows into a message that it may send. Labels on
   the run narrow this. The approver who reads the message is the last line.
+- **A guess can still be confirmed from outside the guard.** The guard no longer says if a guess at
+  a hidden value is right. Any capability, fact or rule whose result depends on that value still
+  does. Do not give an agent a lookup by the thing you hide from it.
+- **Matching is exact.** A shown value in other words, or spelled another way, passes in free text.
+  The mark on the run is the control there, and it is only as good as the label on what was read.
+- **A run and the runs it starts are one reader.** What a helper was shown counts as shown to all.
+- **A token shows equality.** Within one run, two equal tokens mean two equal values.
+- **The guard knows only what it showed.** What a model learned elsewhere, or a person typed in, is
+  not known to it as shown.
 - **The judge misses an injection.** It will. Do not count on it alone.
 - **Cost and load.** Budgets stop one run. They do not stop someone who starts a thousand.
 

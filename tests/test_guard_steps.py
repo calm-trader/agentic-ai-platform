@@ -468,7 +468,7 @@ def test_the_review_cannot_stand_in_for_the_approval(desk: Desk) -> None:
 def test_a_reviewer_signs_in_again_before_deciding(desk: Desk, age: timedelta | None) -> None:
     """A strong sign-in from this morning says who came in, not who is at the screen."""
     _, pause = desk.waiting()
-    item, _, _ = desk.store.approval(pause.approval_id)
+    item = desk.platform.approvals.look(pause.approval_id, reader=LEAD.id, reason="to decide")
 
     def vote(proven: Any) -> None:
         desk.platform.approvals.vote(

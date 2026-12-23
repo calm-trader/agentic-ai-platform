@@ -31,7 +31,9 @@ def start(office: Office, person: str = "officer.one") -> AgentRun:
 def approve(run: AgentRun, wait: ApprovalRequired) -> None:
     """The supervisor reads the packet and says yes."""
     platform = run.platform
-    item, _, _ = platform.store.approval(str(wait.approval_id))
+    item = platform.approvals.look(
+        str(wait.approval_id), reader=supervisor().id, reason="to decide it"
+    )
     platform.approvals.vote(
         approval_id=item.approval_id,
         approver=supervisor(),

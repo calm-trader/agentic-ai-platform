@@ -30,6 +30,10 @@ running action unknown.
 
 On the command line: `causeway reconcile --app your_app.app:build --store FILE --key-file FILE --recover`.
 
+The key has to last as long as the store. A run's budget is stored before each piece of work is
+charged, so a restart does not refill it. A workflow step that is run again must ask for the action it
+was waiting for. If it does not, the run fails with `left_waiting` and the action is closed.
+
 ## Try it
 
 This handler sends a payment, and then the connection breaks.

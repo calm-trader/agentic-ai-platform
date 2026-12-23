@@ -172,7 +172,7 @@ def test_overlapping_values_leave_no_half_behind() -> None:
 def test_a_clear_copy_of_a_protected_value_is_labelled_on_the_way_back() -> None:
     """A model cannot launder a number by typing it instead of its token."""
     box = vault()
-    box.protect(SSN, "ssn")
+    box.view({"ssn": SSN}, {"ssn": "ssn"}, clear=frozenset({"ssn"}))
     _, labels = box.resolve_tree({"memo": "it is 219 09 9999", "n": 219099999})
     assert labels == {"memo": frozenset({"ssn"}), "n": frozenset({"ssn"})}
 

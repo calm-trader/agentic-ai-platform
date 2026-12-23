@@ -228,7 +228,8 @@ def dispatch(
 
     ``key`` is the id the model API gave this tool call. It becomes the idempotency key,
     joined to the run because some APIs count calls from one again in every
-    conversation. Send the same call twice after a crash and it happens once.
+    conversation. Send the same call twice, in the same run and on the same store, and
+    it happens once, also after a crash.
 
     The result never holds the exact reason for a refusal. An operator reads that with
     ``Platform.why(result["action_id"], reader=..., reason=...)``. When an approval has

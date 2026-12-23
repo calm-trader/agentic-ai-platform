@@ -486,7 +486,7 @@ class Desk:
         signed_in: datetime | None = None,
     ) -> None:
         """``who`` has just signed in again, unless ``signed_in`` says when."""
-        item, _, _ = self.store.approval(approval_id)
+        item = self.platform.approvals.look(approval_id, reader=who.id, reason="to decide")
         self.platform.approvals.vote(
             approval_id=approval_id,
             approver=replace(who, authenticated_at=signed_in or self.now),

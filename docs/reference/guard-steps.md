@@ -96,6 +96,7 @@ careless change to the guard looks like.
 | Check | What holds when it passes |
 |---|---|
 | CW-APP-01 | every capability that policy can allow has an ordinary call that works |
+| CW-APP-02 | the platform that runs has the shipped guard and parts, and the rules that were tested |
 | CW-REG-01 | an unregistered capability cannot run |
 | CW-ID-01 | a forged or edited envelope is refused |
 | CW-ID-02 | an expired envelope is refused |
@@ -150,7 +151,7 @@ careless change to the guard looks like.
 | CW-OPS-01 | a switched-off scope refuses |
 | CW-OPS-02 | a switch thrown while an action waits still stops it |
 | CW-OPS-03 | a switch thrown at the last moment still stops the effect |
-| CW-EV-01 | every action ends in a receipt or a recorded refusal |
+| CW-EV-01 | every action leaves its ending on record: done, refused or unknown |
 | CW-EV-02 | an edited or cut evidence chain is detected |
 | CW-EV-03 | no protected value appears in open evidence |
 | CW-EV-04 | a disclosure is on record with who, what and why, also when the outcome is unknown |

@@ -69,7 +69,8 @@ the end can disappear without a trace.
 - Anything **after the last anchor**.
 - Anything against someone who **holds the signing key**. With a shared-secret signer that is
   everyone who can check. Use `EcdsaSigner`, and keep the private half in a key service.
-- That the tables of actions and approvals were not edited. Only events are in the chain.
+- That the tables of actions and approvals were not edited. Only events are in the chain. So
+  `history_for` takes who acted, and for whom, from the events and not from those tables.
 
 It is also not a storage format that a regulator has accepted. SEC Rule 17a-4(f), for example, has
 its own demands, and the chain on its own meets neither of its two options.
@@ -81,11 +82,21 @@ its own demands, and the chain on its own meets neither of its two options.
 | What happened in one run | `reconstruct(store, run_id)` |
 | A package for an investigator or auditor | `forensic_package(store, run_id, reader=..., reason=...)` |
 | Who touched this person's data | `history_for(store, subject_ref)` |
+| What an approver was shown, with a record that you looked | `platform.approvals.look(approval_id, reader=..., reason=...)` |
+| Whose agents wrote protected values that nobody had shown them | `hidden_values_written(store)` |
 | Why an action was refused | `platform.why(action_id, reader=..., reason=...)` |
 | Whether the record is whole, without the platform | [Three files and one command](../guides/hand-evidence-to-an-auditor.md) |
 
-All of these are in [`causeway.evidence`](../../src/causeway/evidence/__init__.py). A look at
-protected detail is an event too.
+The functions are in [`causeway.evidence`](../../src/causeway/evidence/__init__.py). Those that
+read a run or a person check the whole chain first and then go through all of it, not through an
+index, because an index in the database can be emptied while the chain still holds.
+
+`history_for` lists actions, documents and notes that were found, what a model or the judge was
+shown, and who opened an approval packet. If a run was not about one person, it cannot know what a
+later model call held. It then says `may_have_been_shown_to_model`, not that nothing happened.
+
+A look at protected detail is an event too, if it goes through these calls. Code that holds the
+store can call `store.approval()` and leave no event. The guard does. Do not build a screen on it.
 
 ## Keeping and deleting
 

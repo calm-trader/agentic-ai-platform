@@ -6,7 +6,13 @@
 
 **This is not legal advice**, and using Causeway does not make you meet a law. It gives you controls,
 evidence for them, and an honest list of what is left for you. The sources were checked on
-<!-- fact:sources.date -->2026-12-22<!-- /fact -->. Rules change. Check them again.
+<!-- fact:sources.date -->2026-12-23<!-- /fact -->. Rules change. Check them again.
+
+**Checked on 23 December 2026.** Each citation in the profiles was compared with its source: the
+section, what it says, its status and its dates. An AI agent did this, not a lawyer. The pages were
+read through a fetching tool. It often gives a stored copy, some from October 2026, and it can shorten
+the text.
+**Open the source yourself before you rely on an entry.** The link is in `controls.json`.
 
 ## Three words, used strictly
 
@@ -20,9 +26,9 @@ evidence for them, and an honest list of what is left for you. The sources were 
 
 | Profile | Enforced | Supported | Your organisation |
 | --- | --- | --- | --- |
-| `healthcare` | 6 | 12 | 7 |
-| `financial` | 1 | 18 | 5 |
-| `government` | 6 | 15 | 4 |
+| `healthcare` | 3 | 15 | 7 |
+| `financial` | 0 | 19 | 5 |
+| `government` | 4 | 16 | 5 |
 
 <!-- /fact -->
 
@@ -32,30 +38,31 @@ is "supported", because most of what a regulator asks for is done by people.
 ## Get the list for your application
 
 ```console run
-$ causeway controls --app apps.benefits_casework.app:build | cut -c1-46 | sed -n 1,16p
-US federal civilian agency, version 2026.12
+$ causeway controls --app apps.benefits_casework.app:build | cut -c1-35 | sed -n 1,16p
+US federal civilian agency, version
 
-control      coverage      status             
-----------------------------------------------
-GOV-AI-01    supported     in_force           
-GOV-AI-02    supported     in_force           
-GOV-AI-03    enforced      in_force           
-GOV-AI-04    supported     in_force           
-GOV-AI-05    organisation  in_force           
-GOV-AI-06    supported     in_force           
-GOV-PA-01    enforced      in_force           
-GOV-PA-02    supported     in_force           
-GOV-PA-03    supported     in_force           
-GOV-PA-04    supported     in_force           
-GOV-PA-05    supported     in_force           
-GOV-DP-01    supported     in_force           
+control      coverage      status  
+-----------------------------------
+GOV-AI-01    supported     in_force
+GOV-AI-02    supported     in_force
+GOV-AI-04    supported     in_force
+GOV-AI-05    organisation  in_force
+GOV-AI-06    supported     in_force
+GOV-AI-07    organisation  in_force
+GOV-PA-01    enforced      in_force
+GOV-PA-02    supported     in_force
+GOV-PA-03    supported     in_force
+GOV-PA-04    supported     in_force
+GOV-PA-05    supported     in_force
+GOV-DP-01    supported     in_force
 ```
 
 The full output ends with "what your organisation still has to do", one line for each source. That
 list is the start of your own plan. Put a name next to each line.
 
 `causeway controls --run` runs the checks behind every enforced control and shows which ones hold
-for your application.
+for your application. The banking profile has no enforced control, so there it runs nothing. Use
+`causeway conformance` instead.
 
 ## Questions people ask in a review
 

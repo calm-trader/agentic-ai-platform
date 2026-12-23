@@ -37,6 +37,9 @@ from causeway.protect.detect import Detector, detect, detector_labels
         ("C.V.V: 3 2 1", Detector.CARD_CODE),
         ("security code on the back is 7391", Detector.CARD_CODE),
         ("321 is my CVC2", Detector.CARD_CODE),
+        ("321 is your CVC2", Detector.CARD_CODE),
+        ("the cvv on her card was 321", Detector.CARD_CODE),
+        ("321 is their security code", Detector.CARD_CODE),
     ],
 )
 def test_a_known_shape_is_found(text: str, expected: Detector) -> None:

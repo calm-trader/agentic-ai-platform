@@ -46,10 +46,14 @@ class FactDirectory:
             if provider is None:
                 raise FactUnavailable(f"no provider answers fact {name!r}")
             request = fact_request(name, intent, fields=fields, now=now)
+            fact, fault = None, ""
             try:
                 fact = provider.fetch(request)
             except Exception as exc:
-                raise FactUnavailable(f"fact {name!r} could not be read") from exc
+                fault = type(exc).__name__
+            if fault:
+                # Not chained: a system of record often quotes the record in its error.
+                raise FactUnavailable(f"fact {name!r} could not be read ({fault})")
             if fact is not None:
                 found[name] = fact
         return found

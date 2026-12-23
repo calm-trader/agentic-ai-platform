@@ -20,6 +20,10 @@ outputs=(
 
 Only fields you declare come back. If your handler returns more, the rest is dropped.
 
+A caller can ask for fewer with `fields`. Without it, all of them are released, and then the consent
+fact, the reviewer's packet and the disclosure record name all of them. Every label among the outputs
+ties the read to the run's subject, also when the caller did not ask for that field.
+
 ## The agent works with tokens
 
 ```python run
@@ -59,6 +63,22 @@ Before any rule, limit or person looks at the action, the guard puts the real va
 
 For some labels even "there is something here" says too much. There the agent sees `[withheld]`.
 
+### If the agent guesses
+
+An agent that was not shown a value may still write it: "is it 1971-02-11?". The guard does not
+react to a right guess in any way the agent can see. There is no token, no label and no refusal
+that a wrong guess would not get. It writes a protected event, and `hidden_values_written(store)`
+counts them for each person and subject, for somebody to look at.
+
+This takes away the *confirmation*, not the guess. Know what it leaves open:
+
+- A capability, fact or rule whose *result* depends on the hidden value confirms it. A lookup by
+  birth date is such a capability.
+- Values are matched exactly. A value that was shown and is then said in other words is not
+  recognised. Then only the mark below controls where it goes.
+- A run and every run it starts count as one reader. What one was shown, all were shown.
+- The time an answer takes is not covered.
+
 ## If a model may see the value
 
 You can clear a model for a label, in its `ModelCard`. The provider's agreements must cover it,
@@ -67,7 +87,8 @@ and a provider that keeps your data or trains on it is never cleared.
 Then the run is marked: it has seen this label in clear. From that moment it can only send to
 places that accept the label. The mark never comes off. The reason is simple. A model that has
 read a diagnosis can repeat it in words that no pattern will find. You cannot check what is in the
-text, so the control is on where the text may go.
+text, so the control is on where the text may go. The mark is only as good as the label on what was
+read.
 
 ## Patterns are a backstop
 
@@ -81,7 +102,11 @@ health information, and do not build a control on it.
 | Part | Holds | Who can read it |
 |---|---|---|
 | Open | Ids, codes, counts, times. A fixed list for each kind of event | Whoever can read the store |
-| Protected | Arguments, exact reasons, facts, results | Asked for with a name and a reason. Each read is an event |
+| Protected | Arguments, exact reasons, facts, results | `store.protected()` asks for a name and a reason. Each read is an event |
+| Approval packet | What the approver is shown, in clear | `platform.approvals.look()` asks for a name and a reason. Each look is an event, and nobody can vote without one |
+
+The queue, `platform.approvals.pending()`, shows no values. The guard reads packets for its own work
+without an event, through `store.approval()`. Your own screens should use `look`.
 
 A field that is not on the list for its event is an error, not a warning. In 0.1 a social security
 number could end up in the open log. [Every event and its open fields](../reference/events.md).
@@ -89,6 +114,10 @@ number could end up in the open log. [Every event and its open fields](../refere
 ## Memory and retrieval
 
 `run.retrieve` filters by tenant, right, purpose, person and label *before* it searches. So a
-result count cannot hint at a document the person may not see. `run.remember` keys every note to
+result count cannot hint at a document the person may not see. A caller can ask for fewer labels, but
+not for one that the agent's model is not cleared for. A document that is handed out in clear marks
+the run, like any other clear value.
+
+`run.remember` keys every note to
 its tenant and its run, person or case. The memory in this repository lives in the process. For
 real use, connect your own.

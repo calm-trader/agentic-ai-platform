@@ -166,7 +166,7 @@ def test_lint(run: Run, tmp_path: Path) -> None:
 def test_the_control_table_says_what_is_left_to_the_organisation(
     run: Run, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code, document = run("controls", "--app", "causeway.templates.financial.app:build")
+    code, document = run("controls", "--app", "causeway.templates.healthcare.app:build")
     assert code == 0
     assert {c["coverage"] for c in document["controls"]} == {
         "enforced",
@@ -174,9 +174,16 @@ def test_the_control_table_says_what_is_left_to_the_organisation(
         "organisation",
     }
     assert all(c["you_must"] for c in document["controls"])
-    main(["controls", "--app", "causeway.templates.financial.app:build"])
+    main(["controls", "--app", "causeway.templates.healthcare.app:build"])
     text = capsys.readouterr().out
     assert "What your organisation still has to do" in text and "legal advice" in text
+
+
+def test_the_banking_list_calls_nothing_enforced(run: Run) -> None:
+    """Each banking source asks for work by people, so the table must not suggest otherwise."""
+    code, document = run("controls", "--app", "causeway.templates.financial.app:build")
+    assert code == 0
+    assert {c["coverage"] for c in document["controls"]} == {"supported", "organisation"}
 
 
 def with_control(*checks: str) -> AppSpec:
@@ -448,7 +455,8 @@ def test_reconcile_asks_the_other_system(
     asked = {"order_id": "ORD-1001", "customer_id": "CUS-1001", "amount": "25"}
     with pytest.raises(ApprovalRequired) as pause:
         work.act("refund.issue", asked, key="k")
-    (item,) = platform.approvals.pending()
+    (waiting,) = platform.approvals.pending()
+    item = platform.approvals.look(waiting.approval_id, reader="approver-1", reason="to decide")
     platform.approvals.vote(
         approval_id=item.approval_id,
         approver=staff("approver-1", "refund_approver"),

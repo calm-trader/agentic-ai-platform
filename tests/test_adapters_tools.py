@@ -52,7 +52,9 @@ def with_handler(shop: Shop, handler: Any) -> AppSpec:
 
 
 def approve(run: AgentRun, outcome: DecisionOutcome = DecisionOutcome.APPROVED) -> None:
-    (item,) = run.platform.approvals.pending()
+    approvals = run.platform.approvals
+    (waiting,) = approvals.pending()
+    item = approvals.look(waiting.approval_id, reader="approver-1", reason="to decide")
     run.platform.approvals.vote(
         approval_id=item.approval_id,
         approver=staff("approver-1", "refund_approver"),

@@ -222,7 +222,9 @@ def pay_once(platform: Platform) -> str:
     try:
         return run.act(act.capability, act.arguments, key="k").result_class.value
     except ApprovalRequired as pause:
-        (item,) = platform.approvals.pending()
+        item = platform.approvals.look(
+            pause.approval_id, reader="approver-1", reason="to decide"
+        )
         platform.approvals.vote(
             approval_id=item.approval_id,
             approver=staff("approver-1", "refund_approver"),

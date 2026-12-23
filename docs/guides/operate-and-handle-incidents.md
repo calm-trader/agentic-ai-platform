@@ -58,8 +58,13 @@ changes made, or possibly made: 0
   hold.set
 ```
 
-A switch works at once, also for actions that are already waiting for a person. The switch itself
-is an event, with who and why.
+A switch works at once, also for actions that are already waiting for a person. It is read for the last
+time in the transaction that starts an action. An action that has started is not called back: look at
+its status. The switch itself is an event, with who and why.
+
+To stop one piece of work and leave the rest running, end its run: `run.end(reason=...)`, or
+`WorkflowRunner.cancel`. Its waiting actions are closed, their approvals leave the queue, and it can
+start nothing more, from any process.
 
 ## Questions, and where the answer is
 
@@ -67,8 +72,9 @@ is an event, with who and why.
 |---|---|
 | Did the payment go out? | `platform.store.action(action_id).status`. If it is `unknown`, ask with `reconcile` |
 | Why was it refused? | `platform.why(action_id, reader=..., reason=...)` |
-| What did the approver see? | `platform.store.approval(approval_id)` returns the packet and the votes |
+| What did the approver see? | `platform.approvals.look(approval_id, reader=..., reason=...)` returns the packet and the votes. The look is recorded |
 | Who touched this person's data? | `history_for(store, subject_ref)` |
+| Is somebody guessing at hidden values? | `hidden_values_written(store)`. One or two are often a value the person typed. A long row is worth a question |
 | A record an auditor can check alone | [Hand evidence to an auditor](hand-evidence-to-an-auditor.md) |
 | Everything for an investigator | `forensic_package(store, run_id, reader=..., reason=...)` |
 | Is the record whole? | `causeway evidence verify --store FILE --anchor FILE --public-key KEY` |
@@ -99,8 +105,8 @@ connection needs work.
 |---|---|
 | Every hour, or more often | Take an anchor and send it to another place. How often is how much you can lose |
 | Every hour | `platform.guard.sweep()`, which closes approvals nobody answered. Starting a run does it too |
-| Every day | Unknown and unverified actions. Emergency reviews that are open |
-| Every week | Refusals by reason. Approvals per person. Approvals that ran out without an answer |
+| Every day | Unknown and unverified actions. Emergency reviews that are open, first those past their date. A late answer still counts and is marked `late` |
+| Every week | Hidden values written, by person. Refusals by reason. Approvals per person. Approvals that ran out without an answer |
 | Every quarter | Check an old anchor. Use a switch in a drill. Read twenty approvals with the people who gave them |
 | At `review_by` | Decide if the use case should go on. In production the platform does not start after that date |
 
@@ -121,7 +127,8 @@ anchor since the last safe moment as unproven.
 ## Deleting on time
 
 `store.dispose(before=..., retention_class=..., authority=...)` deletes what a class no longer
-needs. It skips anything on hold, anything not settled, and emergencies without a review. The chain
+needs. It skips anything on hold, anything not settled, runs that nobody ended, and emergencies
+without a review. So end a run when its work is over. The chain
 stays whole and shows that something was removed, when, and on whose authority. Causeway does not
 run this for you. Your records schedule decides.
 

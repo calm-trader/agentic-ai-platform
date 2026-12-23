@@ -252,7 +252,8 @@ def test_an_approved_public_interest_read_still_gets_only_its_fields(purpose: st
     )
     with pytest.raises(ApprovalRequired):
         run.act("probe.read", {"patient": "PT-1001"})
-    (item,) = built.approvals.pending()
+    (waiting,) = built.approvals.pending()
+    item = built.approvals.look(waiting.approval_id, reader="approver", reason="to decide")
     built.approvals.vote(
         approval_id=item.approval_id,
         approver=person("approver", "platform-approver"),
@@ -305,6 +306,14 @@ def test_the_control_list_is_short_enough_to_read_and_honest_about_status() -> N
             assert control["status"] == "in_force" and control["checks"]
         if control["coverage"] == "organisation":
             assert not control["checks"]
+
+
+def test_what_people_have_to_do_is_not_called_enforced() -> None:
+    """Proving who someone is, a downtime procedure and signing an order are done by others."""
+    by_id = {control["id"]: control for control in CONTROLS}
+    for name in ("hipaa.access-control", "hipaa.emergency-access", "clinical.orders"):
+        assert by_id[name]["coverage"] == "supported" and by_id[name]["checks"], name
+    assert "another practitioner" in by_id["clinical.orders"]["requirement"]
 
 
 def test_six_years_is_for_documentation_not_for_medical_records() -> None:

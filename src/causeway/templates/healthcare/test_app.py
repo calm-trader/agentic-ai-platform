@@ -34,7 +34,8 @@ def start(clinic: Clinic, patient: str = "PT-1001") -> AgentRun:
 def approve(run: AgentRun) -> None:
     """A second person reads the waiting message and agrees."""
     approvals = run.platform.approvals
-    (item,) = approvals.pending()
+    (waiting,) = approvals.pending()
+    item = approvals.look(waiting.approval_id, reader="nurse-2", reason="to decide it")
     approvals.vote(
         approval_id=item.approval_id,
         approver=staff("nurse-2", "charge_nurse"),

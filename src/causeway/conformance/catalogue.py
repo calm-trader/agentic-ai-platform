@@ -13,6 +13,9 @@ APP_CHECK: Final = "CW-APP-01"
 """Whether the suite has something to work with. It always runs, even when only some
 checks are asked for, because without a working call nothing else means anything."""
 
+WIRING_CHECK: Final = "CW-APP-02"
+"""Whether what runs is what was tested. It always runs, for the same reason."""
+
 
 @dataclass(frozen=True, slots=True)
 class Check:
@@ -31,7 +34,7 @@ class Check:
 
 
 THEMES: Final[dict[str, str]] = {
-    "APP": "The application's own examples",
+    "APP": "The application itself",
     "REG": "Identity and authority",
     "ID": "Identity and authority",
     "ARG": "Arguments",
@@ -51,6 +54,11 @@ _ROWS: Final = (
         "every capability that policy can allow has an ordinary call that works",
         "hide behind an untested capability: nothing below says anything about one "
         "that has no working example",
+    ),
+    (
+        WIRING_CHECK,
+        "the platform that runs has the shipped guard and parts, and the rules that were tested",
+        "pass every check here and run another guard, one that skips the approval",
     ),
     (
         "CW-REG-01",
@@ -326,7 +334,7 @@ _ROWS: Final = (
     ),
     (
         "CW-EV-01",
-        "every action ends in a receipt or a recorded refusal",
+        "every action leaves its ending on record: done, refused or unknown",
         "try things that leave no record",
     ),
     (

@@ -36,6 +36,7 @@ from .packs import compare_files, compare_with
 if TYPE_CHECKING:  # pragma: no cover
     from ..conformance import ConformanceReport
     from ..policy.diff import PolicyChange
+    from ..sdk.platform import Platform
 
 _TEST: Final = re.compile(r"tests/[A-Za-z0-9_/]+\.py(::[A-Za-z0-9_]+)+")
 """A test named by a control. Strict, because it becomes an argument to pytest."""
@@ -64,16 +65,17 @@ def _lint(target: Target | None, paths: Iterable[str]) -> LintReport:
 
 def conformance(args: argparse.Namespace) -> Outcome:
     """Attack the app's own capabilities, one control at a time."""
-    report = _conform(load_app(args.app).spec, args.only or None)
+    target = load_app(args.app)
+    report = _conform(target.built or target.spec, args.only or None)
     return Outcome(0 if report.ok else 1, report.as_text(), _results(report))
 
 
-def _conform(spec: AppSpec, only: Collection[str] | None) -> ConformanceReport:
+def _conform(app: AppSpec | Platform, only: Collection[str] | None) -> ConformanceReport:
     try:
         from ..conformance import run_conformance
     except ImportError as exc:
         raise CannotRun("this installation has no conformance suite") from exc
-    report = run_conformance(spec, only=only)
+    report = run_conformance(app, only=only)
     if not report.results:
         raise CannotRun("no conformance check ran, which proves nothing")
     return report
@@ -408,7 +410,8 @@ def gate(args: argparse.Namespace) -> Outcome:
         ]
 
     def run_conform() -> list[str]:
-        reports.append(_conform(target.spec, None))
+        # The platform itself when there is one, so that a guard put into it is seen.
+        reports.append(_conform(target.built or target.spec, None))
         return [
             f"{r.check_id} {r.capability or 'app'}: {r.detail or r.title}"
             for r in reports[0].results

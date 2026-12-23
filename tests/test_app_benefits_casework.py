@@ -178,7 +178,9 @@ def test_only_another_person_with_the_authority_decides(
 
 def test_a_no_from_the_official_is_final(office: Office) -> None:
     waiting = paused(propose_issue(office, 90001, file_notice(office, 90001)))
-    item, _, _ = office.platform.store.approval(waiting.approval_id)
+    item = office.platform.approvals.look(
+        waiting.approval_id, reader="official-3", reason="to decide"
+    )
     office.platform.approvals.vote(
         approval_id=waiting.approval_id,
         approver=office.person("official-3", "deciding_official"),

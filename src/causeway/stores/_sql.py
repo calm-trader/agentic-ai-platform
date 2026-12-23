@@ -1125,11 +1125,17 @@ def _where(**filters: Any) -> tuple[str, list[Any]]:
     return (f" WHERE {clause}" if clause else ""), list(used.values())
 
 
+_UNREADABLE: Final = object()
+
+
 def _plain(text: str) -> dict[str, Any]:
     try:
         value = json.loads(text)
-    except ValueError as exc:
-        raise EvidenceChainBroken("a stored payload cannot be read") from exc
+    except ValueError:
+        value = _UNREADABLE
+    if value is _UNREADABLE:
+        # Not chained: a JSON error carries the whole text it failed on.
+        raise EvidenceChainBroken("a stored payload cannot be read")
     if not isinstance(value, dict):
         raise EvidenceChainBroken("a stored payload is not an object")
     return value

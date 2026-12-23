@@ -603,8 +603,11 @@ class Bench:
         packet_digest: str | None = None,
         rationale: str = "",
         outcome: DecisionOutcome = DecisionOutcome.APPROVED,
+        opened: bool = True,
     ) -> None:
-        """Cast one vote. A yes, unless told otherwise."""
+        """Open the packet, as a reviewer must, and cast one vote. A yes, unless told otherwise."""
+        if opened:
+            self.platform.approvals.look(item.approval_id, reader=approver.id, reason="conformance")
         self.platform.approvals.vote(
             approval_id=item.approval_id,
             approver=approver,

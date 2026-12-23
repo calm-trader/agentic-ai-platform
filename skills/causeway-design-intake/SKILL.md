@@ -48,8 +48,8 @@ say where you doubt it, also when the script passes.
 
 ## Only a person can decide
 
-The owner agrees to the page: the impact class, the tiers, who approves, and any outcome that
-only people prevent. When page and code differ, the owner says which one is right. Never edit
+The owner agrees to the page: the impact class, the tiers, who approves, any outcome that only
+people prevent, and any exception for a write that nobody can undo (`references/questions.md`). When page and code differ, the owner says which one is right. Never edit
 the intake to match the code on your own.
 
 ## Report

@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from tests.protect_support import LABELS, FakeStore, vault
 
+from causeway.authority import HmacSigner
 from causeway.canonical import canonical_json
 from causeway.contracts.identity import DataClass
 from causeway.contracts.judgment import (
@@ -83,7 +84,7 @@ def card(card_id: str = "judge", **changes: Any) -> ModelCard:
 
 
 def run(tier: RiskTier = RiskTier.R3_CUSTOMER_IMPACT, run_id: str = "run_1") -> RunContext:
-    return RunContext(run_id, "north", "agent", "treatment", tier)
+    return RunContext(run_id, "north", "agent", "treatment", tier, "pat-1")
 
 
 def gateway(
@@ -95,6 +96,7 @@ def gateway(
         catalog,
         store,  # type: ignore[arg-type]
         LABELS,
+        signer=HmacSigner(),
         judge=spy,
         judge_model_id="judge",
     )

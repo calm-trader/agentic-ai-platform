@@ -243,7 +243,10 @@ class WorkflowRunner:
         return self._drive(run, state)
 
     def cancel(self, run: AgentRun, *, reason: str) -> RunState:
-        """Stop a run on purpose. An action that waits for approval is closed."""
+        """Stop a run on purpose. An action that waits for approval is closed.
+
+        An action that has started is not undone. Its outcome is recorded as usual.
+        """
         if run.platform.store.load_run(run.run_id) is None:
             raise ContractViolation(f"run {run.run_id} was never started")
         return run.end(reason=reason)
