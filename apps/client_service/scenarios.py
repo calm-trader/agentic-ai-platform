@@ -190,7 +190,6 @@ def dispute_with_two_pauses() -> Desk:
         customer_id="cust-100",
         transaction_id="txn-1001",
         reason="unauthorised",
-        statement="I did not make this payment.",
     )
     assert state.status is RunStatus.WAITING and not desk.bank.credits, state.error
     say(f"  Opened under Regulation E. Credit is due by {state.data['first_deadline']}.")
@@ -399,14 +398,14 @@ def card_code() -> Desk:
             run,
             customer_id="cust-100",
             transaction_id="txn-1004",
-            reason="unauthorised",
-            statement="Not my payment. My security code is 321.",
+            reason="Not my payment. My security code is 321.",
         )
         raise AssertionError("the code was accepted")
     except ValidationFailed:
         assert desk.platform.store.load_run(run.run_id) is None
         assert desk.platform.store.head().sequence == before
     say("A customer types the card security code into the chat.")
+    say("The agent passes the customer's words on where a reason code belongs.")
     say("  Refused before the first write. The code is in no record, open or restricted.")
     return desk
 

@@ -20,11 +20,6 @@ from skills_support import HAS_CONFORMANCE, ROOT, Answer, check
 
 APPS = ("patient_access", "client_service", "benefits_casework", "sparring_partner")
 STARTERS = available_templates()
-BLOCKED = {
-    "client_service": "capabilities[dispute.open]",
-}
-"""A write that nobody can undo, below tier 3 on purpose. It carries the customer's own words,
-so it gets no exception and the design check blocks. It stays visible here."""
 
 
 def place(name: str, out: Path) -> tuple[Path, str, Path]:
@@ -57,9 +52,7 @@ def run_attacks(here: Path, app: str, folder: Path, *, suite: bool = False) -> A
 def test_the_intake_says_what_the_code_does(name: str, tmp_path: Path) -> None:
     here, app, folder = place(name, tmp_path)
     answer = read_intake(here, app, folder)
-    found = [(item["code"], item["where"]) for item in answer.result["findings"] if item["blocks"]]
-    assert found == ([("INTAKE-TIER", BLOCKED[name])] if name in BLOCKED else [])
-    assert answer.code == (1 if name in BLOCKED else 0)
+    assert (answer.code, answer.blocking) == (0, set()), answer.out
 
 
 EXCEPTED = """
@@ -70,6 +63,7 @@ rule = "CWL203"
 acknowledged_by = "{owner}"
 """
 OFFICE_OWNER = "Director of Casework Operations"
+BANK_OWNER = "Head of Client Operations, Larkfield Bank"
 ITEMS = "                    choices=EVIDENCE_KINDS,\n                ),\n"
 
 
@@ -79,11 +73,20 @@ def read_intake(here: Path, app: str, folder: Path) -> Answer:
     return check("causeway-design-intake", "check_intake.py", here, page, "--app", app, "--json")
 
 
-def test_an_exception_is_shown_with_who_acknowledged_it(tmp_path: Path) -> None:
-    answer = read_intake(*place("benefits_casework", tmp_path))
+@pytest.mark.parametrize(
+    ("name", "version", "owner"),
+    [
+        ("benefits_casework", "1.0.0", OFFICE_OWNER),
+        ("client_service", "2", BANK_OWNER),
+    ],
+)
+def test_an_exception_is_shown_with_who_acknowledged_it(
+    tmp_path: Path, name: str, version: str, owner: str
+) -> None:
+    answer = read_intake(*place(name, tmp_path))
     (shown,) = [f for f in answer.result["findings"] if f["code"] == "INTAKE-ACKNOWLEDGED"]
     assert not shown["blocks"]
-    for part in ("version 1.0.0", f"named owner, {OFFICE_OWNER}", "takes nothing away"):
+    for part in (f"version {version}", f"named owner, {owner}"):
         assert part in shown["problem"]
     assert "signed" not in shown["problem"]
 
@@ -162,18 +165,12 @@ def test_an_exception_needs_the_code(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("name", "capability", "version", "owner", "why"),
     [
-        (
-            "client_service",
-            "dispute.open",
-            "1",
-            "Head of Client Operations, Larkfield Bank",
-            "free text in statement",
-        ),
+        ("client_service", "message.send", "1", BANK_OWNER, "nothing to except"),
         ("benefits_casework", "determination.draft", "1.0.0", OFFICE_OWNER, "nothing to except"),
         ("benefits_casework", "record.release", "1.0.0", OFFICE_OWNER, "nothing to except"),
     ],
 )
-def test_no_exception_for_prose_or_for_what_needs_none(
+def test_no_exception_for_what_needs_none(
     tmp_path: Path, name: str, capability: str, version: str, owner: str, why: str
 ) -> None:
     here, app, folder = place(name, tmp_path)
@@ -182,6 +179,20 @@ def test_no_exception_for_prose_or_for_what_needs_none(
     answer = read_intake(here, app, folder)
     (refused,) = [f for f in answer.result["findings"] if f["code"] == "INTAKE-EXCEPTION"]
     assert refused["blocks"] and why in refused["problem"]
+
+
+def test_the_statement_nobody_used_would_be_refused_again(tmp_path: Path) -> None:
+    """The design check found this argument in the bank's app. Put back, it is found again."""
+    here, app, folder = place("client_service", tmp_path)
+    code = folder / "capabilities.py"
+    text = code.read_text(encoding="utf-8")
+    last = '"duplicate", "not_received"),\n                ),\n'
+    assert text.count(last) == 1
+    words = '                ArgumentSpec("statement", ArgumentType.STRING, "W", free_text=True),\n'
+    code.write_text(text.replace(last, last + words), encoding="utf-8")
+    answer = read_intake(here, app, folder)
+    assert {"INTAKE-EXCEPTION", "INTAKE-TIER"} <= answer.blocking
+    assert "free text in statement" in answer.out
 
 
 def test_the_release_gate_lists_the_exception_once(tmp_path: Path) -> None:

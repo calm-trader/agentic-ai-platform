@@ -67,7 +67,6 @@ def build(bank: Bank | None = None) -> AppSpec:
                     "customer_id": "cust-100",
                     "transaction_id": "txn-1001",
                     "reason": "unauthorised",
-                    "statement": "I did not make this payment.",
                 },
                 dora,
                 "dispute_resolution",
