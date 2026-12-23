@@ -189,6 +189,7 @@ class StandInFacts:
     def __init__(self, names: frozenset[str]) -> None:
         self._names = names
         self.asked: list[str] = []
+        self.requests: list[FactRequest] = []
         self.answers: dict[str, Answering] = {}
 
     @property
@@ -199,6 +200,7 @@ class StandInFacts:
     def fetch(self, request: FactRequest) -> Fact | None:
         """Answer as planned."""
         self.asked.append(request.name)
+        self.requests.append(request)
         planned = self.answers.get(request.name, True)
         if planned is None:
             return None
@@ -600,12 +602,13 @@ class Bench:
         *,
         packet_digest: str | None = None,
         rationale: str = "",
+        outcome: DecisionOutcome = DecisionOutcome.APPROVED,
     ) -> None:
-        """Cast one approving vote."""
+        """Cast one vote. A yes, unless told otherwise."""
         self.platform.approvals.vote(
             approval_id=item.approval_id,
             approver=approver,
-            outcome=DecisionOutcome.APPROVED,
+            outcome=outcome,
             packet_digest=packet_digest or item.packet_digest,
             now=self.world.clock.now,
             rationale=rationale,

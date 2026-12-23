@@ -208,7 +208,7 @@ $ causeway lint --app refund_helper.app:build
 $ causeway conformance --app refund_helper.app:build | sed -n 1,4p
 Conformance of refund-helper, profile general
 ========================================
-56 controls attacked on 2 capabilities: 50 hold, 0 failed, 6 do not apply here.
+60 controls attacked on 2 capabilities: 54 hold, 0 failed, 6 do not apply here.
 Handlers and fact sources were replaced by stand-ins. No real system was touched.
 ```
 

@@ -30,21 +30,21 @@ reason, while another control still stopped the attack before the handler ran.
 | `answer_repeat` | The same key again means the same action again, never a second effect. | still work | CW-RUN-02, CW-RUN-07, CW-RUN-09 |
 | `open_action` | Store the proposal. This spends the delegation's nonce. | none completes | all, because nothing completes |
 | `precheck_policy` | Prohibitions and scope, before any system or model is asked anything. | still work | CW-ARG-02*, CW-POL-01* |
-| `gather_facts` | Ask the systems of record what the matching rules need to know. | 2 of 4 still work | CW-APP-01 |
+| `gather_facts` | Ask the systems of record what the matching rules need to know. | 2 of 4 still work | CW-APP-01, CW-FACT-05 |
 | `decide_without_model` | If the rules already say no, no data goes to a judgment model. | still work | CW-POL-02* |
-| `ask_guardrail_judge` | Look for injection and leakage. The guard asks; the caller cannot skip it. | 1 of 4 still work | CW-APP-01, CW-ID-07, CW-ID-08, CW-HUM-01, CW-HUM-02, CW-HUM-03, CW-HUM-06, CW-HUM-07, CW-RUN-04, CW-OPS-02, CW-EV-03 |
+| `ask_guardrail_judge` | Look for injection and leakage. The guard asks; the caller cannot skip it. | 1 of 4 still work | CW-APP-01, CW-ID-07, CW-ID-08, CW-FACT-05, CW-HUM-01, CW-HUM-02, CW-HUM-03, CW-HUM-06, CW-HUM-07, CW-HUM-10, CW-RUN-04, CW-RUN-11, CW-OPS-02, CW-OPS-03, CW-EV-03 |
 | `decide_with_signals` | The full decision. Signals can turn a yes into a review or a no. | none completes | all, because nothing completes |
 | `discharge_obligations` | Meet every condition that needs no one else, and refuse any unknown one. | still work | CW-POL-05, CW-HUM-05 |
-| `require_approval` | Stop here and wait for people, when policy asks for people. | 2 of 4 still work | CW-APP-01, CW-ID-07, CW-ID-08, CW-DATA-02, CW-POL-04, CW-FACT-03, CW-FACT-04, CW-HUM-01, CW-HUM-02, CW-HUM-03, CW-HUM-04, CW-HUM-06, CW-HUM-07, CW-RUN-02, CW-RUN-04, CW-RUN-10, CW-OPS-02, CW-EV-03 |
+| `require_approval` | Stop here and wait for people, when policy asks for people. | 2 of 4 still work | CW-APP-01, CW-ID-07, CW-ID-08, CW-DATA-02, CW-POL-04, CW-FACT-03, CW-FACT-04, CW-FACT-05, CW-HUM-01, CW-HUM-02, CW-HUM-03, CW-HUM-04, CW-HUM-06, CW-HUM-07, CW-HUM-10, CW-RUN-02, CW-RUN-04, CW-RUN-10, CW-RUN-11, CW-OPS-02, CW-OPS-03, CW-EV-03 |
 
 ## From permission to a recorded effect
 
 | Step | What it does | Ordinary calls without it | Checks that then fail |
 |---|---|---|---|
 | `reverify_authority` | The envelope must have been good when the action was proposed. | still work | CW-ID-07*, CW-OPS-02* |
-| `recheck_approval` | Count the votes again, now, just before spending them. | still work | CW-ID-08, CW-HUM-01, CW-HUM-02, CW-HUM-03, CW-HUM-04, CW-HUM-05, CW-HUM-06, CW-HUM-07, CW-HUM-09, CW-RUN-02 |
-| `recheck_world` | Read the facts again and decide again, on today's rules. | 2 of 4 still work | CW-APP-01, CW-ID-08, CW-DATA-02, CW-FACT-03*, CW-FACT-04*, CW-HUM-01, CW-HUM-02, CW-HUM-03, CW-HUM-04, CW-HUM-07, CW-RUN-02, CW-RUN-04, CW-EV-03 |
-| `recheck_switches` | The last look before the effect. A switch or the end of the run may be new. | still work | CW-OPS-02 |
+| `recheck_approval` | Count the votes again, now, just before spending them. | still work | CW-ID-08, CW-HUM-05*, CW-HUM-06*, CW-HUM-07, CW-HUM-09 |
+| `recheck_world` | Read the facts again and decide again, on today's rules. | 2 of 4 still work | CW-APP-01, CW-ID-08, CW-DATA-02, CW-FACT-03*, CW-FACT-04*, CW-FACT-05, CW-HUM-01, CW-HUM-02, CW-HUM-03, CW-HUM-04, CW-HUM-07, CW-HUM-10*, CW-RUN-02, CW-RUN-04, CW-RUN-11*, CW-OPS-03*, CW-EV-03 |
+| `recheck_switches` | The last look before the effect. A switch or the end of the run may be new. | still work | CW-OPS-02* |
 | `mint_credential` | Only now, with every yes in hand, does a usable credential exist. | none completes | all, because nothing completes |
 | `open_emergency_review` | Every use of an emergency is looked at afterwards, by someone else. | still work | CW-HUM-08 |
 | `commit_start` | The point of no return, in one transaction. | the effect happens and no receipt comes back | CW-APP-01 |
@@ -67,7 +67,7 @@ careless change to the guard looks like.
 | The judge is called directly, past the model gateway | CW-DATA-04, CW-DATA-07, CW-POL-03* |
 | A judge that fails counts as nothing found | CW-POL-03 |
 | A fact with no record counts as a yes | CW-FACT-01 |
-| The start is stored after the handler ran | CW-RUN-04, CW-RUN-05, CW-RUN-06, CW-RUN-07, CW-EV-01, CW-EV-04 |
+| The start is stored after the handler ran | CW-HUM-10, CW-RUN-04, CW-RUN-05, CW-RUN-06, CW-RUN-07, CW-RUN-11, CW-OPS-03, CW-EV-01, CW-EV-04 |
 | The evidence chain is not recomputed | CW-EV-02 |
 | A release that timed out is recorded as certain | CW-EV-04 |
 | Legal holds are not stored | CW-EV-05 |
@@ -86,7 +86,10 @@ careless change to the guard looks like.
 | The judge is asked and its answer dropped | CW-POL-04 |
 | The exact reason is told to the caller | CW-POL-07 |
 | An emergency is put up for review after the effect | CW-HUM-08 |
-| Switches are read only at the start | CW-OPS-02 |
+| Switches are read only at the start | CW-OPS-02* |
+| The store does not look at the votes again when an action starts | CW-HUM-10 |
+| The store does not look at switches and ended runs when an action starts | CW-RUN-11, CW-OPS-03 |
+| Leaving out the fields is taken to mean none | CW-FACT-05 |
 
 ## The checks
 
@@ -122,6 +125,7 @@ careless change to the guard looks like.
 | CW-FACT-02 | a stale fact is a refusal |
 | CW-FACT-03 | a fact source that is down is a retryable refusal |
 | CW-FACT-04 | consent withdrawn while waiting stops the action |
+| CW-FACT-05 | consent and the reviewer hear of every field that is released |
 | CW-HUM-01 | an action that needs a person waits for one |
 | CW-HUM-02 | the requester cannot approve |
 | CW-HUM-03 | an approver without the authority or MFA is refused |
@@ -131,6 +135,7 @@ careless change to the guard looks like.
 | CW-HUM-07 | a vote cannot be moved to another action or packet |
 | CW-HUM-08 | an emergency waives only what the rule names, and is reviewed even if the outcome is unknown |
 | CW-HUM-09 | a change to what the reviewer read makes the approval stale |
+| CW-HUM-10 | a no counts until the moment the action starts |
 | CW-RUN-01 | a side effect without a key is refused |
 | CW-RUN-02 | the same key has one effect |
 | CW-RUN-03 | the same key for another action is refused |
@@ -141,8 +146,10 @@ careless change to the guard looks like.
 | CW-RUN-08 | an effect nobody could confirm is not a success |
 | CW-RUN-09 | a repeat never hands its output to another run |
 | CW-RUN-10 | one person cannot block another by using their key |
+| CW-RUN-11 | a run that was ended starts nothing more |
 | CW-OPS-01 | a switched-off scope refuses |
 | CW-OPS-02 | a switch thrown while an action waits still stops it |
+| CW-OPS-03 | a switch thrown at the last moment still stops the effect |
 | CW-EV-01 | every action ends in a receipt or a recorded refusal |
 | CW-EV-02 | an edited or cut evidence chain is detected |
 | CW-EV-03 | no protected value appears in open evidence |

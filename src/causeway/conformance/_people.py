@@ -9,7 +9,7 @@ from typing import Any
 
 from ..contracts.delegation import BreakGlass
 from ..contracts.evidence import EventDomain
-from ..contracts.human import ApprovalItem
+from ..contracts.human import ApprovalItem, DecisionOutcome
 from ..contracts.identity import AuthStrength, Principal, PrincipalKind
 from ..contracts.policy import Obligation
 from ..contracts.store import ActionStatus, EventDraft
@@ -375,3 +375,18 @@ def changed_material(case: Case) -> str:
     status = bench.platform.store.action(str(waiting.action_id)).status
     require(status is ActionStatus.STALE, "the stale action could still be resumed")
     return "approved one text, swapped it for another, and was refused"
+
+
+@check("CW-HUM-10")
+def last_moment_no(case: Case) -> str:
+    bench = case.bench()
+    waiting = bench.must_wait(bench.call())
+    bench.approve(waiting)
+    item = bench.item(waiting)
+    doubter = bench.reviewer(item, item.requirement.quorum + 1)
+    # Every vote was counted and the credential exists. Now somebody finds the mistake.
+    bench.world.broker.then = lambda: bench.vote(item, doubter, outcome=DecisionOutcome.DENIED)
+    bench.must_refuse(
+        "a no cast after the votes were counted", lambda: bench.resume(waiting), "approval_denied"
+    )
+    return "stopped an action that had its approvals and its credential"

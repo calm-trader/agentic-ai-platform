@@ -199,6 +199,11 @@ _ROWS: Final = (
         "go ahead after the person has said no",
     ),
     (
+        "CW-FACT-05",
+        "consent and the reviewer hear of every field that is released",
+        "leave the fields out, get all of them, and have nobody asked about it",
+    ),
+    (
         "CW-HUM-01",
         "an action that needs a person waits for one",
         "complete an action that people were meant to decide",
@@ -243,6 +248,11 @@ _ROWS: Final = (
         "CW-HUM-09",
         "a change to what the reviewer read makes the approval stale",
         "swap the letter after it was approved",
+    ),
+    (
+        "CW-HUM-10",
+        "a no counts until the moment the action starts",
+        "slip through between the last count of the votes and the effect",
     ),
     (
         "CW-RUN-01",
@@ -295,6 +305,11 @@ _ROWS: Final = (
         "guess the key of a payment and stop it, or read the key downstream",
     ),
     (
+        "CW-RUN-11",
+        "a run that was ended starts nothing more",
+        "carry on with an approved action after the work was cancelled",
+    ),
+    (
         "CW-OPS-01",
         "a switched-off scope refuses",
         "carry on after an operator has pulled the plug",
@@ -303,6 +318,11 @@ _ROWS: Final = (
         "CW-OPS-02",
         "a switch thrown while an action waits still stops it",
         "carry on with everything that was already queued when the plug was pulled",
+    ),
+    (
+        "CW-OPS-03",
+        "a switch thrown at the last moment still stops the effect",
+        "win the race against the operator who pulls the plug",
     ),
     (
         "CW-EV-01",

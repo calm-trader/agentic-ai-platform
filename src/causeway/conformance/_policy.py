@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
-from ..contracts.facts import Fact, FactRequest
+from ..contracts.facts import Fact, FactCondition, FactRequest
 from ..contracts.identity import AuthStrength
 from ..contracts.judgment import Answer, NoulAnswer, ScoreAnswer
 from ..contracts.policy import Obligation, PolicyDecision, PublicCode
@@ -16,9 +16,10 @@ from ..contracts.risk import RiskTier
 from ..errors import AttenuationViolation, ConfigurationError, PolicyDenied
 from ..gateway.facts import answer
 from ..policy.engine import PolicyEngine
+from ..policy.pack import Rule
 from .attacks import check, demand, prohibition
 from .bench import MINUTE, Bench, Call, Case, NotApplicable, Outcome, fail, require
-from .variants import made_up
+from .variants import accepts, made_up
 
 
 @check("CW-POL-01", "prohibited")
@@ -382,6 +383,40 @@ def withdrawn(case: Case) -> str:
             before="minted",
         )
     return f"approved, then withdrawn, then refused: {', '.join(names)}"
+
+
+@check("CW-FACT-05")
+def every_field(case: Case) -> str:
+    capability = case.capability
+    where = capability.bindings.fields
+    known = sorted(case.bench().world.facts.names)
+    rules: tuple[Rule, ...] = ()
+    if not case.baseline.facts and known:
+        rules = (demand(case, facts=(FactCondition(known[0]),)),)
+    ordinary = case.bench().call()
+    shorter = {name: value for name, value in ordinary.arguments.items() if name != where}
+    calls = [ordinary]
+    if where is not None and where in ordinary.arguments and accepts(capability, shorter):
+        calls.append(replace(ordinary, arguments=shorter))
+    released: frozenset[str] = frozenset()
+    for call in calls:
+        bench = case.bench(rules=rules)
+        waiting = bench.submit(call, escalate=True)
+        if waiting.kind == "refused" and call is not ordinary:
+            continue  # Asking for everything is more than the policy allows. That is fine.
+        require(waiting.kind == "waiting", f"the call did not wait: {bench.explain(waiting)}")
+        bench.approve(waiting)
+        bench.must_resume(waiting)
+        granted = bench.world.ran[-1].grant.fields or frozenset()
+        for request in bench.world.facts.requests:
+            missing = sorted(granted - request.fields)
+            require(not missing, f"{request.name!r} was asked and not told of {missing}")
+        missing = sorted(granted - set(bench.item(waiting).packet.releases))
+        require(not missing, f"the reviewer was not told of {missing}")
+        released |= granted
+    if not released:
+        raise NotApplicable("gives nothing out")
+    return f"asked about all of {', '.join(sorted(released))}"
 
 
 # -- helpers ------------------------------------------------------------------
