@@ -25,8 +25,10 @@ from causeway.errors import (
     ProfileViolation,
 )
 from causeway.evidence import events
+from causeway.judgment import CountingJudge, OfflineSystemOne
 from causeway.policy.pack import compose
 from causeway.registry.capability import CapabilityRegistry
+from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
 from causeway.sdk import Platform
 from causeway.sdk.app import AppSpec
 from causeway.stores import MemoryStore, SqliteStore
@@ -122,6 +124,40 @@ def test_a_platform_that_does_not_meet_its_profile_records_no_start() -> None:
     with pytest.raises(ProfileViolation):
         Platform.build(build(), store=store, environment="production")
     assert store.events() == ()
+
+
+class Renamed(OfflineSystemOne):
+    """The stand-in in other clothes."""
+
+
+@pytest.mark.parametrize(
+    "judge",
+    [
+        None,
+        OfflineSystemOne(),
+        OfflineSystemOne(model_id_value="judge-7"),
+        Renamed(model_id_value="judge-7"),
+        CountingJudge(OfflineSystemOne(model_id_value="judge-7")),
+    ],
+)
+def test_production_refuses_the_offline_judge_under_any_name(judge: Any) -> None:
+    spec = build()
+    card = ModelCard(id="judge-7", version="1", provider="example", status=ModelStatus.VALIDATED)
+    with pytest.raises(ProfileViolation) as refused:
+        Platform.build(
+            spec,
+            environment="production",
+            judge=judge,
+            judge_model_id="judge-7",
+            catalog=ModelCatalog([card]),
+        )
+    assert "stand-in, whatever name" in str(refused.value)
+
+
+def test_a_judge_that_is_named_must_be_given() -> None:
+    card = ModelCard(id="judge-7", version="1", provider="example", status=ModelStatus.VALIDATED)
+    with pytest.raises(ProfileViolation, match="no judge was given"):
+        Platform.build(build(), judge_model_id="judge-7", catalog=ModelCatalog([card]))
 
 
 CHANGES: dict[str, Callable[[Any], Any]] = {

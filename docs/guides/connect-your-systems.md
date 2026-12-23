@@ -124,7 +124,7 @@ except ProfileViolation as problems:
 patient_access cannot start under healthcare:
 - the store does not survive a restart; use SqliteStore or your own
 - the signing key is shared; use an asymmetric signer
-- the offline judge is a test stand-in; name a validated judge model
+- the offline judge is a test stand-in, whatever name it is given; pass judge= and name a validated judge model
 - model offline-judge runs in 'unspecified', which is not allowed
 ```
 

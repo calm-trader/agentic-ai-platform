@@ -31,7 +31,7 @@ from ..gateway.model_gateway import ModelGateway
 from ..gateway.transaction_guard import SWEEP_EVERY, TransactionGuard
 from ..human.decisions import HumanDecisionService
 from ..ids import new_run_id
-from ..judgment import default_judge
+from ..judgment import default_judge, is_offline
 from ..knowledge.memory import MemoryPlane
 from ..knowledge.retrieval import RetrievalGateway
 from ..policy.engine import PolicyEngine
@@ -109,6 +109,7 @@ class Platform:
         models.check(profile.labels)
         active_signer = signer or HmacSigner()
         active_store = store or MemoryStore(clock=clock)
+        active_judge = judge or default_judge()
 
         problems = _spec_problems(spec, registry, directory, pack_facts=pack.fact_names())
         problems += [
@@ -118,6 +119,11 @@ class Platform:
                 spec.capabilities, (profile.guardrails, *spec.domain_packs), profile.labels
             )
         ]
+        if judge is None and judge_model_id != OFFLINE_JUDGE_ID:
+            problems.append(
+                f"judge_model_id says {judge_model_id!r} and no judge was given, so the test "
+                "stand-in would answer under that name; pass judge="
+            )
         if active_store.durable and getattr(active_signer, "made_up", False):
             problems.append(
                 "the store outlives this process and the signing key does not. After a restart "
@@ -127,7 +133,13 @@ class Platform:
             )
         if environment == PRODUCTION:
             problems += _production_problems(
-                spec, active_store, active_signer, models, judge_model_id, clock().date()
+                spec,
+                active_store,
+                active_signer,
+                models,
+                judge_model_id,
+                clock().date(),
+                judge_offline=judge_model_id == OFFLINE_JUDGE_ID or is_offline(active_judge),
             )
         if problems:
             raise ProfileViolation(
@@ -146,7 +158,7 @@ class Platform:
             models,
             active_store,
             profile.labels,
-            judge=judge or default_judge(),
+            judge=active_judge,
             judge_model_id=judge_model_id,
         )
         approvals = HumanDecisionService(store=active_store, signer=active_signer)
@@ -189,7 +201,7 @@ class Platform:
             memory=MemoryPlane(store=active_store, labels=profile.labels),
             clock=clock,
         )
-        platform._record_start(pack, judge_offline=judge_model_id == OFFLINE_JUDGE_ID)
+        platform._record_start(pack, judge_offline=is_offline(active_judge))
         return platform
 
     def _record_start(self, pack: PolicyPack, *, judge_offline: bool) -> None:
@@ -427,6 +439,8 @@ def _production_problems(
     models: ModelCatalog,
     judge_model_id: str,
     today: date,
+    *,
+    judge_offline: bool,
 ) -> list[str]:
     """What the profile asks of a real deployment."""
     needs, problems = spec.profile.requirements, []
@@ -434,8 +448,11 @@ def _production_problems(
         problems.append("the store does not survive a restart; use SqliteStore or your own")
     if needs.asymmetric_signer and signer.shared_secret:
         problems.append("the signing key is shared; use an asymmetric signer")
-    if needs.forbid_offline_judge and judge_model_id == OFFLINE_JUDGE_ID:
-        problems.append("the offline judge is a test stand-in; name a validated judge model")
+    if needs.forbid_offline_judge and judge_offline:
+        problems.append(
+            "the offline judge is a test stand-in, whatever name it is given; pass judge= and "
+            "name a validated judge model"
+        )
     for model_id in filter(None, (judge_model_id, spec.agent_model)):
         card = models.get(model_id)
         if needs.validated_models and card.status is not ModelStatus.VALIDATED:
