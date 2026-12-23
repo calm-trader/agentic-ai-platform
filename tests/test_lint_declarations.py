@@ -5,7 +5,9 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.lint_cases.declared import CLEAN, FAULTS, PAY, READ, TODAY, App, pay_and_tell
@@ -30,6 +32,18 @@ def test_the_clean_app_is_silent() -> None:
     report = lint_app(CLEAN(), today=TODAY)
     assert report.findings == ()
     assert report.ok
+
+
+@pytest.mark.parametrize(
+    "reach",
+    [
+        {"domains": frozenset({"claims"}), "risk_tier_at_least": RiskTier.R2_REVERSIBLE_WRITE},
+        {"capabilities": frozenset({PAY.id})},
+        {"domains": frozenset({"claims"}), "amount_over": Decimal(100)},
+    ],
+)
+def test_a_key_for_writes_only_is_fine(reach: dict[str, Any]) -> None:
+    assert lint_app(App(key_for=reach).spec(), today=TODAY).findings == ()
 
 
 @pytest.mark.parametrize(("rule", "build"), EVERY_FAULT)

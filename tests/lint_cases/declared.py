@@ -6,18 +6,20 @@ clean app is the twin of every fault.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from types import SimpleNamespace
 from typing import Any
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.facts import Fact, FactRequest
 from causeway.contracts.human import ApprovalRequirement
 from causeway.contracts.limits import Limit, LimitScope
+from causeway.contracts.policy import Obligation
 from causeway.contracts.risk import RiskTier
+from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect
+from causeway.profiles import load_profile
 from causeway.registry.capability import (
     ArgumentBindings,
     ArgumentSpec,
@@ -26,24 +28,9 @@ from causeway.registry.capability import (
     CapabilityResult,
     OutputSpec,
 )
+from causeway.sdk.app import AppSpec, UseCase
 
 TODAY = date(2030, 1, 1)
-
-
-@dataclass(frozen=True)
-class StandInRule:
-    """The fields of the policy rule that the linter reads."""
-
-    id: str
-    effect: str
-    capabilities: frozenset[str]
-    principal_roles: frozenset[str] = frozenset()
-
-
-@dataclass(frozen=True)
-class StandInPack:
-    rules: tuple[StandInRule, ...]
-    hard_deny_capabilities: frozenset[str] = frozenset()
 
 
 class ConsentRecords:
@@ -123,7 +110,7 @@ PAY = Capability(
 
 @dataclass
 class App:
-    """Stands in for ``AppSpec`` while its profile module is being written."""
+    """A claims desk, with the parts a fault may change."""
 
     capabilities: list[Capability] = field(default_factory=lambda: [READ, PAY])
     owner: str = "Director of Claims"
@@ -131,16 +118,36 @@ class App:
     requesters: frozenset[str] = frozenset({"claims_officer"})
     allowed: frozenset[str] | None = None
 
-    def spec(self) -> Any:
+    key_for: Mapping[str, Any] | None = None
+    """What an added rule reaches when it demands an idempotency key."""
+
+    def spec(self) -> AppSpec:
         ids = frozenset(c.id for c in self.capabilities)
-        rule = StandInRule(
-            "claims-work", "allow", ids if self.allowed is None else self.allowed, self.requesters
-        )
-        return SimpleNamespace(
+        rules = [
+            Rule(
+                "claims-work",
+                RuleEffect.ALLOW,
+                capabilities=ids if self.allowed is None else self.allowed,
+                principal_roles=self.requesters,
+            )
+        ]
+        if self.key_for is not None:
+            key = frozenset({Obligation.REQUIRE_IDEMPOTENCY_KEY})
+            rules.append(Rule("key", RuleEffect.REQUIRE, obligations=key, **self.key_for))
+        return AppSpec(
             name="claims-desk",
-            use_case=SimpleNamespace(owner=self.owner, review_by=self.review_by),
+            profile=load_profile("general"),
+            use_case=UseCase("U-1", "Claims", self.owner, "standard", self.review_by),
             capabilities=tuple(self.capabilities),
-            domain_packs=(StandInPack((rule,)),),
+            domain_packs=(
+                PolicyPack(
+                    "claims",
+                    "1",
+                    PackKind.DOMAIN,
+                    rules=tuple(rules),
+                    owns_domains=frozenset({"claims"}),
+                ),
+            ),
             fact_providers=(ConsentRecords(),),
         )
 
@@ -239,4 +246,9 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
         "same role": lambda: App(requesters=frozenset({"claims_officer", "claims_supervisor"})),
     },
     "CWL213": {"no rule": lambda: App(allowed=frozenset({"summarise_claim"}))},
+    "CWL214": {
+        "rule for the whole domain": lambda: App(key_for={"domains": frozenset({"claims"})}),
+        "rule by label": lambda: App(key_for={"labels": frozenset({"claim_file"})}),
+        "rule that names it": lambda: App(key_for={"capabilities": frozenset({READ.id})}),
+    },
 }

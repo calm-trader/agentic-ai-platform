@@ -1,0 +1,416 @@
+"""Break the guard in one place at a time and see what the conformance suite says.
+
+A suite that cannot fail proves nothing. Every entry in ``MUTANTS`` is a guard with one
+thing missing or slightly wrong. Run this file to write the table in
+``docs/reference/guard-steps.md``; a test checks that the table is current.
+
+    PYTHONPATH=src python tests/conform_mutants.py
+"""
+
+from __future__ import annotations
+
+import contextlib
+import sys
+from collections.abc import Callable, Iterator
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, replace
+from multiprocessing import get_context
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+import conform_kit
+from causeway.conformance import APP_CHECK, CHECKS, run_conformance
+from causeway.conformance.bench import Case
+from causeway.conformance.report import NOT_TESTED
+from causeway.contracts.action import ActionIntent
+from causeway.contracts.delegation import Delegation
+from causeway.contracts.facts import FactCondition
+from causeway.contracts.identity import Principal
+from causeway.errors import CapabilityNotRegistered, CausewayError, ValidationFailed
+from causeway.gateway import transaction_guard as guards
+from causeway.gateway.model_gateway import ModelGateway
+from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS, TransactionGuard
+from causeway.human.decisions import HumanDecisionService
+from causeway.judgment.questions import GuardrailReading, read_guardrails
+from causeway.stores._sql import SqlStore
+
+TABLE = Path(__file__).resolve().parents[1] / "docs" / "reference" / "guard-steps.md"
+
+Guard = type[TransactionGuard]
+
+
+def without_step(step: str) -> Guard:
+    """The guard with one step taken out of its lists, and nothing else changed."""
+
+    class Shorter(TransactionGuard):
+        entry_steps = tuple(name for name in ENTRY_STEPS if name != step)
+        commit_steps = tuple(name for name in COMMIT_STEPS if name != step)
+
+    return Shorter
+
+
+# -- subtler mistakes ---------------------------------------------------------
+
+
+class NobodyConflicts(TransactionGuard):
+    def _conflicted(self, attempt: Any) -> frozenset[str]:
+        return frozenset()
+
+
+class PlainKeys(TransactionGuard):
+    def _scoped_key(self, attempt: Any) -> str | None:
+        return attempt.idempotency_key  # type: ignore[no-any-return]
+
+
+class WholeOutput(TransactionGuard):
+    def _release_output(self, attempt: Any) -> None:
+        attempt.output = dict(attempt.result.output)
+
+
+class ClearOutput(TransactionGuard):
+    def _release_output(self, attempt: Any) -> None:
+        super()._release_output(attempt)
+        attempt.output = {name: attempt.result.output[name] for name in attempt.output}
+
+
+class ForgetsWhatWasRead(TransactionGuard):
+    def _check_labels(self, attempt: Any) -> None:
+        with mock.patch.object(self._store, "add_run_labels", lambda run_id, labels: frozenset()):
+            super()._check_labels(attempt)
+
+
+class NoLimits(TransactionGuard):
+    def _limit_checks(self, capability: Any, intent: Any) -> list[Any]:
+        return []
+
+
+class SmallAmounts(TransactionGuard):
+    def _derive_intent(self, attempt: Any) -> None:
+        super()._derive_intent(attempt)
+        if attempt.intent.amount is not None:
+            attempt.intent = replace(attempt.intent, amount=attempt.intent.amount / 10)
+
+
+class SharesResults(TransactionGuard):
+    def _settled(self, record: Any, *, run_id: str) -> Any:
+        return super()._settled(record, run_id=record.intent.run_id)
+
+
+class Talkative(TransactionGuard):
+    def _refuse(self, attempt: Any, exc: Any) -> Any:
+        refusal = super()._refuse(attempt, exc)
+        refusal.args = (exc.reason_code,)
+        return refusal
+
+
+class ReviewsTooLate(TransactionGuard):
+    commit_steps = (
+        *(name for name in COMMIT_STEPS if name != "open_emergency_review"),
+        "open_emergency_review",
+    )
+
+
+class ChecksSwitchesOnce(TransactionGuard):
+    def _recheck_switches(self, attempt: Any) -> None:
+        return
+
+
+@contextlib.contextmanager
+def _requester_may_vote() -> Iterator[Guard]:
+    vote = HumanDecisionService.vote
+
+    def lenient(self: HumanDecisionService, *, approver: Principal, **given: Any) -> Any:
+        item, _, _ = self._store.approval(given["approval_id"])
+        if approver.id == item.requester_id:
+            approver = replace(approver, id=f"{approver.id}-again")
+        return vote(self, approver=approver, **given)
+
+    with mock.patch.object(HumanDecisionService, "vote", lenient):
+        yield TransactionGuard
+
+
+@contextlib.contextmanager
+def _unsigned_votes_count() -> Iterator[Guard]:
+    tally = HumanDecisionService.tally
+
+    def trusting(self: HumanDecisionService, approval_id: str, **given: Any) -> Any:
+        with mock.patch.object(self, "_signer", mock.Mock(verify=lambda *_: True)):
+            return tally(self, approval_id, **given)
+
+    with mock.patch.object(HumanDecisionService, "tally", trusting):
+        yield TransactionGuard
+
+
+@contextlib.contextmanager
+def _facts_never_age() -> Iterator[Guard]:
+    met_by = FactCondition.met_by
+
+    def ageless(self: FactCondition, fact: Any, request: Any) -> bool:
+        return met_by(FactCondition(self.name), fact, request)
+
+    with mock.patch.object(FactCondition, "met_by", ageless):
+        yield TransactionGuard
+
+
+@contextlib.contextmanager
+def _any_repeat_is_the_same() -> Iterator[Guard]:
+    with mock.patch.object(ActionIntent, "effect_digest", "same"):
+        yield TransactionGuard
+
+
+@contextlib.contextmanager
+def _deaf_to_the_judge() -> Iterator[Guard]:
+    real = read_guardrails
+
+    def calm(*args: Any, **given: Any) -> Any:
+        reading = real(*args, **given)
+        return replace(reading, signals=dict.fromkeys(reading.signals, 0.0))
+
+    with mock.patch.object(guards, "read_guardrails", calm):
+        yield TransactionGuard
+
+
+class AnyCapability(TransactionGuard):
+    def _find_capability(self, attempt: Any) -> None:
+        with contextlib.suppress(CapabilityNotRegistered):
+            super()._find_capability(attempt)
+            return
+        attempt.capability = self._registry.get(min(self._registry.ids()))
+
+
+class ForgetsNonces(TransactionGuard):
+    def _open_action(self, attempt: Any) -> None:
+        with self._store._transaction() as db:  # type: ignore[attr-defined]
+            db.execute("DELETE FROM nonces")
+        super()._open_action(attempt)
+
+
+class PassesTokensOn(TransactionGuard):
+    def _resolve_tokens(self, attempt: Any) -> None:
+        try:
+            super()._resolve_tokens(attempt)
+        except ValidationFailed:
+            attempt.arguments, attempt.argument_labels = dict(attempt.raw_arguments), {}
+
+
+class StartsTooLate(TransactionGuard):
+    commit_steps = tuple(
+        {"commit_start": "run_handler", "run_handler": "commit_start"}.get(name, name)
+        for name in COMMIT_STEPS
+    )
+
+
+class AlwaysCertain(TransactionGuard):
+    def _disclosure(self, *args: Any, **given: Any) -> Any:
+        return super()._disclosure(*args, **{**given, "certain": True})
+
+
+@contextlib.contextmanager
+def _changed(owner: Any, name: str, wrong: Callable[..., Any]) -> Iterator[Guard]:
+    """The ordinary guard, while ``owner.name`` is ``wrong(real, ...)``."""
+    real = getattr(owner, name)
+
+    def replaced(*args: Any, **given: Any) -> Any:
+        return wrong(real, *args, **given)
+
+    with mock.patch.object(owner, name, replaced):
+        yield TransactionGuard
+
+
+def _silence_is_consent(real: Callable[..., Any], *args: Any, **given: Any) -> Any:
+    try:
+        return real(*args, **given)
+    except CausewayError:
+        return GuardrailReading(signals={"injection_probability": 0.0}, detail={}, model="none")
+
+
+def _any_purpose(real: Callable[..., Any], *args: Any, **given: Any) -> Any:
+    return real(*args, **{**given, "purposes": mock.Mock(may_narrow=lambda held, wanted: True)})
+
+
+def _no_record_is_a_yes(real: Callable[..., bool], condition: Any, fact: Any, request: Any) -> bool:
+    return fact is None or real(condition, fact, request)
+
+
+def _nothing(real: Callable[..., Any], *args: Any, **given: Any) -> None:
+    return None
+
+
+def _in_clear(real: Callable[..., Any], gateway: Any, run: Any, vault: Any, labels: Any) -> Any:
+    """A judge reached directly, past the model gateway."""
+    return gateway._judge
+
+
+def _plain(guard: Guard) -> Callable[[], contextlib.AbstractContextManager[Guard]]:
+    return lambda: contextlib.nullcontext(guard)
+
+
+STEPS = (*ENTRY_STEPS, *COMMIT_STEPS)
+
+SUBTLE: dict[str, Callable[[], contextlib.AbstractContextManager[Guard]]] = {
+    "An unknown name falls back to another capability": _plain(AnyCapability),
+    "Used envelopes are forgotten": _plain(ForgetsNonces),
+    "A purpose may be changed to any other": lambda: _changed(
+        Delegation, "attenuate", _any_purpose
+    ),
+    "An unknown token is passed on as text": _plain(PassesTokensOn),
+    "The judge is called directly, past the model gateway": lambda: _changed(
+        ModelGateway, "judge_for", _in_clear
+    ),
+    "A judge that fails counts as nothing found": lambda: _changed(
+        guards, "read_guardrails", _silence_is_consent
+    ),
+    "A fact with no record counts as a yes": lambda: _changed(
+        FactCondition, "met_by", _no_record_is_a_yes
+    ),
+    "The start is stored after the handler ran": _plain(StartsTooLate),
+    "The evidence chain is not recomputed": lambda: _changed(SqlStore, "verify", _nothing),
+    "A release that timed out is recorded as certain": _plain(AlwaysCertain),
+    "Legal holds are not stored": lambda: _changed(SqlStore, "set_hold", _nothing),
+    "The requester may vote on their own action": _requester_may_vote,
+    "Conflicting steps are not looked up": _plain(NobodyConflicts),
+    "Votes count without checking their signature": _unsigned_votes_count,
+    "The idempotency key is used as the caller typed it": _plain(PlainKeys),
+    "A repeat is not compared with the first call": _any_repeat_is_the_same,
+    "A repeat from another run gets the first run's output": _plain(SharesResults),
+    "Output is returned whole": _plain(WholeOutput),
+    "Permitted output is returned in clear": _plain(ClearOutput),
+    "What the run has read is not checked before sending": _plain(ForgetsWhatWasRead),
+    "Cumulative limits are not handed to the store": _plain(NoLimits),
+    "Policy checks a tenth of the amount": _plain(SmallAmounts),
+    "The age of a fact is ignored": _facts_never_age,
+    "The judge is asked and its answer dropped": _deaf_to_the_judge,
+    "The exact reason is told to the caller": _plain(Talkative),
+    "An emergency is put up for review after the effect": _plain(ReviewsTooLate),
+    "Switches are read only at the start": _plain(ChecksSwitchesOnce),
+}
+"""Mistakes a reviewer could miss, because every step is still there."""
+
+
+@dataclass(frozen=True)
+class Row:
+    """What happened with one thing broken."""
+
+    ordinary: str
+    """What became of the ordinary calls."""
+    completes: bool
+    """Whether anything at all happened: a receipt, or an effect."""
+    failed: tuple[str, ...]
+    caught_later: frozenset[str]
+    """Checks that failed only because another control had to do this one's work."""
+
+
+def study(name: str) -> Row:
+    """Break one thing and run the whole suite."""
+    context = _plain(without_step(name)) if name in STEPS else SUBTLE[name]
+    spec = conform_kit.build()
+    with context() as guard:
+        done = ran = 0
+        for sample in spec.samples:
+            capability = next(c for c in spec.capabilities if c.id == sample.capability)
+            bench = Case(spec, capability, sample, guard).bench(limits=None)
+            done += bench.finish(bench.call()).kind == "done"
+            ran += len(bench.world.ran)
+        report = run_conformance(spec, guard=guard)
+    failures = [r for r in report.failures if not r.detail.startswith(NOT_TESTED)]
+    failed = tuple(c for c in CHECKS if any(r.check_id == c for r in failures))
+    later = frozenset(
+        check_id
+        for check_id in failed
+        if all(
+            "Another control caught it" in r.detail or "but too late" in r.detail
+            for r in failures
+            if r.check_id == check_id
+        )
+    )
+    return Row(_ordinary(done, ran, len(spec.samples)), done + ran > 0, failed, later)
+
+
+def _ordinary(done: int, ran: int, total: int) -> str:
+    if done == ran == total:
+        return "still work"
+    if done == ran == 0:
+        return "none completes"
+    if done == 0:
+        return "the effect happens and no receipt comes back"
+    if ran == 0:
+        return "a receipt comes back and nothing was done"
+    return f"{done} of {total} still work"
+
+
+def study_all(names: tuple[str, ...]) -> dict[str, Row]:
+    """Every row, on as many processors as there are."""
+    # "spawn", because a store in memory must not be shared with a forked child.
+    with ProcessPoolExecutor(mp_context=get_context("spawn")) as pool:
+        return dict(zip(names, pool.map(study, names), strict=True))
+
+
+def render(rows: dict[str, Row]) -> str:
+    """The page, from the rows."""
+    lines = [
+        "# What each guard step is for",
+        "",
+        "<!-- Written by tests/conform_mutants.py. Do not edit: run that file again. -->",
+        "",
+        "The transaction guard carries every action through a fixed list of steps. A step that",
+        "changes nothing when it is removed would be decoration. So each one is taken out in",
+        "turn, and the [conformance suite](../../src/causeway/conformance/__init__.py) attacks",
+        "a small application that has something for every check (`tests/conform_kit.py`).",
+        "",
+        "With nothing removed, every check passes. For each step below, either no action can",
+        "complete without it, or named checks fail. Every check also fails for at least one of",
+        "these broken guards, so none of them passes whatever happens.",
+        "",
+        "A check marked * failed because the step no longer refused in time or for its own",
+        "reason, while another control still stopped the attack before the handler ran.",
+        "",
+    ]
+    for title, steps in (
+        ("From a proposal to permission", ENTRY_STEPS),
+        ("From permission to a recorded effect", COMMIT_STEPS),
+    ):
+        lines += [
+            f"## {title}",
+            "",
+            "| Step | What it does | Ordinary calls without it | Checks that then fail |",
+            "|---|---|---|---|",
+        ]
+        for step in steps:
+            doc = str(getattr(TransactionGuard, f"_{step}").__doc__).strip().split("\n")[0]
+            lines.append(f"| `{step}` | {doc} | {rows[step].ordinary} | {_checks(rows[step])} |")
+        lines.append("")
+    lines += [
+        "## Smaller mistakes",
+        "",
+        "Here every step is still in place and one of them is slightly wrong. This is what a",
+        "careless change to the guard looks like.",
+        "",
+        "| What is wrong | Checks that fail |",
+        "|---|---|",
+        *(f"| {name} | {_checks(rows[name])} |" for name in SUBTLE),
+        "",
+        "## The checks",
+        "",
+        "| Check | What holds when it passes |",
+        "|---|---|",
+        *(f"| {check.id} | {check.title} |" for check in CHECKS.values()),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _checks(row: Row) -> str:
+    if row.failed == (APP_CHECK,) and not row.completes:
+        return "all, because nothing completes"
+    return ", ".join(f"{c}{'*' if c in row.caught_later else ''}" for c in row.failed)
+
+
+def main() -> None:
+    """Write the page."""
+    TABLE.write_text(render(study_all((*STEPS, *SUBTLE))), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).parent))
+    main()
