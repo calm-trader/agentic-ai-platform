@@ -136,12 +136,16 @@ def demo(args: argparse.Namespace) -> Outcome:
 
 def _approve(platform: Platform) -> None:
     """Two invented people with the right authority, in case one is not enough."""
-    (item,) = platform.approvals.pending()
-    for number in range(item.requirement.quorum):
+    (waiting,) = platform.approvals.pending()
+    for number in range(waiting.quorum):
+        reviewer = f"demo-approver-{number + 1}"
+        item = platform.approvals.look(
+            waiting.approval_id, reader=reviewer, reason="to decide it"
+        )
         platform.approvals.vote(
             approval_id=item.approval_id,
             approver=Principal(
-                id=f"demo-approver-{number + 1}",
+                id=reviewer,
                 kind=PrincipalKind.HUMAN,
                 tenant=item.tenant,
                 roles=item.requirement.authority,

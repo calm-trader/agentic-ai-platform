@@ -79,8 +79,10 @@ class Desk:
 
     def approve(self, approval_id: str, *people: Principal) -> None:
         """Each person reads the packet and says yes."""
-        item = self.platform.store.approval(approval_id)[0]
         for approver in people:
+            item = self.platform.approvals.look(
+                approval_id, reader=approver.id, reason="to decide it"
+            )
             self.platform.approvals.vote(
                 approval_id=approval_id,
                 approver=approver,

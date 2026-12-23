@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Final
 
+from ..authority.signer import Signer
 from ..contracts.delegation import Delegation, SignedDelegation
 from ..contracts.evidence import EventDomain
 from ..contracts.identity import DataClass
@@ -27,6 +28,7 @@ from ..contracts.labels import LabelScheme
 from ..contracts.policy import PublicCode
 from ..contracts.store import EventDraft, Store
 from ..errors import ConfigurationError, ContractViolation, PolicyDenied
+from ..evidence.events import hidden_value_written, subject_ref
 from ..protect.egress import ProtectionRefused
 from ..protect.vault import TokenVault
 from .access import EnvelopeCheck, class_within, open_envelope
@@ -65,7 +67,7 @@ class MemoryEntry:
 
     key: str
     value: str = field(repr=False)
-    """In a returned entry: the text, or a token when ``labels`` is not empty."""
+    """In an entry that was read: the text, or a token when ``labels`` is not empty."""
     scope: MemoryScope
     owner: str
     """The run, person or case it belongs to; the tenant for enterprise entries."""
@@ -98,9 +100,14 @@ class MemoryPlane:
         store: Store | None = None,
         labels: LabelScheme | None = None,
         check: EnvelopeCheck | None = None,
+        signer: Signer | None = None,
     ) -> None:
         """``store`` receives an event for every access and supplies the run's
-        high-water mark. Without one the plane exists but refuses to be used."""
+        high-water mark. ``signer`` makes the keyed reference to the person a run is
+        about, so the access is in that person's history. Without a store the plane
+        exists but refuses to be used, and without a signer it refuses a run that is
+        about a person."""
+        self._signer = signer
         self._store = store
         self._labels = labels or LabelScheme()
         self._check = check
@@ -135,6 +142,10 @@ class MemoryPlane:
         owner = self._owner(body, scope, case_id, writing=True)
         self._same_run(body, vault)
         resolved, found = vault.resolve_tree({"value": value})
+        if matched := vault.take_silent_matches():
+            if self._signer is None:
+                raise ConfigurationError("memory needs the signer to record what was written")
+            self._evidence().append(hidden_value_written(self._signer, body, matched))
         carried = labels | found.get("value", frozenset())
         carried |= self._evidence().add_run_labels(body.run_id, frozenset())
         for label in sorted(carried):
@@ -161,9 +172,10 @@ class MemoryPlane:
         )
         self._record(body, MEMORY_WRITTEN, scope, {"operation": "write"}, {"key": key})
         self._entries.setdefault(owner, {})[key] = entry
-        # Shown as a reader would see it. Handing back the resolved text would let a
-        # run turn any token into its value by writing it down.
-        return _shown(entry, vault)
+        # The text as it was given, tokens and all. The resolved text would let a run turn
+        # any token into its value by writing it down, and a new token for the text would
+        # let it compare a guess with the token of the real value.
+        return replace(entry, value=value)
 
     def read(
         self,
@@ -351,14 +363,30 @@ class MemoryPlane:
                     **payload,
                 },
                 protected=protected,
+                subject_ref=self._subject_ref(body),
             )
         )
 
+    def _subject_ref(self, body: Delegation) -> str | None:
+        if not body.subject:
+            return None
+        if self._signer is None:
+            raise ConfigurationError(
+                "memory needs the signer, or its use would be missing from a person's history"
+            )
+        return subject_ref(self._signer, tenant=body.tenant, subject=body.subject)
+
 
 def _shown(entry: MemoryEntry, vault: TokenVault) -> MemoryEntry:
+    """An entry as the agent may read it. A note is an agent's own words, so its token
+    matches no other and a guess in it is not marked."""
+    written = entry.scope is not MemoryScope.ENTERPRISE
     if entry.labels:
-        return replace(entry, value=vault.protect_all(entry.value, entry.labels))
-    return replace(entry, value=str(vault.protect_tree({"value": entry.value}, {})["value"]))
+        return replace(
+            entry, value=vault.protect_all(entry.value, entry.labels, written=written)
+        )
+    view = vault.view({"value": entry.value}, {}, written=lambda _: written)
+    return replace(entry, value=str(view.data["value"]))
 
 
 def _denied(reason_code: str) -> PolicyDenied:

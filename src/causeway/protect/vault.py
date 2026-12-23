@@ -14,13 +14,20 @@ its tokens no longer resolve and an action that uses one is refused; the action
 record already holds resolved values, so an action that is waiting for approval is
 not affected. Anyone who can call ``resolve_tree`` can read the values, so an agent
 in its own process must be given tokens and never the vault.
+
+**Guessing.** A run can hold a value its agent has only seen as a token, or as nothing.
+If the vault reacted when the agent wrote that value, the agent could try birth dates
+until one of them was refused. So what an agent writes is compared only with values
+that were *shown* to it in clear. A match on any other value has no effect the agent can
+see. It is kept for ``take_silent_matches``, and ends up in evidence for a person to
+read. How long a call takes is not covered.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -50,6 +57,10 @@ _TOKEN_LIKE = re.compile(r"\[\s*([A-Za-z0-9_.\-]+)\s*:[^\]\n]{0,80}\]?")
 
 FieldLabels = Mapping[str, str] | Mapping[str, frozenset[str]]
 """Field name or dotted path, to the label or labels its value carries."""
+
+
+Path = tuple[str | int, ...]
+"""Where a piece of data sits: field names and list positions, from the outside in."""
 
 
 class Tagger(Protocol):
@@ -94,7 +105,7 @@ class _Span:
     marker: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _Known:
     """How to find one protected value again, however it is spaced."""
 
@@ -102,6 +113,15 @@ class _Known:
     needle: str = field(repr=False)
     numeric: bool
     labels: set[str] = field(default_factory=set)
+    shown: bool = False
+    """Whether the agent has read it in clear, and so could repeat it."""
+
+    def is_in(self, folded: str, digits: str) -> bool:
+        """Whether a text holds it. Takes the text folded, and its digits alone."""
+        # A plain substring test first: a run can hold thousands of values.
+        return self.needle in (digits if self.numeric else folded) and bool(
+            self.pattern.search(folded)
+        )
 
 
 class TokenVault:
@@ -114,8 +134,17 @@ class TokenVault:
         labels: LabelScheme,
         *,
         detectors: Mapping[str, str] | None = None,
+        on_label: Callable[[frozenset[str]], object] | None = None,
     ) -> None:
-        """``detectors`` maps a detector name to a label id; see ``detector_labels``."""
+        """``detectors`` maps a detector name to a label id; see ``detector_labels``.
+
+        ``on_label`` is told when a text the agent has already read turns out to hold a
+        protected value. The guard adds those labels to the run's mark.
+        """
+        self._on_label = on_label
+        self._shown_texts: dict[str, str] = {}
+        """What the agent read in clear, folded, to its digits alone."""
+        self._silent: set[str] = set()
         self._signer = signer
         self._run_id = run_id
         self._labels = labels
@@ -143,11 +172,12 @@ class TokenVault:
 
     # -- protecting -----------------------------------------------------------
 
-    def protect(self, value: Any, label: str) -> str:
+    def protect(self, value: Any, label: str, *, written: bool = False) -> str:
         """Swap ``value`` for its token, or for a marker if the label is withheld.
 
         The same value and label always give the same token within a run, so a model
-        can tell that two fields hold the same thing.
+        can tell that two fields hold the same thing. Not for a text the agent
+        ``written`` itself: its token must not match the one of a value it guessed.
         """
         declared = self._labels.get(label)
         held = self._entries.get(value) if isinstance(value, str) else None
@@ -158,22 +188,22 @@ class TokenVault:
             body = canonical_json(value)
         except CanonicalEncodingError as exc:
             raise ContractViolation("a protected value must be plain data") from exc
-        if declared.storable:
+        if declared.storable and not written:
             self._remember(value, label)
         if declared.fallback is Fallback.WITHHOLD or not declared.storable:
             return WITHHELD
-        return self._issue(value, body, declared, inner | {label})
+        return self._issue(value, body, declared, inner | {label}, written=written)
 
-    def protect_all(self, value: Any, labels: Iterable[str]) -> str:
+    def protect_all(self, value: Any, labels: Iterable[str], *, written: bool = False) -> str:
         """Protect one value that carries several labels, under the strictest of them."""
         every = frozenset(labels)
         if not every:
             raise ContractViolation("protect_all needs at least one label")
-        placeholder = self.protect(value, self._strictest(every))
+        placeholder = self.protect(value, self._strictest(every), written=written)
         entry = self._entries.get(placeholder)
         if entry is not None:
             self._entries[placeholder] = _Entry(entry.value, entry.label, entry.labels | every)
-            for label in every:
+            for label in every if not written else ():
                 self._remember(entry.value, label)
         return placeholder
 
@@ -200,8 +230,16 @@ class TokenVault:
         field_labels: FieldLabels,
         *,
         clear: frozenset[str] = frozenset(),
+        written: Callable[[Path], bool] = lambda _: False,
+        to_agent: bool = True,
     ) -> View:
-        """``protect_tree`` for a reader who may see the labels in ``clear``."""
+        """``protect_tree`` for a reader who may see the labels in ``clear``.
+
+        ``written`` says which parts the agent wrote. There only values it was shown are
+        recognised, and a shape such as a card number gets a token that matches no
+        other. ``to_agent=False`` is for a reader that writes nothing back, such as a
+        judge or a reviewer: what they read, the agent cannot repeat.
+        """
         for declared in field_labels.values():
             for label in _as_set(declared):
                 self._labels.get(label)
@@ -209,7 +247,7 @@ class TokenVault:
         # Learn every labelled value first, so a copy is caught wherever it sits.
         self._learn(data, field_labels, ())
         tally = _Tally()
-        rendered = self._render(data, field_labels, (), clear, tally)
+        rendered = self._render(data, field_labels, (), clear, tally, written, to_agent)
         return View(rendered, frozenset(tally.clear), tally.tokenised, tally.withheld)
 
     # -- resolving ------------------------------------------------------------
@@ -220,13 +258,15 @@ class TokenVault:
         """Put real values back, and say which labels each argument now carries.
 
         A whole-argument token keeps the value's type; one inside a sentence becomes
-        text. A known value written out in clear is found too, so a model that read a
-        number in one place cannot launder it by typing it instead of its token.
+        text. A value the agent read in clear is found too, so a model that read a
+        number in one place cannot launder it by typing it instead of its token. A value
+        it was never shown is not reported here; see ``take_silent_matches``.
 
         Raises ``ValidationFailed`` for a token this run did not issue and for a
         withheld marker. A guess is never passed through as text, because a system
         downstream would file the literal token as somebody's record.
         """
+        self._silent.clear()
         resolved: dict[str, Any] = {}
         labels: dict[str, frozenset[str]] = {}
         for name, value in arguments.items():
@@ -237,10 +277,21 @@ class TokenVault:
                 self._note_composed(value, resolved[name])
         return resolved, labels
 
+    def take_silent_matches(self) -> frozenset[str]:
+        """The labels of protected values that the arguments last resolved contained and
+        that the agent was never shown. A lucky guess, a hidden channel, or a person who
+        typed it in. For evidence only: anything the agent notices confirms the guess."""
+        found = frozenset(self._silent)
+        self._silent.clear()
+        return found
+
     # -- internals ------------------------------------------------------------
 
-    def _issue(self, value: Any, body: str, label: DataLabel, labels: frozenset[str]) -> str:
-        keyed = self._signer.tag("token", canonical_json([self._run_id, label.id, body]))
+    def _issue(
+        self, value: Any, body: str, label: DataLabel, labels: frozenset[str], *, written: bool
+    ) -> str:
+        origin = ["written"] if written else []
+        keyed = self._signer.tag("token", canonical_json([self._run_id, label.id, body, *origin]))
         # Hash the keyed tag so the token does not depend on how a signer formats it:
         # a constant prefix such as "v1:" would otherwise make tokens collide.
         letters = hashlib.sha256(keyed.encode()).hexdigest().translate(_TAG_LETTERS)
@@ -296,9 +347,29 @@ class TokenVault:
         key = " ".join(fold(_text(value))[0].split())
         if len(key) < MIN_KNOWN_LENGTH:
             return
-        if key not in self._known:
-            self._known[key] = _recognise(key)
-        self._known[key].labels.add(label)
+        known = self._known.get(key)
+        if known is None:
+            known = self._known[key] = _recognise(key)
+            known.shown = any(known.is_in(*text) for text in self._shown_texts.items())
+        if label in known.labels:
+            return
+        known.labels.add(label)
+        if known.shown and self._on_label is not None:
+            self._on_label(frozenset({label}))
+
+    def note_shown(self, text: str) -> None:
+        """Remember what the agent has just read, and every protected value in it. Call it
+        for text in clear that reaches the agent by another way than ``view``."""
+        folded = fold(text)[0]
+        if len(folded) < MIN_KNOWN_LENGTH or folded in self._shown_texts:
+            return
+        digits = _digits(folded)
+        self._shown_texts[folded] = digits
+        for known in self._known.values():
+            if not known.shown and known.is_in(folded, digits):
+                known.shown = True
+                if self._on_label is not None:
+                    self._on_label(frozenset(known.labels))
 
     def _note_composed(self, original: Any, resolved: Any) -> None:
         if (
@@ -351,31 +422,42 @@ class TokenVault:
         path: tuple[str | int, ...],
         clear: frozenset[str],
         tally: _Tally,
+        written: Callable[[Path], bool],
+        to_agent: bool,
     ) -> Any:
+        by_agent = written(path)
+
+        def scrub(text: str, context: str) -> str:
+            shown = self._scrub(text, context, clear, tally, by_agent=by_agent)
+            if to_agent and not by_agent:
+                self.note_shown(shown)
+            return shown
+
         labels = self._labels_at(field_labels, path)
         if labels:
             if labels - clear:
                 if self._is_composed(data):
-                    return self._scrub(self._composed[data.strip()], "", clear, tally)
+                    return scrub(self._composed[data.strip()], "")
                 return self._counted(self.protect_all(data, labels), tally)
             tally.clear.update(labels)
         if isinstance(data, Mapping):
             rendered: dict[Any, Any] = {}
             for key, child in data.items():
-                shown = self._scrub(str(key), "", clear, tally)
-                rendered[shown] = self._render(child, field_labels, (*path, str(key)), clear, tally)
+                rendered[scrub(str(key), "")] = self._render(
+                    child, field_labels, (*path, str(key)), clear, tally, written, to_agent
+                )
             return rendered
         if isinstance(data, (list, tuple, Set)):
             items = sorted(data, key=canonical_json) if isinstance(data, Set) else data
             return [
-                self._render(child, field_labels, (*path, index), clear, tally)
+                self._render(child, field_labels, (*path, index), clear, tally, written, to_agent)
                 for index, child in enumerate(items)
             ]
         if data is None or isinstance(data, bool):
             return data
         context = next((part for part in reversed(path) if isinstance(part, str)), "")
         text = _text(data)
-        shown = self._scrub(text, context, clear, tally)
+        shown = scrub(text, context)
         if isinstance(data, str):
             return shown
         # A number stays a number unless it turned out to be a protected value.
@@ -395,7 +477,9 @@ class TokenVault:
         key = " ".join(fold(value)[0].split())
         return key not in self._known
 
-    def _scrub(self, text: str, context: str, clear: frozenset[str], tally: _Tally) -> str:
+    def _scrub(
+        self, text: str, context: str, clear: frozenset[str], tally: _Tally, *, by_agent: bool
+    ) -> str:
         """Replace protected values found inside free text."""
         out: list[str] = []
         for piece, is_token in self._pieces(text):
@@ -404,7 +488,7 @@ class TokenVault:
                 continue
             cursor = 0
             hidden: list[_Span] = []
-            for span in self._find(piece, context):
+            for span in self._find(piece, context, by_agent=by_agent):
                 if span.marker is None and span.labels <= clear:
                     # Dropped before merging, or a readable chart that mentions one
                     # hidden number would be hidden with it.
@@ -415,7 +499,10 @@ class TokenVault:
                 out.append(piece[cursor : span.start])
                 if span.labels - clear:
                     found = piece[span.start : span.end]
-                    out.append(self._counted(self.protect_all(found, span.labels), tally))
+                    token = self.protect_all(
+                        found, span.labels, written=by_agent and not self._was_shown(found)
+                    )
+                    out.append(self._counted(token, tally))
                 else:
                     tally.withheld += 1
                     out.append(span.marker or "")
@@ -435,8 +522,12 @@ class TokenVault:
         pieces.append((text[cursor:], False))
         return pieces
 
-    def _find(self, text: str, context: str) -> list[_Span]:
-        spans = self._find_known(text)
+    def _was_shown(self, text: str) -> bool:
+        known = self._known.get(" ".join(fold(text)[0].split()))
+        return known is not None and known.shown
+
+    def _find(self, text: str, context: str, *, by_agent: bool) -> list[_Span]:
+        spans = self._find_known(text, shown_only=by_agent)
         for hit in detect(text, context=context):
             label = self._label_for(hit.detector)
             if label is None:
@@ -446,16 +537,22 @@ class TokenVault:
                 spans.append(_Span(hit.start, hit.end, frozenset({label})))
         return spans
 
-    def _find_known(self, text: str) -> list[_Span]:
+    def _find_known(self, text: str, *, shown_only: bool) -> list[_Span]:
+        """Where ``text`` holds a value of this run. ``shown_only`` for an agent's text."""
         folded, origin = fold(text)
-        digits = "".join(char for char in folded if char.isdigit())
-        return [
-            _Span(origin[match.start()], origin[match.end() - 1] + 1, frozenset(known.labels))
-            for known in self._known.values()
-            # A plain substring test first: a run can hold thousands of values.
-            if known.needle in (digits if known.numeric else folded)
-            for match in known.pattern.finditer(folded)
-        ]
+        digits = _digits(folded)
+        spans: list[_Span] = []
+        for known in self._known.values():
+            if not known.is_in(folded, digits):
+                continue
+            if shown_only and not known.shown:
+                self._silent.update(known.labels)
+                continue
+            spans += [
+                _Span(origin[match.start()], origin[match.end() - 1] + 1, frozenset(known.labels))
+                for match in known.pattern.finditer(folded)
+            ]
+        return spans
 
     def _resolve(self, name: str, value: Any, found: set[str]) -> Any:
         if isinstance(value, str):
@@ -474,7 +571,7 @@ class TokenVault:
         if isinstance(value, (list, tuple)):
             return [self._resolve(name, child, found) for child in value]
         if value is not None and not isinstance(value, bool):
-            for span in self._find_known(str(value)):
+            for span in self._find_known(str(value), shown_only=True):
                 found.update(span.labels)
         return value
 
@@ -487,7 +584,7 @@ class TokenVault:
                 out.append(_text(entry.value))
                 continue
             self._refuse_impostors(name, piece)
-            for span in self._find_known(piece):
+            for span in self._find_known(piece, shown_only=True):
                 found.update(span.labels)
             out.append(piece)
         return "".join(out)
@@ -500,6 +597,10 @@ class TokenVault:
             # "[SSN: kfb...]" with a letter dropped is a damaged token, not prose.
             if _display(match.group(1)) in self._names:
                 raise ValidationFailed(f"{name!r} holds a damaged token")
+
+
+def _digits(folded: str) -> str:
+    return "".join(char for char in folded if char.isdigit())
 
 
 def _as_set(labels: str | frozenset[str]) -> frozenset[str]:

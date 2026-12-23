@@ -120,14 +120,15 @@ class HostedSystemOne:
         the endpoint instead of being dropped on the floor.
         """
         wire = {key: question.to_wire() for key, question in questions.items()}
+        fault = ""
         try:
             response = self._client.system_one(state=state, questions=wire)
         except Exception as exc:
-            # A provider's error text often quotes the request, so neither the text
-            # nor the chained exception may reach a log through this one.
-            raise JudgmentUnavailable(
-                f"the hosted judge call failed ({type(exc).__name__})"
-            ) from None
+            fault = type(exc).__name__
+        if fault:
+            # A provider's error text often quotes the request. Raised outside "except",
+            # so that it does not reach a log through ``__context__`` either.
+            raise JudgmentUnavailable(f"the hosted judge call failed ({fault})")
 
         raw_answers = _get(response, "answers")
         if not raw_answers:

@@ -26,11 +26,13 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 from ..canonical import canonical_json
+from ..contracts.evidence import EventDomain
+from ..contracts.store import EventDraft
 from ..errors import ContractViolation
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..authority.signer import Signer
-    from ..contracts.store import EventDraft
+    from ..contracts.delegation import Delegation
 
 PLATFORM: Final = "platform"
 """Run and tenant id on events that belong to the deployment, not to one run."""
@@ -73,6 +75,7 @@ ACTION_STALE: Final = "tool.action_stale"
 
 # People
 APPROVAL_REQUESTED: Final = "human.approval_requested"
+PACKET_OPENED: Final = "human.packet_opened"
 VOTE_CAST: Final = "human.vote_cast"
 APPROVAL_EXPIRED: Final = "human.approval_expired"
 EMERGENCY_REVIEW_OPENED: Final = "human.emergency_review_opened"
@@ -84,6 +87,7 @@ MEMORY_WRITTEN: Final = "memory.written"
 
 # Data leaving, and access to restricted detail
 DISCLOSURE_RECORDED: Final = "disclosure.recorded"
+HIDDEN_VALUE_WRITTEN: Final = "protected.hidden_value_written"
 PROTECTED_READ: Final = "protected.read"
 PROTECTED_DISPOSED: Final = "protected.disposed"
 HOLD_SET: Final = "hold.set"
@@ -294,6 +298,7 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     ACTION_DUPLICATE: _ACTION | {"original_action_id"},
     ACTION_STALE: _ACTION | {"public_code"},
     APPROVAL_REQUESTED: _APPROVAL,
+    PACKET_OPENED: _APPROVAL | {"packet_digest"},
     VOTE_CAST: _APPROVAL | {"outcome", "auth_strength", "key_id"},
     APPROVAL_EXPIRED: _APPROVAL,
     EMERGENCY_REVIEW_OPENED: _APPROVAL | {"review_by"},
@@ -309,6 +314,8 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     DISCLOSURE_RECORDED: frozenset(
         {"capability", "capability_version", "purpose", "recipient_kind", "field_count", "certain"}
     ),
+    # Which label it was is restricted. The rest of the platform acts as if nothing happened.
+    HIDDEN_VALUE_WRITTEN: frozenset({"purpose"}),
     PROTECTED_READ: frozenset({"ref", "source_event_type", "source_sequence"}),
     PROTECTED_DISPOSED: frozenset(
         {"refs", "count", "action_ids", "action_count", "run_ids", "run_count", "disposed_class"}
@@ -331,6 +338,29 @@ def subject_ref(signer: Signer, *, tenant: str, subject: str) -> str:
     it, so two tenants' records about customer 1001 stay apart.
     """
     return signer.tag("subject", f"{tenant}|{subject}")
+
+
+def hidden_value_written(
+    signer: Signer, body: Delegation, labels: frozenset[str]
+) -> EventDraft:
+    """An agent wrote a protected value that this run never showed it.
+
+    One such event is often innocent: a person typed the value into the request. Many
+    from one person about one subject look like guessing. ``hidden_values_written``
+    counts them.
+    """
+    return EventDraft(
+        domain=EventDomain.TOOL,
+        event_type=HIDDEN_VALUE_WRITTEN,
+        run_id=body.run_id,
+        tenant=body.tenant,
+        actor=body.principal.id,
+        payload={"purpose": body.purpose},
+        protected={"labels": sorted(labels), "delegation_id": body.delegation_id},
+        subject_ref=(
+            subject_ref(signer, tenant=body.tenant, subject=body.subject) if body.subject else None
+        ),
+    )
 
 
 def open_fields(event_type: str) -> frozenset[str]:

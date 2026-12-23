@@ -76,7 +76,7 @@ class Clinic:
         outcome: DecisionOutcome = DecisionOutcome.APPROVED,
     ) -> None:
         """A person looks at the packet and votes."""
-        item, _, _ = self.platform.store.approval(approval_id)
+        item = self.platform.approvals.look(approval_id, reader=who.id, reason="to decide it")
         self.platform.approvals.vote(
             approval_id=approval_id,
             approver=who,

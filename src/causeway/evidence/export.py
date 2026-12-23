@@ -25,6 +25,7 @@ from .anchor import Anchor, check_contains
 from .chain import EMPTY, check_link, event_from_json
 
 FORMAT: Final = "causeway-evidence/1"
+_HEADER: Final = {"format", "events", "head"}
 
 
 def export_jsonl(
@@ -89,9 +90,13 @@ def verify_jsonl(
         raise SignatureInvalid("checking an anchor needs both the anchor and a signer")
     with Path(path).open(encoding="utf-8", newline="\n") as handle:
         lines = _records(handle)
-        header = next(lines, (None, ""))[0]
+        header, first = next(lines, (None, ""))
         if not isinstance(header, dict) or header.get("format") != FORMAT:
             raise EvidenceChainBroken("this is not a Causeway evidence export")
+        # A claim nobody vouches for must not travel in a file that "verifies". The text
+        # is compared too, for the same reason as below.
+        if header.keys() != _HEADER or canonical_json(header) != first:
+            raise EvidenceChainBroken("the first line says more than an export says")
         head = EMPTY
         hashes: dict[int, str] = {}
         for record, raw in lines:

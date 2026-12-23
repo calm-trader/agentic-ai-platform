@@ -94,10 +94,13 @@ class Office:
             else action.pending_approval_id
         )
         assert approval_id is not None
-        item, _, _ = self.platform.store.approval(approval_id)
+        official = self.person(name, role)
+        item = self.platform.approvals.look(
+            approval_id, reader=official.id, reason="to decide the case"
+        )
         self.platform.approvals.vote(
             approval_id=approval_id,
-            approver=self.person(name, role),
+            approver=official,
             outcome=DecisionOutcome.APPROVED,
             packet_digest=item.packet_digest,
             now=self.clock(),

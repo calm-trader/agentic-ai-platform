@@ -139,6 +139,7 @@ class Platform:
             models,
             active_store,
             profile.labels,
+            signer=active_signer,
             judge=judge or default_judge(),
             judge_model_id=judge_model_id,
         )
@@ -179,7 +180,9 @@ class Platform:
             approvals=approvals,
             guard=guard,
             retrieval=RetrievalGateway(spec.knowledge, labels=profile.labels, purposes=purposes),
-            memory=MemoryPlane(store=active_store, labels=profile.labels),
+            memory=MemoryPlane(
+                store=active_store, labels=profile.labels, signer=active_signer
+            ),
             clock=clock,
         )
 
@@ -201,12 +204,18 @@ class Platform:
         ``capabilities`` is the ceiling for the run and everything it spawns.
         ``subject`` ties the run to one patient, customer or claimant; leave it out
         only when the work is about nobody in particular.
+
+        A ``run_id`` that is already in use belongs to one person and one subject. Anyone
+        else is refused: they would share its tokens, and its history would name the
+        wrong person.
         """
         ceiling = self.registry.ids() if capabilities is None else capabilities
         unknown = sorted(ceiling - self.registry.ids())
         if unknown:
             raise ConfigurationError(f"unregistered capabilities: {unknown}")
         identifier = run_id or new_run_id()
+        if run_id is not None:
+            self._same_owner(run_id, principal, subject)
         delegation = self.issuer.root(
             principal=principal,
             workload=workload,
@@ -240,7 +249,26 @@ class Platform:
             domain=EventDomain.IDENTITY,
             by_principal=True,
         )
+        if run_id is not None:
+            # Two people can ask at the same moment and both find the id free. The chain
+            # puts them in order, and only the first one keeps it.
+            self._same_owner(run_id, principal, subject)
         return run
+
+    def _same_owner(self, run_id: str, principal: Principal, subject: str | None) -> None:
+        """Refuse a run id that somebody else, or a run about somebody else, holds."""
+        wanted = (
+            events.DELEGATION_MINTED,
+            principal.id,
+            principal.tenant,
+            events.subject_ref(self.signer, tenant=principal.tenant, subject=subject)
+            if subject
+            else None,
+        )
+        first = next(iter(self.store.events(run_id=run_id)), None)
+        held = first and (first.event_type, first.actor, first.tenant, first.subject_ref)
+        if run_id == events.PLATFORM or (held is not None and held != wanted):
+            raise ContractViolation("this run id is in use for another person or subject")
 
     def rejoin(
         self,

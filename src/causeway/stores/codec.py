@@ -98,10 +98,14 @@ def dumps(value: Any) -> str:
 
 def loads(text: str, expected: type[T]) -> T:
     """Decode ``text``, which must hold an ``expected``."""
+    value, fault = None, ""
     try:
         value = _decode(json.loads(text))
     except (ValueError, TypeError, KeyError, AttributeError, InvalidOperation) as exc:
-        raise ContractViolation(f"a stored {expected.__name__} cannot be read") from exc
+        fault = type(exc).__name__
+    if fault:
+        # Not chained: the original carries the text it failed on.
+        raise ContractViolation(f"a stored {expected.__name__} cannot be read ({fault})")
     if not isinstance(value, expected):
         raise ContractViolation(f"expected a stored {expected.__name__}")
     return value
