@@ -67,8 +67,9 @@ is an event, with who and why.
 |---|---|
 | Did the payment go out? | `platform.store.action(action_id).status`. If it is `unknown`, ask with `reconcile` |
 | Why was it refused? | `platform.why(action_id, reader=..., reason=...)` |
-| What did the approver see? | `platform.store.approval(approval_id)` returns the packet and the votes |
+| What did the approver see? | `platform.approvals.look(approval_id, reader=..., reason=...)` returns the packet and the votes. The look is recorded |
 | Who touched this person's data? | `history_for(store, subject_ref)` |
+| Is somebody guessing at hidden values? | `hidden_values_written(store)`. One or two are often a value the person typed. A long row is worth a question |
 | A record an auditor can check alone | [Hand evidence to an auditor](hand-evidence-to-an-auditor.md) |
 | Everything for an investigator | `forensic_package(store, run_id, reader=..., reason=...)` |
 | Is the record whole? | `causeway evidence verify --store FILE --anchor FILE --public-key KEY` |
@@ -99,7 +100,7 @@ connection needs work.
 |---|---|
 | Every hour, or more often | Take an anchor and send it to another place. How often is how much you can lose |
 | Every day | Unknown and unverified actions. Emergency reviews that are open |
-| Every week | Refusals by reason. Approvals per person. Approvals that ran out without an answer |
+| Every week | Hidden values written, by person. Refusals by reason. Approvals per person. Approvals that ran out without an answer |
 | Every quarter | Check an old anchor. Use a switch in a drill. Read twenty approvals with the people who gave them |
 | At `review_by` | Decide if the use case should go on. In production the platform does not start after that date |
 

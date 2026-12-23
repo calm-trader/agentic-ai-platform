@@ -39,7 +39,7 @@ Juniper Clinic. All people, organisations and data are invented.
 
  5. A coordinator asks for a refill, and a prescriber decides.
     Waited, a prescriber approved, one refill went out. The order itself is unchanged.
-    Evidence: 9 events, chain verified.
+    Evidence: 10 events, chain verified.
 
  6. The agent tries to change a dose, for a physician who could.
     Refused (prohibited_autonomy). No role, approval or emergency opens this.
@@ -47,15 +47,15 @@ Juniper Clinic. All people, organisations and data are invented.
 
  7. A coordinator's message waits for a licensed clinician, then goes out with a notice.
     Sent after review. The agent wrote a token, the reviewer and the patient saw the date, and code added the AI notice.
-    Evidence: 13 events, chain verified.
+    Evidence: 14 events, chain verified.
 
  8. The release desk sends records under a signed authorization.
     Released after a privacy officer agreed. A disclosure record says who, what and why.
-    Evidence: 15 events, chain verified.
+    Evidence: 16 events, chain verified.
 
  9. The patient withdraws the authorization after the approval, before the release.
     Stopped. The approval was valid, but the authorization no longer was. Nothing left.
-    Evidence: 13 events, chain verified.
+    Evidence: 14 events, chain verified.
 
 10. Part 2 records: refused without the relationship, opened in an emergency, reviewed.
     Opened for the clinician, not for the agent, and a review is due. The same run asked for another patient: refused (subject_mismatch).
