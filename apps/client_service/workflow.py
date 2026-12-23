@@ -29,7 +29,6 @@ def _open(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
             "customer_id": state["customer_id"],
             "transaction_id": state["transaction_id"],
             "reason": state["reason"],
-            "statement": state["statement"],
         },
         key=f"{run.run_id}:open",
     )
@@ -85,7 +84,7 @@ def _done(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
 
 DISPUTE_JOURNEY = Workflow(
     id="dispute-journey",
-    version="1",
+    version="2",
     start="open",
     description="Open a dispute, give bounded credit, and tell the customer",
     steps=(
@@ -121,21 +120,14 @@ def refuse_card_secrets(text: str) -> None:
         raise ValidationFailed("the text contains something that may not be kept")
 
 
-def start_dispute(
-    run: AgentRun, *, customer_id: str, transaction_id: str, reason: str, statement: str
-) -> RunState:
+def start_dispute(run: AgentRun, *, customer_id: str, transaction_id: str, reason: str) -> RunState:
     """Begin the journey.
 
-    The runner writes the starting state to the store before the first step runs. So a
-    card security code has to be refused here, before the runner sees the text.
+    The runner writes the starting state to the store before the first step checks it. So
+    an agent that puts the customer's words where a code belongs could leave a card
+    security code on disk. It is refused here, before the runner sees any of it.
     """
-    refuse_card_secrets(statement)
-    return WorkflowRunner(DISPUTE_JOURNEY).start(
-        run,
-        initial={
-            "customer_id": customer_id,
-            "transaction_id": transaction_id,
-            "reason": reason,
-            "statement": statement,
-        },
-    )
+    initial = {"customer_id": customer_id, "transaction_id": transaction_id, "reason": reason}
+    for value in initial.values():
+        refuse_card_secrets(value)
+    return WorkflowRunner(DISPUTE_JOURNEY).start(run, initial=initial)

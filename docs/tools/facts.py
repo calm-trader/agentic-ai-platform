@@ -358,7 +358,7 @@ _FIELDS = {
         "fallback": "What a model without clearance sees: a token it can pass on, or `[withheld]`",
         "storable": "`false` refuses the value everywhere and keeps it nowhere",
         "obligations": "Added to every action that touches the label",
-        "marking": "The banner for documents with this data. Your code prints it. Nothing checks it",
+        "marking": "The banner for documents with this data. Your code prints it, nothing checks",
         "source": "The control behind it. An `id` in `controls.json`",
     },
     "purpose": {

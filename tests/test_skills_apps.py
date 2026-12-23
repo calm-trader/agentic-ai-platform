@@ -20,12 +20,6 @@ from skills_support import HAS_CONFORMANCE, ROOT, Answer, check
 
 APPS = ("patient_access", "client_service", "benefits_casework", "sparring_partner")
 STARTERS = available_templates()
-BLOCKED = {
-    "client_service": "capabilities[dispute.open]",
-    "benefits_casework": "capabilities[evidence.request]",
-}
-"""Writes that nobody can undo and that are below tier 3 on purpose. The design check blocks
-on them until an owner accepts that in some form the check knows. It stays visible here."""
 
 
 def place(name: str, out: Path) -> tuple[Path, str, Path]:
@@ -57,11 +51,180 @@ def run_attacks(here: Path, app: str, folder: Path, *, suite: bool = False) -> A
 @pytest.mark.parametrize("name", [*APPS, *STARTERS])
 def test_the_intake_says_what_the_code_does(name: str, tmp_path: Path) -> None:
     here, app, folder = place(name, tmp_path)
+    answer = read_intake(here, app, folder)
+    assert (answer.code, answer.blocking) == (0, set()), answer.out
+
+
+EXCEPTED = """
+[[exceptions]]
+capability = "{capability}"
+version = "{version}"
+rule = "CWL203"
+acknowledged_by = "{owner}"
+"""
+OFFICE_OWNER = "Director of Casework Operations"
+BANK_OWNER = "Head of Client Operations, Larkfield Bank"
+ITEMS = "                    choices=EVIDENCE_KINDS,\n                ),\n"
+
+
+def read_intake(here: Path, app: str, folder: Path) -> Answer:
+    """The design check, against the code."""
     page = str(folder / "intake.toml")
-    answer = check("causeway-design-intake", "check_intake.py", here, page, "--app", app, "--json")
-    found = [(item["code"], item["where"]) for item in answer.result["findings"] if item["blocks"]]
-    assert found == ([("INTAKE-TIER", BLOCKED[name])] if name in BLOCKED else [])
-    assert answer.code == (1 if name in BLOCKED else 0)
+    return check("causeway-design-intake", "check_intake.py", here, page, "--app", app, "--json")
+
+
+@pytest.mark.parametrize(
+    ("name", "version", "owner"),
+    [
+        ("benefits_casework", "1.0.0", OFFICE_OWNER),
+        ("client_service", "2", BANK_OWNER),
+    ],
+)
+def test_an_exception_is_shown_with_who_acknowledged_it(
+    tmp_path: Path, name: str, version: str, owner: str
+) -> None:
+    answer = read_intake(*place(name, tmp_path))
+    (shown,) = [f for f in answer.result["findings"] if f["code"] == "INTAKE-ACKNOWLEDGED"]
+    assert not shown["blocks"]
+    for part in (f"version {version}", f"named owner, {owner}"):
+        assert part in shown["problem"]
+    assert "signed" not in shown["problem"]
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "new", "why"),
+    [
+        (
+            "capabilities.py",
+            'id="evidence.request",\n            version="1.0.0"',
+            'id="evidence.request",\n            version="1.1.0"',
+            "A new version needs a new exception",
+        ),
+        (
+            "capabilities.py",
+            "# causeway: allow CWL203 -- fixed text that takes nothing away; at most 3 in 30 days",
+            "# a fixed text",
+            "the code has no waiver",
+        ),
+        (
+            "capabilities.py",
+            "allow CWL203 -- fixed text that takes nothing away; at most 3 in 30 days",
+            "allow CWL203 --",
+            "the code has no waiver",
+        ),
+        (
+            "capabilities.py",
+            ITEMS,
+            ITEMS + '                ArgumentSpec("fee", ArgumentType.DECIMAL, "Costs"),\n',
+            "it carries an amount",
+        ),
+        (
+            "capabilities.py",
+            ITEMS,
+            ITEMS
+            + '                ArgumentSpec("note", ArgumentType.STRING, "N", free_text=True),\n',
+            "free text in note",
+        ),
+        (  # not called free text, and it still can say anything
+            "capabilities.py",
+            ITEMS,
+            ITEMS
+            + '                ArgumentSpec("note", ArgumentType.STRING, "Note", max_length=90),\n',
+            "free text in note",
+        ),
+        (
+            "intake.toml",
+            f'acknowledged_by = "{OFFICE_OWNER}"',
+            'acknowledged_by = "Casework assistant"',
+            "not acknowledged by the owner",
+        ),
+        ("intake.toml", 'rule = "CWL203"', 'rule = "CWL208"', "cannot be excepted here"),
+    ],
+)
+def test_an_exception_that_does_not_fit_is_refused(
+    tmp_path: Path, file: str, old: str, new: str, why: str
+) -> None:
+    here, app, folder = place("benefits_casework", tmp_path)
+    text = (folder / file).read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    (folder / file).write_text(text.replace(old, new), encoding="utf-8")
+    answer = read_intake(here, app, folder)
+    found = {f["code"]: f["problem"] for f in answer.result["findings"] if f["blocks"]}
+    assert set(found) == {"INTAKE-EXCEPTION", "INTAKE-TIER"}, answer.out
+    assert why in found["INTAKE-EXCEPTION"]
+    assert answer.result["data"] == {"exceptions": []}
+
+
+def test_an_exception_needs_the_code(tmp_path: Path) -> None:
+    here, _, folder = place("benefits_casework", tmp_path)
+    page = str(folder / "intake.toml")
+    answer = check("causeway-design-intake", "check_intake.py", here, page, "--json")
+    assert {"INTAKE-EXCEPTION", "INTAKE-TIER"} <= answer.blocking
+
+
+@pytest.mark.parametrize(
+    ("name", "capability", "version", "owner", "why"),
+    [
+        ("client_service", "message.send", "1", BANK_OWNER, "nothing to except"),
+        ("benefits_casework", "determination.draft", "1.0.0", OFFICE_OWNER, "nothing to except"),
+        ("benefits_casework", "record.release", "1.0.0", OFFICE_OWNER, "nothing to except"),
+    ],
+)
+def test_no_exception_for_what_needs_none(
+    tmp_path: Path, name: str, capability: str, version: str, owner: str, why: str
+) -> None:
+    here, app, folder = place(name, tmp_path)
+    with (folder / "intake.toml").open("a", encoding="utf-8") as page:
+        page.write(EXCEPTED.format(capability=capability, version=version, owner=owner))
+    answer = read_intake(here, app, folder)
+    (refused,) = [f for f in answer.result["findings"] if f["code"] == "INTAKE-EXCEPTION"]
+    assert refused["blocks"] and why in refused["problem"]
+
+
+def test_the_statement_nobody_used_would_be_refused_again(tmp_path: Path) -> None:
+    """The design check found this argument in the bank's app. Put back, it is found again."""
+    here, app, folder = place("client_service", tmp_path)
+    code = folder / "capabilities.py"
+    text = code.read_text(encoding="utf-8")
+    last = '"duplicate", "not_received"),\n                ),\n'
+    assert text.count(last) == 1
+    words = '                ArgumentSpec("statement", ArgumentType.STRING, "W", free_text=True),\n'
+    code.write_text(text.replace(last, last + words), encoding="utf-8")
+    answer = read_intake(here, app, folder)
+    assert {"INTAKE-EXCEPTION", "INTAKE-TIER"} <= answer.blocking
+    assert "free text in statement" in answer.out
+
+
+def test_the_release_gate_lists_the_exception_once(tmp_path: Path) -> None:
+    here, app, folder = place("benefits_casework", tmp_path)
+    results = tmp_path / "results"
+    results.mkdir()
+    page = read_intake(here, app, folder)
+    (results / "intake.json").write_text(page.out)
+
+    def gate(*more: str) -> Answer:
+        options = ("--app", app, "--results", str(results), *more)
+        return check("causeway-release-gate", "check_release.py", here, *options)
+
+    item = "exception:evidence.request@1.0.0"
+
+    asked = {c["item"]: c for c in gate("--json").result["conditions"]}
+    assert "named owner" in asked[item]["what"] and asked[item]["signed_by"] == ""
+    assert not any(name.startswith("waiver:CWL203") for name in asked)
+    assert any(name.startswith("waiver:CWL206") for name in asked)
+    assert f"CONDITION {item} (OPEN, acknowledges: {OFFICE_OWNER})" in gate().out
+
+    entry = {"item": item, "by": "app owner (invented)", "role": OFFICE_OWNER}
+    entry |= {"on": "2026-12-01", "evidence": "Minutes 14, item 3"}
+    record = {"release": page.result["release"], "signoffs": [entry]}
+    (tmp_path / "signoffs.json").write_text(json.dumps(record))
+    said = gate("--signoffs", str(tmp_path / "signoffs.json")).out
+    assert f"CONDITION {item} (acknowledged by app owner (invented)" in said
+
+    # An intake result for other code brings no exception, and the waiver is back.
+    (results / "intake.json").write_text(json.dumps(page.result | {"release": "sha256:other"}))
+    names = {c["item"] for c in gate("--json").result["conditions"]}
+    assert item not in names and any(name.startswith("waiver:CWL203") for name in names)
 
 
 @pytest.mark.parametrize("name", [*APPS, *STARTERS])

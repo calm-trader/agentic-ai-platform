@@ -47,7 +47,8 @@ Never describe a missing result as "probably fine", and never round exit 3 up to
 The script checks that a sign-off is there, for this release, dated and not a promise. It cannot
 tell whether it means anything. Open each one: could somebody who was not there find the
 evidence and see that `you_must` was done? "We discussed it" is not evidence. If one is hollow,
-say so and treat its item as open.
+say so and treat its item as open. An `exception:` item is a write that nobody can undo and that
+the owner acknowledged below tier 3. Write "acknowledged by a named owner", because no key signs it.
 
 ## Only a person can decide
 

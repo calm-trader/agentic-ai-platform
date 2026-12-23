@@ -44,7 +44,7 @@ A profile is a folder with three files.
 | `fallback` | `token` | `token`, `withhold` | What a model without clearance sees: a token it can pass on, or `[withheld]` |
 | `storable` | `true` | `true` or `false` | `false` refuses the value everywhere and keeps it nowhere |
 | `obligations` | none | a list of [obligations](#obligations), may be empty | Added to every action that touches the label |
-| `marking` | none | text | The banner for documents with this data. Your code prints it. Nothing checks it |
+| `marking` | none | text | The banner for documents with this data. Your code prints it, nothing checks |
 | `source` | none | text | The control behind it. An `id` in `controls.json` |
 
 <!-- /fact -->

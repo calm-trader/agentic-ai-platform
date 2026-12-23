@@ -42,8 +42,6 @@ because capability names appear in evidence many people can read."""
 DAY: Final = timedelta(days=1)
 MONTH: Final = timedelta(days=30)
 
-CONTACT: Final = frozenset({"npi", "email", "us_phone"})
-
 _REPORT_WORDS = re.compile(
     r"\bs\W?a\W?r\W?s?\b|suspicious\W+(?:activity|transaction)s?\W+(?:report|filing)|\bfin\W?cen\b"
     r"|money\W+laundering",
@@ -185,12 +183,14 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
     return (
         # causeway: allow CWL203 -- a customer's notice is recorded at once, not after a review
         # causeway: allow CWL206 -- the credit it makes possible needs a manager of its own
+        # Version 1 also took the customer's own words, and nothing here read them. The bank's
+        # own dispute form holds them, so version 2 does not ask for a second copy.
         Capability(
             id=DISPUTE,
-            version="1",
+            version="2",
             owner="dispute-operations",
             domain="servicing",
-            summary="Open a dispute on a customer's transaction",
+            summary="Open a dispute. The customer's own words stay on the bank's dispute form",
             risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
             arguments=(
                 CUSTOMER,
@@ -200,14 +200,6 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
                     ArgumentType.ENUM,
                     "What the customer says went wrong",
                     choices=("unauthorised", "wrong_amount", "duplicate", "not_received"),
-                ),
-                ArgumentSpec(
-                    "statement",
-                    ArgumentType.STRING,
-                    "The customer's account of it, in their words",
-                    max_length=2000,
-                    accepts_labels=CONTACT,
-                    free_text=True,
                 ),
             ),
             bindings=ArgumentBindings(subject="customer_id", resource="transaction_id"),

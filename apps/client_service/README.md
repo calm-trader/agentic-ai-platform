@@ -33,8 +33,12 @@ PYTHONPATH=src python -m pytest tests/test_app_client_service.py
 `intake.toml` is the page an owner would agree to, `policy_cases.json` is who gets a yes and who
 gets a no, and `attacks/` tries to break the promises. The skills in `skills/` check all three.
 
-The intake check blocks here on `dispute.open`: it cannot be undone, and it is below tier 3. That
-is deliberate, because a customer's notice must be recorded at once. An owner has to accept it.
+`dispute.open` cannot be undone, and it is below tier 3 on purpose, because a customer's notice must
+be recorded at once. The intake lists that as an exception, acknowledged by the (invented) owner for
+version 2 only.
+
+The design intake skill found that version 1 took the customer's statement as free text and nothing
+used it. It was taken out, and the bank's own dispute form holds the customer's words.
 
 The stories include a payment split into pieces, one person trying both halves of a wire, two approved wires racing for the last of a limit, and bank details changed after approval.
 

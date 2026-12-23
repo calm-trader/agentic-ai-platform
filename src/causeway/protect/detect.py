@@ -94,7 +94,7 @@ _CODE_NAME = (
     r"\b(?:c\W?v\W?[vc]\W?2?|c\W?i\W?d|csc"
     r"|(?:security|verification)\W+(?:code|value|number))\b"
 )
-_CODE_LINK = r"(?:\W|is|was|on|the|back|of|my|card|number|code|for|as){0,12}"
+_CODE_LINK = r"(?:\W|is|was|on|the|back|of|my|your|his|her|their|our|card|number|code|for|as){0,12}"
 """Only small words may stand between a code and its name. Any looser, and "they asked
 for my security code and took 180 dollars" would match."""
 _CODE_DIGITS = r"(?<!\d)(\d(?:\W?\d){2,3})\b"
