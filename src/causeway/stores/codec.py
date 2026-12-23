@@ -23,8 +23,9 @@ from collections.abc import Mapping, Set
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from enum import Enum
-from types import ModuleType
-from typing import Any, Final, TypeVar
+from functools import cache
+from types import ModuleType, NoneType, UnionType
+from typing import Any, Final, TypeVar, Union, get_args, get_origin, get_type_hints
 
 from ..canonical import CanonicalEncodingError, to_rfc3339
 from ..contracts import (
@@ -163,6 +164,27 @@ def _registered(kind: type[Any]) -> str:
     return kind.__name__
 
 
+@cache
+def _hints(kind: type[Any]) -> Mapping[str, Any]:
+    return get_type_hints(kind)
+
+
+def _fits(hint: Any, value: Any) -> bool:
+    """Whether ``value`` is an enum where the record asks for one. A digest writes an enum and
+    its text the same, so a signed "denied" that came back as text would still verify, and
+    every ``is DENIED`` would miss it."""
+    if isinstance(hint, type) and issubclass(hint, Enum):
+        return isinstance(value, hint)
+    inner = get_args(hint)
+    if isinstance(hint, UnionType) or get_origin(hint) is Union:
+        return any(_fits(one, value) for one in inner if one is not NoneType or value is None)
+    if hint is NoneType:
+        return value is None
+    if isinstance(value, (tuple, Set)) and inner:
+        return all(_fits(inner[0], item) for item in value)
+    return True
+
+
 def _decode(value: Any) -> Any:
     if isinstance(value, list):
         return [_decode(item) for item in value]
@@ -172,7 +194,11 @@ def _decode(value: Any) -> Any:
         kind = STORABLE[value["$type"]]
         if not dataclasses.is_dataclass(kind):
             raise ValueError("not a record type")
-        return kind(**{key: _decode(item) for key, item in value["fields"].items()})
+        fields = {key: _decode(item) for key, item in value["fields"].items()}
+        for name, hint in _hints(kind).items():
+            if name in fields and not _fits(hint, fields[name]):
+                raise TypeError("not the enum it should be")
+        return kind(**fields)
     tag = next((key for key in value if key.startswith("$")), None)
     if tag is None:
         return {key: _decode(item) for key, item in value.items()}

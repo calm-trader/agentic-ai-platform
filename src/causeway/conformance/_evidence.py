@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..canonical import canonical_json
+from ..contracts.evidence import EvidenceEvent
 from ..contracts.policy import Obligation
 from ..contracts.store import ActionStatus
 from ..errors import ContractViolation, EvidenceChainBroken
@@ -222,7 +223,11 @@ def _disclosure(bench: Bench, run_id: str, *, certain: bool) -> dict[str, Any]:
         f"{what}: the record does not say whether it is certain",
     )
     return dict(
-        store.protected(str(found[0].protected_ref), reader="conformance", reason="check record")
+        store.protected(
+            str(found[0].protected_ref),
+            reader=bench.auditor(found[0].tenant),
+            reason="check record",
+        )
     )
 
 
@@ -263,7 +268,7 @@ def disposal(case: Case) -> str:
             if event.event_type != events.ACTION_PROPOSED:
                 continue
             require(
-                _readable(bench, str(event.protected_ref)) is readable,
+                _readable(bench, event) is readable,
                 "protected detail under a hold is gone"
                 if readable
                 else "protected detail outlived its period",
@@ -271,9 +276,11 @@ def disposal(case: Case) -> str:
     return f"disposed of {kept_for!r}, kept what was on hold, and the chain still verifies"
 
 
-def _readable(bench: Bench, ref: str) -> bool:
+def _readable(bench: Bench, event: EvidenceEvent) -> bool:
     try:
-        bench.platform.store.protected(ref, reader="conformance", reason="check disposal")
+        bench.platform.store.protected(
+            str(event.protected_ref), reader=bench.auditor(event.tenant), reason="check disposal"
+        )
     except ContractViolation:
         return False
     return True

@@ -35,6 +35,7 @@ from store_helpers import (
     check,
     draft,
     proposed,
+    reader,
     receipt_for,
     record,
     started,
@@ -529,13 +530,17 @@ def test_a_protected_read_is_recorded(store: AnyStore) -> None:
     )
     assert event.protected_ref is not None
     ref = event.protected_ref
-    for reader, reason in (("", "audit"), ("a.diallo", " ")):
+    for who, reason in (
+        (reader(), " "),
+        (reader(tenant="southwind"), "audit"),
+        (reader(tenant=events.PLATFORM), "audit"),
+    ):
         unchanged(
             store,
-            lambda reader=reader, reason=reason: store.protected(ref, reader=reader, reason=reason),
+            lambda who=who, reason=reason: store.protected(ref, reader=who, reason=reason),
             ContractViolation,
         )
-    assert store.protected(ref, reader="a.diallo", reason="case 7 review") == {"pin": "1234"}
+    assert store.protected(ref, reader=reader(), reason="case 7 review") == {"pin": "1234"}
     read = store.events()[-1]
     assert (read.event_type, read.actor, read.subject_ref) == (
         events.PROTECTED_READ,
@@ -566,7 +571,7 @@ def test_disposal_leaves_the_chain_whole(store: AnyStore, clock: Clock) -> None:
 
     def readable(ref: str) -> bool:
         try:
-            store.protected(ref, reader="a.diallo", reason="test")
+            store.protected(ref, reader=reader(), reason="test")
         except ContractViolation:
             return False
         return True

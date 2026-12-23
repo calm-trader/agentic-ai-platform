@@ -116,10 +116,11 @@ build a control on it.
 | Part | Holds | Who can read it |
 |---|---|---|
 | Open | Ids, codes, counts, times. A fixed list for each kind of event | Whoever can read the store |
-| Protected | Arguments, exact reasons, facts, results | `store.protected()` asks for a name and a reason. Each read is an event |
-| Approval packet | What the approver is shown, in clear | `platform.approvals.look()` asks for a name and a reason. Each look is an event, and nobody can vote without one |
+| Protected | Arguments, exact reasons, facts, results | `store.protected()` asks who signed in and why, and refuses another tenant. Each read is an event |
+| Approval packet | What the approver is shown, in clear | `platform.approvals.look()` asks the same, and refuses another tenant. Each look is an event, and nobody can vote without one |
 
-The queue, `platform.approvals.pending()`, shows no values. The guard reads packets for its own work
+The queue, `platform.approvals.pending(reader=...)`, shows no values, and only the reader's own tenant.
+Which roles of that tenant may read any of this is for your screen to decide. The guard reads packets for its own work
 without an event, through `store.approval()`. Your own screens should use `look`.
 
 A field that is not on the list for its event is an error, not a warning. In 0.1 a social security number

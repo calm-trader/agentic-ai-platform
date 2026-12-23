@@ -35,11 +35,12 @@ def start(shop: Shop, customer: str = "CUS-1001") -> AgentRun:
 def approve(run: AgentRun) -> None:
     """A second person looks at the waiting refund and agrees."""
     approvals = run.platform.approvals
-    (waiting,) = approvals.pending()
-    item = approvals.look(waiting.approval_id, reader="approver-1", reason="to decide it")
+    approver = staff("approver-1", "refund_approver")
+    (waiting,) = approvals.pending(reader=approver)
+    item = approvals.look(waiting.approval_id, reader=approver, reason="to decide it")
     approvals.vote(
         approval_id=item.approval_id,
-        approver=staff("approver-1", "refund_approver"),
+        approver=approver,
         outcome=DecisionOutcome.APPROVED,
         packet_digest=item.packet_digest,
         now=datetime.now(UTC),

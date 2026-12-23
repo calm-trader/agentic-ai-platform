@@ -224,7 +224,7 @@ def test_an_emptied_index_hides_nothing(lived: Any) -> None:
         assert store.events(run_id=run_id) == ()  # the attack works on the query
         assert len(history_for(store, ref(clinic))) == 1
         assert len(reconstruct(store, run_id).timeline) == 5
-        package = forensic_package(store, run_id, reader="auditor", reason="incident")
+        package = forensic_package(store, run_id, reader=PRIVACY_OFFICER, reason="incident")
         assert package["event_count"] == 5
 
 
@@ -458,12 +458,14 @@ def waiting() -> tuple[Platform, AgentRun, ApprovalRequired]:
 def test_whoever_opens_a_packet_is_in_the_persons_history(waiting: Any) -> None:
     clinic, _, pause = waiting
     before = told(clinic)
-    item = clinic.approvals.look(pause.approval_id, reader="privacy-yun", reason="to decide")
+    item = clinic.approvals.look(pause.approval_id, reader=PRIVACY_OFFICER, reason="to decide")
     assert item.packet.subject == "PT-1001"
     assert told(clinic) == [*before, ("privacy-yun", "opened_for_review")]
     opened = clinic.store.events()[-1]
     assert "to decide" not in str(opened.payload)
-    detail = clinic.store.protected(str(opened.protected_ref), reader="auditor", reason="audit")
+    detail = clinic.store.protected(
+        str(opened.protected_ref), reader=PRIVACY_OFFICER, reason="audit"
+    )
     assert detail == {"reason": "to decide"}
 
 
@@ -474,14 +476,16 @@ def test_a_packet_is_not_opened_without_a_name_and_a_reason(
     clinic, _, pause = waiting
     before = len(clinic.store.events())
     with pytest.raises(ContractViolation):
-        clinic.approvals.look(pause.approval_id, reader=reader, reason=reason)
+        clinic.approvals.look(
+            pause.approval_id, reader=replace(PRIVACY_OFFICER, id=reader), reason=reason
+        )
     assert len(clinic.store.events()) == before
 
 
 def test_a_queue_shows_nothing_about_the_person(waiting: Any) -> None:
     clinic, _, pause = waiting
     packet = clinic.store.approval(pause.approval_id)[0].packet
-    (line,) = clinic.approvals.pending()
+    (line,) = clinic.approvals.pending(reader=PRIVACY_OFFICER)
     for value in (*packet.arguments.values(), packet.subject, *packet.preview.values()):
         assert str(value) not in repr(line)
     assert line.approval_id == pause.approval_id
@@ -490,7 +494,9 @@ def test_a_queue_shows_nothing_about_the_person(waiting: Any) -> None:
 def test_nobody_votes_on_a_packet_they_did_not_open(waiting: Any) -> None:
     clinic, _, pause = waiting
     item = clinic.store.approval(pause.approval_id)[0]
-    clinic.approvals.look(pause.approval_id, reader="somebody-else", reason="curious")
+    clinic.approvals.look(
+        pause.approval_id, reader=replace(PRIVACY_OFFICER, id="somebody-else"), reason="curious"
+    )
     ballot = {
         "approval_id": pause.approval_id,
         "approver": PRIVACY_OFFICER,
@@ -501,7 +507,7 @@ def test_nobody_votes_on_a_packet_they_did_not_open(waiting: Any) -> None:
     with pytest.raises(ContractViolation, match="has not opened"):
         clinic.approvals.vote(**ballot)
     assert clinic.store.approval(pause.approval_id)[1] == ()
-    clinic.approvals.look(pause.approval_id, reader=PRIVACY_OFFICER.id, reason="to decide")
+    clinic.approvals.look(pause.approval_id, reader=PRIVACY_OFFICER, reason="to decide")
     clinic.approvals.vote(**ballot)
     assert len(clinic.store.approval(pause.approval_id)[1]) == 1
 

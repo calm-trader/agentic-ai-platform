@@ -57,7 +57,7 @@ Juniper Clinic. All people, organisations and data are invented.
 
 10. Part 2 records: refused without the relationship, opened in an emergency, reviewed.
     Opened for the clinician, not for the agent, and a review is due. The same run asked for another patient: refused (subject_mismatch).
-    Evidence: 14 events, chain verified.
+    Evidence: 15 events, chain verified.
 
 10 scenes, every claim checked.
 ```

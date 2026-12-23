@@ -45,7 +45,7 @@ from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
 from causeway.sdk import Platform
 from causeway.sdk.platform import offline_catalog
 from causeway.stores import MemoryStore, SqliteStore
-from guard_kit import LEND, READ, Desk
+from guard_kit import AUDITOR, LEND, READ, Desk
 
 PERSONAL = frozenset({"personal"})
 NAME = "Wilhelmina Ostrander"
@@ -354,7 +354,9 @@ def paper(name: str = "p1", **changes: Any) -> Chunk:
 def evidence(platform: Platform, run: Any) -> str:
     return json.dumps(
         [
-            platform.store.protected(event.protected_ref, reader="audit", reason="test")
+            platform.store.protected(
+                event.protected_ref, reader=replace(PHYSICIAN, tenant=event.tenant), reason="test"
+            )
             for event in platform.store.events(run_id=run.run_id)
             if event.protected_ref
         ],
@@ -584,7 +586,7 @@ def test_no_object_of_the_guard_prints_a_value() -> None:
     while step is not None:
         seen += step.tb_frame.f_locals.values()
         step = step.tb_next
-    seen += [*desk.store.actions(), *desk.platform.approvals.pending()]
+    seen += [*desk.store.actions(), *desk.platform.approvals.pending(reader=AUDITOR)]
     seen += [desk.store.approval(pause.value.approval_id)]
     guarded = [item for item in seen if type(item).__module__.startswith("causeway.")]
     assert {type(item).__name__ for item in guarded} >= {"ActionRecord", "Attempt", "ApprovalItem"}

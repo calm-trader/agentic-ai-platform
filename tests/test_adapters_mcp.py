@@ -133,11 +133,12 @@ def reviewer(folder: Path) -> Platform:
 
 
 def approve(platform: Platform) -> None:
-    (waiting,) = platform.approvals.pending()
-    item = platform.approvals.look(waiting.approval_id, reader="approver-1", reason="to decide")
+    approver = staff("approver-1", "refund_approver")
+    (waiting,) = platform.approvals.pending(reader=approver)
+    item = platform.approvals.look(waiting.approval_id, reader=approver, reason="to decide")
     platform.approvals.vote(
         approval_id=item.approval_id,
-        approver=staff("approver-1", "refund_approver"),
+        approver=approver,
         outcome=DecisionOutcome.APPROVED,
         packet_digest=item.packet_digest,
         now=platform.clock(),
@@ -275,7 +276,9 @@ def test_an_unknown_tool_name_never_runs_anything(client: Client, folder: Path) 
         assert answer["error"] == {"code": -32602, "message": "Unknown tool"}
 
     by_id()
-    assert not reviewer(folder).approvals.pending(), "nobody is asked about an unknown tool"
+    assert not reviewer(folder).approvals.pending(reader=staff("approver-1", "refund_approver")), (
+        "nobody is asked about an unknown tool"
+    )
     client.call("refund_issue", REFUND)
     approve(reviewer(folder))
     by_id()
@@ -317,7 +320,7 @@ def test_a_call_to_a_prohibited_tool_is_unknown_and_on_record_by_its_reason() ->
     assert answer is not None and answer["error"]["message"] == "Unknown tool"
     (refused,) = [e for e in platform.store.events() if e.event_type == "policy.denied"]
     assert refused.action_id is not None
-    why = platform.why(refused.action_id, reader="operator", reason="test")
+    why = platform.why(refused.action_id, reader=staff("operator", "operator"), reason="test")
     assert why == "prohibited_autonomy"
 
 

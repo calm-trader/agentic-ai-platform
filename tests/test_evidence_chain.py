@@ -34,6 +34,7 @@ from store_helpers import (
     begin,
     draft,
     proposed,
+    reader,
     record,
     vote_event,
     vote_on,
@@ -276,7 +277,7 @@ def test_no_story_is_told_from_a_broken_chain(store: MemoryStore, lived: Any) ->
         with pytest.raises(EvidenceChainBroken):
             read()
     package = forensic_package(
-        store, "run-1", reader="r", reason="incident", include_protected=True
+        store, "run-1", reader=reader(), reason="incident", include_protected=True
     )
     assert package["chain_intact"] is False
     assert package["integrity_error"]
@@ -285,18 +286,18 @@ def test_no_story_is_told_from_a_broken_chain(store: MemoryStore, lived: Any) ->
 
 def test_making_a_package_is_recorded(store: MemoryStore, lived: Any) -> None:
     before = store.head()
-    package = forensic_package(store, "run-1", reader="a.diallo", reason="audit sample 12")
+    package = forensic_package(store, "run-1", reader=reader(), reason="audit sample 12")
     assert package["chain_intact"] is True
     assert package["chain_head"]["event_hash"] == before.event_hash
     assert "Example Bank" not in json.dumps(package, default=str)
     last = store.events()[-1]
     assert (last.event_type, last.actor) == (events.EVIDENCE_EXPORTED, "a.diallo")
     assert "audit sample" not in repr(last)
-    for reader, reason in (("", "x"), ("x", "")):
+    for who, reason in ((reader(), ""), (reader(tenant="southwind"), "x")):
         with pytest.raises(ContractViolation):
-            forensic_package(store, "run-1", reader=reader, reason=reason)
+            forensic_package(store, "run-1", reader=who, reason=reason)
     with pytest.raises(ContractViolation):
-        forensic_package(store, "no-such-run", reader="a", reason="b")
+        forensic_package(store, "no-such-run", reader=reader(), reason="b")
 
 
 def test_a_package_with_protected_detail_records_every_read(
@@ -306,7 +307,7 @@ def test_a_package_with_protected_detail_records_every_read(
     for _ in range(3):
         before = store.head().sequence
         package = forensic_package(
-            store, "run-1", reader="a.diallo", reason="incident", include_protected=True
+            store, "run-1", reader=reader(), reason="incident", include_protected=True
         )
         shown = [e for e in package["events"] if "protected" in e]
         assert "Example Bank" in json.dumps(shown, default=str)
@@ -334,7 +335,7 @@ def test_who_saw_this_persons_data(store: MemoryStore, lived: Any) -> None:
 
     ref = next(e.protected_ref for e in history if e.kind == "disclosed")
     assert ref is not None
-    assert store.protected(ref, reader="a.diallo", reason="request by the person") == {
+    assert store.protected(ref, reader=reader(), reason="request by the person") == {
         "recipient": "Example Bank"
     }
     assert history_for(store, SUBJECT)[-1].on_behalf_of == "a.diallo"

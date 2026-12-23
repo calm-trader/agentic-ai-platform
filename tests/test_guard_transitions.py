@@ -24,6 +24,7 @@ from causeway.errors import (
 from causeway.evidence import events, forensic_package, history_for, reconstruct
 from causeway.runtime.workflow import RunState, RunStatus
 from guard_kit import (
+    AUDITOR,
     LEAD,
     LEND,
     READ,
@@ -295,7 +296,7 @@ def test_an_approval_nobody_came_back_for_ends_as_stale(
     assert dict(event.payload) == {"public_code": "not_permitted", "retryable": False}
     assert desk.why(pause.action_id) == "approval_expired"
     assert desk.events(events.POLICY_DENIED) == []
-    assert pause.approval_id not in [i.approval_id for i in desk.platform.approvals.pending()]
+    assert pause.approval_id not in [i.approval_id for i in desk.queue()]
     desk.guard.sweep()
     assert len(desk.events(events.ACTION_STALE)) == 1, "once"
     assert desk.refused(lambda: desk.resume(pause)) == "approval_expired"
@@ -361,7 +362,7 @@ def test_every_reader_of_the_chain_sees_a_stale_action(desk: Desk) -> None:
     assert events.ACTION_STALE in [e.event_type for e in run.timeline]
     assert run.possible_side_effects == run.to_reconcile == ()
     package = forensic_package(
-        desk.store, run_id, reader="auditor", reason="test", include_protected=True
+        desk.store, run_id, reader=AUDITOR, reason="test", include_protected=True
     )
     (told,) = [e for e in package["events"] if e["event_type"] == events.ACTION_STALE]
     assert told["protected"]["reason_code"] == record.reason_code

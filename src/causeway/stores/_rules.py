@@ -220,10 +220,22 @@ def check_votable(item: ApprovalItem, record: ActionRecord) -> None:
         raise ContractViolation(f"approval {item.approval_id} closed with its action")
 
 
+def is_answered(review: ApprovalItem, votes: Sequence[Vote]) -> bool:
+    """Whether a review after the fact is over: one no, or a yes from as many people as it
+    needs. Answers to a review do not lapse."""
+    if any(vote.outcome is DecisionOutcome.DENIED for vote in votes):
+        return True
+    return len({vote.approver_id for vote in votes}) >= review.requirement.quorum
+
+
 def check_vote_again(item: ApprovalItem, earlier: Sequence[Vote], vote: Vote) -> None:
-    """Refuse a second vote of one person, unless it takes the place of a yes that lapsed."""
+    """Refuse a second vote of one person, unless it renews a yes that lapsed or takes a yes back.
+    And any vote on a review that is answered: the record would say something else later."""
+    if item.after_the_fact and is_answered(item, earlier):
+        raise ContractViolation(f"review {item.approval_id} is already answered")
     if any(
-        prior.approver_id == vote.approver_id and prior.stands(item, vote.decided_at)
+        prior.approver_id == vote.approver_id
+        and prior.bars(vote.outcome, item, vote.decided_at)
         for prior in earlier
     ):
         raise ContractViolation("this person has already voted on this item")

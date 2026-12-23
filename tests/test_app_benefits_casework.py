@@ -178,12 +178,13 @@ def test_only_another_person_with_the_authority_decides(
 
 def test_a_no_from_the_official_is_final(office: Office) -> None:
     waiting = paused(propose_issue(office, 90001, file_notice(office, 90001)))
+    official = office.person("official-3", "deciding_official")
     item = office.platform.approvals.look(
-        waiting.approval_id, reader="official-3", reason="to decide"
+        waiting.approval_id, reader=official, reason="to decide"
     )
     office.platform.approvals.vote(
         approval_id=waiting.approval_id,
-        approver=office.person("official-3", "deciding_official"),
+        approver=official,
         outcome=DecisionOutcome.DENIED,
         packet_digest=item.packet_digest,
         now=office.clock(),
@@ -373,7 +374,8 @@ def test_a_disclosure_is_accounted_for_and_an_internal_read_is_not(office: Offic
     assert entry.payload["purpose"] == "disclosure_routine_use"
     assert entry.retention_class == "disclosure_accounting"
     assert entry.protected_ref is not None
-    detail = store.protected(entry.protected_ref, reader="privacy-office", reason="access request")
+    reader = office.person("privacy-office", "privacy")
+    detail = store.protected(entry.protected_ref, reader=reader, reason="access request")
     assert detail["recipient"] == "state-housing-office"
     assert list(detail["what"]) == ["case_status"]
     assert entry in store.events(subject_ref=entry.subject_ref)

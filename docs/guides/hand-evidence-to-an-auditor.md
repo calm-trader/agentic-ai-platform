@@ -15,6 +15,7 @@ returns the running platform. The command line loads it.
 ```python file live.py
 """The clinic, on a store and a key that stay the same between two commands."""
 
+import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,9 +24,10 @@ from causeway.authority.ecdsa import EcdsaSigner
 from causeway.sdk import Platform
 from causeway.stores import SqliteStore
 
-key = Path("private.pem")  # in real life this stays in your key service
+key, tag_key = Path("private.pem"), Path("tag.key")  # in real life: in your key service
 if not key.exists():
     key.write_bytes(EcdsaSigner.generate()[0])
+    tag_key.write_bytes(secrets.token_bytes(32))  # secret too: it hides who a record is about
 
 
 def platform() -> Platform:
@@ -33,7 +35,7 @@ def platform() -> Platform:
         build(),
         store=SqliteStore("clinic.db"),
         signer=EcdsaSigner(
-            active_key_id="2026-12", private_key=key.read_bytes(), tag_key=b"k" * 32
+            active_key_id="2026-12", private_key=key.read_bytes(), tag_key=tag_key.read_bytes()
         ),
     )
 ```

@@ -48,6 +48,11 @@ PERSON = Principal(
 SUBJECT = events.subject_ref(SIGNER, tenant="northwind", subject="cust-1")
 
 
+def reader(name: str = "a.diallo", tenant: str = "northwind") -> Principal:
+    """Somebody who reads what is on record."""
+    return Principal(id=name, kind=PrincipalKind.HUMAN, tenant=tenant)
+
+
 def record(run_id: str = "run-1", **changes: Any) -> ActionRecord:
     """A proposed payment with every kind of value in it."""
     emergency = changes.pop("break_glass", None)

@@ -1287,7 +1287,7 @@ class TransactionGuard:
         """Count the votes again, now, just before spending them."""
         if attempt.approval_id is None:
             return
-        tally = self._approvals.tally(attempt.approval_id, now=attempt.now)
+        tally = self._approvals.count(attempt.approval_id, now=attempt.now)
         if tally.item.action_digest != attempt.act.digest:
             raise PolicyDenied("the approval is for another action", reason_code="digest_mismatch")
         if tally.standing is Standing.PENDING:

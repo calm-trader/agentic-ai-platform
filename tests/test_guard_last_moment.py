@@ -33,6 +33,7 @@ from causeway.registry.capability import (
 )
 from causeway.stores import SqliteStore, codec
 from guard_kit import (
+    AUDITOR,
     LEAD,
     LEND,
     NOTICE,
@@ -58,7 +59,7 @@ def detail(desk: Desk, kind: str) -> dict[str, Any]:
     """The protected part of the only event of one kind."""
     (event,) = desk.events(kind)
     assert event.protected_ref is not None
-    return dict(desk.store.protected(event.protected_ref, reader="auditor", reason="test"))
+    return dict(desk.store.protected(event.protected_ref, reader=AUDITOR, reason="test"))
 
 
 # -- C1: a stored answer is masked for the model that asks now ----------------------
@@ -222,7 +223,7 @@ def told(desk: Desk) -> list[tuple[bool, list[str]]]:
     return [
         (
             event.payload["certain"],
-            desk.store.protected(event.protected_ref or "", reader="a", reason="t")["what"],
+            desk.store.protected(event.protected_ref or "", reader=AUDITOR, reason="t")["what"],
         )
         for event in desk.events(events.DISCLOSURE_RECORDED)
     ]

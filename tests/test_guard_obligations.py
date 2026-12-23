@@ -32,6 +32,7 @@ from causeway.policy.engine import PolicyEngine
 from causeway.policy.pack import Rule, RuleEffect, TierPosture
 from causeway.profiles import Profile, RetentionRule, load_profile
 from guard_kit import (
+    AUDITOR,
     CLERK,
     LEAD,
     LEND,
@@ -106,7 +107,7 @@ def irreversible_notice(desk: Desk) -> str:
 def detail_on_file(desk: Desk) -> str:
     desk.run().act("lend_tool", LEND, key="k")
     (closing,) = desk.events(events.ACTION_SUCCEEDED)
-    detail = desk.store.protected(closing.protected_ref or "", reader="auditor", reason="test")
+    detail = desk.store.protected(closing.protected_ref or "", reader=AUDITOR, reason="test")
     return "full" if "facts" in detail and "output" in detail else "short"
 
 

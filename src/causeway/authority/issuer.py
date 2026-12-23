@@ -18,7 +18,7 @@ from ..contracts.delegation import (
     Delegation,
     SignedDelegation,
 )
-from ..contracts.identity import Principal, PrincipalKind, WorkloadIdentity
+from ..contracts.identity import Principal, PrincipalKind, WorkloadIdentity, check_principal
 from ..contracts.purpose import PurposeRegistry
 from ..errors import AuthorityError, ContractViolation, SignatureInvalid
 from ..ids import new_delegation_id, new_nonce
@@ -68,6 +68,7 @@ class DelegationIssuer:
         review date within ``MAX_REVIEW_DELAY``: a service cannot declare an emergency.
         """
         moment = now or datetime.now(UTC)
+        check_principal(principal)
         self._purposes.require(purpose)
         if break_glass is not None:
             if principal.kind is not PrincipalKind.HUMAN:

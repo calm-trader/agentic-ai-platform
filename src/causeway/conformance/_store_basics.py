@@ -238,14 +238,18 @@ def _protected(place: Place) -> str:
     if first.protected_digest == second.protected_digest:
         fail("equal details have equal digests, so a short value can be guessed")
     ref = first.protected_ref or fail("an event with protected detail has no reference to it")
-    for reader, reason in (("", "audit"), ("auditor-1", " ")):
+    stranger = replace(make.AUDITOR, tenant="tenant-2")
+    for what, reader, reason in (
+        ("a read without a reason", make.AUDITOR, " "),
+        ("a read by somebody of another tenant", stranger, "audit"),
+    ):
         refused(
             store,
-            "a read without a name or a reason",
+            what,
             partial(store.protected, ref, reader=reader, reason=reason),
             ContractViolation,
         )
-    if store.protected(ref, reader="auditor-1", reason="case 7") != {"note": "synthetic-detail"}:
+    if store.protected(ref, reader=make.AUDITOR, reason="case 7") != {"note": "synthetic-detail"}:
         fail("protected detail does not come back as it was stored")
     read = store.events()[-1]
     if (read.event_type, read.actor, read.subject_ref) != (

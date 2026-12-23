@@ -34,6 +34,7 @@ from ..ids import new_action_id, new_approval_id
 TENANT, PERSON, CAPABILITY, RUN = "tenant-1", "clerk-1", "pay", "run-1"
 SIGNER = HmacSigner()
 SUBJECT = events.subject_ref(SIGNER, tenant=TENANT, subject="customer-1")
+AUDITOR = Principal(id="auditor-1", kind=PrincipalKind.HUMAN, tenant=TENANT)
 _ISSUER = DelegationIssuer(SIGNER, purposes=PurposeRegistry([Purpose("refund", "Refund")]))
 
 

@@ -11,7 +11,6 @@ while the handler used the arguments.
 
 from __future__ import annotations
 
-import json
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
@@ -20,7 +19,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from ..canonical import canonical_json, digest
+from ..canonical import digest
 from ..contracts.action import ExecutionReceipt
 from ..contracts.delegation import Constraints, SignedDelegation
 from ..contracts.evidence import EventDomain
@@ -30,6 +29,7 @@ from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft
 from ..errors import (
     ApprovalRequired,
+    AttenuationViolation,
     BudgetExhausted,
     CausewayError,
     ContractViolation,
@@ -46,7 +46,7 @@ from ..judgment.counting import CountingJudge
 from ..knowledge.memory import MemoryEntry, MemoryScope
 from ..knowledge.retrieval import RetrievalResult, is_query
 from ..runtime.budgets import BudgetLedger
-from ..runtime.workflow import ENDED, RunState, RunStatus
+from ..runtime.workflow import ENDED, Checkpoints, RunState, RunStatus
 from ..verify.falsify import FalsificationReport, FalsificationSuite
 from ..verify.supervisors import BoardDecision, ReviewCase, Supervisor, SupervisorBoard
 
@@ -55,6 +55,27 @@ if TYPE_CHECKING:  # pragma: no cover
 
 JUDGMENT_COST = Decimal("0.0002")
 """A nominal price, so spend budgets do something in the sandbox."""
+
+
+def _as_plain(bounds: Constraints) -> dict[str, Any]:
+    """The bounds of a run, as they are stored with it.
+
+    Letter for letter. The canonical encoding would write an accent in one way only, and
+    after a restart the run could then reach another resource than before, or not its own.
+    """
+
+    def listed(values: frozenset[str] | None) -> list[str] | None:
+        return None if values is None else sorted(values)
+
+    amount, tier = bounds.max_amount, bounds.max_risk_tier
+    return {
+        "max_amount": None if amount is None else str(amount),
+        "currencies": listed(bounds.currencies),
+        "destinations": listed(bounds.destinations),
+        "resources": listed(bounds.resources),
+        "data_classes": listed(bounds.data_classes),
+        "max_risk_tier": None if tier is None else tier.value,
+    }
 
 
 @dataclass(slots=True)
@@ -97,7 +118,7 @@ class AgentRun:
             "purpose": body.purpose,
             "subject": body.subject,
             "capabilities": sorted(body.capabilities),
-            "constraints": json.loads(canonical_json(body.constraints)),
+            "constraints": _as_plain(body.constraints),
         }
 
     # -- acting ---------------------------------------------------------------
@@ -278,14 +299,27 @@ class AgentRun:
         approval is closed. An action that had already started is not undone: it finishes,
         or is settled with ``reconcile``. A workflow that was still going is cancelled.
         """
-        raw = self.platform.store.load_run(self.run_id)
-        state = self._without_workflow() if raw is None else RunState.from_json(raw)
-        if state.status not in ENDED:
+        store = self.platform.store
+        while True:
+            raw = store.load_run(self.run_id)
+            state = self._without_workflow() if raw is None else RunState.from_json(raw)
+            if state.status in ENDED:
+                return self._closed(state, detail=reason)
             if state.workflow_id:
                 state.status, state.error = RunStatus.CANCELLED, "cancelled"
             else:
                 state.status = RunStatus.COMPLETED
-        return self.close(state, detail=reason)
+            if raw is None:
+                self.budget.pause()
+                state.budget = self.budget.snapshot()
+            # Else what is on file is the whole use. This handle may never have counted.
+            try:
+                if store.swap_run(self.run_id, state.as_json(), was=raw):
+                    return self._closed(state, detail=reason)
+            except ContractViolation:
+                now = store.load_run(self.run_id)
+                if now is None or now["status"] not in ENDED:
+                    raise
 
     def keep_budget(self) -> None:
         """Store what this run uses as it goes, for a run without a workflow that must
@@ -294,10 +328,10 @@ class AgentRun:
         store = self.platform.store
         raw = store.load_run(self.run_id)
         if raw is not None:
-            self.budget.restore(raw["budget"])
-            self.budget.resume()
             if raw["status"] in ENDED:
                 return  # the guard refuses whatever comes
+            self.budget.restore(raw["budget"])
+            self.budget.resume()
         counted = self.budget.snapshot() if raw is None else raw["budget"]
 
         lock = threading.Lock()
@@ -345,28 +379,34 @@ class AgentRun:
             owner=self.identity(),
         )
 
-    def close(self, state: RunState, *, detail: str = "") -> RunState:
-        """The one way a run ends. The workflow runner calls it with the final state; you
-        want ``end``.
+    def close(self, state: RunState, *, record: Checkpoints, detail: str = "") -> RunState:
+        """How the workflow runner ends a run, with the final state. You want ``end``.
 
-        The end is stored first. Every action checks for it after it is on file and before
-        it waits or starts, so whatever the sweep below misses still finds out. If this
-        stops halfway, calling it again does the rest. Returns the end that is on file,
-        which is an earlier one if someone else was first.
+        Returns what is on file: an earlier end if someone else was first, and a run that
+        goes on if another worker took it over. That worker ends it then, and not this one.
         """
         if state.status not in ENDED:
             raise ContractViolation("a run is closed with a final status")
         self.budget.pause()
-        self.budget.keep = None
-        state.budget = self.budget.snapshot()
-        store = self.platform.store
         try:
-            store.save_run(self.run_id, state.as_json())
+            if not record.save(state):
+                state = record.stored()
         except ContractViolation:
-            raw = store.load_run(self.run_id)
-            if raw is None or raw["status"] not in ENDED:
+            if not record.ended():
                 raise
-            state = RunState.from_json(raw)
+            state = record.stored()
+        return self._closed(state, detail=detail) if state.status in ENDED else state
+
+    def _closed(self, state: RunState, *, detail: str) -> RunState:
+        """What follows once the end is on file, and only then.
+
+        Every action checks for the end after it is on file and before it waits or starts,
+        so whatever the sweep below misses still finds out. If this stops halfway, calling
+        ``end`` again does the rest.
+        """
+        store = self.platform.store
+        self.budget.pause()
+        self.budget.keep = None
         self.pending = None
         self.platform.guard.end_run(self.run_id, tenant=self.tenant)
         with suppress(StoreUnavailable):  # they are gone, and only the record is missing
@@ -633,7 +673,9 @@ class AgentRun:
         """Start a subagent that holds less than this run does.
 
         Widening is refused when the envelope is minted, so a subagent that is fully
-        taken over still cannot reach what this run could not. It draws on this run's
+        taken over still cannot reach what this run could not. That includes a resource, a
+        destination or a data class that this run does not name: name them in
+        ``Platform.begin`` to hand some of them on. It draws on this run's
         budget, or ten subagents would mean ten budgets. Inside a workflow step it gets
         what the step declared and nothing else, or a step could reach through it.
         """
@@ -641,7 +683,13 @@ class AgentRun:
         if declared is not None and capabilities <= self.delegation.body.capabilities:
             capabilities = capabilities & declared
         self.budget.charge_subagent()
-        narrowed = self.delegation.body.constraints.meet(constraints or Constraints())
+        held, asked = self.delegation.body.constraints, constraints or Constraints()
+        narrowed = held.meet(asked)
+        for name in ("resources", "destinations", "data_classes"):
+            if getattr(held, name) is None and getattr(asked, name):
+                raise AttenuationViolation(
+                    f"this run names no {name}, so it has none to hand on; name them in begin()"
+                )
         if max_risk_tier is not None:
             narrowed = narrowed.meet(Constraints(max_risk_tier=max_risk_tier))
         with self._noted(*capabilities):

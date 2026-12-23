@@ -24,6 +24,7 @@ from .action import ActionIntent, ExecutionReceipt
 from .delegation import SignedDelegation
 from .evidence import EventDomain, EvidenceEvent
 from .human import ApprovalItem, Vote
+from .identity import Principal
 from .limits import LimitCheck
 
 
@@ -329,11 +330,14 @@ class Store(Protocol):
         """Record one vote and its event. One standing vote per person per item.
 
         Refused while an earlier vote of the same person ``stands`` at the new one's
-        ``decided_at``, read in this transaction. A lapsed yes stays on file next to the
+        ``decided_at``, read in this transaction. A no takes back a yes that stands, and is
+        accepted. ``Vote.bars`` answers both. A lapsed yes stays on file next to the
         one that renews it, and ``approval`` returns both, in the order they were cast.
 
         An item closes with its action. Once that is neither proposed nor waiting, a
-        vote is refused. A review after the fact stays open.
+        vote is refused. A review after the fact stays open until it is answered, and then
+        any further vote is refused with ``ContractViolation``. Read that in the same
+        transaction too, or a late no could turn an answer around.
         """
         ...
 
@@ -371,8 +375,13 @@ class Store(Protocol):
         """Recompute the chain, raising ``EvidenceChainBroken`` if it does not hold."""
         ...
 
-    def protected(self, ref: str, *, reader: str, reason: str) -> Mapping[str, Any]:
-        """Read restricted detail. The read is itself recorded."""
+    def protected(self, ref: str, *, reader: Principal, reason: str) -> Mapping[str, Any]:
+        """Read restricted detail of the reader's own tenant. The read is itself recorded.
+
+        Another tenant's detail is refused with ``ContractViolation``. Events about no
+        tenant, such as an envelope that was not authentic, belong to the tenant
+        ``platform``: only whoever runs the platform signs in under that name.
+        """
         ...
 
     def dispose(self, *, before: datetime, retention_class: str, authority: str) -> int:
@@ -381,7 +390,9 @@ class Store(Protocol):
         That is protected evidence, and the content of settled actions with their
         approvals, votes and run checkpoints. The chain links and the ids stay, so
         disposal is visible and the chain still verifies. Skips anything on hold,
-        anything not settled, and an emergency nobody has reviewed. Refuses a cutoff
+        anything not settled, and an emergency whose review is not answered: by one no, or
+        by as many people as it needs. A run that ended keeps ``{"status": ...}`` as its
+        checkpoint for good, so that nobody can start it again. Refuses a cutoff
         inside the longest limit window, because blank amounts would create headroom.
         Once ``use_default_retention`` was given days, it also refuses a cutoff inside the
         shortest time of the class, and any class that has none.

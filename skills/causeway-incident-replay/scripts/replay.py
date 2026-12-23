@@ -2,10 +2,11 @@
 
     python replay.py --store evidence.db --action act_123
     python replay.py --platform my_team.app:live --run run_123 \\
-        --protected --reader j.doe --reason "Incident 42: wrong recipient"
+        --protected --reader j.doe --tenant acme --reason "Incident 42: wrong recipient"
 
-Reads open events only, unless ``--protected`` is given with a reader and a reason. Each
-protected read is written into the same ledger, so read the live store, not a copy.
+Reads open events only, unless ``--protected`` is given with a reader, the tenant they belong
+to and a reason. Detail of another tenant stays closed. Each protected read is written into
+the same ledger, so read the live store, not a copy.
 ``--reconcile`` asks the downstream system about an unknown action and settles it. It needs
 ``--platform``, because only the team's own wiring can ask.
 
@@ -23,6 +24,7 @@ from typing import Any
 from _support import CannotCheck, Finding, finish, load, parser, run
 
 from causeway.contracts.evidence import EvidenceEvent
+from causeway.contracts.identity import Principal, PrincipalKind
 from causeway.contracts.store import Store
 from causeway.errors import CausewayError, EvidenceChainBroken, NotExecuted, OutcomeUnknown
 from causeway.evidence import events as names
@@ -42,11 +44,12 @@ def main() -> int:
     start.add_argument("--run")
     options.add_argument("--protected", action="store_true", help="read restricted detail")
     options.add_argument("--reader", default="", help="who reads it")
+    options.add_argument("--tenant", default="", help="the tenant the reader belongs to")
     options.add_argument("--reason", default="", help="why, for the record")
     options.add_argument("--reconcile", action="store_true", help="settle the unknown actions")
     args = options.parse_args()
-    if args.protected and not (args.reader.strip() and args.reason.strip()):
-        raise CannotCheck("--protected needs --reader and --reason. Nothing was read.")
+    if args.protected and not all(v.strip() for v in (args.reader, args.tenant, args.reason)):
+        raise CannotCheck("--protected needs --reader, --tenant and --reason. Nothing was read.")
     if args.reconcile and not args.platform:
         raise CannotCheck("--reconcile needs --platform. Nothing was changed.")
 
@@ -179,11 +182,12 @@ def switches(chosen: list[EvidenceEvent]) -> list[str]:
 def protected(store: Store, chosen: list[EvidenceEvent], args: Any) -> list[str]:
     """Restricted detail of these events. Every read is recorded by the store."""
     lines = []
+    reader = Principal(id=args.reader, kind=PrincipalKind.HUMAN, tenant=args.tenant)
     for event in chosen:
         if event.protected_ref is None or event.event_type == names.PROTECTED_READ:
             continue
         try:
-            detail = store.protected(event.protected_ref, reader=args.reader, reason=args.reason)
+            detail = store.protected(event.protected_ref, reader=reader, reason=args.reason)
             lines.append(f"  {event.sequence:4} {event.event_type}: {dict(detail)}")
         except CausewayError as exc:
             lines.append(f"  {event.sequence:4} {event.event_type}: not available, {exc}")

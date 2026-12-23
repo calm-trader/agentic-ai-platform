@@ -35,7 +35,7 @@ that something is unknown or broken, 2 that nothing was read.
 The open part never shows arguments, the agent's note or the reviewer's reasons. If the question
 needs them, ask for a name and a reason, and read only that action:
 
-    ... --action act_... --protected --reader j.doe --reason "Incident 42: wrong recipient"
+    ... --action act_... --protected --reader j.doe --tenant acme --reason "Incident 42: wrong recipient"
 
 Each read is written to the same evidence and shows up in the person's own history. Do not invent
 a reader or a reason, and do not copy personal data into your report.

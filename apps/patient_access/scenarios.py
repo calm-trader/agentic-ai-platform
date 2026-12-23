@@ -76,7 +76,7 @@ class Clinic:
         outcome: DecisionOutcome = DecisionOutcome.APPROVED,
     ) -> None:
         """A person looks at the packet and votes."""
-        item = self.platform.approvals.look(approval_id, reader=who.id, reason="to decide it")
+        item = self.platform.approvals.look(approval_id, reader=who, reason="to decide it")
         self.platform.approvals.vote(
             approval_id=approval_id,
             approver=replace(who, authenticated_at=self.now),  # just signed in again
@@ -97,7 +97,7 @@ class Clinic:
             run.act(capability, arguments, key=key)
         except PolicyDenied as refusal:
             return self.platform.why(
-                str(refusal.action_id), reader=PRIVACY_OFFICER.id, reason="scenario check"
+                str(refusal.action_id), reader=PRIVACY_OFFICER, reason="scenario check"
             )
         raise AssertionError(f"{capability} was not refused")
 
@@ -239,7 +239,7 @@ def consent_withdrawn_while_waiting(clinic: Clinic) -> str:
     action = str(state.pending_action_id)
     state = runner.resume(run)
     need(state.status is RunStatus.FAILED, f"the release ended {state.status}")
-    why = clinic.platform.why(action, reader=PRIVACY_OFFICER.id, reason="scenario check")
+    why = clinic.platform.why(action, reader=PRIVACY_OFFICER, reason="scenario check")
     need(why == "fact_missing:authorization.valid", why)
     need(not clinic.records.releases, "nothing may go out after a withdrawal")
     need(events_of(clinic, "disclosure.recorded") == 0, "no disclosure happened")
@@ -260,7 +260,8 @@ def part2_and_emergency(clinic: Clinic) -> str:
     receipt = urgent.act(READ_PART2, {"patient_id": "PT-1002"})
     need("Placidon" not in str(receipt.output), "the agent must not read Part 2 text")
     need(receipt.output["viewer_ref"] == "viewer/part2/PT-1002", "the clinician opens the viewer")
-    reviews = [item for item in clinic.platform.approvals.pending() if item.after_the_fact]
+    waiting = clinic.platform.approvals.pending(reader=PRIVACY_OFFICER)
+    reviews = [item for item in waiting if item.after_the_fact]
     need(len(reviews) == 1, "an emergency opens one review")
     other = clinic.refused(urgent, READ_PART2, {"patient_id": "PT-1001"})
     return f"Opened for the clinician, not for the agent, and a review is due. The same run asked "\

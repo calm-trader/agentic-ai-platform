@@ -121,7 +121,7 @@ def refused(label: str, purpose: str, *facts: str, emergency: bool = False) -> s
     with pytest.raises(PolicyDenied) as caught:
         read(built, purpose, emergency=emergency)
     assert calls == []
-    return built.why(str(caught.value.action_id), reader="test", reason="test")
+    return built.why(str(caught.value.action_id), reader=person("test"), reason="test")
 
 
 # -- minimum necessary ---------------------------------------------------------
@@ -253,11 +253,12 @@ def test_an_approved_public_interest_read_still_gets_only_its_fields(purpose: st
     )
     with pytest.raises(ApprovalRequired):
         run.act("probe.read", {"patient": "PT-1001"})
-    (waiting,) = built.approvals.pending()
-    item = built.approvals.look(waiting.approval_id, reader="approver", reason="to decide")
+    approver = person("approver", "platform-approver")
+    (waiting,) = built.approvals.pending(reader=approver)
+    item = built.approvals.look(waiting.approval_id, reader=approver, reason="to decide")
     built.approvals.vote(
         approval_id=item.approval_id,
-        approver=person("approver", "platform-approver"),
+        approver=approver,
         outcome=DecisionOutcome.APPROVED,
         packet_digest=item.packet_digest,
         now=datetime.now(UTC),

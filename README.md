@@ -16,7 +16,14 @@ This is a clinic with invented patients. Run `pip install -e .` in this folder, 
 only from this repository: the package called `causeway` on PyPI is another project.
 
 ```python run
-from apps.patient_access.app import PHYSICIAN, RELEASE_ARGUMENTS, RELEASE_DESK, WORKLOAD, build
+from apps.patient_access.app import (
+    PHYSICIAN,
+    PRIVACY_OFFICER,
+    RELEASE_ARGUMENTS,
+    RELEASE_DESK,
+    WORKLOAD,
+    build,
+)
 from causeway.errors import ApprovalRequired, PolicyDenied
 from causeway.sdk import Platform
 
@@ -36,7 +43,7 @@ try:
 except PolicyDenied as refusal:
     print("blocked:", refusal)
     # The agent hears no more than that. An auditor may ask why, and asking is recorded.
-    print("on record:", clinic.why(refusal.action_id, reader="privacy-yun", reason="audit"))
+    print("on record:", clinic.why(refusal.action_id, reader=PRIVACY_OFFICER, reason="audit"))
 
 # Waiting. Records leave the clinic only after a privacy officer has seen what will go.
 desk = clinic.begin(
@@ -49,7 +56,7 @@ try:
     desk.act("records.release_to_third_party", RELEASE_ARGUMENTS, key="release-1")
 except ApprovalRequired as pause:
     item = clinic.approvals.look(
-        pause.approval_id, reader="officer-1", reason="to decide the release"
+        pause.approval_id, reader=PRIVACY_OFFICER, reason="to decide the release"
     )
     print("waiting for:", *item.requirement.authority)
     for name, text in item.packet.preview.items():
@@ -104,7 +111,7 @@ retention times, and a list of legal sources that says what the software does an
 
 | Claim | How to check it |
 |---|---|
-| The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->3,539<!-- /fact --> tests |
+| The code does what its tests say | `python -m pytest -q` runs <!-- fact:tests.count -->3,726<!-- /fact --> tests |
 | Your own app is guarded, and not only the examples | `causeway conformance --app your_app.app:build` attacks it with <!-- fact:checks.count -->61<!-- /fact --> checks. [The list](docs/reference/checks.md) |
 | Each step of the guard is needed | A test takes out one step at a time and shows what goes wrong. [The steps](docs/reference/guard-steps.md) |
 | The holes of version 0.1 are closed | `make holes` runs the eleven old attacks against 0.1 and against this version |

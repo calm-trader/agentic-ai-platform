@@ -10,9 +10,13 @@ travel inside a signed envelope.
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import IntEnum, StrEnum
+from typing import Final
+
+from ..errors import ContractViolation
 
 
 class AuthStrength(IntEnum):
@@ -81,6 +85,44 @@ class Principal:
     def __post_init__(self) -> None:
         if not 0.0 <= self.session_risk <= 1.0:
             raise ValueError("session_risk must be within [0, 1]")
+
+
+_INVISIBLE: Final = frozenset(
+    "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
+) | frozenset(chr(code) for code in (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)))
+"""Characters that show nothing and that Unicode counts as letters, marks or symbols."""
+
+
+def check_id(what: str, value: str) -> None:
+    """Refuse an id that can look like another one and not be equal to it.
+
+    "The same person?" is asked by comparing ids exactly. An id has to be in Unicode's
+    composed form, without white space around it and without characters nobody can see.
+    Upper and lower case stay as they came, because in some directories they are two people.
+    """
+    if (
+        not value
+        or value != value.strip()
+        or unicodedata.normalize("NFC", value) != value
+        or any(
+            char in _INVISIBLE
+            or (char != " " and unicodedata.category(char)[0] in "CZ")
+            for char in value
+        )
+    ):
+        raise ContractViolation(
+            f"{what} is empty, has white space around it, holds a character that cannot be "
+            "seen, or is not in Unicode's composed form (NFC); pass the permanent id from "
+            "your identity provider"
+        )
+
+
+def check_principal(principal: Principal) -> None:
+    """``check_id`` for the person, the tenant and every role. Asked wherever one comes in."""
+    check_id("the id of a person or service", principal.id)
+    check_id("a tenant", principal.tenant)
+    for role in principal.roles | principal.entitlements:
+        check_id("a role or entitlement", role)
 
 
 @dataclass(frozen=True, slots=True)

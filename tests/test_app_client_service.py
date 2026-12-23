@@ -170,7 +170,7 @@ def test_deleting_old_records_does_not_forget_who_set_up_the_payee() -> None:
         waiting = desk.propose_wire(desk.staff("wanda", *both), "pye-mill", "20000", "w")
         desk.approve(waiting.approval_id, *desk.approvers())
         desk.go(waiting)
-    why = desk.platform.why(str(refused.value.action_id), reader="auditor", reason="test")
+    why = desk.platform.why(str(refused.value.action_id), reader=desk.staff("ops"), reason="test")
     assert why == "separation_of_duties"
     assert not desk.bank.wires
 
@@ -607,4 +607,4 @@ def test_the_limit_on_copies_cannot_be_stretched_with_invented_ids() -> None:
             ),
             because="fact_missing:piece_on_register",
         )
-    assert not desk.bank.messages and not desk.platform.approvals.pending()
+    assert not desk.bank.messages and not desk.platform.approvals.pending(reader=desk.staff("ops"))

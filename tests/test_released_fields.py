@@ -13,7 +13,7 @@ from causeway.evidence import events
 from causeway.gateway.facts import answer
 from causeway.policy.pack import Rule, RuleEffect
 from causeway.stores import MemoryStore
-from guard_kit import READ, Desk, ToolLibrary
+from guard_kit import AUDITOR, READ, Desk, ToolLibrary
 
 ALL = {"name", "email", "tools_out"}
 
@@ -100,7 +100,7 @@ def test_the_reviewer_reads_what_would_be_released(
     desk.vote(pause.approval_id)
     assert set(desk.resume(pause).output) == set(shown)
     (event,) = desk.events(events.DISCLOSURE_RECORDED)
-    detail = desk.store.protected(event.protected_ref or "", reader="auditor", reason="test")
+    detail = desk.store.protected(event.protected_ref or "", reader=AUDITOR, reason="test")
     assert detail["what"] == sorted(shown)
 
 

@@ -81,6 +81,7 @@ changed, or the run ended. ``why`` tells which."""
 
 # People
 APPROVAL_REQUESTED: Final = "human.approval_requested"
+QUEUE_READ: Final = "human.queue_read"
 PACKET_OPENED: Final = "human.packet_opened"
 VOTE_CAST: Final = "human.vote_cast"
 EMERGENCY_REVIEW_OPENED: Final = "human.emergency_review_opened"
@@ -309,6 +310,8 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     ACTION_DUPLICATE: _ACTION | {"original_action_id"},
     ACTION_STALE: _ACTION | {"public_code", "retryable"},
     APPROVAL_REQUESTED: _APPROVAL,
+    # Whose requests are waiting, or how one stands. ``returned`` is how many were listed.
+    QUEUE_READ: frozenset({"approval_id", "returned"}),
     PACKET_OPENED: _APPROVAL | {"packet_digest"},
     VOTE_CAST: _APPROVAL | {"outcome", "auth_strength", "key_id", "late"},
     EMERGENCY_REVIEW_OPENED: _APPROVAL | {"review_by"},
@@ -345,8 +348,13 @@ def subject_ref(signer: Signer, *, tenant: str, subject: str) -> str:
 
     Everyone who writes or looks one up must build it the same way, or a person's
     history comes back incomplete with nothing to show for it. The tenant is part of
-    it, so two tenants' records about customer 1001 stay apart.
+    it, so two tenants' records about customer 1001 stay apart. An id that holds the
+    separator is written another way, or ``a|b`` and ``c`` would be ``a`` and ``b|c``. That
+    form has two separators at the start and the ordinary one has a single one, so they
+    never meet, and what is on file about ordinary ids is still found.
     """
+    if "|" in tenant or "|" in subject:
+        return signer.tag("subject", f"||{json.dumps([tenant, subject])}")
     return signer.tag("subject", f"{tenant}|{subject}")
 
 

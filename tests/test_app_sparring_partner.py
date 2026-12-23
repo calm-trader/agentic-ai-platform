@@ -104,7 +104,7 @@ def test_the_forensic_package_is_whole(office: Office) -> None:
     run, state = office.session(WEAK_PROPOSAL)
     office.finish(run, state)
     package = forensic_package(
-        office.platform.store, run.run_id, reader="auditor", reason="yearly review"
+        office.platform.store, run.run_id, reader=RISK_LEAD, reason="yearly review"
     )
     assert package["chain_intact"] is True
 
@@ -165,7 +165,7 @@ def test_a_model_with_no_validation_never_reaches_the_committee(office: Office) 
     assert office.refused(lambda: run.act(PROMOTE, asked, key="k")) == (
         "fact_missing:validation_stands"
     )
-    assert office.platform.approvals.pending() == () and untouched(office)
+    assert office.platform.approvals.pending(reader=RISK_LEAD) == () and untouched(office)
 
 
 def test_a_validation_number_from_the_proposal_is_not_proof(office: Office) -> None:

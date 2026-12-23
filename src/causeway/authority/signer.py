@@ -88,6 +88,12 @@ def check_key(name: str, key: bytes) -> bytes:
     return key
 
 
+def is_weak(key: bytes) -> bool:
+    """Whether a key is plainly not random, such as one byte 32 times. Of 32 random bytes,
+    practically never fewer than eight are different."""
+    return len(key) < MIN_KEY_BYTES or len(set(key)) < 8
+
+
 class HmacSigner:
     """HMAC-SHA256 with keys held in this process. Sandbox and tests only.
 
@@ -121,6 +127,7 @@ class HmacSigner:
                 self._keys[active_key_id], b"causeway/1/tag-key", hashlib.sha256
             ).digest()
         self._tag_key = check_key("tag_key", tag_key)
+        self._weak = is_weak(tag_key) or any(is_weak(key) for key in self._keys.values())
 
     @property
     def algorithm(self) -> str:
@@ -141,6 +148,11 @@ class HmacSigner:
     def made_up(self) -> bool:
         """Whether the key was generated for this process and nobody else has it."""
         return self._made_up
+
+    @property
+    def weak_key(self) -> bool:
+        """Whether a key is plainly not random. A platform in production refuses that."""
+        return self._weak
 
     def add_key(self, key_id: str, secret: bytes) -> None:
         """Add a key for verification without signing with it."""

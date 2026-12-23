@@ -81,7 +81,7 @@ class Desk:
         """Each person reads the packet and says yes."""
         for approver in people:
             item = self.platform.approvals.look(
-                approval_id, reader=approver.id, reason="to decide it"
+                approval_id, reader=approver, reason="to decide it"
             )
             self.platform.approvals.vote(
                 approval_id=approval_id,
@@ -117,7 +117,7 @@ class Desk:
             attempt()
         except PolicyDenied as refusal:
             why = self.platform.why(
-                refusal.action_id or "", reader="emp-ops", reason="checking the story"
+                refusal.action_id or "", reader=self.staff("ops"), reason="checking the story"
             )
             assert why == because, why
             assert because not in f"{refusal} {refusal.reason_code}" or because == str(refusal)

@@ -386,7 +386,7 @@ class PolicyEngine:
             intent=intent,
             delegation=delegation,
             capability=capability,
-            constraints=delegation.body.constraints.meet(capability.registered_constraints),
+            constraints=delegation.body.constraints.under(capability.registered_constraints),
             labels=effective_labels(intent, capability),
             authority_at=authority_at,
         )
@@ -575,8 +575,12 @@ class PolicyEngine:
         if intent.destination is None:
             if bounds.destinations is not None:
                 raise refuse(Reason.DESTINATION_MISSING, "the destination is not stated")
-        elif bounds.destinations is None or intent.destination not in bounds.destinations:
-            # No allowlist means the capability said data never leaves.
+        elif (
+            state.capability.destinations is None
+            or bounds.destinations is None
+            or intent.destination not in bounds.destinations
+        ):
+            # No allowlist means the capability said data never leaves. A run cannot add one.
             raise refuse(Reason.DESTINATION_NOT_ALLOWLISTED, "the destination is not approved")
 
     def _collect_obligations(self, state: _Evaluation) -> None:

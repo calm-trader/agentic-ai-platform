@@ -113,7 +113,7 @@ def demo(args: argparse.Namespace) -> Outcome:
         dispatch(run, name, act.arguments, "call-2"),
     )
     if waiting["status"] == "needs_approval":
-        _approve(platform)
+        _approve(platform, read.principal)
         say("A second person approved it, so it runs.", resume(run, waiting["action_id"]))
     say(
         "The agent sends the same call again. It does not happen twice.",
@@ -134,24 +134,24 @@ def demo(args: argparse.Namespace) -> Outcome:
     return Outcome(0 if ok else 1, "\n".join(lines), data)
 
 
-def _approve(platform: Platform) -> None:
+def _approve(platform: Platform, colleague: Principal) -> None:
     """Two invented people with the right authority, in case one is not enough."""
-    (waiting,) = platform.approvals.pending()
+    (waiting,) = platform.approvals.pending(reader=colleague)
     for number in range(waiting.quorum):
-        reviewer = f"demo-approver-{number + 1}"
+        reviewer = Principal(
+            id=f"demo-approver-{number + 1}",
+            kind=PrincipalKind.HUMAN,
+            tenant=waiting.tenant,
+            roles=waiting.authority,
+            auth_strength=AuthStrength.STEP_UP,
+            authenticated_at=platform.clock(),
+        )
         item = platform.approvals.look(
             waiting.approval_id, reader=reviewer, reason="to decide it"
         )
         platform.approvals.vote(
             approval_id=item.approval_id,
-            approver=Principal(
-                id=reviewer,
-                kind=PrincipalKind.HUMAN,
-                tenant=item.tenant,
-                roles=item.requirement.authority,
-                auth_strength=AuthStrength.STEP_UP,
-                authenticated_at=platform.clock(),
-            ),
+            approver=reviewer,
             outcome=DecisionOutcome.APPROVED,
             packet_digest=item.packet_digest,
             now=platform.clock(),

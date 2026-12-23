@@ -26,6 +26,7 @@ from causeway.errors import (
 from causeway.evidence import events
 from causeway.knowledge.retrieval import Chunk
 from guard_kit import (
+    AUDITOR,
     AUTHORITY,
     CLERK,
     LEAD,
@@ -98,10 +99,10 @@ def test_a_renewal_needs_a_new_look_at_the_same_packet(desk: Desk) -> None:
 
     with pytest.raises(ContractViolation, match="call look first"):
         again(digest)
-    service.look(pause.approval_id, reader=SECOND_LEAD.id, reason="not the voter")
+    service.look(pause.approval_id, reader=SECOND_LEAD, reason="not the voter")
     with pytest.raises(ContractViolation, match="call look first"):
         again(digest)
-    service.look(pause.approval_id, reader=LEAD.id, reason="to renew it")
+    service.look(pause.approval_id, reader=LEAD, reason="to renew it")
     with pytest.raises(ContractViolation, match="different packet"):
         again("sha256:0")
     assert len(desk.store.approval(pause.approval_id)[1]) == 1
@@ -176,7 +177,7 @@ def test_whoever_approved_an_emergency_does_not_review_it(desk: Desk) -> None:
     desk.vote(pause.approval_id, SECOND_LEAD)
     desk.resume(pause)
     review = review_of(desk)
-    waiting = desk.platform.approvals.pending
+    waiting = desk.queue
     assert [entry.approval_id for entry in waiting()] == [review]
     for who in (LEAD, SECOND_LEAD):
         with pytest.raises(ContractViolation, match="cannot review"):
@@ -184,9 +185,9 @@ def test_whoever_approved_an_emergency_does_not_review_it(desk: Desk) -> None:
     third = replace(LEAD, id="lead-noor")
     desk.vote(review, third)
     desk.wait(days=2)
-    tally = desk.platform.approvals.tally(review, now=desk.now)
-    assert (tally.standing.value, tally.votes[0].approver_id) == ("approved", "lead-noor")
-    with pytest.raises(ReplayDetected):
+    tally = desk.platform.approvals.tally(review, reader=AUDITOR, now=desk.now)
+    assert (tally.standing.value, tally.deciders) == ("approved", ("lead-noor",))
+    with pytest.raises(ContractViolation, match="answered"):
         desk.vote(review, third)
     assert waiting() == ()  # answered, so it leaves the queue
 
@@ -273,7 +274,7 @@ def test_the_switches_stop_documents_and_notes(
     assert refusal.value.reason_code == "kill_switch"
     (event,) = desk.store.events()[before:]
     assert (event.event_type, event.run_id) == (events.POLICY_DENIED, run.run_id)
-    detail = desk.store.protected(event.protected_ref or "", reader="auditor", reason="test")
+    detail = desk.store.protected(event.protected_ref or "", reader=AUDITOR, reason="test")
     assert (detail["reason_code"], detail["asked"]) == ("kill_switch", name)
     desk.store.set_switch(scope, off=False, by="ops", reason="over")
     assert run.recall("k").value == "v"  # type: ignore[union-attr]

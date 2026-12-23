@@ -26,7 +26,8 @@ found](what-the-second-attack-found.md).
 | Two people working together | One asks, one approves | **No.** The record names both |
 | Hostile code in the agent's process | A package that was tampered with | **No.** It can read memory and call your systems directly |
 | The same code, with the guard under another user | | **Yes,** if the network also lets only the guard through |
-| Someone who can write to the store | Deletes the last events, or puts back an older copy | **Not prevented.** The edit can be found if you check an anchor from before. Without one it looks fine |
+| Someone who can write to the store: the evidence | Deletes the last events, or puts back an older copy | **Not prevented.** The edit can be found if you check an anchor from before. Without one it looks fine |
+| Someone who can write to the store: an action that waits | Lowers how many people have to agree, or changes the amount | **Not prevented, and an anchor does not show it.** A signature proves who voted. It does not prove that enough people did. Give write access to the guard only |
 | Someone with the signing key | Makes votes | **No** |
 | Whoever changes the policy files | Adds an allow rule | **Not by the guard.** `causeway policy diff` shows it in review |
 | Your identity provider, when it is wrong | Says that someone is a privacy officer | **No.** Everything is built on it |

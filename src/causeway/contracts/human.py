@@ -50,6 +50,10 @@ class ApprovalRequirement:
     """The approver must hold one of these. Empty is refused at registration for R4."""
     quorum: int = 1
 
+    def __post_init__(self) -> None:
+        if self.quorum < 1:
+            raise ContractViolation("an approval needs at least one person")
+
 
 @dataclass(frozen=True, slots=True)
 class EvidencePacket:
@@ -152,6 +156,13 @@ class Vote:
         return (
             self.outcome is DecisionOutcome.DENIED or item.after_the_fact or now < self.expires_at
         )
+
+    def bars(self, outcome: DecisionOutcome, item: ApprovalItem, now: datetime) -> bool:
+        """Whether this keeps its person from giving ``outcome`` now. A yes can be taken back
+        at any time before the action runs. A no cannot."""
+        if outcome is DecisionOutcome.DENIED and self.outcome is DecisionOutcome.APPROVED:
+            return False
+        return self.stands(item, now)
 
     def signed_body(self) -> dict[str, Any]:
         """The part the signature covers.
