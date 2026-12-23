@@ -301,7 +301,7 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     ACTION_DUPLICATE: _ACTION | {"original_action_id"},
     ACTION_STALE: _ACTION | {"public_code", "retryable"},
     APPROVAL_REQUESTED: _APPROVAL,
-    VOTE_CAST: _APPROVAL | {"outcome", "auth_strength", "key_id"},
+    VOTE_CAST: _APPROVAL | {"outcome", "auth_strength", "key_id", "late"},
     EMERGENCY_REVIEW_OPENED: _APPROVAL | {"review_by"},
     RETRIEVAL_PERFORMED: frozenset(
         {"purpose", "returned", "withheld", "filter_version", "delegation_id", "index_version"}

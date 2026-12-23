@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from causeway.authority import DelegationVerifier
-from causeway.contracts.delegation import Constraints, SignedDelegation
+from causeway.contracts.delegation import MAX_REVIEW_DELAY, Constraints, SignedDelegation
 from causeway.contracts.identity import PrincipalKind, WorkloadIdentity
 from causeway.contracts.risk import RiskTier
 from causeway.errors import (
@@ -128,6 +128,10 @@ def test_only_a_person_declares_an_emergency_and_a_review_must_follow() -> None:
         root(break_glass=EMERGENCY, principal=replace(PERSON, kind=PrincipalKind.SERVICE))
     with pytest.raises(ContractViolation):
         root(break_glass=replace(EMERGENCY, review_by=NOW))
+    latest = NOW + MAX_REVIEW_DELAY
+    root(break_glass=replace(EMERGENCY, review_by=latest))
+    with pytest.raises(ContractViolation):
+        root(break_glass=replace(EMERGENCY, review_by=latest + timedelta(seconds=1)))
     with pytest.raises(ContractViolation):
         root(break_glass=replace(EMERGENCY, declared_by="someone-else"))
 

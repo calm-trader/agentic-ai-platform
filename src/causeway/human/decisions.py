@@ -5,11 +5,13 @@ rules keep it real:
 
 * **Not the requester.** In 0.1 the person who asked could approve themselves.
 * **The right authority, freshly proven.** An approver is an authenticated person,
-  signed in with more than a password, who holds an authority the capability named.
+  signed in with more than a password and not long ago, who holds an authority the
+  capability named.
 * **Bound to what was shown.** A vote covers the action digest and the digest of the
   packet, so it cannot be moved to another action or another description of it.
 * **The guard writes the packet.** Text from the agent sits apart, marked as such.
-* **Silence denies.** A window that lapses is a no.
+* **Silence denies.** A window that lapses is a no. A review after the fact is different:
+  the action already ran, so a late answer still counts and is marked as late.
 """
 
 from __future__ import annotations
@@ -43,6 +45,10 @@ DEFAULT_WINDOW = timedelta(hours=4)
 
 DEFAULT_VALIDITY = timedelta(minutes=30)
 """How long one vote may be used. Short, because the world the reviewer saw moves on."""
+
+DEFAULT_SIGN_IN_WINDOW = timedelta(minutes=5)
+"""How old a sign-in may be when someone votes. After that it proves who sat down at the
+screen, and not who is there now."""
 
 FALLBACK_REQUIREMENT = ApprovalRequirement(
     queue="platform-review", authority=frozenset({"platform-approver"})
@@ -84,11 +90,15 @@ class HumanDecisionService:
         signer: Signer,
         window: timedelta = DEFAULT_WINDOW,
         validity: timedelta = DEFAULT_VALIDITY,
+        sign_in_window: timedelta = DEFAULT_SIGN_IN_WINDOW,
     ) -> None:
+        """``sign_in_window`` is how old a reviewer's sign-in may be. A platform passes the
+        step-up window of its policy."""
         self._store = store
         self._signer = signer
         self._window = window
         self._validity = validity
+        self._sign_in_window = sign_in_window
 
     def open(
         self,
@@ -164,11 +174,13 @@ class HumanDecisionService:
 
         ``packet_digest`` comes from the screen the reviewer looked at. If it is not
         the packet on file, they were shown something else and the vote is refused.
+        A review after the fact can be answered late, and its event then says so.
         """
         item, votes, spent = self._store.approval(approval_id)
         if outcome is DecisionOutcome.EXPIRED:
             raise ContractViolation("a reviewer approves or denies; only time expires an item")
-        if spent or now >= item.expires_at:
+        late = now >= item.expires_at
+        if spent or (late and not item.after_the_fact):
             raise ContractViolation(f"approval {approval_id} is closed")
         if packet_digest != item.packet_digest:
             raise ContractViolation("the reviewer was shown a different packet")
@@ -180,6 +192,9 @@ class HumanDecisionService:
             raise ContractViolation("whoever did a conflicting step cannot decide this one")
         if approver.auth_strength < AuthStrength.MULTI_FACTOR:
             raise ContractViolation("approving needs multi-factor authentication")
+        proven = approver.authenticated_at
+        if proven is None or not timedelta(0) <= now - proven <= self._sign_in_window:
+            raise ContractViolation("the reviewer has to sign in again before deciding")
         held = approver.roles & item.requirement.authority
         if not held:
             raise ContractViolation("the approver does not hold a required authority")
@@ -194,7 +209,11 @@ class HumanDecisionService:
             approver_id=approver.id,
             approver_authority=held,
             decided_at=now,
-            expires_at=min(now + self._validity, item.expires_at),
+            expires_at=(
+                now + self._validity
+                if item.after_the_fact
+                else min(now + self._validity, item.expires_at)
+            ),
             rationale=rationale,
         )
         signature, key_id = self._signer.sign("vote", vote.signed_body())
@@ -208,7 +227,7 @@ class HumanDecisionService:
                 tenant=item.tenant,
                 actor=approver.id,
                 action_id=item.action_id,
-                payload={"approval_id": approval_id, "outcome": outcome.value},
+                payload={"approval_id": approval_id, "outcome": outcome.value, "late": late},
                 protected={"rationale": rationale, "authority": sorted(held)},
             ),
         )
@@ -227,7 +246,7 @@ class HumanDecisionService:
                 raise SignatureInvalid(f"a vote on {approval_id} is for something else")
         if any(vote.outcome is DecisionOutcome.DENIED for vote in votes):
             return Tally(Standing.DENIED, item, votes)
-        if spent or now >= item.expires_at:
+        if spent or (now >= item.expires_at and not item.after_the_fact):
             return Tally(Standing.EXPIRED, item, votes)
         live = tuple(v for v in votes if now < v.expires_at)
         if len({v.approver_id for v in live}) >= item.requirement.quorum:

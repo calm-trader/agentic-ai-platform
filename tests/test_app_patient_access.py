@@ -6,6 +6,7 @@ An attack test always checks two things: the refusal, and that nothing happened.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -184,7 +185,7 @@ def test_a_withdrawal_is_seen_after_a_restart_too(tmp_path: Path) -> None:
     item, _, _ = first.store.approval(str(state.pending_approval_id))
     first.approvals.vote(
         approval_id=item.approval_id,
-        approver=PRIVACY_OFFICER,
+        approver=replace(PRIVACY_OFFICER, authenticated_at=now),
         outcome=DecisionOutcome.APPROVED,
         packet_digest=item.packet_digest,
         now=now,

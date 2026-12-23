@@ -19,7 +19,7 @@ import json
 import os
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -482,11 +482,14 @@ class Desk:
         approval_id: str,
         who: Principal = LEAD,
         outcome: DecisionOutcome = DecisionOutcome.APPROVED,
+        *,
+        signed_in: datetime | None = None,
     ) -> None:
+        """``who`` has just signed in again, unless ``signed_in`` says when."""
         item, _, _ = self.store.approval(approval_id)
         self.platform.approvals.vote(
             approval_id=approval_id,
-            approver=who,
+            approver=replace(who, authenticated_at=signed_in or self.now),
             outcome=outcome,
             packet_digest=item.packet_digest,
             now=self.now,

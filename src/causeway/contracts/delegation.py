@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Final
 
 from ..canonical import digest
 from ..errors import AttenuationViolation, ContractViolation
@@ -117,6 +118,11 @@ class Constraints:
         return value in allowed
 
 
+MAX_REVIEW_DELAY: Final = timedelta(days=7)
+"""The latest an emergency may be reviewed. Skipped checks are paid for with this review.
+After a week people no longer know what they saw, and a misuse has had a week to repeat."""
+
+
 @dataclass(frozen=True, slots=True)
 class BreakGlass:
     """A declared emergency.
@@ -129,6 +135,7 @@ class BreakGlass:
     reason: str
     declared_by: str
     review_by: datetime
+    """When someone must have looked at it. At most ``MAX_REVIEW_DELAY`` after the run starts."""
 
     def __post_init__(self) -> None:
         if not self.reason.strip():

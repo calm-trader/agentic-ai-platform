@@ -63,6 +63,7 @@ from ..policy.engine import PolicyEngine, fact_request, released_fields
 from ..protect import TokenVault, check_arguments, check_egress, imply_labels, project_output
 from ..registry.capability import Capability, CapabilityRegistry, CapabilityResult
 from ..runtime.workflow import ENDED
+from ..stores._rules import check_headroom
 from .credentials import CredentialBroker, LocalCredentialBroker
 from .facts import FactDirectory, answer
 from .model_gateway import ModelGateway, RunContext
@@ -1472,16 +1473,13 @@ class TransactionGuard:
     def _check_headroom(self, attempt: Attempt) -> None:
         """Do not ask people to approve what a limit will refuse.
 
-        Advice only. The check that counts happens inside ``begin_action``, because
-        another action can take the headroom while this one waits.
+        Advice only, but the same sum as the check that counts, so the two never disagree on
+        a rounding. That one happens inside ``begin_action``, because another action can take
+        the headroom while this one waits.
         """
         for check in self._limit_checks(attempt.cap, attempt.act):
-            amount, count = self._store.spend([check], now=attempt.now)[check.key]
-            limit = check.limit
-            if (limit.max_count is not None and count + 1 > limit.max_count) or (
-                limit.max_amount is not None and amount + (check.amount or 0) > limit.max_amount
-            ):
-                raise LimitReached("no headroom left under a cumulative limit")
+            spent, count = self._store.spend([check], now=attempt.now)[check.key]
+            check_headroom(check, spent, count)
 
     def _disclosure(
         self,

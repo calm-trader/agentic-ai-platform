@@ -19,21 +19,23 @@ import pytest
 
 from causeway.contracts.action import ResultClass
 from causeway.contracts.delegation import BreakGlass
-from causeway.contracts.human import Vote
+from causeway.contracts.human import DecisionOutcome, Vote
 from causeway.contracts.store import ActionStatus
-from causeway.errors import ApprovalRequired, CausewayError, PolicyDenied
+from causeway.errors import ApprovalRequired, CausewayError, ContractViolation, PolicyDenied
 from causeway.evidence import events
 from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS
 from causeway.policy.pack import Rule, RuleEffect
 from causeway.sdk import AgentRun
 from causeway.stores import codec
 from guard_kit import (
+    LEAD,
     LEND,
     MOVE,
     NOTICE,
     NOW,
     READ,
     REFUND,
+    SECOND_LEAD,
     SELL,
     Desk,
     raising,
@@ -457,3 +459,53 @@ def test_the_review_cannot_stand_in_for_the_approval(desk: Desk) -> None:
     with pytest.raises(ApprovalRequired):
         run.act("refund_deposit", REFUND, key="k-1")
     assert reviews(desk) == [] and not desk.library.landed
+
+
+# -- who votes, and when ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("age", [timedelta(minutes=5, seconds=1), -timedelta(seconds=1), None])
+def test_a_reviewer_signs_in_again_before_deciding(desk: Desk, age: timedelta | None) -> None:
+    """A strong sign-in from this morning says who came in, not who is at the screen."""
+    _, pause = desk.waiting()
+    item, _, _ = desk.store.approval(pause.approval_id)
+
+    def vote(proven: Any) -> None:
+        desk.platform.approvals.vote(
+            approval_id=item.approval_id,
+            approver=replace(LEAD, authenticated_at=proven),
+            outcome=DecisionOutcome.APPROVED,
+            packet_digest=item.packet_digest,
+            now=desk.now,
+        )
+
+    with pytest.raises(ContractViolation, match="sign in again"):
+        vote(None if age is None else desk.now - age)
+    assert desk.store.approval(item.approval_id)[1] == ()
+    vote(desk.now - timedelta(minutes=5))
+    assert desk.resume(pause).verified is True
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("outcome", [DecisionOutcome.APPROVED, DecisionOutcome.DENIED])
+def test_a_late_emergency_review_still_counts(
+    desk: Desk, late: bool, outcome: DecisionOutcome
+) -> None:
+    """The action already ran, so refusing the answer would only lose the finding."""
+    _, pause = emergency(desk)
+    desk.resume(pause)
+    (review,) = reviews(desk)
+    if late:
+        desk.wait(days=30)
+    desk.vote(review, SECOND_LEAD, outcome)
+    event = desk.events(events.VOTE_CAST)[-1]
+    assert (event.payload["approval_id"], event.payload["late"]) == (review, late)
+    tally = desk.platform.approvals.tally(review, now=desk.now)
+    assert tally.standing.value == outcome.value
+
+
+def test_a_late_vote_on_an_ordinary_action_is_refused(desk: Desk) -> None:
+    _, pause = desk.waiting()
+    desk.wait(hours=5)
+    with pytest.raises(ContractViolation, match="closed"):
+        desk.vote(pause.approval_id)

@@ -161,7 +161,9 @@ class Platform:
             judge=active_judge,
             judge_model_id=judge_model_id,
         )
-        approvals = HumanDecisionService(store=active_store, signer=active_signer)
+        approvals = HumanDecisionService(
+            store=active_store, signer=active_signer, sign_in_window=policy.step_up_window
+        )
         agent_card = models.get(spec.agent_model) if spec.agent_model else None
         guard = TransactionGuard(
             registry=registry,

@@ -7,7 +7,7 @@ stopped working, the story would stop with an error and not with a friendlier en
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -79,7 +79,7 @@ class Clinic:
         item, _, _ = self.platform.store.approval(approval_id)
         self.platform.approvals.vote(
             approval_id=approval_id,
-            approver=who,
+            approver=replace(who, authenticated_at=self.now),  # just signed in again
             outcome=outcome,
             packet_digest=item.packet_digest,
             now=self.now,
