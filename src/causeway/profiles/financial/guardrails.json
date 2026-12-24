@@ -1,0 +1,167 @@
+{
+  "name": "financial-guardrails",
+  "version": "2026.12.0",
+  "kind": "guardrail",
+  "description": "What must hold for every banking and investments application. It can refuse and demand. It cannot permit.",
+  "rules": [
+    {
+      "id": "fin-no-card-secrets",
+      "effect": "deny",
+      "labels": [
+        "card_security_code",
+        "credential"
+      ],
+      "reason_code": "never_storable",
+      "description": "Card security codes, PIN data and credentials are never handled by an agent.",
+      "source": "pci-dss-3"
+    },
+    {
+      "id": "fin-restricted-records",
+      "effect": "deny",
+      "labels": [
+        "restricted_record"
+      ],
+      "reason_code": "restricted_record",
+      "description": "Records of the financial crime team are out of reach. The caller is told only that the action is not permitted.",
+      "source": "bank-sar-confidentiality"
+    },
+    {
+      "id": "fin-no-marketing-of-customer-data",
+      "effect": "deny",
+      "purposes": [
+        "marketing"
+      ],
+      "labels": [
+        "npi",
+        "ssn",
+        "account_number",
+        "aba_routing",
+        "pan",
+        "email",
+        "us_phone",
+        "consumer_report"
+      ],
+      "reason_code": "marketing_use",
+      "description": "Customer data is not used for marketing by an agent. This is stricter than the rule, which has exceptions.",
+      "source": "glba-reg-p"
+    },
+    {
+      "id": "fin-no-trading",
+      "effect": "deny",
+      "domains": [
+        "trading"
+      ],
+      "reason_code": "trading_out_of_reach",
+      "description": "Agents do not reach trading systems. An effective practice that FINRA reports, not a rule.",
+      "source": "finra-2027-agents"
+    },
+    {
+      "id": "fin-credit-inputs",
+      "effect": "deny",
+      "labels": [
+        "consumer_report"
+      ],
+      "purposes": [
+        "customer_servicing",
+        "payment_operations",
+        "investment_research",
+        "deal_execution",
+        "fraud_prevention",
+        "financial_crime",
+        "marketing",
+        "audit_and_exam"
+      ],
+      "reason_code": "credit_data_purpose",
+      "description": "Credit bureau data is used for credit decisions and for nothing else, also not by the fraud, financial crime or audit teams. The law may allow some of that. Refusing it here is our choice.",
+      "source": "reg-b-adverse-action"
+    },
+    {
+      "id": "fin-no-customer-data-in-research",
+      "effect": "deny",
+      "purposes": [
+        "investment_research"
+      ],
+      "labels": [
+        "npi",
+        "ssn",
+        "account_number",
+        "pan"
+      ],
+      "reason_code": "customer_data_in_research",
+      "description": "Research here means published research. Customer data has no place in it. Email addresses and phone numbers are not in this rule, because published research names its authors.",
+      "source": "glba-reg-p"
+    },
+    {
+      "id": "fin-no-inside-information-outside-the-deal",
+      "effect": "deny",
+      "purposes": [
+        "customer_servicing",
+        "investment_research",
+        "marketing"
+      ],
+      "labels": [
+        "mnpi"
+      ],
+      "reason_code": "barrier_purpose",
+      "description": "Inside information does not go into work for customers, research or marketing, also not for a person inside the barrier.",
+      "source": "exchange-act-15g"
+    },
+    {
+      "id": "fin-information-barrier",
+      "effect": "require",
+      "labels": [
+        "mnpi"
+      ],
+      "facts": [
+        {
+          "name": "inside_information_barrier",
+          "max_age_seconds": 300
+        }
+      ],
+      "obligations": [
+        "emit_enhanced_evidence"
+      ],
+      "description": "Only a person the control room has listed inside the barrier for this issuer. Everyone else gets the same neutral refusal, whether or not there is a deal.",
+      "source": "exchange-act-15g"
+    }
+  ],
+  "hard_deny_capabilities": [
+    "restricted.case_action"
+  ],
+  "tier_posture": {
+    "1": {
+      "min_auth_strength": "multi_factor"
+    },
+    "2": {
+      "obligations": [
+        "require_idempotency_key",
+        "verify_after_execute"
+      ],
+      "min_auth_strength": "multi_factor"
+    },
+    "3": {
+      "obligations": [
+        "emit_enhanced_evidence"
+      ],
+      "min_auth_strength": "multi_factor"
+    },
+    "4": {
+      "obligations": [
+        "require_human_approval",
+        "require_dual_control",
+        "require_step_up_auth",
+        "emit_enhanced_evidence"
+      ],
+      "min_auth_strength": "step_up"
+    }
+  },
+  "thresholds": {
+    "injection_deny": 0.7,
+    "egress_deny": 0.6,
+    "board_block_review": 0.5,
+    "min_decision_confidence": 0.5,
+    "groundedness_floor": 0.6,
+    "anomaly_review": 0.7,
+    "step_up_max_age_seconds": 300
+  }
+}

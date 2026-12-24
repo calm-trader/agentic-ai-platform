@@ -13,6 +13,7 @@ what stops an approval for one payload being spent on another.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -26,32 +27,37 @@ from .risk import RiskTier
 
 @dataclass(frozen=True, slots=True)
 class ActionIntent:
-    """A typed request to change something in the world.
+    """A typed request to change or read something, built only by the guard.
 
-    ``arguments`` must already be normalised by the capability's schema before
-    the digest is taken -- see ``causeway.registry.capability.Capability.normalise``.
-    Normalising first is what makes the digest stable across clients that order
-    keys differently or spell an amount as ``"10.00"`` rather than ``10``.
+    The policy-relevant values (``resource``, ``subject``, ``destination``,
+    ``amount``) are derived from the validated arguments through the capability's
+    bindings. A caller cannot state them separately. In 0.1 it could, so a 500 cap
+    checked one number while the handler paid another.
 
-    The structured fields (``resource``, ``destination``, ``amount``) are
-    promoted out of ``arguments`` because policy, delegation constraints and
-    the human review packet all need them without understanding any particular
-    capability's schema.
+    ``repr`` leaves out every value that comes from the arguments, so that a log line or an
+    error tracker does not keep them.
     """
 
     action_id: str
     run_id: str
     tenant: str
     capability: str
-    arguments: dict[str, Any]
+    capability_version: str
+    arguments: Mapping[str, Any] = field(repr=False)
+    """Validated, normalised, and with tokens already resolved to real values."""
     purpose: str
     principal_id: str
-    resource: str | None = None
-    destination: str | None = None
-    amount: Decimal | None = None
+    salt: str = field(repr=False)
+    """Random per action. Keeps the digest from being guessed back to a small argument."""
+    resource: str | None = field(default=None, repr=False)
+    subject: str | None = field(default=None, repr=False)
+    destination: str | None = field(default=None, repr=False)
+    amount: Decimal | None = field(default=None, repr=False)
     currency: str | None = None
+    requested_fields: frozenset[str] | None = None
+    labels: frozenset[str] = frozenset()
+    """Labels of the data in the arguments, plus those the capability always touches."""
     idempotency_key: str | None = None
-    parent_action_id: str | None = None
 
     def __post_init__(self) -> None:
         if not self.capability:
@@ -63,29 +69,34 @@ class ActionIntent:
 
     @property
     def digest(self) -> str:
-        """The stable identity of this payload, within this run.
+        """What an approval binds to: this payload, in this run, at this version."""
+        return digest({"salt": self.salt, "run_id": self.run_id, "effect": self._effect()})
 
-        Deliberately excludes ``action_id`` so that a retry of the same
-        proposal reuses an existing approval, and deliberately includes
-        ``run_id`` so that an approval granted in one run can never be spent in
-        another. Also excludes ``idempotency_key``: two attempts at the same
-        payload are the same action to an approver even when the caller keyed
-        them differently.
+    @property
+    def effect_digest(self) -> str:
+        """What the action would do, ignoring which attempt it is.
+
+        It holds the real values and is unsalted, so never write it to the open ledger,
+        and never let an agent learn whether two of them are equal. The guard compares
+        repeats by ``ActionRecord.request_tag`` instead.
         """
-        return digest(
-            {
-                "capability": self.capability,
-                "arguments": self.arguments,
-                "purpose": self.purpose,
-                "tenant": self.tenant,
-                "run_id": self.run_id,
-                "principal_id": self.principal_id,
-                "resource": self.resource,
-                "destination": self.destination,
-                "amount": self.amount,
-                "currency": self.currency,
-            }
-        )
+        return digest(self._effect())
+
+    def _effect(self) -> dict[str, Any]:
+        return {
+            "capability": self.capability,
+            "capability_version": self.capability_version,
+            "arguments": self.arguments,
+            "purpose": self.purpose,
+            "tenant": self.tenant,
+            "principal_id": self.principal_id,
+            "resource": self.resource,
+            "subject": self.subject,
+            "destination": self.destination,
+            "amount": self.amount,
+            "currency": self.currency,
+            "requested_fields": self.requested_fields,
+        }
 
 
 class ResultClass(StrEnum):
@@ -100,6 +111,7 @@ class ResultClass(StrEnum):
     FAILED = "failed"
     COMPENSATED = "compensated"
     UNVERIFIED = "unverified"  # executed, but the post-condition did not confirm
+    UNKNOWN = "unknown"  # the attempt broke off; the effect may or may not have landed
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,11 +126,22 @@ class CredentialGrant:
     grant_id: str
     audience: str
     scope: frozenset[str]
-    resource: str | None
+    resource: str | None = field(repr=False)
     expires_at: datetime
+    fields: frozenset[str] | None = None
+    """Output fields the handler may fetch. Minimum necessary starts at the source
+    system, not by trimming a full record afterwards."""
+    approvers: tuple[str, ...] = ()
+    """Whose yes let this start, for a document that must name its deciding official."""
+    preview: Mapping[str, str] | None = field(default=None, repr=False)
+    """The text the approvers read, or ``None`` if nobody read one. It was compared with
+    the system of record before the start, and that system can still change. So compare it
+    once more in the same step that sends, or send this text."""
+    idempotency_key: str | None = None
+    """To be passed to the downstream system, so its own duplicate check helps too."""
     # The secret material itself is never stored on the grant. Reference
     # indirection keeps credentials out of evidence, logs and checkpoints.
-    secret_ref: str
+    secret_ref: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,9 +165,13 @@ class ExecutionReceipt:
     idempotency_key: str | None = None
     approval_id: str | None = None
     output_digest: str | None = None
-    verified: bool = False
+    verified: bool | None = None
+    """``True`` confirmed, ``False`` checked and not confirmed, ``None`` nobody checked."""
     compensation_capability: str | None = None
     notes: tuple[str, ...] = field(default_factory=tuple)
+    output: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    """What the caller may see: declared fields only, protected values tokenised."""
+    external_ref: str | None = None
 
     @property
     def is_reversible(self) -> bool:

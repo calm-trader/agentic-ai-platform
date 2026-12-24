@@ -1,0 +1,75 @@
+---
+name: causeway-incident-replay
+description: Rebuilds what an agent did from Causeway's evidence, starting from an action id or run id. Answers what happened, who saw whose data and what nobody knows, helps settle unknown outcomes, and proposes the kill switch and the regression test. Use this whenever something went wrong or looks odd, such as "did the payment go out", "a customer complained", "who saw this record", "the agent timed out", "why was this refused", "wrong recipient" or a disclosure request, and before anyone retries an action that failed.
+---
+
+# Incident replay
+
+Answers three questions: **what happened, who saw what, and what do we not know?**
+
+Use it from the first sign of trouble. Do not use it for ordinary debugging in a sandbox, or to
+judge a person: evidence shows what an account did, not why.
+
+## If it may still be going on
+
+Stop it first. Give the person on duty the narrowest switch that covers it, printed by the
+script under "To stop it". Throwing it is their decision and it is recorded. Do not retry
+anything: an action with an unknown outcome may already have happened.
+
+## Read the open evidence
+
+    python <this skill>/scripts/replay.py --store evidence.db --action act_...
+    python <this skill>/scripts/replay.py --platform my_team.app:live --run run_...
+
+This changes nothing and shows no protected detail. Exit code 0 means the story is complete, 1
+that something is unknown or broken, 2 that nothing was read.
+
+- `CHAIN-BROKEN`: stop and preserve the file. Nothing in it can be relied on, including the parts
+  that look normal. Compare with the last anchor, which is kept somewhere else.
+- `OUTCOME-UNKNOWN`: the effect may have landed. It counts as "yes" for the person affected until
+  somebody shows it did not.
+- `may_have_...` lines: say "may have", not "did" and not "did not".
+
+## Read protected detail only with a reason
+
+The open part never shows arguments, the agent's note or the reviewer's reasons. If the question
+needs them, ask for a name and a reason, and read only that action:
+
+    ... --action act_... --protected --reader j.doe --tenant acme --reason "Incident 42: wrong recipient"
+
+Each read is written to the same evidence and shows up in the person's own history. Do not invent
+a reader or a reason, and do not copy personal data into your report.
+
+Then compare the agent's note, the arguments and what the reviewer was shown. Text that came from
+a document and gives orders is the usual sign of an injected instruction. An action can be
+permitted and still be the wrong one, so "policy allowed it" does not end the search.
+
+## Settle what is unknown
+
+`--reconcile` with `--platform` asks the other system and closes the action for good. Do it only
+when the person in charge agrees. If the other system cannot tell, a person has to look there.
+
+## What blocks
+
+Do not close the incident while the script exits with 1: an outcome is unknown, the chain is
+broken, or an emergency was used and nobody reviewed it. Exit code 2 means nothing was read. A
+clean exit says that the evidence is complete, not that what happened was right.
+
+## Leave a test behind
+
+Write one regression test in the app's `attacks/` folder, in the form of `causeway-falsify`. It
+repeats the incident and must fail before the repair. Say where the repair belongs: declaration,
+rule, fact or handler. If a prompt is the only thing that would stop it, it is not repaired.
+
+## Only a person can decide
+
+Throwing or lifting a switch, reconciling, telling the people affected or a regulator, and how
+long to keep the evidence (`set_hold` stops disposal). Ask early: some reports have a deadline.
+
+## Report
+
+1. What happened, in time order, with event numbers.
+2. Who saw or received what, by role.
+3. What is not known, and who could find out. Always include: access outside the guard leaves no
+   trace here.
+4. The switch, the repair and the test you propose.

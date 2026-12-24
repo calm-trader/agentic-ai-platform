@@ -1,56 +1,72 @@
-# Causeway documentation
+# All pages
 
-**Models reason. The platform authorizes.**
+Causeway lets AI agents act in regulated work through a gate that people control. Pick a level or a
+task. Each page says who it is for and links up and down.
 
-## Reading order
+## By level, from the idea to the detail
 
-If you have ten minutes, read [the overview](architecture/01-overview.md).
-If you have an hour, read the overview and then the three decision records that make
-this platform different from a framework:
-[0002](decisions/0002-typed-judgment-not-parsed-prose.md),
-[0003](decisions/0003-falsification-over-confirmation.md),
-[0004](decisions/0004-a-board-aggregated-by-code.md).
+| Level | Page | The question its chart answers |
+|---|---|---|
+| 0 | [The idea](how-it-works/0-the-idea.md) | Who decides whether an AI agent may act? |
+| 1 | [Who talks to whom](how-it-works/1-who-talks-to-whom.md) | Where does trust change? |
+| 2 | [The parts](how-it-works/2-the-parts.md) | What is inside, and who writes each part? |
+| 3 | [One action](how-it-works/3-one-action.md) | What happens, from proposal to receipt? |
+| 4 | [States](how-it-works/states.md) | What states can an action be in? |
+| 4 | [Decision](how-it-works/decision.md) | How do the inputs become one answer? |
+| 4 | [Data](how-it-works/data.md) | How can an agent use a number it never sees? |
+| 4 | [Evidence](how-it-works/evidence.md) | What does the evidence prove, and what not? |
+| 4 | [Crash and recovery](how-it-works/crash-and-recovery.md) | If the process dies, what do we still know? |
+| 4 | [Delegation](how-it-works/delegation.md) | How does authority shrink on the way to one action? |
 
-### Architecture — what is built
+## By task
 
-| | |
+| I want to | Page |
 |---|---|
-| [00 North star](architecture/00-north-star.md) | The invariants, and what they cost |
-| [01 Overview](architecture/01-overview.md) | The whole system in one document |
-| [02 Contracts](architecture/02-contracts.md) | The stable seams every team builds against |
-| [03 Authority](architecture/03-authority.md) | Identity, delegation, zero standing privilege |
-| [04 Policy](architecture/04-policy.md) | Tiered decisions, risk tiers, policy packs |
-| [05 Judgment](architecture/05-judgment.md) | Typed System One judgment; why not prose |
-| [06 Verification](architecture/06-verification.md) | Falsification suites and the supervisor board |
-| [07 Evidence](architecture/07-evidence.md) | The hash chain, replay, forensic export |
-| [08 Runtime](architecture/08-runtime.md) | Workflow graphs, budgets, checkpoints, interrupts |
-| [09 Knowledge](architecture/09-knowledge.md) | ACL-before-retrieval and scoped memory |
-| [10 Operations](architecture/10-operations.md) | Resilience, cost, multi-region *(outline)* |
+| Run it | [Quickstart](guides/quickstart.md) |
+| Add an action | [Build your first capability](guides/build-a-capability.md) |
+| Let small amounts through, ask for large ones, forbid one action | [A threshold, an undo and a never](guides/a-threshold-an-undo-and-a-never.md) |
+| Say who may do what | [Write a policy pack](guides/write-a-policy-pack.md) |
+| Connect a database, keys, a model or an agent | [Connect your systems](guides/connect-your-systems.md) |
+| Go live | [Take it to production](guides/take-it-to-production.md) |
+| Answer my regulator | [Map to your regulator](guides/map-to-your-regulator.md) |
+| Give an auditor evidence they can check alone | [Hand evidence to an auditor](guides/hand-evidence-to-an-auditor.md) |
+| Handle an incident | [Operate, and handle an incident](guides/operate-and-handle-incidents.md) |
+| Test a claim with a model | [Write falsifiers](guides/write-falsifiers.md) |
 
-### Decisions — why it is built this way
+## By industry
 
-Architecture decision records live in [`decisions/`](decisions/). Each one states the
-problem, what was chosen, what was rejected, and what the choice costs.
+[Healthcare](industries/healthcare.md): consent is withdrawn after the approval.
+[Banking and investments](industries/financial.md): two approved wires race for one limit.
+[Government](industries/government.md): what must be true before a benefit is reduced.
 
-### Guides — how to use it
+A fourth application, the [sparring partner](../apps/sparring_partner/app.py), is not about an
+industry. It tries to break a proposed change to a machine learning model before people decide on
+it.
 
-| | |
-|---|---|
-| [Quickstart](guides/quickstart.md) | A governed run in twenty lines |
-| [Build a capability](guides/build-a-capability.md) | The whole domain-team workflow |
-| [Write falsifiers](guides/write-falsifiers.md) | How to attack your own claims well |
-| [Policy packs](guides/policy-packs.md) | Rules as versioned, testable artifacts |
-| [Evidence and replay](guides/evidence-and-replay.md) | Answering "why was this allowed?" |
-| [Operating model](guides/operating-model.md) | Who owns what |
+## To judge it
 
-### Reference
+[Threat model](threat-model.md) · [What the first version got
+wrong](what-the-first-version-got-wrong.md) · [What the second attack
+found](what-the-second-attack-found.md) · [What the security team
+found](what-the-security-team-found.md) · [Decisions, and what they
+cost](decisions/README.md) · [The development cycle](development-cycle.md) · [How this was
+built](how-this-was-built.md)
 
-API reference is generated from docstrings; see [`reference/`](reference/README.md).
-Every public symbol in `src/causeway` carries a docstring that explains *why* it exists,
-not only what it does, so reading the source is a supported way to learn the platform.
+## To look something up
 
-## Status
+[Every field of a profile and a policy pack](reference/profiles.md) · [Conformance checks](reference/checks.md) · [Guard steps](reference/guard-steps.md) · [Evidence
+events](reference/events.md) · [Lint rules](reference/lint-rules.md) · [Glossary](glossary.md)
 
-Prototype. Every control path documented here is implemented and tested; the storage,
-signing and queueing implementations behind them are in-memory references. The honest
-list of what needs replacing is in the README under *Production gaps*.
+## How to read the charts
+
+![The shapes: a person is a yellow pill, a model a purple hexagon, the guard a blue box, a system of record green, the store a grey cylinder, a refusal a red octagon, a document white. A dashed arrow is not trusted.](charts/legend.svg)
+
+The same shape and colour mean the same thing on every chart. Colour is never the only sign. The
+charts are drawn by [`docs/tools/charts.py`](tools/charts.py), which stops if a chart and the
+code disagree about the steps or the states.
+
+## How these pages stay true
+
+[`docs/tools/facts.py`](tools/facts.py) fills in the counts and runs the examples. Run
+`python docs/tools/facts.py` after a change. [`tests/test_docs.py`](../tests/test_docs.py) fails if a
+page is out of date, a link is dead, or a page names something that does not exist.

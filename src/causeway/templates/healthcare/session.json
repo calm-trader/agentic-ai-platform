@@ -1,0 +1,12 @@
+{
+  "id": "first-conversation",
+  "principal": {
+    "id": "nurse-1",
+    "tenant": "example-clinic",
+    "roles": ["nurse"],
+    "auth_strength": "multi_factor"
+  },
+  "workload": {"service": "starter-app", "version": "1", "environment": "laptop"},
+  "purpose": "treatment.care_coordination",
+  "subject": "PT-1001"
+}

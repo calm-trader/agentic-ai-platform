@@ -1,60 +1,44 @@
-# 0008 — Policy as a versioned, signed artifact
+# 0008 Policy is data, with a version
 
-**Status:** Accepted · **Date:** 2026-09-18
+**Status:** Accepted. Semantics changed in 0.2
+**Date:** 2026-09-18 · [All decisions](README.md)
 
-## Context
+## The problem
 
-Authorization logic tends to end up in three bad places: scattered through the runtime as `if`
-statements, embedded in prompts, or in a policy service whose rules nobody outside the platform
-team can read.
+Rules about permission end up as `if` lines all over the code, in a prompt, or in a service that only one
+team can read. Then nobody can say why something was allowed in March, or what a change would do.
 
-All three make the same three questions unanswerable: why was this allowed in March, what would
-this proposed change actually do, and can risk review the rules without reading the codebase.
+## The decision
 
-## Decision
+A `PolicyPack` is a JSON file with a name, a version and a digest. The engine that reads it is **pure**: the
+same input gives the same answer, and it reads nothing else. A deny wins. No match is a no. There are no
+priorities.
 
-A `PolicyPack` is a data artifact: a name, a version, rules, tier postures, thresholds and a
-hard-deny list. It loads from JSON, carries a digest, and can be HMAC-signed.
+## Changed in 0.2
 
-The engine that evaluates it is **pure** — intent, delegation, capability and signals in, a
-decision out, no I/O.
+- **Two kinds of pack.** A guardrail pack may deny and require, and sets the demands for each tier. A domain
+  pack may allow, only in its own domains. In 0.1 any pack could do anything, and joining two could make one
+  weaker. A test tries hundreds of random pairs.
+- **A third effect, `require`.** It adds a condition and grants nothing.
+- **`diff`** names each change as widening, tightening or neutral. If it cannot tell, it says widening.
+- **Loading is strict.** A misspelt key is an error with its place in the file. In 0.1 it was ignored, and
+  so was the rule it belonged to.
+- **Packs are not signed, although 0.1 said they could be.** The `Signer` has a place for it, and nothing
+  uses it yet. Protect the file with your repository and your pipeline. Its digest is on record.
 
-Evaluation is **deny-overrides with a default deny**, and rules carry **no priorities**: a
-reader does not have to simulate an ordering in their head to know what a pack does.
+## Rejected
 
-Packs **compose to the tightest**: denials and obligations union, thresholds take the strictest
-value, postures take the strongest requirement. A domain pack can add controls but cannot grant
-what the baseline withholds — the same attenuation rule delegation uses, applied to policy.
+- **OPA and Rego.** Rego can express much more. That was the reason against it here: a risk owner should be
+  able to read a rule without learning a language, and `diff` can only say "wider" or "tighter" about a
+  small rule model. It would also be the core's first dependency. Nothing stops you from asking OPA inside a
+  fact provider.
+- **Rules inside the capability.** What an action is and who may use it change at different times and belong
+  to different people.
+- **Priorities.** Familiar from firewalls, and a steady source of surprises.
 
-Thresholds live in the pack, not in code, because moving the injection-deny threshold from 0.7
-to 0.5 is a risk decision that a risk owner should be able to make, review and replay.
+## What it costs
 
-## Alternatives rejected
-
-**Rego / OPA.** A serious option, and what a production deployment may well adopt for the L1
-tier. Rejected here for the dependency ([ADR 0006](0006-zero-dependency-core.md)) and because a
-small, explicit rule model is more readable for a reference architecture whose job is to be
-understood.
-
-**Rules in the capability registry.** Convenient, and it conflates two things that change at
-different rates and are owned by different people: what a capability *is* versus who may use it.
-
-**Priority-ordered rules.** Familiar from firewalls, and a reliable source of production
-surprises. Deny-overrides plus default-deny has one reading.
-
-## Consequences
-
-**Good.** "Why was this allowed?" is answerable by replaying the recorded intent against the
-recorded pack version. A proposed pack can be simulated against recorded traffic through the
-same code path a real decision uses (`TransactionGuard.simulate`). Risk and security review a
-JSON file.
-
-**Costs.**
-
-* A default-deny pack means every new capability needs a rule before it works. That is the
-  intended friction, and it will be reported as a bug by every team's first integration.
-* JSON is a poor authoring surface for anything complex. A pack DSL or a generator is probably
-  needed before a real institution's rule set fits in it.
-* Composition to the tightest is easy to state and occasionally surprising: a domain pack author
-  who expected to relax a baseline control will find they cannot, which is correct and still
-  needs explaining.
+- Each new action needs a rule before it works. Without one it is refused, which looks like a bug at first.
+- JSON is not pleasant for a hundred rules.
+- A team that wants to loosen a guardrail cannot do so in its own pack. It has to ask whoever owns the
+  profile.

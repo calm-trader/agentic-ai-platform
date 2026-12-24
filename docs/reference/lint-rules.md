@@ -1,0 +1,147 @@
+# Lint rules
+
+[Up: all pages](../index.md) · The code: [`causeway.lint`](../../src/causeway/lint)
+
+`causeway lint --app your_app.app:build` reads your source code and your declarations. It looks for
+two things: ways around the guard, and declarations too weak to mean anything. There are
+<!-- fact:lint.count -->46<!-- /fact --> rules.
+
+<!-- fact:lint.table -->
+
+| Rule | Kind | What it finds |
+| --- | --- | --- |
+| `CWL001` | error | source that could not be checked |
+| `CWL002` | error | waiver without a reason |
+| `CWL003` | warning | waiver that does nothing |
+| `CWL004` | warning | code this checker cannot read |
+| `CWL005` | error | app code that was not read |
+| `CWL101` | error | network use outside a handler |
+| `CWL102` | error | subprocess use outside a handler |
+| `CWL103` | error | raw socket use outside a handler |
+| `CWL104` | error | database use outside a handler |
+| `CWL105` | error | cloud or service SDK use outside a handler |
+| `CWL106` | error | mail or messaging use outside a handler |
+| `CWL107` | error | model vendor SDK use outside a handler |
+| `CWL108` | error | credential read from the environment |
+| `CWL109` | error | dynamic import |
+| `CWL110` | error | code built at run time |
+| `CWL111` | error | unsafe deserialisation |
+| `CWL112` | error | handler called directly |
+| `CWL113` | error | authority object built by hand |
+| `CWL114` | error | reaching into the guard or store |
+| `CWL115` | error | store database opened directly |
+| `CWL116` | error | platform refusal swallowed |
+| `CWL117` | error | retry after an unknown outcome |
+| `CWL118` | error | error turned into success |
+| `CWL119` | error | NotExecuted without proof |
+| `CWL120` | error | protected arguments written to a log |
+| `CWL121` | error | callback that always gives the same answer |
+| `CWL201` | error | generic capability |
+| `CWL202` | error | free text an approver cannot judge |
+| `CWL203` | error | irreversible below R3 |
+| `CWL204` | error | protected output with no label |
+| `CWL205` | warning | handler returns an undeclared field |
+| `CWL206` | warning | capability may write a fact it does not declare |
+| `CWL207` | error | no reconciler at R3 or above |
+| `CWL208` | error | amount with no cumulative limit |
+| `CWL209` | error | pattern that accepts prose |
+| `CWL210` | error | use case owner is not a person's role |
+| `CWL211` | error | use case review is overdue |
+| `CWL212` | warning | requester role can also approve |
+| `CWL213` | warning | capability no rule allows |
+| `CWL214` | error | read that must have an idempotency key |
+| `CWL215` | error | read that can change something |
+| `CWL216` | error | rule for a role nobody has |
+| `CWL217` | warning | threshold that changes nothing |
+| `CWL218` | warning | money paid with no person and no running total |
+| `CWL219` | error | limit that starts again too soon |
+| `CWL220` | warning | takes something away with no notice asked for |
+
+<!-- /fact -->
+
+To allow one line on purpose, say why on that line:
+
+```python
+client.post(url)  # causeway: allow CWL101 -- posts to the build server, no customer data
+```
+
+A waiver without a reason is itself an error, and the report counts waivers.
+
+## What it reads
+
+It reads every Python file in the folder of the module `--app` names, or in the paths you give.
+Name more folders as paths of `causeway lint`, or with `--source` of `causeway gate`.
+
+- `CWL005` fails the run when part of the app was left out: a callback, the file of the factory, or
+  a module that a read file imports from its own top-level package.
+- A folder called `build`, `dist`, `venv` or `node_modules` is read when it has an `__init__.py`.
+  Otherwise it is skipped, and so is a hidden folder. If a skipped folder holds Python, the report
+  says so, and `causeway gate` says so beside its verdict.
+
+## What only your team knows
+
+Set two fields of `AppSpec`. `causeway gate` prints a note while either is empty.
+
+```python
+AppSpec(
+    ...,
+    extra_outbound={"acme_core_client": "CWL101"},  # your in-house client, by import name
+    roles=frozenset({"care_agent", "refund_approver"}),  # every role your sign-in gives
+)
+```
+
+A client in `extra_outbound` is then treated like `requests`: outside a handler it is an error, and
+a call that is not plainly a read makes a read capability fail with `CWL215`. A role that is not in
+`roles` fails with `CWL216` in a deny or require rule, because that rule would stop nobody.
+
+## Refusals and retries
+
+`CWL116` and `CWL117` look at `guard.submit`, and at `act` on a run and `dispatch`, also through your own
+helpers. What they ask for:
+
+- Keep the refusal: use the exception, for example its `action_id`, or let it go on up. `except Exception`
+  around an action is always reported.
+- **Try again under the same key, never under a new one.** The guard answers the same key from its record.
+  A key made from the number of the attempt, the clock or a random id is a second payment.
+- `except ApprovalRequired` without a name is fine when the same call follows later, because the run
+  remembers what it waits for. Code that expects a refusal and fails without one is fine too. So is a test.
+
+`CWL121` reports a verifier or reconciler that has one answer for everything. A reconciler that always says
+`False` lets an unknown payment go out again. One that always says `None` is honest, and allowed. A verifier
+that calls something and then returns `True` is allowed too, because that call may raise.
+
+`CWL219` reports a capability whose longest limit has a window under one hour. A limit of a few seconds adds
+nothing up over a day. As a second limit, beside a longer one, it is fine. It is an error for money and a
+warning for a count. One hour is our choice. An hourly limit can still be used 24 times a day, and no rule
+can say what is too much for your business.
+
+`CWL220` works under a profile that asks for a notice, such as `government`. It reports an action that is R3 or
+cannot be undone, whose name says that it takes something away (suspend, deny, reduce, recover), and that a rule
+allows for a purpose with no notice. It reads only the name and the first word of the summary. An action with
+another name is not reported.
+
+## What it cannot see
+
+It reads code, it does not run it. Even with a clean report, a handler declared as a read can still:
+
+- call a client library that is in neither list, or a client object whose type is not written down,
+  under a verb the linter does not know, such as `core.refund(...)`;
+- change your own system in memory, in a file, or through the save method of an ORM object;
+- send a read request that changes something on the other side, or run a `SELECT` that calls a function
+  with an effect;
+- take money under a name that does not sound like money, take it as text, or take no amount at all
+  and pay the whole sum.
+
+It also cannot see:
+
+- a new key that comes from a function of your own, or a retry in a helper that is given a function to
+  call;
+- an answer of `dispatch` that nobody looks at. `dispatch` returns a refusal and does not raise it;
+- a verifier that works out an answer without asking anybody, such as `return result is not None`.
+
+`CWL215` looks at handlers. It does not look at verifiers, reconcilers, previews or fact providers.
+It also reports a search that is sent as a write request. Say that in a waiver.
+
+A deny list of names is a net for mistakes and shortcuts. It does not stop someone who writes code
+to get past it. Credentials that only the guard holds, network rules and separate processes do. See
+the [threat model](../threat-model.md).

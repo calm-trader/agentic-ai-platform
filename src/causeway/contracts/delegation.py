@@ -22,10 +22,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Final
 
 from ..canonical import digest
 from ..errors import AttenuationViolation, ContractViolation
 from .identity import Principal, WorkloadIdentity
+from .purpose import PurposeRegistry
 from .risk import RiskTier
 
 # A constraint dimension set to None means "this envelope places no bound on
@@ -34,6 +36,10 @@ from .risk import RiskTier
 # is the tightest of all of them. None here only means this link in the
 # delegation chain did not narrow further.
 Unbounded = None
+
+
+_NONE_WHEN_SILENT: Final = frozenset({"destinations", "resources", "data_classes"})
+"""Where an envelope that says nothing holds nothing it could hand on."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +58,12 @@ class Constraints:
     max_risk_tier: RiskTier | None = None
 
     def narrows(self, parent: Constraints) -> bool:
-        """Whether ``self`` is at least as restrictive as ``parent``."""
+        """Whether ``self`` is at least as restrictive as ``parent``.
+
+        A parent that names no destination, resource or data class holds none that it could
+        hand on: retrieval, case memory and the policy read its silence as "none" or as a
+        low cap. So a child that names one asks for more, and is refused.
+        """
         if parent.max_amount is not None and (
             self.max_amount is None or self.max_amount > parent.max_amount
         ):
@@ -63,23 +74,28 @@ class Constraints:
             return False
         for name in ("currencies", "destinations", "resources", "data_classes"):
             parent_set: frozenset[str] | None = getattr(parent, name)
-            if parent_set is None:
-                continue
             child_set: frozenset[str] | None = getattr(self, name)
+            if parent_set is None:
+                if name in _NONE_WHEN_SILENT and child_set:
+                    return False
+                continue
             if child_set is None or not child_set <= parent_set:
                 return False
         return True
 
     def meet(self, other: Constraints) -> Constraints:
-        """Return the tightest constraint set implied by both.
+        """What is left of ``self``, the wider side, when ``other`` is asked for.
 
-        Used to fold a capability's registered bounds into a caller's request
-        without ever loosening either.
+        ``None`` on ``other`` changes nothing. ``None`` on ``self`` is "no bound" for an
+        amount, a tier or a currency. For destinations, resources and data classes it is
+        "none", as in ``narrows``, so asking for one there gives the empty set.
         """
         def tighter_set(
-            a: frozenset[str] | None, b: frozenset[str] | None
+            a: frozenset[str] | None, b: frozenset[str] | None, *, silent_is_none: bool = True
         ) -> frozenset[str] | None:
             if a is None:
+                if silent_is_none and b is not None:
+                    return frozenset()
                 return b
             if b is None:
                 return a
@@ -89,12 +105,23 @@ class Constraints:
         tiers = [v for v in (self.max_risk_tier, other.max_risk_tier) if v is not None]
         return Constraints(
             max_amount=min(amounts) if amounts else None,
-            currencies=tighter_set(self.currencies, other.currencies),
+            currencies=tighter_set(
+                self.currencies, other.currencies, silent_is_none=False
+            ),
             destinations=tighter_set(self.destinations, other.destinations),
             resources=tighter_set(self.resources, other.resources),
             data_classes=tighter_set(self.data_classes, other.data_classes),
             max_risk_tier=min(tiers) if tiers else None,
         )
+
+    def under(self, registered: Constraints) -> Constraints:
+        """These bounds together with those a capability is registered with.
+
+        An envelope that names no destination may use the ones the capability has.
+        """
+        if self.destinations is None:
+            return replace(self, destinations=registered.destinations).meet(registered)
+        return self.meet(registered)
 
     def permits_amount(self, amount: Decimal | None) -> bool:
         """Whether ``amount`` is within the declared bound."""
@@ -114,6 +141,30 @@ class Constraints:
             # authorization uncertainty fails closed.
             return False
         return value in allowed
+
+
+MAX_REVIEW_DELAY: Final = timedelta(days=7)
+"""The latest an emergency may be reviewed. Skipped checks are paid for with this review.
+After a week people no longer know what they saw, and a misuse has had a week to repeat."""
+
+
+@dataclass(frozen=True, slots=True)
+class BreakGlass:
+    """A declared emergency.
+
+    Set only when a person starts a run, never by narrowing and never by a model.
+    It can skip facts a rule names as waivable. It cannot skip a deny rule, and it
+    always opens a review afterwards.
+    """
+
+    reason: str
+    declared_by: str
+    review_by: datetime
+    """When someone must have looked at it. At most ``MAX_REVIEW_DELAY`` after the run starts."""
+
+    def __post_init__(self) -> None:
+        if not self.reason.strip():
+            raise ContractViolation("an emergency must state its reason")
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +196,10 @@ class Delegation:
     depth: int = 0
     idempotency_key: str | None = None
     labels: frozenset[str] = field(default_factory=frozenset)
+    subject: str | None = None
+    """The one patient, customer or claimant this run is about, when it is about one.
+    An action that names anyone else is refused."""
+    break_glass: BreakGlass | None = None
 
     def __post_init__(self) -> None:
         if self.expires_at <= self.issued_at:
@@ -155,6 +210,8 @@ class Delegation:
             raise ContractViolation("a delegation with no capabilities grants nothing; refuse it")
         if not self.purpose:
             raise ContractViolation("purpose-of-use is mandatory")
+        if self.break_glass and self.break_glass.declared_by != self.principal.id:
+            raise ContractViolation("an emergency must be declared by the run's own principal")
 
     @property
     def body_digest(self) -> str:
@@ -172,22 +229,27 @@ class Delegation:
         capabilities: frozenset[str] | None = None,
         constraints: Constraints | None = None,
         purpose: str | None = None,
-        audience: str | None = None,
+        purposes: PurposeRegistry | None = None,
+        subject: str | None = None,
         expires_at: datetime | None = None,
         delegation_id: str,
         nonce: str,
         now: datetime | None = None,
-        workload: WorkloadIdentity | None = None,
         idempotency_key: str | None = None,
     ) -> Delegation:
         """Derive a narrower child delegation.
 
-        This is the only supported way to produce a child envelope, and it
-        refuses every widening: extra capabilities, looser constraints, a later
-        expiry, or a different principal. A subagent therefore inherits a
-        strict subset of its parent's authority by construction.
+        Refuses every widening: extra capabilities, looser constraints, a later
+        expiry, a purpose that is not underneath the parent's, or a different
+        subject. A parent about nobody has only children about nobody: whom a run is about
+        is decided where it begins. A child asked for before its parent starts begins with
+        the parent.
+        Audience and workload cannot be changed at all; 0.1 allowed both, and let a child
+        take any purpose it liked.
         """
-        moment = now or datetime.now(UTC)
+        # Clocks differ. A child that counts from before its parent would be good while the
+        # parent is not.
+        moment = max(now or datetime.now(UTC), self.issued_at)
 
         child_capabilities = self.capabilities if capabilities is None else capabilities
         if not child_capabilities <= self.capabilities:
@@ -202,6 +264,16 @@ class Delegation:
                 "child delegation constraints are broader than the parent's"
             )
 
+        child_purpose = self.purpose if purpose is None else purpose
+        if child_purpose != self.purpose and (
+            purposes is None or not purposes.may_narrow(self.purpose, child_purpose)
+        ):
+            raise AttenuationViolation(
+                f"purpose {child_purpose!r} is not a narrowing of {self.purpose!r}"
+            )
+        if subject is not None and subject != self.subject:
+            raise AttenuationViolation("child delegation names a different subject")
+
         child_expiry = self.expires_at if expires_at is None else expires_at
         if child_expiry > self.expires_at:
             raise AttenuationViolation("child delegation outlives its parent")
@@ -213,14 +285,12 @@ class Delegation:
             delegation_id=delegation_id,
             capabilities=child_capabilities,
             constraints=child_constraints,
-            purpose=purpose or self.purpose,
-            audience=audience or self.audience,
+            purpose=child_purpose,
             nonce=nonce,
             issued_at=moment,
             expires_at=child_expiry,
             parent_hash=self.body_digest,
             depth=self.depth + 1,
-            workload=workload or self.workload,
             idempotency_key=idempotency_key,
         )
 

@@ -1,105 +1,163 @@
-"""Delegation may only ever narrow.
+"""Delegation may only ever narrow, and only the issuer can make one.
 
-This is the invariant that makes a compromised agent survivable: the worst it
-can do is spend authority it already had. These tests try to widen along every
-dimension the envelope carries.
+These tests try to widen along every dimension the envelope carries.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
-from causeway.contracts.delegation import Constraints
+from causeway.authority import DelegationVerifier
+from causeway.contracts.delegation import MAX_REVIEW_DELAY, Constraints, SignedDelegation
+from causeway.contracts.identity import PrincipalKind, WorkloadIdentity
 from causeway.contracts.risk import RiskTier
-from causeway.errors import AttenuationViolation
-from causeway.sdk.platform import Platform
-from causeway.sdk.run import AgentRun
+from causeway.errors import (
+    AttenuationViolation,
+    AudienceMismatch,
+    AuthorityError,
+    ConfigurationError,
+    ContractViolation,
+    DelegationExpired,
+    SignatureInvalid,
+)
+from store_helpers import EMERGENCY, ISSUER, NOW, PERSON, SIGNER
 
 
-def test_child_cannot_add_a_capability(run: AgentRun) -> None:
-    """A subagent cannot receive a capability its parent does not hold."""
-    with pytest.raises(AttenuationViolation, match="capabilities the parent does not hold"):
-        run.spawn(
-            capabilities=frozenset({"promote_model_to_production"}),
-            purpose="escalate",
-        )
-
-
-def test_child_cannot_raise_an_amount_bound(platform: Platform, run: AgentRun) -> None:
-    """A subagent cannot be given a larger spending bound than its parent."""
-    bounded = platform.issuer.attenuate(
-        run.delegation, constraints=Constraints(max_amount=Decimal("100"))
-    )
-    with pytest.raises(AttenuationViolation, match="broader than the parent"):
-        platform.issuer.attenuate(
-            bounded, constraints=Constraints(max_amount=Decimal("1000"))
-        )
-
-
-def test_child_cannot_raise_its_risk_ceiling(platform: Platform, run: AgentRun) -> None:
-    """A subagent cannot be given a higher risk ceiling than its parent."""
-    bounded = platform.issuer.attenuate(
-        run.delegation, constraints=Constraints(max_risk_tier=RiskTier.R2_REVERSIBLE_WRITE)
-    )
-    with pytest.raises(AttenuationViolation):
-        platform.issuer.attenuate(
-            bounded, constraints=Constraints(max_risk_tier=RiskTier.R4_HIGH_CONSEQUENCE)
-        )
-
-
-def test_child_cannot_widen_a_destination_allowlist(
-    platform: Platform, run: AgentRun
-) -> None:
-    """A subagent cannot add a destination its parent could not reach."""
-    bounded = platform.issuer.attenuate(
-        run.delegation, constraints=Constraints(destinations=frozenset({"queue-a"}))
-    )
-    with pytest.raises(AttenuationViolation):
-        platform.issuer.attenuate(
-            bounded, constraints=Constraints(destinations=frozenset({"queue-a", "queue-b"}))
-        )
-
-
-def test_child_cannot_outlive_its_parent(platform: Platform, run: AgentRun) -> None:
-    """Lifetime attenuates too: a child expires no later than its parent."""
-    child = platform.issuer.attenuate(run.delegation, lifetime=timedelta(days=7))
-    assert child.body.expires_at <= run.delegation.body.expires_at
-
-
-def test_narrowing_is_permitted_and_chains(platform: Platform, run: AgentRun) -> None:
-    """A genuine narrowing succeeds and records its parent in the chain."""
-    child = run.spawn(
-        capabilities=frozenset({"open_model_review_case"}),
-        purpose="record findings only",
-        max_risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
-    )
-    body = child.delegation.body
-    assert body.capabilities == frozenset({"open_model_review_case"})
-    assert body.capabilities < run.delegation.body.capabilities
-    assert body.parent_hash == run.delegation.body_digest
-    assert body.depth == run.delegation.body.depth + 1
-
-
-def test_an_envelope_cannot_be_edited_after_signing(
-    platform: Platform, run: AgentRun
-) -> None:
-    """Tampering with a signed body invalidates it.
-
-    The envelope is a frozen dataclass, so this reconstructs one with an extra
-    capability -- which is the shape an attacker with memory access would try.
-    """
-    from dataclasses import replace
-
-    forged = replace(
-        run.delegation,
-        body=replace(
-            run.delegation.body,
-            capabilities=run.delegation.body.capabilities | {"promote_model_to_production"},
+def root(**changes: Any) -> SignedDelegation:
+    values: dict[str, Any] = {
+        "principal": PERSON,
+        "workload": WorkloadIdentity("agent", "1", "dev"),
+        "run_id": "run-1",
+        "domain": "payments",
+        "capabilities": frozenset({"pay", "look"}),
+        "purpose": "service",
+        "audience": "guard",
+        "policy_version": "1",
+        "constraints": Constraints(
+            max_amount=Decimal(100),
+            currencies=frozenset({"EUR"}),
+            destinations=frozenset({"queue-a"}),
+            resources=frozenset({"r1"}),
+            data_classes=frozenset({"public"}),
+            max_risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
         ),
-    )
-    assert not platform.delegation_verifier._signer.verify(
-        forged.body, forged.signature, forged.key_id
-    )
+        "subject": "cust-1",
+        "now": NOW,
+        **changes,
+    }
+    return ISSUER.root(**values)
+
+
+@pytest.mark.parametrize(
+    "wider",
+    [
+        {"max_amount": Decimal(1000)},
+        {"max_amount": None},
+        {"currencies": frozenset({"EUR", "USD"})},
+        {"destinations": frozenset({"queue-a", "queue-b"})},
+        {"resources": None},
+        {"data_classes": frozenset({"regulated"})},
+        {"max_risk_tier": RiskTier.R4_HIGH_CONSEQUENCE},
+    ],
+)
+def test_no_constraint_can_be_loosened(wider: dict[str, Any]) -> None:
+    parent = root()
+    with pytest.raises(AttenuationViolation, match="broader than the parent"):
+        ISSUER.attenuate(parent, constraints=replace(parent.body.constraints, **wider), now=NOW)
+
+
+@pytest.mark.parametrize(
+    "wider",
+    [
+        {"capabilities": frozenset({"pay", "promote"})},
+        {"purpose": "other"},
+        {"subject": "cust-2"},
+    ],
+)
+def test_no_right_can_be_added(wider: dict[str, Any]) -> None:
+    with pytest.raises(AttenuationViolation):
+        ISSUER.attenuate(root(), now=NOW, **wider)
+
+
+def test_a_purpose_cannot_go_back_up() -> None:
+    child = ISSUER.attenuate(root(), purpose="refund", now=NOW)
+    with pytest.raises(AttenuationViolation):
+        ISSUER.attenuate(child, purpose="service", now=NOW)
+
+
+def test_a_child_cannot_outlive_its_parent() -> None:
+    parent = root()
+    child = ISSUER.attenuate(parent, lifetime=timedelta(days=7), now=NOW)
+    assert child.body.expires_at == parent.body.expires_at
+    with pytest.raises(AttenuationViolation):
+        ISSUER.attenuate(parent, now=parent.body.expires_at)
+
+
+def test_narrowing_works_and_chains() -> None:
+    parent = root()
+    child = ISSUER.attenuate(parent, capabilities=frozenset({"pay"}), purpose="refund", now=NOW)
+    assert child.body.capabilities == frozenset({"pay"})
+    assert child.body.parent_hash == parent.body_digest
+    assert child.body.depth == 1
+    assert child.body.nonce != parent.body.nonce
+    assert child.body.subject == "cust-1"
+
+
+def test_a_forged_parent_does_not_become_a_signed_child() -> None:
+    """In 0.1 the issuer signed a child of any parent it was handed."""
+    parent = root()
+    rich = replace(parent.body, capabilities=frozenset({"pay", "promote"}))
+    for forged in (replace(parent, body=rich), replace(parent, algorithm="none")):
+        with pytest.raises(SignatureInvalid):
+            ISSUER.attenuate(forged, now=NOW)
+
+
+def test_a_root_needs_a_registered_purpose() -> None:
+    with pytest.raises(ConfigurationError):
+        root(purpose="because")
+
+
+def test_only_a_person_declares_an_emergency_and_a_review_must_follow() -> None:
+    assert root(break_glass=EMERGENCY).body.break_glass == EMERGENCY
+    with pytest.raises(AuthorityError):
+        root(break_glass=EMERGENCY, principal=replace(PERSON, kind=PrincipalKind.SERVICE))
+    with pytest.raises(ContractViolation):
+        root(break_glass=replace(EMERGENCY, review_by=NOW))
+    latest = NOW + MAX_REVIEW_DELAY
+    root(break_glass=replace(EMERGENCY, review_by=latest))
+    with pytest.raises(ContractViolation):
+        root(break_glass=replace(EMERGENCY, review_by=latest + timedelta(seconds=1)))
+    with pytest.raises(ContractViolation):
+        root(break_glass=replace(EMERGENCY, declared_by="someone-else"))
+
+
+def test_the_verifier_names_what_is_wrong() -> None:
+    verifier = DelegationVerifier(SIGNER)
+    parent = root()
+    one = ISSUER.attenuate(parent, capabilities=frozenset({"pay"}), now=NOW)
+
+    def verify(envelope: SignedDelegation, **changes: Any) -> None:
+        usual: dict[str, Any] = {"audience": "guard", "capability": "pay", "now": NOW}
+        verifier.verify(envelope, **{**usual, **changes})
+
+    verify(one)
+    edited = replace(one, body=replace(one.body, capabilities=frozenset({"pay", "look"})))
+    late, early = NOW + timedelta(minutes=11), NOW - timedelta(minutes=1)
+    cases: list[tuple[SignedDelegation, dict[str, Any], type[Exception]]] = [
+        (edited, {}, SignatureInvalid),
+        (replace(one, algorithm="none"), {}, SignatureInvalid),
+        (replace(one, key_id="other"), {}, SignatureInvalid),
+        (one, {"now": late}, DelegationExpired),
+        (one, {"now": early}, DelegationExpired),
+        (one, {"audience": "elsewhere"}, AudienceMismatch),
+        (one, {"capability": "look"}, AuthorityError),
+        (parent, {}, AuthorityError),  # holds the capability, and one more
+    ]
+    for envelope, changes, error in cases:
+        with pytest.raises(error):
+            verify(envelope, **changes)

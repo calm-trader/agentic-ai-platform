@@ -1,6 +1,7 @@
 """The developer surface: one handle, only governed operations."""
 
-from .platform import TOOL_GATEWAY_AUDIENCE, Platform
+from .app import AppFactory, AppSpec, Sample, UseCase
+from .platform import Platform
 from .run import AgentRun
 
-__all__ = ["TOOL_GATEWAY_AUDIENCE", "AgentRun", "Platform"]
+__all__ = ["AgentRun", "AppFactory", "AppSpec", "Platform", "Sample", "UseCase"]

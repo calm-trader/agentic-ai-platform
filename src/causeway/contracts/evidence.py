@@ -62,12 +62,15 @@ class EvidenceEvent:
     payload: dict[str, Any] = field(default_factory=dict)
     """Non-sensitive, low-cardinality facts safe to hold in the open ledger."""
     action_id: str | None = None
-    action_digest: str | None = None
-    correlation_id: str | None = None
+    subject_ref: str | None = None
+    """Keyed reference to the person the event is about. Lets a deployment answer
+    "who saw this patient's data?" without printing the patient's id in the ledger."""
+    retention_class: str | None = None
     protected_ref: str | None = None
     """Reference into controlled storage for payloads too sensitive to inline."""
     protected_digest: str | None = None
-    """Digest of the protected payload, so it can be proven unmodified later."""
+    """Digest of the protected payload plus a random salt kept beside it. Without the
+    salt, a short value such as a PIN could be guessed back from its digest."""
 
     @property
     def event_hash(self) -> str:
@@ -84,8 +87,8 @@ class EvidenceEvent:
                 "actor": self.actor,
                 "payload": self.payload,
                 "action_id": self.action_id,
-                "action_digest": self.action_digest,
-                "correlation_id": self.correlation_id,
+                "subject_ref": self.subject_ref,
+                "retention_class": self.retention_class,
                 "protected_ref": self.protected_ref,
                 "protected_digest": self.protected_digest,
             }

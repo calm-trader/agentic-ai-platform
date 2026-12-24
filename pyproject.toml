@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "causeway"
-version = "0.1.0"
+version = "0.2.0"
 description = "An enterprise paved road for agentic AI: models reason, the platform authorizes."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,7 +17,10 @@ classifiers = [
   "License :: OSI Approved :: Apache Software License",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Typing :: Typed",
+  # The name on PyPI belongs to another project. PyPI refuses an upload with this line.
+  "Private :: Do Not Upload",
 ]
 
 # The core platform has no required third-party dependencies. Everything it
@@ -30,10 +33,17 @@ dependencies = []
 # The hosted System One judgment plane. Without it the platform falls back to
 # the offline judge, so tests and the local sandbox never need a network.
 systemone = ["typesafe-sdk>=0.1"]
+# Older versions have published advisories (checked 2026-12-23).
+# ECDSA P-256 signatures. Needed when whoever verifies must not be able to sign.
+crypto = ["cryptography>=50"]
+# Lowest versions only, here and above. This is a library: an exact version in its metadata
+# would clash with the one an application needs. Our own pipeline installs exact versions
+# with hashes from .github/requirements-dev.txt.
 dev = [
-  "pytest>=8.0",
+  "pytest>=9.0.3",
   "mypy>=1.10",
   "ruff>=0.5",
+  "cryptography>=50",
 ]
 
 [project.scripts]
@@ -54,7 +64,7 @@ filterwarnings = ["error"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["src", "tests", "capabilities"]
+src = ["src", "tests", "apps", "tools"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]

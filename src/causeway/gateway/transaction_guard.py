@@ -1,682 +1,2034 @@
-"""The transaction guard: the platform's policy enforcement point.
+"""The transaction guard: the one path from a proposal to an effect.
 
-Every side effect crosses here. There is no other way for an agent to change
-the world: no direct SDK, no credential in an environment variable, no network
-route around this module. That is the whole point of the design -- a single
-place where authority, policy, approval, idempotency, evidence and verification
-are enforced together, so that they cannot drift apart or be forgotten
-individually.
+A caller hands over a capability name, arguments and a narrowed delegation, and
+gets back a receipt, a request for a human decision, or a refusal. It cannot hand
+over a decision, an amount, a purpose or a claim that a check already ran. The
+first version accepted all four, and each one was a way through.
 
-The flow, and why it is in this order:
+``ENTRY_STEPS`` and ``COMMIT_STEPS`` list everything that happens, in order. They are
+data so that a test can take out any one step and show that a named attack then
+works. A step nothing depends on would be decoration.
 
-1. **Normalise, then digest.** Arguments are validated against the capability's
-   schema and canonicalised *before* the action has an identity. A digest taken
-   over un-normalised input would differ between two spellings of the same
-   action, which would break approval binding and idempotency at once.
-2. **Verify the envelope.** Signature, window, audience, capability presence.
-   Nothing below this line looks at an unauthenticated field.
-3. **Decide.** The tiered policy engine returns an effect, obligations and a
-   reason code, bound to the digest.
-4. **Discharge obligations.** Approval, dual control, step-up, attestation,
-   idempotency key, declared compensation. An obligation the guard does not
-   recognise is a denial -- a new control must never be a silent no-op.
-5. **Mint credentials.** Only now, scoped and short-lived.
-6. **Execute, verify, record.** The receipt and its evidence are written as
-   part of the transaction, not after it.
-
-Every exit from this module is either an ``ExecutionReceipt`` or an exception.
-There is no third outcome, and no way to obtain a receipt without passing every
-step above.
+What this protects against, and what it does not: a mistaken or hijacked *model*
+only controls the arguments, so it is contained. Hostile *code in the same process*
+is not contained by any Python library. Run the guard in its own process, under its
+own operating-system identity, when the agent's code is not trusted.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from datetime import UTC, datetime
-from decimal import Decimal
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
+from ..authority.signer import Signer
 from ..authority.verifier import DelegationVerifier
-from ..contracts.action import ActionIntent, ExecutionReceipt, ResultClass
+from ..canonical import canonical_json, one_spelling
+from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, ResultClass
 from ..contracts.delegation import SignedDelegation
 from ..contracts.evidence import EventDomain
+from ..contracts.facts import Fact
 from ..contracts.human import DecisionOutcome
 from ..contracts.identity import AuthStrength
-from ..contracts.policy import Effect, Obligation, PolicyDecision
+from ..contracts.labels import LabelScheme
+from ..contracts.limits import LimitCheck, LimitScope
+from ..contracts.policy import Effect, Obligation, PolicyDecision, PublicCode
+from ..contracts.store import ActionRecord, ActionStatus, EventDraft, StartConditions, Store
 from ..errors import (
     ApprovalRequired,
+    AuthorityError,
+    CapabilityNotRegistered,
+    CausewayError,
+    ConfigurationError,
     ContractViolation,
-    DigestMismatch,
+    CredentialUnavailable,
+    FactUnavailable,
+    JudgmentUnavailable,
+    KeyConflict,
+    LimitReached,
+    NotExecuted,
+    OutcomeUnknown,
     PolicyDenied,
-    VerificationFailed,
+    ReplayDetected,
+    StoreUnavailable,
+    ValidationFailed,
 )
-from ..evidence import events as event_types
-from ..evidence.ledger import EvidenceLedger
-from ..human.decisions import HumanDecisionService, build_packet
-from ..ids import new_action_id
-from ..policy.engine import PolicyEngine
+from ..evidence import events
+from ..human.decisions import (
+    FALLBACK_REQUIREMENT,
+    HumanDecisionService,
+    Standing,
+    count_votes,
+)
+from ..ids import new_action_id, new_nonce
+from ..judgment.questions import read_guardrails
+from ..policy.engine import PolicyEngine, fact_request, released_fields
+from ..protect import TokenVault, check_arguments, check_egress, imply_labels, project_output
+from ..protect.vault import _TOKEN, WITHHELD
 from ..registry.capability import Capability, CapabilityRegistry, CapabilityResult
+from ..runtime.workflow import ENDED
+from ..stores._rules import check_headroom
 from .credentials import CredentialBroker, LocalCredentialBroker
-from .idempotency import IdempotencyStore
+from .facts import FactDirectory, answer
+from .model_gateway import ModelGateway, RunContext
 
-HANDLED_OBLIGATIONS: Final[frozenset[Obligation]] = frozenset(Obligation)
-"""Obligations this guard knows how to discharge.
+ENTRY_STEPS: Final[tuple[str, ...]] = (
+    "verify_delegation",
+    "find_capability",
+    "check_switches",
+    "resolve_tokens",
+    "normalise_arguments",
+    "derive_intent",
+    "match_subject",
+    "check_labels",
+    "require_key",
+    "answer_repeat",
+    "open_action",
+    "precheck_policy",
+    "gather_facts",
+    "decide_without_model",
+    "ask_guardrail_judge",
+    "decide_with_signals",
+    "discharge_obligations",
+    "require_approval",
+)
+"""From a proposal to permission. Everything deterministic runs before any model."""
 
-Compared against the full ``Obligation`` enum by the test suite: adding an
-obligation to the contract without teaching the guard to enforce it must break
-the build, not quietly weaken a control.
-"""
+COMMIT_STEPS: Final[tuple[str, ...]] = (
+    "reverify_authority",
+    "recheck_approval",
+    "recheck_world",
+    "recheck_switches",
+    "mint_credential",
+    "open_emergency_review",
+    "commit_start",
+    "run_handler",
+    "verify_effect",
+    "release_output",
+    "record_outcome",
+)
+"""From permission to a recorded effect. Also the whole of a resume.
+
+A credential is minted before the commit, so a broker that is down costs nobody their
+approval. The handler does not get it until the start is on record."""
+
+TIGHTENING_ADVICE: Final = frozenset({"board_concern", "board_confidence", "anomaly"})
+"""Signals a caller may add. Each can only make a decision stricter, so a caller who
+lies about one gains nothing. The guardrail signals are never taken from a caller."""
 
 
-@dataclass(frozen=True, slots=True)
-class Proposal:
-    """A normalised, typed action awaiting a decision.
+PROPOSAL_LEASE: Final = timedelta(minutes=5)
+"""How long a proposal that has not started may hold its idempotency key.
 
-    Holding the capability and the delegation alongside the intent means the
-    decision and execution steps never have to look anything up again, and so
-    cannot look up something different from what was normalised.
-    """
+A proposal is short-lived: checks, facts and one judgment. One this old was left by a
+process that died or lost its store. If that process is only slow, it still cannot run:
+starting is a compare-and-set, and the action is no longer proposed."""
 
-    intent: ActionIntent
-    capability: Capability
+KEY_ATTEMPTS: Final = 5
+"""How often one proposal tries to take a key that others keep taking and letting go."""
+
+SWEEP_EVERY: Final = timedelta(minutes=1)
+"""How often starting a run also looks for approvals and proposals that ran out."""
+
+_NEVER_STARTED: Final = frozenset({"proposal_expired", "process_stopped"})
+"""Why a proposal was closed without anyone refusing it."""
+
+_FINAL_ANSWERS: Final[Mapping[str, tuple[type[CausewayError], ...]]] = {
+    "answer_repeat": (ApprovalRequired, OutcomeUnknown, NotExecuted, PolicyDenied),
+    "open_action": (ApprovalRequired, OutcomeUnknown, NotExecuted, PolicyDenied),
+    "require_approval": (ApprovalRequired,),
+    "recheck_approval": (ApprovalRequired,),
+    "commit_start": (ApprovalRequired,),
+    "run_handler": (OutcomeUnknown, NotExecuted),
+    "record_outcome": (OutcomeUnknown,),
+}
+"""What each step may tell the caller as it stands, because the guard itself wrote it.
+The same error from anywhere else came out of an application's code, such as a
+validator, and is handled like any failure."""
+
+
+@dataclass(slots=True)
+class Attempt:
+    """One action on its way through. Steps read and fill this in.
+
+    An error tracker prints local variables, so nothing that can hold a value is in its
+    ``repr``. The same goes for the intent, the record and the approval item."""
+
+    capability_id: str
+    raw_arguments: Mapping[str, Any] = field(repr=False)
     delegation: SignedDelegation
+    now: datetime
+    idempotency_key: str | None = field(default=None, repr=False)
+    agent_note: str = field(default="", repr=False)
+    advice: Mapping[str, float] = field(default_factory=dict)
+    action_id: str = field(default_factory=new_action_id)
+
+    capability: Capability | None = None
+    arguments: dict[str, Any] = field(default_factory=dict, repr=False)
+    argument_labels: dict[str, frozenset[str]] = field(default_factory=dict)
+    written: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    read: frozenset[str] = frozenset()
+    """Every label a model of the run had read in clear when this was asked for."""
+    request_tag: str = ""
+    intent: ActionIntent | None = None
+    status: ActionStatus | None = None
+    authentic: bool = False
+    authority_at: datetime | None = None
+    facts: dict[str, Fact] = field(default_factory=dict)
+    signals: dict[str, float] = field(default_factory=dict)
+    decision: PolicyDecision | None = None
+    first_obligations: frozenset[str] | None = None
+    approval_id: str | None = None
+    approvers: tuple[str, ...] = ()
+    preview: Mapping[str, str] | None = field(default=None, repr=False)
+    """What the approvers read, if the capability shows them something."""
+    released: frozenset[str] | None = None
+    """The fields the rules let it give out, once it may start."""
+    grant: CredentialGrant | None = None
+    result: CapabilityResult | None = None
+    verified: bool | None = None
+    output: dict[str, Any] = field(default_factory=dict, repr=False)
+    clear_labels: frozenset[str] = frozenset()
+    """Labels of what ``output`` holds in clear."""
+    receipt: ExecutionReceipt | None = None
+    looks_new: bool = False
+    """Nobody held its key when ``answer_repeat`` looked."""
+    overtaken: bool = False
+    """Another process moved this action first."""
 
     @property
-    def digest(self) -> str:
-        """The action digest everything downstream binds to."""
-        return self.intent.digest
+    def cap(self) -> Capability:
+        """The capability, once found."""
+        if self.capability is None:
+            raise ContractViolation("no capability has been resolved")
+        return self.capability
 
+    @property
+    def act(self) -> ActionIntent:
+        """The intent, once derived."""
+        if self.intent is None:
+            raise ContractViolation("no intent has been derived")
+        return self.intent
 
-@dataclass(frozen=True, slots=True)
-class ReviewContext:
-    """Extra material for the human review packet.
-
-    Supplied by the workflow, because only the workflow knows what it looked at
-    and what it would do instead. A reviewer handed an action with no
-    alternatives and no rollback is being asked to rubber-stamp.
-    """
-
-    risk_factors: tuple[str, ...] = ()
-    sources: tuple[str, ...] = ()
-    alternatives: tuple[str, ...] = ()
-    recommendation: str | None = None
-    summary: str | None = None
+    @property
+    def ruling(self) -> PolicyDecision:
+        """The policy decision, once made."""
+        if self.decision is None:
+            raise ContractViolation("policy has not decided")
+        return self.decision
 
 
 class TransactionGuard:
-    """The single enforcement point for every consequential action."""
+    """The single enforcement point for every consequential action and governed read."""
+
+    entry_steps: tuple[str, ...] = ENTRY_STEPS
+    commit_steps: tuple[str, ...] = COMMIT_STEPS
 
     def __init__(
         self,
         *,
         registry: CapabilityRegistry,
         policy: PolicyEngine,
-        delegation_verifier: DelegationVerifier,
-        ledger: EvidenceLedger,
+        verifier: DelegationVerifier,
+        signer: Signer,
+        store: Store,
+        labels: LabelScheme,
+        facts: FactDirectory,
+        models: ModelGateway,
         approvals: HumanDecisionService,
         credentials: CredentialBroker | None = None,
-        idempotency: IdempotencyStore | None = None,
+        agent_clear_labels: frozenset[str] = frozenset(),
         audience: str = "tool-gateway",
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._registry = registry
         self._policy = policy
-        self._delegation_verifier = delegation_verifier
-        self._ledger = ledger
+        self._verifier = verifier
+        self._signer = signer
+        self._store = store
+        self._labels = labels
+        self._facts = facts
+        self._models = models
         self._approvals = approvals
         self._credentials = credentials or LocalCredentialBroker()
-        self._idempotency = idempotency or IdempotencyStore()
+        self._agent_clear_labels = agent_clear_labels
         self._audience = audience
+        self._clock = clock
+        self._swept_at: datetime | None = None
+        self._vaults: dict[str, TokenVault] = {}
+        self._static: dict[Obligation, Callable[[Attempt], None]] = {
+            Obligation.REQUIRE_IDEMPOTENCY_KEY: self._need_key,
+            Obligation.REQUIRE_STEP_UP_AUTH: self._need_step_up,
+            Obligation.REQUIRE_ATTESTED_WORKLOAD: self._need_attestation,
+            Obligation.REQUIRE_COMPENSATION_DECLARED: self._need_compensation,
+            Obligation.VERIFY_AFTER_EXECUTE: self._need_verifier,
+            Obligation.REQUIRE_SEPARATION_OF_DUTIES: self._need_separation,
+        }
 
-    @property
-    def audience(self) -> str:
-        """The audience delegations must be minted for to be spent here."""
-        return self._audience
+    HANDLED_LATER: Final = frozenset(
+        {
+            Obligation.REQUIRE_HUMAN_APPROVAL,
+            Obligation.REQUIRE_DUAL_CONTROL,
+            Obligation.EMIT_ENHANCED_EVIDENCE,
+            Obligation.REDACT_PROTECTED_FIELDS,
+            Obligation.RECORD_DISCLOSURE,
+            Obligation.RETAIN_AS_RECORD,
+        }
+    )
+    """Obligations met by a later step. ``discharge_obligations`` refuses any obligation
+    that is in neither place, so a new one cannot be accepted and ignored."""
 
-    # -- step 1: propose ------------------------------------------------------
+    # -- public surface -------------------------------------------------------
 
-    def propose(
+    def submit(
         self,
         *,
         capability_id: str,
-        arguments: dict[str, Any],
+        arguments: Mapping[str, Any],
         delegation: SignedDelegation,
-        purpose: str | None = None,
-        resource: str | None = None,
-        destination: str | None = None,
-        amount: Decimal | None = None,
-        currency: str | None = None,
         idempotency_key: str | None = None,
-    ) -> Proposal:
-        """Validate and normalise a proposed action, giving it an identity.
+        agent_note: str = "",
+        advice: Mapping[str, float] | None = None,
+    ) -> ExecutionReceipt:
+        """Propose one action and carry it as far as it may go.
 
-        An unregistered capability fails here, before policy is consulted: the
-        platform does not evaluate rules about actions it has no implementation
-        for, because a rule that appeared to permit one would be misleading.
+        Returns a receipt, raises ``ApprovalRequired`` with an ``action_id`` to resume
+        later, or raises a refusal.
         """
-        capability = self._registry.get(capability_id)
-        normalised = capability.normalise(arguments)
-        body = delegation.body
-
-        intent = ActionIntent(
-            action_id=new_action_id(),
-            run_id=body.run_id,
-            tenant=body.tenant,
-            capability=capability.id,
-            arguments=normalised,
-            purpose=purpose or body.purpose,
-            principal_id=body.principal.id,
-            resource=resource,
-            destination=destination,
-            amount=amount,
-            currency=currency,
-            idempotency_key=idempotency_key or body.idempotency_key,
+        attempt = Attempt(
+            capability_id=capability_id,
+            raw_arguments=dict(arguments),
+            delegation=delegation,
+            now=self._clock(),
+            idempotency_key=idempotency_key,
+            agent_note=agent_note,
+            advice=dict(advice or {}),
         )
-        self._ledger.append(
-            domain=EventDomain.TOOL,
-            event_type=event_types.ACTION_PROPOSED,
-            run_id=intent.run_id,
-            tenant=intent.tenant,
-            actor=body.workload.service,
-            action_id=intent.action_id,
-            action_digest=intent.digest,
-            payload={
-                "capability": capability.id,
-                "capability_version": capability.version,
-                "risk_tier": capability.risk_tier.value,
-                "purpose": intent.purpose,
-                "resource": intent.resource,
-                "destination": intent.destination,
-                "argument_keys": sorted(normalised),
-            },
-            # The arguments themselves may be sensitive, so they are held
-            # behind a protected reference rather than inlined in the ledger.
-            protected={"arguments": normalised},
-        )
-        return Proposal(intent=intent, capability=capability, delegation=delegation)
+        return self._run(attempt, (*self.entry_steps, *self.commit_steps))
 
-    # -- step 2: decide -------------------------------------------------------
+    def resume(self, action_id: str, *, run_id: str) -> ExecutionReceipt:
+        """Continue an action that was waiting for a person.
 
-    def decide(
-        self,
-        proposal: Proposal,
-        *,
-        signals: dict[str, float] | None = None,
-        now: datetime | None = None,
-    ) -> PolicyDecision:
-        """Verify the envelope and evaluate policy for this exact action."""
-        moment = now or datetime.now(UTC)
+        Takes no arguments for the action. The stored action is what was approved, so
+        it is what runs. Only the run that proposed it may continue it.
+        """
+        found = self._read(action_id)
+        if found is None:
+            raise self._unavailable(action_id)
+        record = found
+        if record.intent.run_id != run_id:
+            raise ContractViolation("this action belongs to another run")
+        if self._is_stranded(record):
+            record = self._expire(record)
+        if record.status is not ActionStatus.WAITING:
+            return self._settled(record, run_id=run_id)
+        attempt = self._again(record)
         try:
-            self._delegation_verifier.verify(
-                proposal.delegation,
-                audience=self._audience,
-                required_capability=proposal.capability.id,
-                now=moment,
-            )
-        except Exception as exc:
-            self._ledger.append(
-                domain=EventDomain.IDENTITY,
-                event_type=event_types.DELEGATION_REJECTED,
-                run_id=proposal.intent.run_id,
-                tenant=proposal.intent.tenant,
-                actor=proposal.delegation.body.workload.service,
-                action_id=proposal.intent.action_id,
-                action_digest=proposal.digest,
-                payload={"reason": type(exc).__name__, "detail": str(exc)},
-            )
-            raise
+            return self._run(attempt, ("find_capability", "check_switches", *self.commit_steps))
+        except (PolicyDenied, OutcomeUnknown):
+            if not attempt.overtaken:
+                raise
+        # Another process got there first. Say what became of the action, not "refused".
+        found = self._read(action_id)
+        if found is None:
+            raise OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=action_id)
+        return self._settled(found, run_id=run_id)
 
-        decision = self._policy.evaluate(
-            intent=proposal.intent,
-            delegation=proposal.delegation,
-            capability=proposal.capability,
-            signals=signals,
-            now=moment,
+    def _again(self, record: ActionRecord) -> Attempt:
+        """A stored action, taken up where it stands."""
+        return Attempt(
+            capability_id=record.intent.capability,
+            raw_arguments=record.intent.arguments,
+            delegation=record.delegation,
+            now=self._clock(),
+            idempotency_key=record.intent.idempotency_key,
+            agent_note=record.agent_note,
+            action_id=record.intent.action_id,
+            arguments=dict(record.intent.arguments),
+            written=record.written,
+            read=record.read_labels,
+            request_tag=record.request_tag,
+            intent=record.intent,
+            status=record.status,
+            authentic=True,
+            authority_at=record.created_at,
+            signals=dict(record.signals),
+            first_obligations=record.obligations,
+            approval_id=record.approval_id,
         )
-        self._ledger.append(
-            domain=EventDomain.POLICY,
-            event_type=(
-                event_types.POLICY_DENIED
-                if decision.effect is Effect.DENY
-                else event_types.POLICY_EVALUATED
-            ),
-            run_id=proposal.intent.run_id,
-            tenant=proposal.intent.tenant,
-            actor="policy-engine",
-            action_id=proposal.intent.action_id,
-            action_digest=proposal.digest,
-            payload={
-                "decision_id": decision.decision_id,
-                "effect": decision.effect.value,
-                "reason_code": decision.reason_code,
-                "risk_tier": decision.risk_tier.value,
-                "policy_version": decision.policy_version,
-                "tier_reached": decision.tier_reached.value,
-                "obligations": sorted(o.value for o in decision.obligations),
-                "signals": decision.signals,
-                "explanation": decision.explanation,
-            },
-        )
-        return decision
+
+    def _read(self, action_id: str) -> ActionRecord | None:
+        """The stored action, or ``None`` when the store cannot be read just now."""
+        try:
+            return self._store.action(action_id)
+        except StoreUnavailable:
+            return None
 
     def simulate(
         self,
         *,
         capability_id: str,
-        arguments: dict[str, Any],
+        arguments: Mapping[str, Any],
         delegation: SignedDelegation,
-        signals: dict[str, float] | None = None,
-        **proposal_kwargs: Any,
+        signals: Mapping[str, float] | None = None,
+        facts: Mapping[str, bool] | None = None,
     ) -> PolicyDecision:
-        """Evaluate an action without any possibility of executing it.
+        """Ask what policy would say, changing nothing.
 
-        This is what the policy simulator and CI policy tests call. It shares
-        every code path with the real decision, which is the only way a
-        simulation is worth anything.
+        ``signals`` and ``facts`` are assumptions, and exist only here. A fact nobody
+        assumed counts as missing. If this read the real systems it would be a way to
+        ask "is there a hold on this customer?" that leaves no trace.
         """
-        proposal = self.propose(
-            capability_id=capability_id,
-            arguments=arguments,
+        now = self._clock()
+        attempt = Attempt(capability_id, dict(arguments), delegation, now, idempotency_key="sim")
+        for name in self.entry_steps[: self.entry_steps.index("require_key")]:
+            if name != "check_switches":
+                getattr(self, "_" + name)(attempt)
+        early = self._policy.precheck(
+            intent=attempt.act,
             delegation=delegation,
-            **proposal_kwargs,
+            capability=attempt.cap,
+            read=attempt.read,
+            authority_at=now,
         )
-        return self.decide(proposal, signals=signals)
-
-    # -- step 3: execute ------------------------------------------------------
-
-    def execute(
-        self,
-        proposal: Proposal,
-        decision: PolicyDecision,
-        *,
-        review: ReviewContext | None = None,
-        now: datetime | None = None,
-    ) -> ExecutionReceipt:
-        """Discharge obligations, execute, verify and record."""
-        moment = now or datetime.now(UTC)
-        intent, capability = proposal.intent, proposal.capability
-
-        # Re-derive rather than trust: the decision must bind to the action we
-        # are actually about to run, not to one that was proposed earlier.
-        if decision.action_digest != intent.digest:
-            raise DigestMismatch(
-                "the policy decision does not bind to this action; "
-                "an approval or decision for one payload cannot be spent on another"
+        if early is not None:
+            return early
+        needed = self._policy.required_facts(
+            intent=attempt.act,
+            delegation=delegation,
+            capability=attempt.cap,
+            read=attempt.read,
+        )
+        assumed, fields = facts or {}, self._releases(attempt)
+        found = {
+            condition.name: answer(
+                fact_request(condition.name, attempt.act, fields=fields, now=now),
+                holds=assumed[condition.name],
+                source="simulation",
+                ref="assumed",
             )
-        if decision.effect is Effect.DENY:
-            raise PolicyDenied(
-                f"{capability.id} denied: {decision.explanation}",
-                reason_code=decision.reason_code,
-            )
-
-        unknown = decision.obligations - HANDLED_OBLIGATIONS
-        if unknown:
-            # str() rather than .value: an unrecognised obligation may not be
-            # an enum member at all, and the refusal must not itself crash.
-            raise PolicyDenied(
-                f"policy returned obligations this gateway cannot enforce: "
-                f"{sorted(str(getattr(o, 'value', o)) for o in unknown)}",
-                reason_code="unenforceable_obligation",
-            )
-
-        self._discharge_static_obligations(proposal, decision)
-
-        if (
-            decision.effect is Effect.REVIEW
-            or Obligation.REQUIRE_HUMAN_APPROVAL in decision.obligations
-        ):
-            approval_id = self._require_approval(proposal, decision, review, moment)
-            # The approval is what turns REVIEW into ALLOW, and it does so
-            # here, once, in the open. Nothing downstream re-derives it, and
-            # the upgraded decision keeps the same id and digest so evidence
-            # still ties the execution to the decision that was reviewed.
-            decision = replace(
-                decision,
-                effect=Effect.ALLOW,
-                reason_code="allowed_with_approval",
-                explanation=f"{decision.explanation}; approved as {approval_id}",
-            )
-        else:
-            approval_id = None
-
-        key = intent.idempotency_key
-        if key is not None:
-            prior = self._idempotency.lookup(key, action_digest=intent.digest)
-            if prior is not None:
-                return self._duplicate_receipt(proposal, prior, moment)
-            self._idempotency.reserve(key, action_digest=intent.digest, now=moment)
-
-        grant = self._credentials.mint(
-            intent=intent,
-            capability=capability,
-            decision=decision,
-            audience=self._audience,
+            for condition in needed
+            if condition.name in assumed
+        }
+        return self._policy.evaluate(
+            intent=attempt.act,
+            delegation=delegation,
+            capability=attempt.cap,
+            read=attempt.read,
+            facts=found,
+            signals=signals,
+            now=now,
+            authority_at=now,
         )
 
+    def recover(self) -> tuple[ActionRecord, ...]:
+        """After a restart, settle what the last process left open.
+
+        A started action becomes unknown. A proposed one is closed, because it never
+        started. Returns the unknown ones, which need ``reconcile``.
+
+        Call once, before serving traffic, when no other process is running actions.
+        """
+        found = []
+        stopped = {"reason_code": "process_stopped"}
+        for record in self._store.actions(status=ActionStatus.STARTED):
+            found.append(
+                self._store.move_action(
+                    record.intent.action_id,
+                    expected=ActionStatus.STARTED,
+                    to=ActionStatus.UNKNOWN,
+                    events=[
+                        self._event(
+                            record.intent,
+                            events.ACTION_UNKNOWN,
+                            {"cause": "restart"},
+                            protected=stopped,
+                        ),
+                        *self._disclosure(
+                            record.intent, record.obligations, record.released, certain=False
+                        ),
+                    ],
+                    reason_code="process_stopped",
+                )
+            )
+        for record in self._store.actions(status=ActionStatus.PROPOSED):
+            self._abandon(record, "process_stopped")
+        self.sweep()
+        return tuple(found)
+
+    def sweep(self, *, every: timedelta = timedelta(0)) -> tuple[ActionRecord, ...]:
+        """Close what ran out of time and nobody came back for. Returns what it closed.
+
+        That is an approval whose window has lapsed, and a proposal older than its lease.
+        Without this an unanswered question would leave no end in the evidence. Starting a
+        run calls it, at most once in ``SWEEP_EVERY`` for each process. A deployment that
+        can be quiet for hours should also call it on a timer.
+        """
+        now = self._clock()
+        if self._swept_at is not None and now - self._swept_at < every:
+            return ()
+        self._swept_at = now
+        closed = []
+        for status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
+            for record in self._store.actions(status=status):
+                reason = self._ran_out(record, now)
+                if reason is not None:
+                    # Someone may resume or close it first. Then it is theirs.
+                    with suppress(ContractViolation):
+                        closed.append(self._abandon(record, reason))
+        return tuple(closed)
+
+    def _ran_out(self, record: ActionRecord, now: datetime) -> str | None:
+        """Why time is up for this action, or ``None`` if it is not."""
+        if self._is_stranded(record):
+            return "proposal_expired"
+        if record.status is not ActionStatus.WAITING or record.approval_id is None:
+            return None
+        item, votes, _ = self._store.approval(record.approval_id)
+        if now < item.expires_at:
+            return None
+        # A no that nobody came back for is still a no, not a lapse.
+        denied = any(vote.outcome is DecisionOutcome.DENIED for vote in votes)
+        return "approval_denied" if denied else "approval_expired"
+
+    def _abandon(self, record: ActionRecord, reason_code: str) -> ActionRecord:
+        """Close an action that has not started. Nothing happened, and closing it frees
+        its idempotency key. An approval item closes with it."""
+        again = reason_code in _NEVER_STARTED
+        code = PublicCode.UNAVAILABLE if again else PublicCode.NOT_PERMITTED
+        to = _closed_as(record.status, reason_code)
+        return self._store.move_action(
+            record.intent.action_id,
+            expected=record.status,
+            to=to,
+            events=[
+                self._event(
+                    record.intent,
+                    events.ACTION_STALE if to is ActionStatus.STALE else events.POLICY_DENIED,
+                    {"public_code": code.value, "retryable": again},
+                    protected={"reason_code": reason_code},
+                )
+            ],
+            reason_code=reason_code,
+        )
+
+    def _is_stranded(self, record: ActionRecord) -> bool:
+        """Whether a proposal is older than any live attempt should be."""
+        return (
+            record.status is ActionStatus.PROPOSED
+            and self._clock() - record.created_at > PROPOSAL_LEASE
+        )
+
+    def _expire(self, record: ActionRecord) -> ActionRecord:
+        """Close an action that ran out of time, or find out that it moved on after all."""
+        reason = self._ran_out(record, self._clock())
+        if reason is None:
+            return record
         try:
-            result = capability.handler(intent, grant)
+            return self._abandon(record, reason)
+        except ContractViolation:
+            return self._store.action(record.intent.action_id)
+
+    def reconcile(self, action_id: str) -> ExecutionReceipt:
+        """Settle an unknown or unverified action by asking the downstream system.
+
+        Raises ``OutcomeUnknown`` while the answer is still "cannot tell", and
+        ``NotExecuted`` once it is certain that nothing landed.
+        """
+        record = self._store.action(action_id)
+        if record.status not in (ActionStatus.UNKNOWN, ActionStatus.UNVERIFIED):
+            return self._settled(record, run_id=record.intent.run_id)
+        capability = self._registry.get(record.intent.capability)
+        landed: bool | None = None
+        if capability.reconciler is not None:
+            try:
+                landed = capability.reconciler(record.intent, record.intent.idempotency_key)
+            except Exception:
+                # Still "cannot tell". The message stays out: it may quote the record.
+                landed = None
+        if not isinstance(landed, bool):
+            raise OutcomeUnknown(
+                "the downstream system could not say whether this landed", action_id=action_id
+            )
+        to = ActionStatus.SUCCEEDED if landed else ActionStatus.NOT_EXECUTED
+        if record.receipt is not None:
+            # An unverified effect did come back with an answer. Keep it.
+            receipt = replace(record.receipt, result_class=ResultClass.SUCCESS, verified=True)
+        else:
+            receipt = self._receipt(record.intent, capability, record, ResultClass.SUCCESS, True)
+        self._store.move_action(
+            action_id,
+            expected=record.status,
+            to=to,
+            events=[
+                self._event(record.intent, events.ACTION_RECONCILED, {"landed": landed}),
+                *(
+                    self._disclosure(record.intent, record.obligations, record.released)
+                    if landed
+                    else ()
+                ),
+            ],
+            receipt=receipt if landed else None,
+        )
+        if not landed:
+            raise NotExecuted("reconciliation confirmed that nothing happened")
+        return replace(receipt, output=self._masked(record, receipt.output, capability))
+
+    @property
+    def agent_clear_labels(self) -> frozenset[str]:
+        """The labels the agent's model may read in clear. Everything else it gets masked."""
+        return self._agent_clear_labels
+
+    def vault(self, run_id: str) -> TokenVault:
+        """The run's token vault. Tokens from one run mean nothing in another.
+
+        A run that has ended has none. An empty one would no longer recognise the values
+        the run saw, so its labels would be lost on them. That is why the guard refuses
+        a new action of an ended run instead.
+        """
+        if self._has_ended(run_id):
+            # Another process may have ended it. Then this copy goes too.
+            self._vaults.pop(run_id, None)
+            raise ContractViolation("this run has ended, and its tokens are gone")
+        if run_id not in self._vaults:
+            self._vaults[run_id] = TokenVault(
+                self._signer,
+                run_id,
+                self._labels,
+                on_label=lambda labels: self._store.add_run_labels(run_id, labels),
+            )
+        return self._vaults[run_id]
+
+    def _has_ended(self, run_id: str) -> bool:
+        """Read from the store each time, because another process may have ended it."""
+        state = self._store.load_run(run_id)
+        return state is not None and state.get("status") in ENDED
+
+    def end_run(self, run_id: str, *, tenant: str) -> None:
+        """Close what a run left open, and drop the protected values held for it.
+
+        ``AgentRun.end`` calls this once the end is on file. Evidence and receipts do not
+        need the values. Proposals go first: one that starts to wait in the meantime is
+        then found among the waiting.
+        """
+        if not self._has_ended(run_id):
+            raise ContractViolation("end the run first, with AgentRun.end")
+        for status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
+            for record in self.actions_of(run_id, tenant=tenant, status=status):
+                # It may move first. Then it started before this, or it closed itself.
+                with suppress(ContractViolation):
+                    self._abandon(record, "run_ended")
+        self._vaults.pop(run_id, None)
+
+    def actions_of(
+        self, run_id: str, *, tenant: str, status: ActionStatus
+    ) -> tuple[ActionRecord, ...]:
+        """The run's actions in one state, whichever of its subagents asked for them."""
+        found = self._store.actions(status=status, tenant=tenant)
+        return tuple(record for record in found if record.intent.run_id == run_id)
+
+    def _output_vault(self, run_id: str) -> TokenVault:
+        """The vault for what a finished handler returned.
+
+        The effect has happened, so this must not fail. A run may end while its handler
+        works, and then the output is masked and the values are not kept.
+        """
+        try:
+            return self.vault(run_id)
+        except StoreUnavailable:
+            return self._vaults.get(run_id) or TokenVault(self._signer, run_id, self._labels)
+        except CausewayError:
+            return TokenVault(self._signer, run_id, self._labels)
+
+    # -- running the steps ----------------------------------------------------
+
+    def _run(self, attempt: Attempt, steps: Sequence[str]) -> ExecutionReceipt:
+        """Run steps in order, up to a receipt."""
+        self._walk(attempt, steps)
+        if attempt.receipt is None:
+            raise ContractViolation("the guard's steps ended without a receipt")
+        return attempt.receipt
+
+    def _walk(self, attempt: Attempt, steps: Sequence[str]) -> None:
+        """Run steps in order. Whatever goes wrong before the effect is a refusal."""
+        for name in steps:
+            failure: CausewayError | None = None
+            try:
+                getattr(self, "_" + name)(attempt)
+            except CausewayError as exc:
+                if isinstance(exc, _FINAL_ANSWERS.get(name, ())):
+                    raise
+                failure = exc
+            except Exception as exc:
+                # A bug in a rule, a provider or a handler's output. Never a way through.
+                # Only the type is kept, because the message may quote the data.
+                failure = CausewayError(f"unexpected {type(exc).__name__}")
+            if failure is not None:
+                # Raised out here, because inside "except" Python keeps the original on
+                # ``__context__``, even with "from None", and an error tracker reads it.
+                raise self._stop(attempt, failure)
+            if attempt.receipt is not None:
+                return
+
+    def _stop(self, attempt: Attempt, exc: CausewayError) -> CausewayError:
+        """Before the effect, a failure is a refusal. After it, the outcome is unknown."""
+        if attempt.status is not ActionStatus.STARTED:
+            return self._refuse(attempt, exc)
+        self._leave_unknown(attempt, "platform_error", exc.reason_code, {"detail": str(exc)})
+        return OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id)
+
+    def _leave_unknown(
+        self, attempt: Attempt, cause: str, reason_code: str, protected: Mapping[str, Any]
+    ) -> None:
+        """Mark a started action unknown, if the store lets us.
+
+        If it does not, the record still says "started", which nobody may retry, and
+        ``recover`` turns it into unknown. The caller hears the same either way.
+        """
+        try:
+            self._store.move_action(
+                attempt.action_id,
+                expected=ActionStatus.STARTED,
+                to=ActionStatus.UNKNOWN,
+                events=[
+                    self._event(
+                        attempt.act,
+                        events.ACTION_UNKNOWN,
+                        {"cause": cause},
+                        protected={"reason_code": reason_code, **protected},
+                    ),
+                    *self._disclosure(
+                        attempt.act, attempt.first_obligations, attempt.released, certain=False
+                    ),
+                ],
+                reason_code=reason_code,
+            )
+        except Exception:
+            return
+
+    def _refuse(self, attempt: Attempt, exc: CausewayError) -> CausewayError:
+        """Close the action, record the exact reason, and tell the caller very little."""
+        code = public_code(exc)
+        disclosed = isinstance(exc, PolicyDenied) and exc.disclosed
+        waiting = attempt.status is ActionStatus.WAITING
+        retryable = isinstance(
+            exc,
+            FactUnavailable | JudgmentUnavailable | CredentialUnavailable | StoreUnavailable,
+        ) or (waiting and isinstance(exc, LimitReached))
+        body = attempt.delegation.body
+        protected = {
+            "capability": attempt.capability_id,
+            "reason_code": exc.reason_code,
+            "detail": getattr(exc, "detail", str(exc)),
+        }
+        if attempt.authentic:
+            run_id, tenant = body.run_id, body.tenant
+        else:
+            # Nobody has vouched for the envelope, so it does not get to write into the
+            # run or the tenant it names.
+            run_id = tenant = events.PLATFORM
+            protected |= {"claimed_run": body.run_id, "claimed_tenant": body.tenant}
+        event = EventDraft(
+            domain=EventDomain.POLICY,
+            event_type=events.POLICY_DENIED,
+            run_id=run_id,
+            tenant=tenant,
+            actor="guard",
+            action_id=attempt.action_id,
+            payload={"public_code": code.value, "retryable": retryable},
+            protected=protected,
+            retention_class=self._kept_for(attempt),
+        )
+        try:
+            self._close(attempt, exc, event, keep=waiting and retryable)
+        except ContractViolation:
+            # Another attempt at the same action moved it first, so it is no longer ours to
+            # close. Our own failure still goes on the record, if the store lets us.
+            attempt.overtaken = True
+            with suppress(Exception):
+                self._store.append(event)
+            # If the other one got as far as starting, "refused" would be a lie about it.
+            fate = self._fate(attempt.action_id)
+            if fate is None or fate.status not in (ActionStatus.DENIED, ActionStatus.STALE):
+                return OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id)
+            if fate.reason_code in _NEVER_STARTED:
+                # We were too slow and the proposal was closed. Nobody refused it.
+                code, disclosed, retryable = PublicCode.UNAVAILABLE, False, True
+        except Exception:
+            # The refusal is not on file, and it is still a refusal: nothing ran here.
+            code, disclosed, retryable = PublicCode.UNAVAILABLE, False, True
+        refusal = PolicyDenied(
+            str(exc) if disclosed else code.value,
+            reason_code=exc.reason_code if disclosed else code.value,
+        )
+        refusal.action_id = attempt.action_id
+        refusal.public_code = code
+        refusal.retryable = retryable
+        return refusal
+
+    def _kept_for(self, attempt: Attempt) -> str | None:
+        """The retention class the rules give this action, known before they decide. So a
+        refusal is kept as long as what it refused would have been."""
+        if attempt.intent is None or attempt.capability is None:
+            return None
+        try:
+            return self._policy.retention_class(
+                intent=attempt.intent,
+                delegation=attempt.delegation,
+                capability=attempt.capability,
+                read=attempt.read,
+            )
+        except Exception:
+            return None  # a rule with a bug refuses the action where it decides, not here
+
+    def _close(
+        self, attempt: Attempt, exc: CausewayError, event: EventDraft, *, keep: bool
+    ) -> None:
+        """Write a refusal down. ``keep`` leaves an approval standing: only the world, or
+        the headroom, was not there."""
+        if keep or attempt.status not in (ActionStatus.PROPOSED, ActionStatus.WAITING):
+            self._store.append(event)
+            return
+        to = _closed_as(attempt.status, exc.reason_code)
+        if to is ActionStatus.STALE:
+            event = self._event(
+                attempt.act, events.ACTION_STALE, event.payload, protected=event.protected
+            )
+        self._store.move_action(
+            attempt.action_id,
+            expected=attempt.status,
+            to=to,
+            events=[event],
+            reason_code=exc.reason_code,
+        )
+
+    def _unavailable(self, action_id: str) -> PolicyDenied:
+        """The answer when the store cannot even be read. Nothing ran, and later may work."""
+        refusal = PolicyDenied(
+            PublicCode.UNAVAILABLE.value, reason_code=PublicCode.UNAVAILABLE.value
+        )
+        refusal.action_id, refusal.public_code = action_id, PublicCode.UNAVAILABLE
+        refusal.retryable = True
+        return refusal
+
+    def _fate(self, action_id: str) -> ActionRecord | None:
+        """What became of an action someone else moved, if the store can tell."""
+        try:
+            return self._store.action(action_id)
+        except Exception:
+            return None
+
+    # -- entry steps ----------------------------------------------------------
+
+    def _find_capability(self, attempt: Attempt) -> None:
+        """Only a registered capability can run."""
+        attempt.capability = self._registry.get(attempt.capability_id)
+
+    def _check_switches(self, attempt: Attempt) -> None:
+        """Refuse anything an operator has turned off, and anything of a run that ended."""
+        self._check_run(attempt)
+        scope = self._store.switched_off(self._switches(attempt))
+        if scope is not None:
+            raise PolicyDenied(f"{scope} is switched off", reason_code="kill_switch")
+
+    @staticmethod
+    def _switches(attempt: Attempt) -> tuple[str, ...]:
+        """Every switch that stops this action. ``begin_action`` reads them once more."""
+        return (
+            "all",
+            f"tenant:{attempt.delegation.body.tenant}",
+            f"domain:{attempt.cap.domain}",
+            f"capability:{attempt.cap.id}",
+        )
+
+    def _verify_delegation(self, attempt: Attempt) -> None:
+        """The envelope is authentic, live, for this gateway, and for this one thing."""
+        self._verifier.verify(
+            attempt.delegation,
+            audience=self._audience,
+            capability=attempt.capability_id,
+            now=attempt.now,
+        )
+        attempt.authority_at = attempt.now
+        attempt.authentic = True
+
+    def _resolve_tokens(self, attempt: Attempt) -> None:
+        """Turn tokens back into values *before* anything is checked or approved.
+
+        If this happened later, limits, digests and the reviewer would all be looking
+        at a placeholder.
+        """
+        vault = self.vault(attempt.delegation.body.run_id)
+        attempt.arguments, attempt.argument_labels = vault.resolve_tree(attempt.raw_arguments)
+        if matched := vault.take_silent_matches():
+            body = attempt.delegation.body
+            self._store.append(events.hidden_value_written(self._signer, body, matched))
+
+    def _normalise_arguments(self, attempt: Attempt) -> None:
+        """Validate against the schema. Unknown arguments are refused, not dropped."""
+        attempt.arguments = self._same_answer(
+            attempt, lambda: attempt.cap.normalise(attempt.arguments)
+        )
+        attempt.argument_labels = imply_labels(
+            attempt.cap, attempt.arguments, attempt.argument_labels
+        )
+
+    def _same_answer(self, attempt: Attempt, read: Callable[[], Any]) -> Any:
+        """``check_labels`` will refuse a hidden value where its label may not go. If the
+        value also does not fit, that must not be the answer: "invalid" for one value and
+        "not permitted" for another tells the agent something about the one it holds."""
+        try:
+            return read()
         except Exception as exc:
-            self._ledger.append(
-                domain=EventDomain.TOOL,
-                event_type=event_types.ACTION_FAILED,
+            failed = exc
+        # Raised out here, so that neither error is on the other's ``__context__``.
+        names = {spec.name for spec in attempt.cap.arguments}
+        held = {name: found for name, found in attempt.argument_labels.items() if name in names}
+        check_arguments(attempt.cap, {}, held, self._labels)
+        raise failed
+
+    def _derive_intent(self, attempt: Attempt) -> None:
+        """Read every value policy cares about out of the arguments themselves."""
+        self._same_answer(attempt, lambda: self._read_intent(attempt))
+
+    def _read_intent(self, attempt: Attempt) -> None:
+        capability, arguments = attempt.cap, attempt.arguments
+        body, bind = attempt.delegation.body, capability.bindings
+
+        def bound(name: str | None) -> Any:
+            return arguments.get(name) if name is not None else None
+
+        amount = bound(bind.amount)
+        fields = bound(bind.fields)
+        if fields is not None and not fields:
+            # A handler may read an empty list as "no filter", and the rules read "nothing".
+            raise ValidationFailed("name the fields, or leave the argument out for all of them")
+        attempt.intent = ActionIntent(
+            action_id=attempt.action_id,
+            run_id=body.run_id,
+            tenant=body.tenant,
+            capability=capability.id,
+            capability_version=capability.version,
+            arguments=arguments,
+            purpose=body.purpose,
+            principal_id=body.principal.id,
+            salt=new_nonce(),
+            resource=bound(bind.resource),
+            subject=bound(bind.subject),
+            destination=bound(bind.destination),
+            amount=amount,
+            currency=(bound(bind.currency) or bind.fixed_currency) if amount is not None else None,
+            requested_fields=frozenset(fields) if fields is not None else None,
+            labels=capability.labels.union(*attempt.argument_labels.values()),
+            idempotency_key=self._scoped_key(attempt),
+        )
+        attempt.written = capability.as_written(attempt.raw_arguments)
+        attempt.request_tag = self._request_tag(attempt)
+
+    def _request_tag(self, attempt: Attempt) -> str:
+        """What was asked for, in the words it was asked in, as a keyed digest.
+
+        Not the resolved values: then a guess typed under a used key would be answered
+        as a repeat when it is right and as a conflict when it is wrong. The capability's
+        version is left out, because a new version does not make an old request a new one.
+        """
+        body = attempt.delegation.body
+        asked = self.vault(body.run_id).identify(attempt.raw_arguments)
+        return self._signer.tag(
+            "idempotency",
+            canonical_json(
+                ["request", attempt.cap.id, body.purpose, attempt.cap.as_written(asked)]
+            ),
+        )
+
+    def _scoped_key(self, attempt: Attempt) -> str | None:
+        """The caller's key, tied to this person and capability, and unreadable.
+
+        Two people may both use "invoice-7", and one must not be able to sit on the
+        other's. The same tag goes downstream, so the other system agrees. A read has
+        no key: answering it from memory would return what consent no longer allows.
+        """
+        body = attempt.delegation.body
+        key = attempt.idempotency_key or body.idempotency_key
+        if not attempt.cap.risk_tier.has_side_effect:
+            return None
+        if key is None or not key.strip():
+            # A blank is a variable someone forgot to fill in, and every one is the same.
+            return None
+        return self._signer.tag(
+            "idempotency",
+            # An accent typed in its other way is the same key, or it would act twice.
+            one_spelling(canonical_json([body.tenant, attempt.cap.id, body.principal.id, key])),
+        )
+
+    def _match_subject(self, attempt: Attempt) -> None:
+        """A run opened for one patient or customer cannot reach another's data."""
+        held = attempt.delegation.body.subject
+        if held is not None and attempt.cap.bindings.subject and attempt.act.subject != held:
+            raise PolicyDenied(
+                "the action is about a different subject", reason_code="subject_mismatch"
+            )
+
+    def _check_labels(self, attempt: Attempt) -> None:
+        """Protected data may only travel where the capability says it may.
+
+        The agent's note goes to a reviewer's screen, so what is protected in it is
+        masked. The reviewer sees the real values in the packet the guard writes.
+        """
+        intent = attempt.act
+        attempt.agent_note = (
+            self.vault(intent.run_id)
+            .view({"note": attempt.agent_note}, {}, to_agent=False, fields={"note"})
+            .data["note"]
+        )
+        # First, so that a refusal here is kept as long as the rules for this data say.
+        attempt.read = self._store.add_run_labels(intent.run_id, frozenset())
+        check_arguments(attempt.cap, intent.arguments, attempt.argument_labels, self._labels)
+        check_egress(attempt.cap, intent.destination, attempt.argument_labels, attempt.read)
+
+    def _require_key(self, attempt: Attempt) -> None:
+        """A side effect without a key could not be told apart from its own retry."""
+        if attempt.cap.risk_tier.has_side_effect and not attempt.act.idempotency_key:
+            raise PolicyDenied(
+                "an idempotency key is required", reason_code="missing_idempotency_key"
+            )
+
+    def _answer_repeat(self, attempt: Attempt) -> None:
+        """The same key again means the same action again, never a second effect."""
+        intent = attempt.act
+        if intent.idempotency_key is None:
+            waiting = self._same_read_waiting(attempt)
+            if waiting is not None:
+                self._note_repeat(intent, waiting)
+                attempt.receipt = self.resume(waiting.intent.action_id, run_id=intent.run_id)
+            return
+
+        def holder(key: str) -> ActionRecord | None:
+            return self._store.action_by_key(
+                tenant=intent.tenant,
+                capability=intent.capability,
+                principal_id=intent.principal_id,
+                key=key,
+            )
+
+        prior = holder(intent.idempotency_key)
+        if prior is not None and (
+            self._is_stranded(prior)
+            # In this run ``resume`` says what became of it.
+            or (prior.intent.run_id != intent.run_id and self._ran_out(prior, attempt.now))
+        ):
+            self._expire(prior)
+            # Look again: someone else may have taken the key, or moved that action on.
+            prior = holder(intent.idempotency_key)
+        attempt.looks_new = prior is None
+        if prior is None:
+            return
+        if not prior.redacted and prior.request_tag != attempt.request_tag:
+            raise KeyConflict("this idempotency key was used for a different action")
+        beyond = self._beyond(attempt, prior)
+        if beyond is not None and prior.status in (ActionStatus.PROPOSED, ActionStatus.WAITING):
+            raise self._refuse(attempt, beyond)
+        self._note_repeat(intent, prior)
+        if prior.status is ActionStatus.WAITING:
+            if prior.intent.run_id != intent.run_id:
+                raise KeyConflict("this action is waiting for a person in another run")
+            attempt.receipt = self.resume(prior.intent.action_id, run_id=intent.run_id)
+        else:
+            attempt.receipt = self._settled(prior, run_id=intent.run_id, whole=beyond is None)
+
+    def _beyond(self, attempt: Attempt, prior: ActionRecord) -> PolicyDenied | None:
+        """Why this caller may not have what ``prior`` asked for, or ``None`` if they may.
+
+        A helper that holds less must not finish what a wider one asked for. Whoever holds
+        at least as much may, and so may anyone who could have asked for it themselves.
+        """
+        body, held = attempt.delegation.body, prior.delegation.body
+        if held.constraints.narrows(body.constraints) and body.subject in (None, held.subject):
+            return None
+        early = self._policy.precheck(
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
+            authority_at=attempt.authority_at or attempt.now,
+        )
+        return None if early is None else _denied(early)
+
+    def _note_repeat(self, intent: ActionIntent, prior: ActionRecord) -> None:
+        self._store.append(
+            self._event(
+                intent, events.ACTION_DUPLICATE, {"original_action_id": prior.intent.action_id}
+            )
+        )
+
+    def _same_read_waiting(self, attempt: Attempt) -> ActionRecord | None:
+        """The same read of the same run, if it already waits for a person.
+
+        A read has no key, and a finished one is never answered from memory. But without
+        this each repeat would ask people again, and none would ever finish. It has to be
+        asked in the same words and under the same bounds: a helper that holds less must
+        not finish what a wider one asked for.
+        """
+        body, intent = attempt.delegation.body, attempt.act
+        if attempt.cap.risk_tier.has_side_effect:
+            return None
+        for record in self.actions_of(
+            intent.run_id, tenant=intent.tenant, status=ActionStatus.WAITING
+        ):
+            held = record.delegation.body
+            if (
+                record.intent.idempotency_key is None
+                and record.request_tag == attempt.request_tag
+                and held.principal.id == body.principal.id
+                and (held.subject, held.constraints, held.break_glass)
+                == (body.subject, body.constraints, body.break_glass)
+            ):
+                return record
+        return None
+
+    def _open_action(self, attempt: Attempt) -> None:
+        """Store the proposal. This spends the delegation's nonce.
+
+        The same request may arrive twice in one moment, and then both found nobody with
+        the key. The one that comes second here is answered as the repeat it is.
+        """
+        if not attempt.looks_new:
+            self._propose(attempt)
+            return
+        for _ in range(KEY_ATTEMPTS):
+            with suppress(KeyConflict):
+                self._propose(attempt)
+                return
+            self._answer_repeat(attempt)
+            if attempt.receipt is not None:
+                return
+            # Whoever held the key let go of it in between. So it is free to take, unless a
+            # third one is faster.
+        raise StoreUnavailable("others keep taking this key")
+
+    def _propose(self, attempt: Attempt) -> None:
+        intent = attempt.act
+        self._store.create_action(
+            ActionRecord(
+                intent=intent,
+                delegation=attempt.delegation,
+                status=ActionStatus.PROPOSED,
+                created_at=attempt.now,
+                updated_at=attempt.now,
+                agent_note=attempt.agent_note,
+                request_tag=attempt.request_tag,
+                written=attempt.written,
+                read_labels=attempt.read,
+                retention_class=self._kept_for(attempt),
+                resource_tag=(
+                    self._signer.tag(
+                        "subject",
+                        one_spelling(
+                            canonical_json(["resource", intent.tenant, intent.resource])
+                        ),
+                    )
+                    if intent.resource is not None
+                    else ""
+                ),
+            ),
+            [
+                self._event(
+                    intent,
+                    events.ACTION_PROPOSED,
+                    {
+                        "capability": intent.capability,
+                        "capability_version": intent.capability_version,
+                        "risk_tier": attempt.cap.risk_tier.value,
+                        "purpose": intent.purpose,
+                    },
+                    protected={"arguments": intent.arguments, "agent_note": attempt.agent_note},
+                )
+            ],
+        )
+        attempt.status = ActionStatus.PROPOSED
+
+    def _precheck_policy(self, attempt: Attempt) -> None:
+        """Prohibitions and scope, before any system or model is asked anything."""
+        early = self._policy.precheck(
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
+            authority_at=attempt.authority_at or attempt.now,
+        )
+        if early is not None:
+            attempt.decision = early
+            raise _denied(early)
+
+    def _gather_facts(self, attempt: Attempt) -> None:
+        """Ask the systems of record what the matching rules need to know."""
+        needed = self._policy.required_facts(
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
+        )
+        attempt.facts = self._facts.gather(
+            needed, attempt.act, fields=self._releases(attempt), now=attempt.now
+        )
+
+    def _releases(self, attempt: Attempt) -> frozenset[str]:
+        """Every field this action may give out, also when the caller named none."""
+        return self._policy.released_fields(
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
+        )
+
+    def _decide_without_model(self, attempt: Attempt) -> None:
+        """If the rules already say no, no data goes to a judgment model."""
+        self._evaluate(attempt, signals=None)
+
+    def _ask_guardrail_judge(self, attempt: Attempt) -> None:
+        """Look for injection and leakage. The guard asks; the caller cannot skip it."""
+        advice = {k: v for k, v in attempt.advice.items() if k in TIGHTENING_ADVICE}
+        if not attempt.cap.risk_tier.has_side_effect and attempt.act.destination is None:
+            # No judge is needed for a plain read, but a stated concern still counts.
+            attempt.signals = advice
+            return
+        intent = attempt.act
+        vault = self.vault(intent.run_id)
+        judge = self._models.judge_for(
+            RunContext(
                 run_id=intent.run_id,
                 tenant=intent.tenant,
-                actor=proposal.delegation.body.workload.service,
-                action_id=intent.action_id,
-                action_digest=intent.digest,
-                payload={
-                    "capability": capability.id,
-                    "error": type(exc).__name__,
-                    "detail": str(exc),
-                    "result_class": ResultClass.FAILED.value,
-                },
-            )
-            if key is not None:
-                # The handler raised before producing a result, so nothing
-                # landed and the caller may retry with the same key.
-                self._idempotency.release(key)
-            raise
+                actor=attempt.delegation.body.workload.service,
+                purpose=intent.purpose,
+                risk_tier=attempt.cap.risk_tier,
+                subject=intent.subject,
+            ),
+            vault,
+            attempt.argument_labels,
+            written_by_agent=True,
+        )
+        reading = read_guardrails(
+            judge,
+            {
+                "capability": intent.capability,
+                "destination": intent.destination,
+                "arguments": dict(intent.arguments),
+            },
+            egress_destination=intent.destination,
+            egress_permitted_class=self._labels.data_class(attempt.cap.labels).value,
+            propose_risk_tier=True,
+        )
+        attempt.signals = {**advice, **reading.signals}
 
-        verified = self._verify(capability, decision, intent, result)
-        receipt = ExecutionReceipt(
+    def _decide_with_signals(self, attempt: Attempt) -> None:
+        """The full decision. Signals can turn a yes into a review or a no."""
+        self._evaluate(attempt, signals=attempt.signals)
+        ruling = attempt.ruling
+        attempt.first_obligations = frozenset(o.value for o in ruling.obligations)
+        self._store.append(
+            self._event(
+                attempt.act,
+                events.POLICY_EVALUATED,
+                {
+                    "decision_id": ruling.decision_id,
+                    "effect": ruling.effect.value,
+                    "policy_version": ruling.policy_version,
+                    "tier_reached": ruling.tier_reached.value,
+                },
+                protected=_grounds(ruling),
+            )
+        )
+
+    def _discharge_obligations(self, attempt: Attempt) -> None:
+        """Meet every condition that needs no one else, and refuse any unknown one."""
+        for obligation in sorted(attempt.ruling.obligations):
+            handler = self._static.get(obligation)
+            if handler is not None:
+                handler(attempt)
+            elif obligation not in self.HANDLED_LATER:
+                raise PolicyDenied(
+                    f"no code enforces {obligation}", reason_code="unenforceable_obligation"
+                )
+
+    def _require_approval(self, attempt: Attempt) -> None:
+        """Stop here and wait for people, when policy asks for people."""
+        ruling = attempt.ruling
+        dual = Obligation.REQUIRE_DUAL_CONTROL in ruling.obligations
+        if not (
+            dual
+            or ruling.effect is Effect.REVIEW
+            or Obligation.REQUIRE_HUMAN_APPROVAL in ruling.obligations
+        ):
+            return
+        self._check_run(attempt)
+        self._check_headroom(attempt)
+        item = self._approvals.open(
+            intent=attempt.act,
+            capability=attempt.cap,
+            decision=ruling,
+            quorum=2 if dual else 1,
+            agent_note=attempt.agent_note,
+            now=attempt.now,
+            preview=self._preview(attempt),
+            releases=self._releases(attempt),
+            excluded=self._conflicted(attempt),
+            emergency=self._emergency(attempt),
+        )
+        self._store.move_action(
+            attempt.action_id,
+            expected=ActionStatus.PROPOSED,
+            to=ActionStatus.WAITING,
+            events=[
+                self._event(
+                    attempt.act,
+                    events.APPROVAL_REQUESTED,
+                    {
+                        "approval_id": item.approval_id,
+                        "queue": item.requirement.queue,
+                        "quorum": item.requirement.quorum,
+                    },
+                )
+            ],
+            approval_id=item.approval_id,
+            signals=attempt.signals,
+            policy_version=ruling.policy_version,
+            decision_id=ruling.decision_id,
+            obligations=attempt.first_obligations or frozenset(),
+        )
+        raise ApprovalRequired(
+            PublicCode.NEEDS_APPROVAL.value,
+            run_id=attempt.act.run_id,
+            action_id=attempt.action_id,
+            approval_id=item.approval_id,
+        )
+
+    # -- commit steps ---------------------------------------------------------
+
+    def _reverify_authority(self, attempt: Attempt) -> None:
+        """The envelope must have been good when the action was proposed.
+
+        An approval can take hours and an envelope lives for minutes, so on a resume
+        the approval carries the authority forward. The signature still has to hold.
+        The clock is read again here: a judge may have taken seconds, a person hours.
+        """
+        attempt.now = self._clock()
+        self._verifier.verify(
+            attempt.delegation,
+            audience=self._audience,
+            capability=attempt.capability_id,
+            now=attempt.authority_at or attempt.now,
+        )
+        if attempt.cap.version != attempt.act.capability_version:
+            raise PolicyDenied("the capability changed version", reason_code="stale_version")
+
+    def _recheck_approval(self, attempt: Attempt) -> None:
+        """Count the votes again, now, just before spending them."""
+        if attempt.approval_id is None:
+            return
+        tally = count_votes(self._store, self._signer, attempt.approval_id, now=attempt.now)
+        if tally.item.action_digest != attempt.act.digest:
+            raise PolicyDenied("the approval is for another action", reason_code="digest_mismatch")
+        if tally.standing is Standing.PENDING:
+            raise ApprovalRequired(
+                PublicCode.NEEDS_APPROVAL.value,
+                run_id=attempt.act.run_id,
+                action_id=attempt.action_id,
+                approval_id=attempt.approval_id,
+            )
+        if tally.standing is not Standing.APPROVED:
+            raise PolicyDenied(
+                f"approval {tally.standing.value}", reason_code=f"approval_{tally.standing.value}"
+            )
+        approvers = {vote.approver_id for vote in tally.votes}
+        if approvers & self._conflicted(attempt):
+            raise PolicyDenied(
+                "an approver has since done a conflicting step", reason_code="separation_of_duties"
+            )
+        if set(tally.item.packet.releases) != self._releases(attempt):
+            raise PolicyDenied("what would be released has changed", reason_code="stale_preview")
+        if dict(tally.item.packet.preview) != self._preview(attempt):
+            raise PolicyDenied("what was approved has changed", reason_code="stale_preview")
+        attempt.preview = dict(tally.item.packet.preview) or None
+
+    def _recheck_world(self, attempt: Attempt) -> None:
+        """Read the facts again and decide again, on today's rules.
+
+        Consent can be withdrawn while an approval waits. A denial now, or a demand
+        the first decision did not make, means people approved a different situation.
+        """
+        self._gather_facts(attempt)
+        self._evaluate(attempt, signals=attempt.signals)
+        ruling = attempt.ruling
+        if attempt.approval_id is not None:
+            item, _, _ = self._store.approval(attempt.approval_id)
+            if ruling.waived_facts - set(item.packet.waived_facts):
+                raise PolicyDenied(
+                    "the approvers were not told that a check is skipped",
+                    reason_code="stale_decision",
+                )
+            asked, now = item.requirement, attempt.cap.approval or FALLBACK_REQUIREMENT
+            quorum = 2 if Obligation.REQUIRE_DUAL_CONTROL in ruling.obligations else 1
+            if asked.quorum < max(quorum, now.quorum) or not asked.authority <= now.authority:
+                raise PolicyDenied(
+                    "more people, or others, have to approve this now",
+                    reason_code="stale_decision",
+                )
+        added = {o.value for o in ruling.obligations} - (attempt.first_obligations or frozenset())
+        if added:
+            raise PolicyDenied(
+                f"policy now also requires {sorted(added)}", reason_code="stale_decision"
+            )
+        if ruling.effect is Effect.REVIEW and attempt.approval_id is None:
+            raise PolicyDenied("policy now requires a person", reason_code="stale_decision")
+        self._discharge_obligations(attempt)
+
+    def _commit_start(self, attempt: Attempt) -> None:
+        """The point of no return, in one transaction.
+
+        Checks once more all that may have changed since the decision, spends the approval,
+        takes the limit headroom, and writes that the action started, before it does.
+        """
+        ruling = attempt.ruling
+        if attempt.status is None:
+            raise ContractViolation("an action must be stored before it starts")
+        attempt.released = self._releases(attempt)
+        if ruling.permitted_fields is not None:
+            attempt.released &= ruling.permitted_fields
+        record = self._store.begin_action(
+            attempt.action_id,
+            expected=attempt.status,
+            approval_id=attempt.approval_id,
+            conditions=StartConditions(
+                clock=self._clock,
+                switches=self._switches(attempt),
+                conflicts_with=attempt.cap.conflicts_with,
+                limits=tuple(self._limit_checks(attempt.cap, attempt.act)),
+                grant_expires_at=attempt.grant.expires_at if attempt.grant else None,
+                facts_expire_at=self._facts_expire_at(attempt),
+            ),
+            event=self._event(
+                attempt.act,
+                events.ACTION_STARTED,
+                {"capability": attempt.cap.id, "decision_id": ruling.decision_id},
+                # The receipt names this decision, and it is not the one from before the
+                # wait. So what it rests on goes on file with the start, or not at all.
+                protected=_grounds(ruling),
+            ),
+            policy_version=ruling.policy_version,
+            decision_id=ruling.decision_id,
+            signals=attempt.signals,
+            obligations=attempt.first_obligations or frozenset(),
+            retention_class=ruling.retention_class,
+            released=attempt.released,
+        )
+        attempt.status = ActionStatus.STARTED
+        attempt.now = record.updated_at
+        attempt.approvers = record.approvers
+        if attempt.grant is not None:
+            attempt.grant = replace(attempt.grant, approvers=record.approvers)
+
+    def _facts_expire_at(self, attempt: Attempt) -> datetime | None:
+        """When the first fact this decision used stops being fresh enough."""
+        ends = []
+        needed = self._policy.required_facts(
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
+        )
+        for condition in needed:
+            fact = attempt.facts.get(condition.name)
+            if fact is None or condition.name in attempt.ruling.waived_facts:
+                continue
+            if fact.expires_at is not None:
+                ends.append(fact.expires_at)
+            if condition.max_age is not None:
+                # Exactly at the limit is still fresh, here as in ``met_by``.
+                ends.append(fact.observed_at + condition.max_age + timedelta(microseconds=1))
+        return min(ends, default=None)
+
+    def _check_run(self, attempt: Attempt) -> None:
+        """An ended run acts no more, whichever process ended it."""
+        if self._has_ended(attempt.delegation.body.run_id):
+            raise PolicyDenied("this run has ended", reason_code="run_ended")
+
+    def _recheck_switches(self, attempt: Attempt) -> None:
+        """The last look before the effect. A switch or the end of the run may be new."""
+        self._check_switches(attempt)
+
+    def _mint_credential(self, attempt: Attempt) -> None:
+        """Only now, with every yes in hand, does a usable credential exist."""
+        ruling = attempt.ruling
+        fields = frozenset(spec.name for spec in attempt.cap.outputs)
+        if ruling.permitted_fields is not None:
+            fields &= ruling.permitted_fields
+        if attempt.act.requested_fields is not None:
+            fields &= attempt.act.requested_fields
+        grant: CredentialGrant | None = None
+        fault = "no grant"
+        try:
+            grant = self._credentials.mint(
+                intent=attempt.act,
+                capability=attempt.cap,
+                fields=fields,
+                audience=self._audience,
+                now=attempt.now,
+            )
+        except Exception as exc:
+            fault = type(exc).__name__
+        if grant is None:
+            raise CredentialUnavailable(f"broker failed: {fault}")
+        attempt.grant = replace(
+            grant, preview=attempt.preview, idempotency_key=attempt.act.idempotency_key
+        )
+
+    def _run_handler(self, attempt: Attempt) -> None:
+        """Do it. Anything but a clean answer leaves the outcome unknown."""
+        if attempt.grant is None:
+            raise ContractViolation("no credential was minted")
+        if attempt.cap.handler is None:
+            raise ContractViolation("a prohibited capability has nothing to run")
+        if self._clock() >= attempt.grant.expires_at:
+            # The start is on file and nothing was sent, so this much is certain.
+            self._did_not_run(attempt, CredentialUnavailable("the credential ran out"))
+        refused: NotExecuted | None = None
+        try:
+            result = attempt.cap.handler(attempt.act, attempt.grant)
+            if not isinstance(result, CapabilityResult):
+                raise TypeError("a handler must return a CapabilityResult")
+        except NotExecuted as exc:
+            refused = exc
+        except BaseException as exc:
+            self._leave_unknown(
+                attempt,
+                "handler_error",
+                "handler_error",
+                {"error": type(exc).__name__, "detail": str(exc)},
+            )
+            if not isinstance(exc, Exception):
+                raise
+        else:
+            attempt.result = result
+            return
+        # Raised out here, so that the handler's own error is not on ``__context__``.
+        if refused is not None:
+            self._did_not_run(attempt, refused)
+        raise OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id)
+
+    def _verify_effect(self, attempt: Attempt) -> None:
+        """Ask whether it landed. "No error" is not the same as "it happened"."""
+        if attempt.cap.verifier is None or attempt.result is None:
+            return
+        try:
+            attempt.verified = attempt.cap.verifier(attempt.act, attempt.result) is True
+        except Exception:
+            attempt.verified = False
+
+    def _release_output(self, attempt: Attempt) -> None:
+        """Give back declared, permitted fields, with protected values masked."""
+        if attempt.result is None or attempt.grant is None:
+            return
+        released, _ = project_output(
+            attempt.cap, attempt.result.output, attempt.grant.fields, attempt.act.requested_fields
+        )
+        by_field = {s.name: s.label for s in attempt.cap.outputs if s.label and s.name in released}
+        clear = self._agent_clear_labels
+        if Obligation.REDACT_PROTECTED_FIELDS in attempt.ruling.obligations:
+            clear = frozenset()
+        vault = self._output_vault(attempt.act.run_id)
+        sent = vault.typed_in(attempt.written, attempt.act.arguments)
+        shown = vault.view(released, by_field, clear=clear, typed=sent, fields=released.keys())
+        attempt.output, attempt.clear_labels = shown.data, shown.clear
+        if shown.clear:
+            self._store.add_run_labels(attempt.act.run_id, shown.clear)
+
+    def _record_outcome(self, attempt: Attempt) -> None:
+        """Close the action and write the receipt, with any disclosure entry."""
+        intent, ruling = attempt.act, attempt.ruling
+        confirmed = attempt.verified is not False
+        record = self._store.action(attempt.action_id)
+        receipt = self._receipt(
+            intent,
+            attempt.cap,
+            record,
+            ResultClass.SUCCESS if confirmed else ResultClass.UNVERIFIED,
+            attempt.verified,
+        )
+        receipt = replace(
+            receipt,
+            output=attempt.output,
+            external_ref=attempt.result.external_ref if attempt.result else None,
+            output_digest=None,
+        )
+        retention = (
+            ruling.retention_class if Obligation.RETAIN_AS_RECORD in ruling.obligations else None
+        )
+        detail: dict[str, Any] = {
+            "external_ref": receipt.external_ref,
+            "approvers": attempt.approvers,
+            "fields": sorted(attempt.output),
+        }
+        if Obligation.EMIT_ENHANCED_EVIDENCE in ruling.obligations:
+            detail["output"] = attempt.output
+            detail["facts"] = [f"{f.name}={f.holds}:{f.ref}" for f in ruling.facts]
+        closing = [
+            self._event(
+                intent,
+                events.ACTION_SUCCEEDED if confirmed else events.ACTION_UNVERIFIED,
+                {"capability": intent.capability, "verified": attempt.verified},
+                protected=detail,
+                retention_class=retention,
+            )
+        ]
+        gone = frozenset(attempt.result.disclosed if attempt.result else ()) or attempt.released
+        if not (attempt.result and attempt.result.disclosed) and (
+            attempt.output or intent.destination is None
+        ):
+            # What came back, which can be less than was asked for. When nothing did and it
+            # went to somebody else, only the handler could say more than the rules do.
+            gone = frozenset(attempt.output)
+        closing += self._disclosure(
+            intent,
+            attempt.first_obligations,
+            gone,
+            certain=confirmed,
+            retention_class=retention,
+        )
+        self._store.move_action(
+            attempt.action_id,
+            expected=ActionStatus.STARTED,
+            to=ActionStatus.SUCCEEDED if confirmed else ActionStatus.UNVERIFIED,
+            events=closing,
+            receipt=receipt,
+            released=gone,
+            clear_labels=attempt.clear_labels,
+        )
+        if not confirmed:
+            raise OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=attempt.action_id)
+        attempt.receipt = receipt
+
+    # -- obligations that need no one else ------------------------------------
+
+    def _need_key(self, attempt: Attempt) -> None:
+        if not attempt.act.idempotency_key:
+            raise PolicyDenied(
+                "an idempotency key is required", reason_code="missing_idempotency_key"
+            )
+
+    def _need_step_up(self, attempt: Attempt) -> None:
+        principal = attempt.delegation.body.principal
+        proven = principal.authenticated_at
+        asked = attempt.authority_at or attempt.now
+        if (
+            principal.auth_strength < AuthStrength.STEP_UP
+            or proven is None
+            or not proven <= asked <= proven + self._policy.step_up_window
+        ):
+            raise PolicyDenied(
+                "a fresh step-up sign-in is required", reason_code="step_up_required"
+            )
+
+    def _need_attestation(self, attempt: Attempt) -> None:
+        if not attempt.delegation.body.workload.attested:
+            raise PolicyDenied("the workload is not attested", reason_code="workload_not_attested")
+
+    def _need_compensation(self, attempt: Attempt) -> None:
+        if attempt.cap.compensation_capability is None:
+            raise PolicyDenied("no compensation is declared", reason_code="missing_compensation")
+
+    def _need_verifier(self, attempt: Attempt) -> None:
+        if attempt.cap.verifier is None:
+            raise PolicyDenied("no verifier is declared", reason_code="missing_verifier")
+
+    def _need_separation(self, attempt: Attempt) -> None:
+        """Whoever set up the payee may not also release the payment."""
+        if attempt.act.resource is None or not attempt.cap.conflicts_with:
+            raise PolicyDenied("nothing to separate on", reason_code="separation_of_duties")
+        if attempt.act.principal_id in self._conflicted(attempt):
+            raise PolicyDenied(
+                "the same person did a conflicting step", reason_code="separation_of_duties"
+            )
+
+    def _conflicted(self, attempt: Attempt) -> frozenset[str]:
+        """Everyone who asked for, or approved, a conflicting step on this resource."""
+        return self._store.people_behind(attempt.action_id, attempt.cap.conflicts_with)
+
+    # -- helpers --------------------------------------------------------------
+
+    def _evaluate(self, attempt: Attempt, *, signals: Mapping[str, float] | None) -> None:
+        """Run the engine and stop on a denial."""
+        attempt.decision = self._policy.evaluate(
+            intent=attempt.act,
+            delegation=attempt.delegation,
+            capability=attempt.cap,
+            read=attempt.read,
+            facts=attempt.facts,
+            signals=signals,
+            now=attempt.now,
+            authority_at=attempt.authority_at or attempt.now,
+        )
+        if attempt.decision.effect is Effect.DENY:
+            raise _denied(attempt.decision)
+
+    def _did_not_run(self, attempt: Attempt, cause: Exception) -> None:
+        """Close a started action that certainly had no effect."""
+        reason = getattr(cause, "reason_code", "not_executed")
+        self._store.move_action(
+            attempt.action_id,
+            expected=ActionStatus.STARTED,
+            to=ActionStatus.NOT_EXECUTED,
+            events=[
+                self._event(
+                    attempt.act,
+                    events.ACTION_NOT_EXECUTED,
+                    {},
+                    protected={"reason_code": reason, "detail": str(cause)},
+                )
+            ],
+            reason_code=reason,
+        )
+        raise NotExecuted("the action did not run")
+
+    def _limit_checks(self, capability: Capability, intent: ActionIntent) -> list[LimitCheck]:
+        keys = {
+            LimitScope.PRINCIPAL: intent.principal_id,
+            LimitScope.SUBJECT: intent.subject,
+            LimitScope.RESOURCE: intent.resource,
+            LimitScope.TENANT: intent.tenant,
+        }
+        checks = []
+        for limit in capability.limits:
+            if limit.currency not in (None, intent.currency):
+                continue  # registration saw to it that this currency has its own
+            key = keys[limit.scope]
+            if key is None:
+                raise LimitReached("a limited value is missing, so the limit cannot be checked")
+            checks.append(
+                LimitCheck(
+                    limit=limit,
+                    tenant=intent.tenant,
+                    capability=capability.id,
+                    key=key,
+                    amount=intent.amount,
+                    currency=intent.currency,
+                )
+            )
+        return checks
+
+    def _preview(self, attempt: Attempt) -> dict[str, str]:
+        """What the reviewer must read, fetched from the system that holds it."""
+        if attempt.cap.preview is None:
+            return {}
+        fault = ""
+        shown: Mapping[str, str] = {}
+        try:
+            shown = attempt.cap.preview(attempt.act)
+        except Exception as exc:
+            fault = type(exc).__name__
+        if fault:
+            raise FactUnavailable(f"the material to review could not be read ({fault})")
+        return {str(name): str(text) for name, text in shown.items()}
+
+    def _check_headroom(self, attempt: Attempt) -> None:
+        """Do not ask people to approve what a limit will refuse.
+
+        Advice only, but the same sum as the check that counts, so the two never disagree on
+        a rounding. That one happens inside ``begin_action``, because another action can take
+        the headroom while this one waits.
+        """
+        for check in self._limit_checks(attempt.cap, attempt.act):
+            spent, count = self._store.spend([check], now=attempt.now)[check.key]
+            check_headroom(check, spent, count)
+
+    def _disclosure(
+        self,
+        intent: ActionIntent,
+        obligations: frozenset[str] | None,
+        fields: frozenset[str] | None,
+        *,
+        certain: bool = True,
+        retention_class: str | None = None,
+    ) -> list[EventDraft]:
+        """The entry for "who received this person's data?", when policy asks for one.
+
+        Written for an unknown outcome too, marked uncertain. A release that timed out
+        may have arrived, and the person it is about is owed the answer either way.
+        ``fields`` is what went out, or what the rules let out while nobody knows.
+        """
+        if Obligation.RECORD_DISCLOSURE.value not in (obligations or ()):
+            return []
+        return [
+            self._event(
+                intent,
+                events.DISCLOSURE_RECORDED,
+                {"purpose": intent.purpose, "certain": certain},
+                protected={
+                    "subject": intent.subject,
+                    "recipient": intent.destination or intent.principal_id,
+                    "what": sorted(self._gone_out(intent, fields)),
+                },
+                retention_class=retention_class,
+            )
+        ]
+
+    def _gone_out(
+        self, intent: ActionIntent, fields: frozenset[str] | None
+    ) -> frozenset[str]:
+        """What to name in a disclosure. An action without fields gives its arguments out."""
+        if fields:
+            return fields
+        most = intent.requested_fields or frozenset()
+        if self._registry.has(intent.capability):
+            most = released_fields(intent, self._registry.get(intent.capability))
+        if not most:
+            return frozenset(intent.arguments)
+        return most if fields is None else fields
+
+    def _open_emergency_review(self, attempt: Attempt) -> None:
+        """Every use of an emergency is looked at afterwards, by someone else.
+
+        Opened before the effect. If it waited for the outcome, a handler that timed
+        out would leave an emergency nobody reviews. A resume can come here again. The
+        review's id follows from the action's, so the store keeps it to one. What was
+        waived in the end is on the start event. Whoever approved the action may not
+        review it, which ``vote`` checks, because the last yes may come after this.
+        """
+        if not attempt.ruling.waived_facts:
+            return
+        emergency = attempt.delegation.body.break_glass
+        if emergency is None:
+            raise ContractViolation("facts were waived without a declared emergency")
+        approval_id = f"apr_{attempt.action_id.removeprefix('act_')}"
+        try:
+            item = self._approvals.open(
+                intent=attempt.act,
+                capability=attempt.cap,
+                decision=attempt.ruling,
+                quorum=1,
+                agent_note=attempt.agent_note,
+                emergency=self._emergency(attempt),
+                now=attempt.now,
+                after_the_fact=True,
+                expires_at=emergency.review_by,
+                approval_id=approval_id,
+                releases=self._releases(attempt),
+            )
+        except ContractViolation:
+            item, _, _ = self._store.approval(approval_id)
+            if not item.after_the_fact or item.action_id != attempt.action_id:
+                raise
+        if any(
+            event.event_type == events.EMERGENCY_REVIEW_OPENED
+            and event.action_id == attempt.action_id
+            for event in self._store.events(run_id=attempt.act.run_id)
+        ):
+            return
+        self._store.append(
+            self._event(
+                attempt.act,
+                events.EMERGENCY_REVIEW_OPENED,
+                {"approval_id": item.approval_id, "queue": item.requirement.queue},
+                protected={"waived_facts": sorted(attempt.ruling.waived_facts)},
+            )
+        )
+
+    @staticmethod
+    def _emergency(attempt: Attempt) -> str | None:
+        """The reason declared for an emergency, for the people who decide about it."""
+        declared = attempt.delegation.body.break_glass
+        return declared.reason if declared is not None else None
+
+    def _answer(self, record: ActionRecord, receipt: ExecutionReceipt) -> dict[str, Any]:
+        """The stored output, as far as it may still be given.
+
+        A write says what it did, and that does not change. A read has no key, and its
+        answer is data. So the facts and the rules are asked again, as for a new read.
+        """
+        output = dict(receipt.output)
+        ruling: PolicyDecision | None = None
+        if record.intent.idempotency_key is None:
+            attempt = self._again(record)
+            self._walk(attempt, ("find_capability", "check_switches", "recheck_world"))
+            ruling = attempt.ruling
+            if ruling.permitted_fields is not None:
+                output = {k: v for k, v in output.items() if k in ruling.permitted_fields}
+        if not output or not self._registry.has(record.intent.capability):
+            return {}  # without the capability nobody can say what needs a mask
+        capability = self._registry.get(record.intent.capability)
+        redact = ruling is not None and Obligation.REDACT_PROTECTED_FIELDS in ruling.obligations
+        return self._masked(record, output, capability, redact=redact)
+
+    def _masked(
+        self,
+        record: ActionRecord,
+        output: Mapping[str, Any],
+        capability: Capability,
+        *,
+        redact: bool = False,
+    ) -> dict[str, Any]:
+        """A stored output, for the model the agent has now.
+
+        It was masked for the model of that time. When this one may see less, or nobody
+        wrote down what was left in clear, it is masked again. If that fails, it is empty.
+        """
+        clear = frozenset() if redact else self._agent_clear_labels
+        if (
+            record.clear_labels is not None
+            and record.clear_labels <= clear
+            and record.intent.capability_version == capability.version
+        ):
+            return dict(output)
+        try:
+            kept, _ = project_output(capability, output, None, None)
+            by_field = {s.name: s.label for s in capability.outputs if s.label}
+            # A token stays the token it is. This vault may not know it, and a token for a
+            # token would be filed somewhere as a value.
+            done = {
+                name: value
+                for name, value in kept.items()
+                if name in by_field
+                and isinstance(value, str)
+                and (value == WITHHELD or _TOKEN.fullmatch(value))
+            }
+            rest = {name: value for name, value in kept.items() if name not in done}
+            vault = self._output_vault(record.intent.run_id)
+            shown = vault.view(rest, by_field, clear=clear, typed=vault.typed_in(record.written))
+            if shown.clear:
+                self._store.add_run_labels(record.intent.run_id, shown.clear)
+            return {name: done.get(name, shown.data.get(name)) for name in kept}
+        except Exception:
+            return {}
+
+    def _settled(
+        self, record: ActionRecord, *, run_id: str, whole: bool = True
+    ) -> ExecutionReceipt:
+        """What to say about an action that is no longer waiting. Without ``whole`` that it
+        happened, and not what it returned."""
+        action_id = record.intent.action_id
+        match record.status:
+            case ActionStatus.SUCCEEDED if record.receipt is not None:
+                duplicate = replace(record.receipt, result_class=ResultClass.DUPLICATE)
+                # Another run gets the fact that it happened, not what it returned.
+                own = whole and record.intent.run_id == run_id
+                return replace(
+                    duplicate, output=self._answer(record, record.receipt) if own else {}
+                )
+            case ActionStatus.PROPOSED | ActionStatus.STARTED:
+                raise OutcomeUnknown("this action is still in progress", action_id=action_id)
+            case ActionStatus.UNKNOWN | ActionStatus.UNVERIFIED:
+                raise OutcomeUnknown(PublicCode.OUTCOME_UNKNOWN.value, action_id=action_id)
+            case ActionStatus.NOT_EXECUTED:
+                raise NotExecuted("the action did not run")
+            case ActionStatus.DENIED if record.reason_code in _NEVER_STARTED:
+                raise NotExecuted("the action did not run")
+            case _:
+                refusal = PolicyDenied(
+                    PublicCode.NOT_PERMITTED.value, reason_code=PublicCode.NOT_PERMITTED.value
+                )
+                refusal.action_id = action_id
+                raise refusal
+
+    def _receipt(
+        self,
+        intent: ActionIntent,
+        capability: Capability,
+        record: ActionRecord,
+        result_class: ResultClass,
+        verified: bool | None,
+    ) -> ExecutionReceipt:
+        return ExecutionReceipt(
             action_id=intent.action_id,
             action_digest=intent.digest,
             run_id=intent.run_id,
             capability=capability.id,
             risk_tier=capability.risk_tier,
-            result_class=ResultClass.SUCCESS if verified else ResultClass.UNVERIFIED,
-            executed_at=moment,
-            policy_version=decision.policy_version,
-            decision_id=decision.decision_id,
-            evidence_ref="",
-            idempotency_key=key,
-            approval_id=approval_id,
-            output_digest=result.output_digest,
+            result_class=result_class,
+            executed_at=record.updated_at,
+            policy_version=record.policy_version,
+            decision_id=record.decision_id,
+            evidence_ref=f"action:{intent.action_id}",
+            idempotency_key=intent.idempotency_key,
+            approval_id=record.approval_id,
             verified=verified,
             compensation_capability=capability.compensation_capability,
-            notes=(f"external_ref={result.external_ref}",) if result.external_ref else (),
         )
 
-        event = self._ledger.append(
+    def _event(
+        self,
+        intent: ActionIntent,
+        event_type: str,
+        payload: Mapping[str, Any],
+        *,
+        protected: Mapping[str, Any] | None = None,
+        retention_class: str | None = None,
+    ) -> EventDraft:
+        """Build an event about one action, with the subject as a keyed reference."""
+        subject = intent.subject
+        return EventDraft(
             domain=EventDomain.TOOL,
-            event_type=(
-                event_types.ACTION_EXECUTED if verified else event_types.ACTION_UNVERIFIED
-            ),
+            event_type=event_type,
             run_id=intent.run_id,
             tenant=intent.tenant,
-            actor=proposal.delegation.body.workload.service,
+            actor=intent.principal_id,
+            payload=payload,
+            protected=protected,
             action_id=intent.action_id,
-            action_digest=intent.digest,
-            payload={
-                "capability": capability.id,
-                "capability_version": capability.version,
-                "risk_tier": capability.risk_tier.value,
-                "result_class": receipt.result_class.value,
-                "verified": verified,
-                "output_digest": result.output_digest,
-                "external_ref": result.external_ref,
-                "approval_id": approval_id,
-                "decision_id": decision.decision_id,
-                "policy_version": decision.policy_version,
-                "idempotency_key": key,
-            },
-            protected=(
-                {"output": result.output}
-                if Obligation.EMIT_ENHANCED_EVIDENCE in decision.obligations
+            subject_ref=(
+                events.subject_ref(self._signer, tenant=intent.tenant, subject=subject)
+                if subject
                 else None
             ),
-        )
-        receipt = _with_evidence_ref(receipt, f"evidence:{event.sequence}:{event.event_hash}")
-
-        if key is not None:
-            self._idempotency.complete(key, receipt)
-        if approval_id is not None:
-            # Spend the approval so it cannot be replayed onto a later attempt.
-            self._approvals.spend(intent.digest)
-
-        if not verified:
-            raise VerificationFailed(
-                f"{capability.id} executed but its post-condition did not confirm; "
-                f"action {intent.action_id} is queued for reconciliation, not retry"
-            )
-        return receipt
-
-    def invoke(
-        self,
-        *,
-        capability_id: str,
-        arguments: dict[str, Any],
-        delegation: SignedDelegation,
-        signals: dict[str, float] | None = None,
-        review: ReviewContext | None = None,
-        **proposal_kwargs: Any,
-    ) -> ExecutionReceipt:
-        """Propose, decide and execute in one call. The common path."""
-        proposal = self.propose(
-            capability_id=capability_id,
-            arguments=arguments,
-            delegation=delegation,
-            **proposal_kwargs,
-        )
-        decision = self.decide(proposal, signals=signals)
-        return self.execute(proposal, decision, review=review)
-
-    # -- obligations ----------------------------------------------------------
-
-    def _discharge_static_obligations(
-        self, proposal: Proposal, decision: PolicyDecision
-    ) -> None:
-        """Enforce the obligations that need no external party."""
-        intent, capability = proposal.intent, proposal.capability
-        principal = proposal.delegation.body.principal
-        obligations = decision.obligations
-
-        if Obligation.REQUIRE_IDEMPOTENCY_KEY in obligations and not intent.idempotency_key:
-            raise PolicyDenied(
-                f"{capability.id} requires an idempotency key and none was supplied",
-                reason_code="missing_idempotency_key",
-            )
-        if (
-            Obligation.REQUIRE_COMPENSATION_DECLARED in obligations
-            and not capability.compensation_capability
-        ):
-            raise PolicyDenied(
-                f"{capability.id} must declare a compensating action",
-                reason_code="missing_compensation",
-            )
-        if (
-            Obligation.REQUIRE_STEP_UP_AUTH in obligations
-            and principal.auth_strength < AuthStrength.STEP_UP
-        ):
-            raise PolicyDenied(
-                f"{capability.id} requires step-up authentication for this action",
-                reason_code="step_up_required",
-            )
-        if (
-            Obligation.REQUIRE_ATTESTED_WORKLOAD in obligations
-            and not proposal.delegation.body.workload.attested
-        ):
-            raise PolicyDenied(
-                f"{capability.id} requires an attested runtime image",
-                reason_code="workload_not_attested",
-            )
-        # REDACT_PROTECTED_FIELDS, VERIFY_AFTER_EXECUTE and
-        # EMIT_ENHANCED_EVIDENCE are discharged during execution, below.
-
-    def _require_approval(
-        self,
-        proposal: Proposal,
-        decision: PolicyDecision,
-        review: ReviewContext | None,
-        now: datetime,
-    ) -> str:
-        """Open or consume the human decision bound to this action digest."""
-        intent, capability = proposal.intent, proposal.capability
-        context = review or ReviewContext()
-        dual = Obligation.REQUIRE_DUAL_CONTROL in decision.obligations
-
-        item = self._approvals.request(
-            action_digest=intent.digest,
-            run_id=intent.run_id,
-            tenant=intent.tenant,
-            queue=capability.approval_queue,
-            required_approvals=2 if dual else 1,
-            packet=build_packet(
-                intent_summary=context.summary
-                or f"{capability.summary} ({capability.id})",
-                capability=capability.id,
-                risk_tier=capability.risk_tier,
-                resource=intent.resource,
-                destination=intent.destination,
-                amount_display=(
-                    f"{intent.amount} {intent.currency}" if intent.amount is not None else None
-                ),
-                delegation_scope={
-                    "capabilities": sorted(proposal.delegation.body.capabilities),
-                    "purpose": proposal.delegation.body.purpose,
-                    "expires_at": proposal.delegation.body.expires_at.isoformat(),
-                    "max_amount": str(decision.constraints.max_amount)
-                    if decision.constraints.max_amount is not None
-                    else None,
-                },
-                risk_factors=context.risk_factors
-                or tuple(f"{name}={value:.2f}" for name, value in sorted(decision.signals.items())),
-                policy_rationale=decision.explanation,
-                sources=context.sources,
-                alternatives=context.alternatives,
-                rollback=capability.compensation_capability,
-                recommendation=context.recommendation,
-            ),
-            now=now,
+            retention_class=retention_class,
         )
 
-        resolved = self._approvals.resolve(intent.digest, now=now)
-        if resolved is None:
-            self._ledger.append(
-                domain=EventDomain.HUMAN,
-                event_type=event_types.APPROVAL_REQUESTED,
-                run_id=intent.run_id,
-                tenant=intent.tenant,
-                actor="human-decision-service",
-                action_id=intent.action_id,
-                action_digest=intent.digest,
-                payload={
-                    "approval_id": item.approval_id,
-                    "queue": item.queue,
-                    "required_approvals": item.required_approvals,
-                    "expires_at": item.expires_at.isoformat(),
-                },
-            )
-            raise ApprovalRequired(
-                f"{capability.id} is waiting on {item.queue}",
-                approval_id=item.approval_id,
-                action_digest=intent.digest,
-            )
 
-        if resolved.action_digest != intent.digest:
-            raise DigestMismatch("the approval on file is for a different action")
-        if resolved.outcome is not DecisionOutcome.APPROVED:
-            self._ledger.append(
-                domain=EventDomain.HUMAN,
-                event_type=(
-                    event_types.APPROVAL_EXPIRED
-                    if resolved.outcome is DecisionOutcome.EXPIRED
-                    else event_types.APPROVAL_DENIED
-                ),
-                run_id=intent.run_id,
-                tenant=intent.tenant,
-                actor=resolved.approver_id,
-                action_id=intent.action_id,
-                action_digest=intent.digest,
-                payload={
-                    "approval_id": resolved.approval_id,
-                    "outcome": resolved.outcome.value,
-                    "rationale": resolved.rationale,
-                },
-            )
-            raise PolicyDenied(
-                f"{capability.id} was not approved: {resolved.outcome.value}",
-                reason_code=f"approval_{resolved.outcome.value}",
-            )
-        if not resolved.is_live(now):
-            raise PolicyDenied(
-                f"the approval for {capability.id} has expired and must be re-requested",
-                reason_code="approval_stale",
-            )
-
-        self._ledger.append(
-            domain=EventDomain.HUMAN,
-            event_type=event_types.APPROVAL_GRANTED,
-            run_id=intent.run_id,
-            tenant=intent.tenant,
-            actor=resolved.approver_id,
-            action_id=intent.action_id,
-            action_digest=intent.digest,
-            payload={
-                "approval_id": resolved.approval_id,
-                "approver_id": resolved.approver_id,
-                "authority": sorted(resolved.approver_authority),
-                "rationale": resolved.rationale,
-                "signature": resolved.signature,
-            },
-        )
-        return resolved.approval_id
-
-    # -- verification ---------------------------------------------------------
-
-    def _verify(
-        self,
-        capability: Capability,
-        decision: PolicyDecision,
-        intent: ActionIntent,
-        result: CapabilityResult,
-    ) -> bool:
-        """Run the capability's post-condition when policy asks for one."""
-        if Obligation.VERIFY_AFTER_EXECUTE not in decision.obligations:
-            return True
-        if capability.verifier is None:
-            raise ContractViolation(
-                f"{capability.id} is required to verify after execution but declares no verifier"
-            )
-        return bool(capability.verifier(intent, result))
-
-    def _duplicate_receipt(
-        self, proposal: Proposal, prior: ExecutionReceipt, now: datetime
-    ) -> ExecutionReceipt:
-        """Return the original receipt for a repeated idempotency key."""
-        self._ledger.append(
-            domain=EventDomain.TOOL,
-            event_type=event_types.ACTION_DUPLICATE,
-            run_id=proposal.intent.run_id,
-            tenant=proposal.intent.tenant,
-            actor=proposal.delegation.body.workload.service,
-            action_id=proposal.intent.action_id,
-            action_digest=proposal.digest,
-            payload={
-                "capability": proposal.capability.id,
-                "original_action_id": prior.action_id,
-                "idempotency_key": prior.idempotency_key,
-                "result_class": ResultClass.DUPLICATE.value,
-            },
-        )
-        return _as_duplicate(prior, now)
+def _grounds(ruling: PolicyDecision) -> dict[str, Any]:
+    """What a decision rests on, for the protected part of the event that names it."""
+    return {
+        "effect": ruling.effect.value,
+        "policy_version": ruling.policy_version,
+        "obligations": sorted(o.value for o in ruling.obligations),
+        "signals": ruling.signals,
+        "facts": [
+            {"name": f.name, "holds": f.holds, "source": f.source, "ref": f.ref}
+            for f in ruling.facts
+        ],
+        "waived_facts": sorted(ruling.waived_facts),
+        "rules": ruling.matched_rules,
+    }
 
 
-def _with_evidence_ref(receipt: ExecutionReceipt, evidence_ref: str) -> ExecutionReceipt:
-    """Attach the evidence reference to a receipt."""
-    return replace(receipt, evidence_ref=evidence_ref)
+def _closed_as(status: ActionStatus, reason_code: str) -> ActionStatus:
+    """Denied if someone or something said no to it. Stale if it waited for a person and
+    can no longer go ahead as it was put to them."""
+    if status is ActionStatus.WAITING and reason_code != "approval_denied":
+        return ActionStatus.STALE
+    return ActionStatus.DENIED
 
 
-def _as_duplicate(receipt: ExecutionReceipt, now: datetime) -> ExecutionReceipt:
-    """Render a prior receipt as the answer to a duplicate attempt.
+def _denied(decision: PolicyDecision) -> PolicyDenied:
+    denial = PolicyDenied(decision.explanation, reason_code=decision.reason_code)
+    denial.public_code = decision.public_code
+    denial.disclosed = decision.disclose_reason
+    return denial
 
-    The original ``action_id`` and evidence reference are preserved, because
-    the caller needs to be able to find the one execution that actually
-    happened, not the attempt that was deduplicated.
-    """
-    from dataclasses import replace
 
-    return replace(
-        receipt,
-        result_class=ResultClass.DUPLICATE,
-        notes=(*receipt.notes, f"duplicate_at={now.isoformat()}"),
-    )
+def public_code(exc: CausewayError) -> PublicCode:
+    """Collapse an exact reason into the little a caller may know."""
+    match exc:
+        case LimitReached():
+            return PublicCode.LIMIT_REACHED
+        case FactUnavailable() | JudgmentUnavailable() | CredentialUnavailable():
+            return PublicCode.UNAVAILABLE
+        case PolicyDenied():
+            return exc.public_code
+        case ValidationFailed() | ReplayDetected() | CapabilityNotRegistered():
+            return PublicCode.INVALID_REQUEST
+        case ContractViolation() | ConfigurationError():
+            return PublicCode.INVALID_REQUEST
+        case AuthorityError():
+            return PublicCode.NOT_PERMITTED
+        case _:
+            return PublicCode.UNAVAILABLE

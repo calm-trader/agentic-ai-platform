@@ -1,53 +1,33 @@
-# 0006 — A zero-dependency trust-critical core
+# 0006 No required packages in the core
 
-**Status:** Accepted · **Date:** 2026-09-18
+**Status:** Accepted. Extras changed in 0.2
+**Date:** 2026-09-18 · [All decisions](README.md)
 
-## Context
+## The problem
 
-The platform's job is to be the thing an enterprise trusts. Canonical encoding, hashing,
-signing, the evidence chain and the policy engine are the parts where a supply-chain
-compromise would be invisible and total.
+Everything else has to trust the core. A tampered package in it would reach every application.
 
-Meanwhile, the obvious conveniences — a validation library for the contracts, a settings
-library for configuration, a serialisation library for the ledger — each bring a transitive
-tree.
+## The decision
 
-## Decision
+The core needs Python and nothing else. Hashing, signatures with a shared secret, the store and the rule
+loader use the standard library.
 
-`causeway` has **no required third-party dependencies**. Everything the trust-critical path
-needs is in the standard library: `hashlib`, `hmac`, `json`, `dataclasses`, `decimal`,
-`unicodedata`, `secrets`.
+There are three extras: `systemone` for a hosted judge, `crypto` for ECDSA signatures, and `dev` for tests
+and tools.
 
-Optional extras are exactly two: `systemone` (the hosted judgment SDK) and `dev` (pytest,
-mypy, ruff).
+`crypto` is new in 0.2. The standard library has no public key signatures, and writing our own would be
+worse than any dependency. So the three industry profiles do need one package in production, or a
+`Signer` that calls your key service.
 
-## Alternatives rejected
+## Rejected
 
-**Pydantic for the contracts.** Better ergonomics, better error messages, and a genuinely
-tempting call. Rejected because the contracts package is the thing an auditor reads to
-understand the trust model, and frozen dataclasses with explicit `__post_init__` checks are
-readable by someone who has never used the library. The validation the platform actually
-depends on — attenuation, digest binding, obligation completeness — is custom logic that a
-validation library would not have provided anyway.
+- **Pydantic for the types.** Nicer messages. But an auditor reads these types to understand what is
+  trusted, and plain dataclasses need no other knowledge.
+- **YAML for policy.** Nicer to write. JSON is enough, and it needs no parser from outside.
+- **A logging library for evidence.** A log may lose lines. Evidence may not.
 
-**A YAML policy pack format.** More pleasant to write than JSON. Rejected for the dependency;
-`tomllib` was considered and rejected because nested rule structures read badly in TOML. JSON
-is adequate and universal.
+## What it costs
 
-**A structured logging library for evidence.** The evidence plane is not logging. It is a
-hash-chained ledger with its own integrity contract, and building it on a logging library
-would invite treating it like logs.
-
-## Consequences
-
-**Good.** `pip install causeway` pulls nothing. The trust-critical path has no supply chain of
-its own. The code is readable without knowing any framework. Auditing what the platform depends
-on is a five-second exercise.
-
-**Costs.**
-
-* More hand-written validation, and worse error messages than a validation library would give.
-* Canonical encoding had to be written and tested rather than adopted. `tests/test_canonical.py`
-  exists because of this decision.
-* Teams that already standardise on Pydantic will wrap the contracts. That is fine — the
-  contracts are data — but it is duplicated effort at the edge.
+- More checking code of our own, which can have bugs of our own.
+- The strict JSON loader and the canonical encoding had to be written and tested.
+- People who like Pydantic will wrap the types.

@@ -6,6 +6,11 @@ consequence in mind at once. It will produce one answer, and that answer will
 be dominated by whichever concern the prompt happened to emphasise. Worse, the
 answer arrives as a single number with no way to see which concern drove it.
 
+The members are *model supervisors*: a set of questions put to a judgment model, with
+a threshold. They are not people and hold no licence. A model supervisor is not a
+registered principal, a clinical supervisor or a contracting officer, and its verdict
+does not satisfy a rule that requires one of those to review something.
+
 So the platform runs a board instead. Each supervisor has a narrow charter, its
 own questions and its own verdict. They do not talk to each other, deliberately:
 independent reviewers who cannot see each other's answers disagree in useful
@@ -28,7 +33,7 @@ deny; it is not the deny itself.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Protocol, runtime_checkable
 
@@ -36,11 +41,12 @@ from ..contracts.action import ActionIntent
 from ..contracts.judgment import SystemOne
 from ..contracts.risk import RiskTier
 from ..ids import new_case_id
+from ..judgment.counting import CountingJudge
 from .falsify import FalsificationReport, Severity
 
 
 class Position(StrEnum):
-    """One supervisor's stance."""
+    """One model supervisor's stance."""
 
     CLEAR = "clear"
     CONCERN = "concern"
@@ -131,7 +137,10 @@ class ReviewCase:
 
 @runtime_checkable
 class Supervisor(Protocol):
-    """One narrow reviewer on the board."""
+    """One model supervisor: a narrow, automated reviewer on the board.
+
+    Not a licensed supervisor of any kind.
+    """
 
     @property
     def id(self) -> str:
@@ -175,6 +184,8 @@ class BoardDecision:
     verdicts: tuple[SupervisorVerdict, ...]
     rationale: str
     reports: tuple[FalsificationReport, ...] = field(default_factory=tuple)
+    judge_calls: int = 0
+    """Judge calls the whole board made. The run's budget charges them."""
 
     @property
     def blocking_findings(self) -> tuple[SupervisorFinding, ...]:
@@ -213,7 +224,7 @@ class BoardDecision:
 
 
 class SupervisorBoard:
-    """Runs the supervisors and aggregates their verdicts deterministically."""
+    """Runs the model supervisors and aggregates their verdicts deterministically."""
 
     def __init__(
         self,
@@ -254,7 +265,14 @@ class SupervisorBoard:
            destroys.
         5. Otherwise, clear.
         """
-        verdicts = tuple(supervisor.review(case, judge) for supervisor in self._supervisors)
+        counted = CountingJudge(judge)
+        verdicts = tuple(supervisor.review(case, counted) for supervisor in self._supervisors)
+        return replace(self._aggregate(case, verdicts), judge_calls=counted.calls)
+
+    def _aggregate(
+        self, case: ReviewCase, verdicts: tuple[SupervisorVerdict, ...]
+    ) -> BoardDecision:
+        """The arithmetic: a pure function of the verdicts and the case's tier."""
         weights = {s.id: s.weight for s in self._supervisors}
         veto_from = {s.id: s.veto_from for s in self._supervisors}
 

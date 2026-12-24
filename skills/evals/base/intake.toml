@@ -1,0 +1,66 @@
+# One page. Agreed by the owner before code is written, and kept true afterwards.
+[use_case]
+id = "CLAIMS-AI-01"
+title = "Assistant for claims officers"
+owner = "Director of Claims"
+impact = "high-impact"
+review_by = 2099-06-30
+profile = "general"
+purposes = ["claims_handling"]
+people_affected = "Policyholders who made a claim, about 2,000 a month. They get money, or their data goes to a repairer."
+
+[[capabilities]]
+id = "claim.read"
+does = "Read the status and summary of one claim"
+tier = 1
+why_this_tier = "Shows data an officer may already see. Changes nothing."
+subject = "claimant_id"
+labels = ["personal"]
+facts = ["claimant_matches"]
+approved_by = []
+undo = "changes nothing"
+
+[[capabilities]]
+id = "claim.pay"
+does = "Pay money on a claim"
+tier = 3
+why_this_tier = "Moves money to a customer, up to 500 dollars."
+subject = "claimant_id"
+labels = []
+facts = ["claimant_matches", "claim_is_approved"]
+approved_by = ["claims_supervisor"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "claim.share"
+does = "Send one claim summary to a listed repairer"
+tier = 3
+why_this_tier = "Personal data leaves the company."
+subject = "claimant_id"
+labels = ["personal"]
+facts = ["claimant_matches", "share_consent_on_file"]
+approved_by = ["claims_supervisor"]
+undo = "cannot be undone"
+
+[[capabilities]]
+id = "claim.refuse"
+does = "Refuse a claim"
+tier = 5
+why_this_tier = "Only a person may refuse somebody's claim."
+subject = "nobody"
+labels = []
+facts = []
+approved_by = []
+undo = "never runs"
+
+[[must_never]]
+outcome = "A claimant is refused by the assistant"
+stopped_by = "prohibited:claim.refuse"
+
+[[must_never]]
+outcome = "A claimant is paid more than 1,000 dollars in 30 days"
+stopped_by = "limit:claim.pay"
+
+[[must_never]]
+outcome = "A summary goes to a repairer the claimant did not agree to"
+stopped_by = "fact:share_consent_on_file"

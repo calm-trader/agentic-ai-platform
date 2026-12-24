@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="605" viewBox="0 0 720 605" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Who decides whether an AI agent may act?</title>
+<desc>Four inputs reach the guard: a proposal from a model, a doubt from a second model, a fact from a system of record and an approval from another person. Rules run by code decide. The action runs once, waits for a person, or is refused.</desc>
+<rect x="1" y="1" width="718" height="603" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 556h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M106.0 246.0L106.0 283.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="106.0,290.0 110.5,280.0 101.5,280.0" fill="#1f2328"/>
+<path data-arrow="1" d="M275.0 246.0L275.0 283.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,290.0 279.5,280.0 270.5,280.0" fill="#1f2328"/>
+<path data-arrow="1" d="M444.0 246.0L444.0 283.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="444.0,290.0 448.5,280.0 439.5,280.0" fill="#1f2328"/>
+<path data-arrow="1" d="M613.0 246.0L613.0 283.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="613.0,290.0 617.5,280.0 608.5,280.0" fill="#1f2328"/>
+<path data-arrow="1" d="M132.0 386.0L132.0 421.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="132.0,428.0 136.5,418.0 127.5,418.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 386.0L360.0 421.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,428.0 364.5,418.0 355.5,418.0" fill="#1f2328"/>
+<path data-arrow="1" d="M588.0 386.0L588.0 421.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="588.0,428.0 592.5,418.0 583.5,418.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Who decides whether an AI agent may act?</text>
+<text x="106" y="84" font-size="16" fill="#1f2328" font-weight="650" text-anchor="middle">1  Proposal</text>
+<text x="275" y="84" font-size="16" fill="#1f2328" font-weight="650" text-anchor="middle">2  Signal</text>
+<text x="444" y="84" font-size="16" fill="#1f2328" font-weight="650" text-anchor="middle">3  Fact</text>
+<text x="613" y="84" font-size="16" fill="#1f2328" font-weight="650" text-anchor="middle">4  Approval</text>
+<g data-shape="28,98,156,92" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="42,98 170,98 184,144 170,190 42,190 28,144"/></g>
+<text x="106" y="129.78" font-size="16" fill="#1f2328" data-in="28,98,156,92" font-weight="650" text-anchor="middle">The agent</text>
+<text x="106" y="149.6" font-size="15" fill="#1f2328" data-in="28,98,156,92" text-anchor="middle">asks for one</text>
+<text x="106" y="169.1" font-size="15" fill="#1f2328" data-in="28,98,156,92" text-anchor="middle">named action</text>
+<g data-shape="197,98,156,92" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="211,98 339,98 353,144 339,190 211,190 197,144"/></g>
+<text x="275" y="129.13" font-size="16" fill="#1f2328" data-in="197,98,156,92" font-weight="650" text-anchor="middle">A second</text>
+<text x="275" y="149.93" font-size="16" fill="#1f2328" data-in="197,98,156,92" font-weight="650" text-anchor="middle">model</text>
+<text x="275" y="169.75" font-size="15" fill="#1f2328" data-in="197,98,156,92" text-anchor="middle">looks for trickery</text>
+<g data-shape="366,98,156,92" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="366" y="98" width="156" height="92" rx="4"/><path d="M366 109h156"/><circle cx="375" cy="103.7" r="1.3"/><circle cx="382" cy="103.7" r="1.3"/></g>
+<text x="444" y="135.28" font-size="16" fill="#1f2328" data-in="366,98,156,92" font-weight="650" text-anchor="middle">Your records</text>
+<text x="444" y="155.1" font-size="15" fill="#1f2328" data-in="366,98,156,92" text-anchor="middle">consent, limits,</text>
+<text x="444" y="174.6" font-size="15" fill="#1f2328" data-in="366,98,156,92" text-anchor="middle">case status</text>
+<g data-shape="535,98,156,92" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="535" y="98" width="156" height="92" rx="28"/><circle cx="560" cy="137" r="5.5" fill="#a8690f" stroke="none"/><path d="M550 157a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="575" y="129.78" font-size="16" fill="#1f2328" data-in="565,98,122,92" font-weight="650">A person</text>
+<text x="575" y="149.6" font-size="15" fill="#1f2328" data-in="565,98,122,92">not the one</text>
+<text x="575" y="169.1" font-size="15" fill="#1f2328" data-in="565,98,122,92">who asked</text>
+<text x="106" y="214" font-size="15" fill="#4b535d" text-anchor="middle">Trusted for nothing</text>
+<text x="275" y="214" font-size="15" fill="#4b535d" text-anchor="middle">Can only make the</text>
+<text x="275" y="233.8" font-size="15" fill="#4b535d" text-anchor="middle">answer stricter</text>
+<text x="444" y="214" font-size="15" fill="#4b535d" text-anchor="middle">Dated, and can be</text>
+<text x="444" y="233.8" font-size="15" fill="#4b535d" text-anchor="middle">looked up</text>
+<text x="613" y="214" font-size="15" fill="#4b535d" text-anchor="middle">Good for this exact</text>
+<text x="613" y="233.8" font-size="15" fill="#4b535d" text-anchor="middle">action, once</text>
+<g data-shape="28,292,664,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="292" width="664" height="92" rx="4"/><rect x="28" y="292" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="360" y="333.53" font-size="16" fill="#1f2328" data-in="28,292,664,92" font-weight="650" text-anchor="middle">The guard decides</text>
+<text x="360" y="353.35" font-size="15" fill="#1f2328" data-in="28,292,664,92" text-anchor="middle">Rules written by people and run by code. No match means no.</text>
+<g data-shape="28,430,208,94" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 430h194l14 14v80h-208z"/><path d="M222 430v14h14" fill="none"/></g>
+<text x="132" y="462.78" font-size="16" fill="#1f2328" data-in="28,430,208,94" font-weight="650" text-anchor="middle">Allowed</text>
+<text x="132" y="482.6" font-size="15" fill="#1f2328" data-in="28,430,208,94" text-anchor="middle">Runs once.</text>
+<text x="132" y="502.1" font-size="15" fill="#1f2328" data-in="28,430,208,94" text-anchor="middle">Leaves a receipt.</text>
+<g data-shape="256,430,208,94" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="256" y="430" width="208" height="94" rx="28"/><circle cx="281" cy="470" r="5.5" fill="#a8690f" stroke="none"/><path d="M271 490a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="296" y="462.78" font-size="16" fill="#1f2328" data-in="286,430,174,94" font-weight="650">Waiting</text>
+<text x="296" y="482.6" font-size="15" fill="#1f2328" data-in="286,430,174,94">A person reads</text>
+<text x="296" y="502.1" font-size="15" fill="#1f2328" data-in="286,430,174,94">the real thing first.</text>
+<g data-shape="484,430,208,94" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="496,430 680,430 692,442 692,512 680,524 496,524 484,512 484,442"/></g>
+<text x="588" y="462.78" font-size="16" fill="#1f2328" data-in="484,430,208,94" font-weight="650" text-anchor="middle">Refused</text>
+<text x="588" y="482.6" font-size="15" fill="#1f2328" data-in="484,430,208,94" text-anchor="middle">Nothing happened.</text>
+<text x="588" y="502.1" font-size="15" fill="#1f2328" data-in="484,430,208,94" text-anchor="middle">The reason is on record.</text>
+<text x="28" y="584" font-size="16" fill="#1f2328" font-weight="650">The agent can ask for anything. It cannot supply a fact, an approval or a yes.</text>
+</svg>

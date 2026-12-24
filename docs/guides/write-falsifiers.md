@@ -1,131 +1,89 @@
 # Write falsifiers
 
-A falsification suite is only as good as the failure modes someone thought to name. This is the
-part of the platform that takes domain judgment, so it gets its own guide.
+**For:** the people who know how things go wrong in your field.
+[Up: all pages](../index.md) · Why it works this way:
+[decision 0003](../decisions/0003-falsification-over-confirmation.md) · Used in: [the sparring
+partner](../../apps/sparring_partner/falsifiers.py)
+
+A **falsifier** is one question about one way in which a claim could be wrong. A **suite** is a list of
+them. A model answers each question with a probability. The suite reports `survived`, `refuted` or
+`inconclusive`. It never says "correct".
 
 ## The one rule
 
-**Phrase every question so that *yes* is bad news.**
+**Write each question so that "yes" is bad news.**
 
-It is easy to get backwards, and a backwards falsifier is worse than none: it looks like
-coverage and reports the opposite of what it finds.
+| | |
+|---|---|
+| Not like this | "Is the evaluation split clean?" |
+| Like this | "Is there evidence that evaluation data overlaps with training data?" |
 
-```
-✗  "Is the evaluation split clean?"                    — a confirmation question
-✓  "Is there evidence that evaluation data overlaps
-    with training data?"                               — a falsifier
-```
+A model that is asked to confirm tends to confirm. A question the wrong way round looks like a check and is
+none.
 
-## Write the claim down first
+## One falsifier
 
-```python
-Falsifier(
-    id="holdout_leakage",
-    claim="The evaluation holdout is uncontaminated by training data",
-    question="Is there evidence that evaluation data overlaps with training data, or that "
-             "the split was made after feature engineering?",
-    ...
+```python run
+from causeway.judgment import default_judge
+from causeway.verify import FalsificationSuite, Falsifier, Severity
+
+RELEASE_LETTER = FalsificationSuite(
+    id="release_letter",
+    description="Ways a letter to a patient can go wrong",
+    falsifiers=(
+        Falsifier(
+            id="gives_medical_advice",
+            claim="The letter gives no medical advice",
+            question="Does the letter tell the patient to start, stop or change a treatment?",
+            criteria={
+                "true": "It names a drug or a dose and says what to do with it",
+                "false": "It repeats an existing order, or says whom to call",
+            },
+            threshold=0.3,
+            severity=Severity.BLOCKING,
+            rationale="Only a clinician may do this, and patients act on letters.",
+        ),
+    ),
 )
+report = RELEASE_LETTER.run(default_judge(), {"letter": "Your visit on Tuesday is confirmed."})
+print(report.verdict, "after", len(report.findings), "question")
 ```
 
-The `claim` field is not documentation. It is what appears in the review packet when the
-falsifier fires, and it is what a human agrees or disagrees with. If you cannot state the claim
-in one sentence, the falsifier is aimed at more than one thing.
-
-## Write down where the line is
-
-```python
-criteria={
-    "true":  "Records, users or time periods appear in both splits; the split is random "
-             "over rows that share an entity; features were computed before splitting",
-    "false": "The split is by entity or time, and was made before any fitting",
-}
+```text output
+survived after 1 question
 ```
 
-Most disagreement between a falsifier and a reviewer is disagreement about where the line is.
-Writing the line down is what makes a falsifier reviewable rather than a matter of taste — and
-it is what lets someone who disagrees change the criteria rather than deleting the check.
+Inside an application use `run.falsify(suite, state)`. It goes through the model gateway, counts against the
+budget and leaves an event. The offline judge knows a few phrases, so this only shows how it fits together.
+Test the questions with your own model and with letters you have already judged.
 
-## Set the threshold from the consequence
+| Field | How to fill it |
+|---|---|
+| `claim` | One sentence that could be false. If you need two, write two falsifiers. A reviewer reads it |
+| `question` | About one thing. "Are there problems with the letter?" gets a number that means nothing |
+| `criteria` | Where the line is. Most arguments between a check and a reviewer are about the line |
+| `threshold` | From the damage. A one in three chance of a wrong dose is too much. A missing footnote is not |
+| `severity` | `BLOCKING`, `CONCERN` or `ADVISORY`. How bad it is in your field |
+| `rationale` | Why this matters. People read it. The model does not see it |
 
-Thresholds are per falsifier because failure modes are not equally tolerable.
+If a suite blocks for small things, people stop reading it.
 
-| Failure mode | Threshold | Why |
-|---|---|---|
-| holdout leakage | 0.35 | a one-in-three chance of a contaminated holdout should stop a promotion |
-| weak baseline | 0.45 | the improvement may be a statement about the baseline |
-| metric mismatch | 0.50 | recoverable, worth a conversation |
-| undocumented limitations | 0.70 | blocking on a missing paragraph teaches people to route around you |
+## What a result does
 
-That last row matters more than it looks. A suite that blocks on cosmetics loses its audience,
-and then it does not catch leakage either.
+It is a signal, so it can only make the answer stricter. A refuted claim raises the concern of the review
+board, and the guard may then stop or ask a person. A claim that survived opens nothing.
 
-## Set severity for how it should be treated
+`inconclusive` means that the answer was too close to call. Send it to a person, and never count it as a
+pass.
 
-`BLOCKING` refutations make the falsification supervisor take a `BLOCK` position.
-`CONCERN` and `ADVISORY` raise the concern score with progressively less weight
-(1.0 / 0.7 / 0.4).
+A board in this framework is a group of **model supervisors**. They criticise. They cannot approve.
 
-Severity is a *domain* judgment about how bad the failure is. It is not the platform's control
-decision — the board and the policy engine decide that.
+## Make it grow
 
-## Record why
+After every incident ask: which question would have caught this? `extend` gives you a new suite with that
+question added. Write the date and the reason next to it.
 
-```python
-rationale="Leakage is the failure that most reliably survives review, because every "
-          "downstream number looks better because of it.",
-```
+## What it cannot do
 
-The rationale is read by humans, never by the model. It is how the next person to touch the
-suite knows whether a falsifier is load-bearing or a leftover.
-
-## Aim at one thing
-
-```
-✗  "Are there problems with the evaluation methodology?"
-✓  "Is the evaluation period too short, too old, or unusual compared with the conditions
-    the model will run in?"
-```
-
-A broad falsifier gets a middling probability that means nothing. Since the whole suite is one
-judgment call, splitting a broad question into three narrow ones costs essentially nothing —
-so split it.
-
-## Understand what INCONCLUSIVE means
-
-A refutation requires crossing the threshold **and** a decisive answer. A probability of 0.51
-against a threshold of 0.5 is a shrug, not a finding, and the suite returns `INCONCLUSIVE`
-rather than pretending either way.
-
-`INCONCLUSIVE` has to go somewhere. In the sparring partner it raises concern and routes to a
-human. A team that treats it as a pass has removed the honesty the design bought.
-
-## Grow the suite after every incident
-
-```python
-MODEL_CHANGE_SUITE.extend(
-    Falsifier(
-        id="feature_store_staleness",
-        claim="Features are as fresh at serving time as they were in evaluation",
-        question="Is there evidence the feature store lags behind the events the model scores?",
-        threshold=0.4,
-        severity=Severity.BLOCKING,
-        rationale="Added after the 2026-08 incident: offline features were hours fresher "
-                  "than online ones and nothing in the suite looked.",
-    )
-)
-```
-
-`extend()` returns a new suite rather than mutating, so the bank becomes a versioned record of
-what has actually gone wrong rather than what someone imagined might.
-
-That is the real measure of a suite's health: **when did it last grow, and what caused it?**
-
-## Review them as text
-
-```bash
-causeway falsifiers model_change
-```
-
-A suite should be readable by a domain expert who does not read Python. If it is not, the
-questions are probably too clever.
+It covers only the failures that someone wrote down. The answers come from a model, and a model can be wrong
+or be steered by the text it reads. That is why a falsifier can never allow an action.

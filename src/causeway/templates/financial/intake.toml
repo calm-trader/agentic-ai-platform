@@ -1,0 +1,50 @@
+# What this agent may do, on one page. It describes this app as first written, with an invented
+# role as the owner: nobody has agreed to it yet. Change it first, have your own owner agree,
+# and check that the two still match with the causeway-design-intake skill.
+[use_case]
+id = "AI-001"
+title = "Client service assistant"
+owner = "Head of Client Service"
+impact = "customer_money"
+review_by = 2027-12-01
+profile = "financial"
+purposes = ["customer_servicing"]
+people_affected = "Customers who ask about a fee. They get money back or they do not. For now the app holds two invented customers. Count your own."
+
+[[capabilities]]
+id = "fee.read"
+does = "Show one fee to the member of staff who helps this customer"
+tier = 1
+why_this_tier = "Read only. Name and e-mail address reach the agent as tokens."
+subject = "customer_id"
+labels = ["npi"]
+facts = []
+approved_by = []
+undo = "changes nothing"
+
+[[capabilities]]
+id = "fee.refund"
+does = "Pay back part or all of one fee, up to 100 dollars"
+tier = 3
+why_this_tier = "Moves money to a customer."
+subject = "customer_id"
+labels = []
+facts = ["fee.within_refund_policy"]
+approved_by = ["fee_refund_approver"]
+undo = "cannot be undone"
+
+[[must_never]]
+outcome = "One customer gets more than 150 dollars back in 30 days"
+stopped_by = "limit:fee.refund"
+
+[[must_never]]
+outcome = "Money is paid back and no person agreed"
+stopped_by = "approval:fee.refund"
+
+[[must_never]]
+outcome = "A refund is paid for a fee that does not qualify"
+stopped_by = "fact:fee.within_refund_policy"
+
+[[must_never]]
+outcome = "A customer who should get a refund never hears why it was refused"
+stopped_by = "people:the member of staff who talks to the customer"

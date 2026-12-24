@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="762" viewBox="0 0 720 762" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What does the evidence prove, and what can it not prove?</title>
+<desc>Events are linked by hash. Protected detail is stored apart. A signed anchor kept elsewhere fixes the end of the chain. The lower half lists what this shows and what it cannot show.</desc>
+<rect x="1" y="1" width="718" height="760" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<rect x="28" y="90" width="480" height="216" rx="12" fill="#e4e7eb" fill-opacity="0.28" stroke="#58616b" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="528" y="90" width="164" height="216" rx="12" fill="#d9e9fb" fill-opacity="0.28" stroke="#1d5fa8" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="28" y="326" width="322" height="346" rx="12" fill="#d6efdf" fill-opacity="0.28" stroke="#2a7a50" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="370" y="326" width="322" height="346" rx="12" fill="#fbdcd8" fill-opacity="0.28" stroke="#b3261e" stroke-width="1.6" stroke-dasharray="3 5"/>
+<path d="M28 692h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M159.0 159.0L152.0 159.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="145.0,159.0 155.0,163.5 155.0,154.5" fill="#1f2328"/>
+<path data-arrow="1" d="M275.0 159.0L268.0 159.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="261.0,159.0 271.0,163.5 271.0,154.5" fill="#1f2328"/>
+<path data-arrow="1" d="M391.0 159.0L384.0 159.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="377.0,159.0 387.0,163.5 387.0,154.5" fill="#1f2328"/>
+<path data-arrow="1" d="M494.0 159.0L533.0 159.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="540.0,159.0 530.0,154.5 530.0,163.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What does the evidence prove, and what can it not prove?</text>
+<text x="42" y="114" font-size="15" fill="#58616b" font-weight="650">Store</text>
+<g data-shape="44,128,100,62" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M44 128h86l14 14v48h-100z"/><path d="M130 128v14h14" fill="none"/></g>
+<text x="94" y="154.53" font-size="16" fill="#1f2328" data-in="44,128,100,62" font-weight="650" text-anchor="middle">Proposed</text>
+<text x="94" y="174.35" font-size="15" fill="#1f2328" data-in="44,128,100,62" text-anchor="middle">event 1</text>
+<g data-shape="160,128,100,62" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M160 128h86l14 14v48h-100z"/><path d="M246 128v14h14" fill="none"/></g>
+<text x="210" y="154.53" font-size="16" fill="#1f2328" data-in="160,128,100,62" font-weight="650" text-anchor="middle">Voted</text>
+<text x="210" y="174.35" font-size="15" fill="#1f2328" data-in="160,128,100,62" text-anchor="middle">event 2</text>
+<g data-shape="276,128,100,62" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M276 128h86l14 14v48h-100z"/><path d="M362 128v14h14" fill="none"/></g>
+<text x="326" y="154.53" font-size="16" fill="#1f2328" data-in="276,128,100,62" font-weight="650" text-anchor="middle">Started</text>
+<text x="326" y="174.35" font-size="15" fill="#1f2328" data-in="276,128,100,62" text-anchor="middle">event 3</text>
+<g data-shape="392,128,100,62" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M392 128h86l14 14v48h-100z"/><path d="M478 128v14h14" fill="none"/></g>
+<text x="442" y="154.53" font-size="16" fill="#1f2328" data-in="392,128,100,62" font-weight="650" text-anchor="middle">Done</text>
+<text x="442" y="174.35" font-size="15" fill="#1f2328" data-in="392,128,100,62" text-anchor="middle">event 4</text>
+<text x="44" y="214" font-size="15" fill="#4b535d">Each event holds the hash of the one before.</text>
+<g data-shape="44,228,448,66" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M44 236v50a224 8 0 0 0 448 0v-50a224 8 0 0 0 -448 0a224 8 0 0 0 448 0"/></g>
+<text x="268" y="273.95" font-size="15" fill="#1f2328" data-in="44,228,448,66" text-anchor="middle">Protected detail: arguments, exact reasons, votes</text>
+<text x="542" y="114" font-size="15" fill="#1d5fa8" font-weight="650">Somewhere else</text>
+<g data-shape="542,128,136,92" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M542 128h122l14 14v78h-136z"/><path d="M664 128v14h14" fill="none"/></g>
+<text x="610" y="159.78" font-size="16" fill="#1f2328" data-in="542,128,136,92" font-weight="650" text-anchor="middle">Anchor</text>
+<text x="610" y="179.6" font-size="15" fill="#1f2328" data-in="542,128,136,92" text-anchor="middle">signed note of</text>
+<text x="610" y="199.1" font-size="15" fill="#1f2328" data-in="542,128,136,92" text-anchor="middle">the last hash</text>
+<text x="542" y="246" font-size="15" fill="#4b535d">Kept where nobody</text>
+<text x="542" y="265.8" font-size="15" fill="#4b535d">can edit both.</text>
+<text x="42" y="350" font-size="15" fill="#2a7a50" font-weight="650">It shows</text>
+<text x="384" y="350" font-size="15" fill="#b3261e" font-weight="650">It cannot show</text>
+<text x="44" y="378" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="58" y="378" font-size="15" fill="#1f2328">An event was changed, removed or</text>
+<text x="58" y="397.8" font-size="15" fill="#1f2328">moved</text>
+<text x="44" y="426.6" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="58" y="426.6" font-size="15" fill="#1f2328">Protected detail was swapped for other</text>
+<text x="58" y="446.4" font-size="15" fill="#1f2328">detail</text>
+<text x="44" y="475.2" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="58" y="475.2" font-size="15" fill="#1f2328">With an anchor: the end was cut off, an</text>
+<text x="58" y="495" font-size="15" fill="#1f2328">older copy was put back, or the chain</text>
+<text x="58" y="514.8" font-size="15" fill="#1f2328">was rebuilt</text>
+<text x="44" y="543.6" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="58" y="543.6" font-size="15" fill="#1f2328">An action started, even if the process</text>
+<text x="58" y="563.4" font-size="15" fill="#1f2328">died in the middle</text>
+<text x="44" y="592.2" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="58" y="592.2" font-size="15" fill="#1f2328">Who opened protected detail, and the</text>
+<text x="58" y="612" font-size="15" fill="#1f2328">reason they gave</text>
+<text x="44" y="640.8" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="58" y="640.8" font-size="15" fill="#1f2328">That content was disposed of, and on</text>
+<text x="58" y="660.6" font-size="15" fill="#1f2328">whose authority</text>
+<text x="386" y="378" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="400" y="378" font-size="15" fill="#1f2328">That an event was true when it was</text>
+<text x="400" y="397.8" font-size="15" fill="#1f2328">written</text>
+<text x="386" y="426.6" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="400" y="426.6" font-size="15" fill="#1f2328">That nothing was done outside the</text>
+<text x="400" y="446.4" font-size="15" fill="#1f2328">guard</text>
+<text x="386" y="475.2" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="400" y="475.2" font-size="15" fill="#1f2328">A cut after the last anchor</text>
+<text x="386" y="504" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="400" y="504" font-size="15" fill="#1f2328">Anything, if one person holds the</text>
+<text x="400" y="523.8" font-size="15" fill="#1f2328">signing key and can edit both places</text>
+<text x="386" y="552.6" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="400" y="552.6" font-size="15" fill="#1f2328">Changes to the action and approval</text>
+<text x="400" y="572.4" font-size="15" fill="#1f2328">tables, which are not in the chain</text>
+<text x="386" y="601.2" font-size="16" fill="#1f2328" font-weight="650">•</text>
+<text x="400" y="601.2" font-size="15" fill="#1f2328">What people did with what they were</text>
+<text x="400" y="621" font-size="15" fill="#1f2328">allowed to read</text>
+<text x="28" y="720" font-size="16" fill="#1f2328" font-weight="650">Tamper-evident means a change can be found.</text>
+<text x="28" y="741" font-size="16" fill="#1f2328" font-weight="650">It does not mean a change is impossible.</text>
+</svg>

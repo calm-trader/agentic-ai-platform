@@ -1,0 +1,92 @@
+{
+  "name": "client-service",
+  "version": "1.1.0",
+  "kind": "domain",
+  "description": "What staff of Larkfield Bank may do through the agent. Anything not listed is refused.",
+  "owns_domains": ["servicing", "payments", "communications", "research", "restricted"],
+  "rules": [
+    {
+      "id": "allow-open-dispute",
+      "effect": "allow",
+      "capabilities": ["dispute.open"],
+      "principal_roles": ["dispute-agent"],
+      "purposes": ["dispute_resolution"],
+      "facts": [{"name": "transaction_is_customers"}],
+      "retention_class": "consumer_dispute_2y",
+      "description": "Dispute staff open a dispute on the customer's own transaction.",
+      "source": "reg-e-disputes"
+    },
+    {
+      "id": "allow-provisional-credit",
+      "effect": "allow",
+      "capabilities": ["dispute.provisional_credit"],
+      "principal_roles": ["dispute-agent"],
+      "purposes": ["dispute_resolution"],
+      "facts": [{"name": "provisional_credit_open", "max_age_seconds": 60}],
+      "obligations": ["require_human_approval"],
+      "retention_class": "consumer_dispute_2y",
+      "description": "One bounded credit for each open Regulation E dispute, after a person agrees.",
+      "source": "reg-e-disputes"
+    },
+    {
+      "id": "allow-payee-set-up",
+      "effect": "allow",
+      "capabilities": ["payee.set_up"],
+      "principal_roles": ["payee-operator"],
+      "purposes": ["payee_maintenance"],
+      "facts": [{"name": "payee_request_on_file"}],
+      "obligations": ["require_human_approval"],
+      "retention_class": "bsa_5y",
+      "description": "Only a payee the customer asked for in writing, checked by a second person.",
+      "source": "bank-security-guidelines"
+    },
+    {
+      "id": "allow-wire-release",
+      "effect": "allow",
+      "capabilities": ["wire.release"],
+      "principal_roles": ["wire-operator"],
+      "purposes": ["payment_release"],
+      "facts": [
+        {"name": "payee_on_file", "max_age_seconds": 60},
+        {"name": "payee_callback_done", "max_age_seconds": 60},
+        {"name": "wire_instruction_on_file", "max_age_seconds": 60},
+        {"name": "payment_clear", "max_age_seconds": 60}
+      ],
+      "obligations": ["require_dual_control", "require_separation_of_duties", "require_step_up_auth"],
+      "retention_class": "bsa_5y",
+      "description": "Two people approve. Whoever set up the payee cannot ask for the payment.",
+      "source": "bank-security-guidelines"
+    },
+    {
+      "id": "allow-customer-message",
+      "effect": "allow",
+      "capabilities": ["message.send"],
+      "principal_roles": ["dispute-agent", "adviser"],
+      "purposes": ["dispute_resolution", "client_communication"],
+      "facts": [{"name": "customer_is_mine"}, {"name": "piece_on_register"}],
+      "obligations": ["require_human_approval"],
+      "retention_class": "bd_communications_3y",
+      "description": "A registered principal approves the exact text of a piece that is on the register before it goes out. This is stricter than the rule for correspondence.",
+      "source": "finra-2210"
+    },
+    {
+      "id": "allow-research-lookup",
+      "effect": "allow",
+      "capabilities": ["research.lookup"],
+      "principal_roles": ["adviser", "deal-analyst"],
+      "purposes": ["investment_research", "deal_execution"],
+      "description": "Published research for advisers and deal staff. The profile adds the information barrier for the deal note.",
+      "source": "exchange-act-15g"
+    },
+    {
+      "id": "deny-deal-note-outside-deal-work",
+      "effect": "deny",
+      "capabilities": ["research.lookup"],
+      "labels": ["mnpi"],
+      "purposes": ["investment_research"],
+      "reason_code": "barrier_purpose",
+      "description": "The deal note is for deal work only, even for a person inside the barrier.",
+      "source": "exchange-act-15g"
+    }
+  ]
+}

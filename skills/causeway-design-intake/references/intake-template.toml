@@ -1,0 +1,35 @@
+# One page. The owner agrees to it before code is written.
+[use_case]
+id = "TBD"
+title = "TBD"
+owner = "TBD"                 # a role one person holds, such as "Director of Claims"
+impact = "TBD"                # one of the profile's impact classes
+review_by = 2000-01-01        # when the owner looks again
+profile = "general"           # general, healthcare, financial or government
+purposes = []                 # why the data is used, by purpose id
+people_affected = "TBD"       # who feels the result, and how many
+
+[[capabilities]]
+id = "TBD"                    # one business action, such as "claim.pay"
+does = "TBD"
+tier = 0
+why_this_tier = "TBD"
+subject = "TBD"               # the argument that says whose data it is, or "nobody"
+labels = []                   # protected data that goes in or comes out
+facts = []                    # what a system of record must confirm first
+approved_by = []              # roles that may say yes. Empty when nobody is asked.
+# asked_when = "TBD"         # only below tier 3, when they are asked sometimes and not always
+undo = "TBD"                  # "changes nothing", "cannot be undone", "never runs",
+                              # or the id of the capability that reverses it
+
+[[must_never]]
+outcome = "TBD"
+stopped_by = "TBD"            # kind:name, see questions.md
+
+# Only for a write that nobody can undo and that does too little harm for tier 3.
+# See "An exception" in questions.md.
+# [[exceptions]]
+# capability = "TBD"
+# version = "TBD"             # of the capability. A new version needs a new exception.
+# rule = "CWL203"
+# acknowledged_by = "TBD"     # the owner above

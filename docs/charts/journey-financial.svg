@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1077" viewBox="0 0 720 1077" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Banking: what if two approved wires race for the same limit?</title>
+<desc>Two wires of 30,000 to one payee each get two approvals. The daily limit for the payee is 50,000. The first takes the headroom in the same transaction that starts it. The second is refused.</desc>
+<rect x="1" y="1" width="718" height="1075" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 720h190.64" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M501.36 720h190.64" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M105 146V991" stroke="#cfccc3" stroke-width="2"/>
+<path d="M275 146V991" stroke="#cfccc3" stroke-width="2"/>
+<path d="M445 146V991" stroke="#cfccc3" stroke-width="2"/>
+<path d="M615 146V991" stroke="#cfccc3" stroke-width="2"/>
+<path d="M28 1007h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M105.0 218.0L268.0 218.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,218.0 265.0,213.5 265.0,222.5" fill="#1f2328"/>
+<path data-arrow="1" d="M105.0 282.0L268.0 282.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,282.0 265.0,277.5 265.0,286.5" fill="#1f2328"/>
+<path data-arrow="1" d="M275.0 365.0L438.0 365.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,365.0 435.0,360.5 435.0,369.5" fill="#1f2328"/>
+<path data-arrow="1" d="M445.0 410.0L282.0 410.0" fill="none" stroke="#2a7a50" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,410.0 285.0,414.5 285.0,405.5" fill="#2a7a50"/>
+<path data-arrow="1" d="M275.0 642.0L608.0 642.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="615.0,642.0 605.0,637.5 605.0,646.5" fill="#1f2328"/>
+<path data-arrow="1" d="M615.0 687.0L282.0 687.0" fill="none" stroke="#a8690f" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,687.0 285.0,691.5 285.0,682.5" fill="#a8690f"/>
+<path data-arrow="1" d="M275.0 879.0L438.0 879.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,879.0 435.0,874.5 435.0,883.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Banking: what if two approved wires race for the same</text>
+<text x="28" y="69" font-size="23" fill="#1f2328" font-weight="650">limit?</text>
+<g data-shape="26,92,158,54" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,92 170,92 184,119 170,146 40,146 26,119"/></g>
+<text x="105" y="124.28" font-size="16" fill="#1f2328" data-in="26,92,158,54" font-weight="650" text-anchor="middle">Agent</text>
+<g data-shape="196,92,158,54" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="196" y="92" width="158" height="54" rx="4"/><rect x="196" y="92" width="7" height="54" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="275" y="124.28" font-size="16" fill="#1f2328" data-in="196,92,158,54" font-weight="650" text-anchor="middle">Guard</text>
+<g data-shape="366,92,158,54" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="366" y="92" width="158" height="54" rx="4"/><path d="M366 103h158"/><circle cx="375" cy="97.7" r="1.3"/><circle cx="382" cy="97.7" r="1.3"/></g>
+<text x="445" y="129.78" font-size="16" fill="#1f2328" data-in="366,92,158,54" font-weight="650" text-anchor="middle">Bank records</text>
+<g data-shape="536,92,158,54" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="536" y="92" width="158" height="54" rx="27"/><circle cx="561" cy="112" r="5.5" fill="#a8690f" stroke="none"/><path d="M551 132a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="576" y="113.88" font-size="16" fill="#1f2328" data-in="566,92,124,54" font-weight="650">Two</text>
+<text x="576" y="134.68" font-size="16" fill="#1f2328" data-in="566,92,124,54" font-weight="650">approvers</text>
+<text x="190" y="188" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Wire A: 30,000</text>
+<text x="190" y="207" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">to one payee</text>
+<text x="190" y="252" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Wire B: 30,000 to</text>
+<text x="190" y="271" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">the same payee</text>
+<text x="360" y="316" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Payee called</text>
+<text x="360" y="335" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">back? Customer</text>
+<text x="360" y="354" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">asked? No hold?</text>
+<text x="360" y="399" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Yes to all, for both</text>
+<g data-shape="153.5,430,243,80" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="153.5" y="430" width="243" height="80" rx="4"/><rect x="153.5" y="430" width="7" height="80" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="171.5" y="455.78" font-size="16" fill="#1f2328" data-in="153.5,430,243,80" font-weight="650">Who set up this payee?</text>
+<text x="171.5" y="475.6" font-size="15" fill="#1f2328" data-in="153.5,430,243,80">not the person asking,</text>
+<text x="171.5" y="495.1" font-size="15" fill="#1f2328" data-in="153.5,430,243,80">so it may go on</text>
+<g data-shape="153.5,524,243,60" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="153.5" y="524" width="243" height="60" rx="4"/><rect x="153.5" y="524" width="7" height="60" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="171.5" y="549.53" font-size="16" fill="#1f2328" data-in="153.5,524,243,60" font-weight="650">Room under the limit?</text>
+<text x="171.5" y="569.35" font-size="15" fill="#1f2328" data-in="153.5,524,243,60">for each one alone, yes</text>
+<text x="445" y="612" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Payee name, end of the</text>
+<text x="445" y="631" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">account number, amount</text>
+<text x="445" y="676" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Two different people approve A, and B</text>
+<text x="360" y="725" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">both press go at the same moment</text>
+<g data-shape="153.5,741,243,80" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="153.5" y="741" width="243" height="80" rx="4"/><rect x="153.5" y="741" width="7" height="80" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="171.5" y="766.78" font-size="16" fill="#1f2328" data-in="153.5,741,243,80" font-weight="650">Wire A starts</text>
+<text x="171.5" y="786.6" font-size="15" fill="#1f2328" data-in="153.5,741,243,80">it takes 30,000 of the 50,000</text>
+<text x="171.5" y="806.1" font-size="15" fill="#1f2328" data-in="153.5,741,243,80">a day in the same step</text>
+<text x="360" y="849" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Pay A, once,</text>
+<text x="360" y="868" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">with this key</text>
+<g data-shape="153.5,899,243,80" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="165.5,899 384.5,899 396.5,911 396.5,967 384.5,979 165.5,979 153.5,967 153.5,911"/></g>
+<text x="275" y="924.78" font-size="16" fill="#1f2328" data-in="153.5,899,243,80" font-weight="650" text-anchor="middle">Wire B is refused</text>
+<text x="275" y="944.6" font-size="15" fill="#1f2328" data-in="153.5,899,243,80" text-anchor="middle">Limit reached. It does not</text>
+<text x="275" y="964.1" font-size="15" fill="#1f2328" data-in="153.5,899,243,80" text-anchor="middle">matter which was first.</text>
+<text x="28" y="1035" font-size="16" fill="#1f2328" font-weight="650">What is over the limit already stops before anyone is asked. Two that</text>
+<text x="28" y="1056" font-size="16" fill="#1f2328" font-weight="650">each still fit can both be approved. The limit is taken only at the start.</text>
+</svg>

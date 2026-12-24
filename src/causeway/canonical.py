@@ -10,8 +10,9 @@ rendering of an action while a different rendering executes).
 The rules, which the whole platform depends on:
 
 * objects are encoded with sorted keys and no insignificant whitespace;
-* text is NFC-normalised, so visually identical strings do not produce
-  different digests depending on how the client composed them;
+* text is encoded letter for letter. An accent can be written in two ways that look the
+  same, and every access check here tells the two apart, so a digest has to as well.
+  Where two spellings must count as one, ask for ``one_spelling`` first;
 * ``Decimal`` is encoded as a string, never a float, because money must not
   round-trip through binary floating point;
 * ``datetime`` is encoded as a UTC RFC 3339 string with a ``Z`` suffix;
@@ -49,7 +50,7 @@ def _normalise(value: Any) -> Any:
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, str):
-        return unicodedata.normalize("NFC", value)
+        return value
     if isinstance(value, int):
         return value
     if isinstance(value, float):
@@ -75,7 +76,7 @@ def _normalise(value: Any) -> Any:
         for key, item in value.items():
             if not isinstance(key, str):
                 raise CanonicalEncodingError(f"object keys must be strings, got {type(key)!r}")
-            out[unicodedata.normalize("NFC", key)] = _normalise(item)
+            out[key] = _normalise(item)
         return dict(sorted(out.items()))
     if isinstance(value, Set):
         # Sets have no inherent order, so sort their canonical renderings.
@@ -88,6 +89,15 @@ def _normalise(value: Any) -> Any:
 def _sort_key(value: Any) -> str:
     """Stable ordering key for set members of mixed type."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def one_spelling(text: str) -> str:
+    """``text`` with each accent joined to its letter (Unicode NFC).
+
+    For a tag that has to find the same person, key or thing again however it was typed.
+    Never for what is signed: a signature is for the exact text.
+    """
+    return unicodedata.normalize("NFC", text)
 
 
 def to_rfc3339(moment: datetime) -> str:

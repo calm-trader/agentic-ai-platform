@@ -15,12 +15,20 @@ Two rules keep it meaningful:
 
 from __future__ import annotations
 
+import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from ..canonical import digest
+from ..errors import ContractViolation
 from .risk import RiskTier
+
+
+def _salt() -> str:
+    return secrets.token_hex(16)
 
 
 class DecisionOutcome(StrEnum):
@@ -33,54 +41,95 @@ class DecisionOutcome(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class EvidencePacket:
-    """What a reviewer is shown, so the decision is informed rather than nominal.
+class ApprovalRequirement:
+    """Who has to say yes. Comes from the capability and policy, never the caller."""
 
-    Deliberately includes ``alternatives`` and ``rollback``: a reviewer who can
-    only say yes or no to a single option, with no stated way back, is being
-    asked to rubber-stamp.
+    queue: str
+    """A domain queue, such as payments or privacy. Never a generic "AI review"."""
+    authority: frozenset[str] = frozenset()
+    """The approver must hold one of these. Empty is refused at registration for R4."""
+    quorum: int = 1
+
+    def __post_init__(self) -> None:
+        if self.quorum < 1:
+            raise ContractViolation("an approval needs at least one person")
+
+
+@dataclass(frozen=True, slots=True)
+class EvidencePacket:
+    """What a reviewer sees.
+
+    Everything above ``agent_note`` is rendered by the guard from the action that
+    will run. In 0.1 the caller wrote the summary, and a 950,000 wire could be put
+    in front of an approver as "Routine $50 goodwill refund".
     """
 
-    intent_summary: str
+    title: str
+    """The capability's registered summary."""
     capability: str
     risk_tier: RiskTier
-    resource: str | None
-    destination: str | None
-    amount_display: str | None
-    delegation_scope: dict[str, Any]
-    risk_factors: tuple[str, ...]
+    arguments: Mapping[str, Any] = field(repr=False)
+    """The real arguments, for a reviewer cleared to see them."""
+    purpose: str
+    requested_by: str
     policy_rationale: str
-    sources: tuple[str, ...] = field(default_factory=tuple)
-    alternatives: tuple[str, ...] = field(default_factory=tuple)
+    resource: str | None = field(default=None, repr=False)
+    subject: str | None = field(default=None, repr=False)
+    destination: str | None = field(default=None, repr=False)
+    amount_display: str | None = field(default=None, repr=False)
+    facts: tuple[str, ...] = ()
+    waived_facts: tuple[str, ...] = ()
+    """Facts the rules ask for and nobody looked up, because of the emergency."""
+    emergency: str | None = field(default=None, repr=False)
+    """Why the requester declared an emergency, in their words. ``None`` if they did not."""
+    signals: tuple[str, ...] = ()
+    releases: tuple[str, ...] = ()
+    """The fields this gives out if it is approved. All of them, when the caller named none."""
     rollback: str | None = None
-    recommendation: str | None = None
+    preview: Mapping[str, str] = field(default_factory=dict, repr=False)
+    """The thing being approved, read from its own system: the text of a letter, the
+    name behind an account number. If it reads differently when the action is about to
+    run, the approval is stale."""
+    agent_note: str = field(default="", repr=False)
+    """Written by the agent. Shown separately and marked as unverified."""
+    salt: str = field(default_factory=_salt)
+    """Random. The digest outlives the packet, and must not be guessable from it."""
+
+    @property
+    def digest(self) -> str:
+        """Identity of what was shown, so a vote can prove what it was about."""
+        return digest(self)
 
 
 @dataclass(frozen=True, slots=True)
 class ApprovalItem:
-    """One pending decision, bound to exactly one action digest."""
+    """One pending decision, bound to exactly one action."""
 
     approval_id: str
+    action_id: str
     action_digest: str
+    packet_digest: str
     run_id: str
     tenant: str
-    queue: str
-    """A domain queue -- payments, servicing, fraud, privacy -- never a generic
-    "AI review" queue, which is where review quality goes to die."""
+    requester_id: str
+    requirement: ApprovalRequirement
     requested_at: datetime
     expires_at: datetime
-    packet: EvidencePacket
-    required_approvals: int = 1
-    """Two or more expresses dual control."""
-    required_authority: frozenset[str] = field(default_factory=frozenset)
+    packet: EvidencePacket = field(repr=False)
+    excluded: frozenset[str] = frozenset()
+    """People who did a conflicting step, such as setting up the payee. They may not
+    decide this one, or two people could each do both halves."""
+    after_the_fact: bool = False
+    """True for a break-glass review: the action already ran and must be examined."""
 
 
 @dataclass(frozen=True, slots=True)
-class SignedDecision:
-    """A reviewer's decision, bound to the digest and to the reviewer."""
+class Vote:
+    """One reviewer's signed decision on one item."""
 
     approval_id: str
     action_digest: str
+    packet_digest: str
     outcome: DecisionOutcome
     approver_id: str
     approver_authority: frozenset[str]
@@ -88,7 +137,48 @@ class SignedDecision:
     expires_at: datetime
     rationale: str = ""
     signature: str = ""
+    key_id: str = ""
+    rationale_salt: str = field(default_factory=_salt)
+    rationale_digest: str = ""
+    """Set only when the rationale itself was disposed of, with its salt."""
 
-    def is_live(self, now: datetime) -> bool:
-        """Whether the decision may still be spent."""
-        return self.outcome is DecisionOutcome.APPROVED and now < self.expires_at
+    def __post_init__(self) -> None:
+        # Otherwise text could be put beside a digest that belongs to other text.
+        if bool(self.rationale_salt) == bool(self.rationale_digest) or (
+            self.rationale and not self.rationale_salt
+        ):
+            raise ContractViolation("a vote has its rationale or the digest of it, not both")
+
+    def stands(self, item: ApprovalItem, now: datetime) -> bool:
+        """Whether this is still its person's answer, so that they cannot give another.
+
+        Only a yes to an action that has not run ever lapses."""
+        return (
+            self.outcome is DecisionOutcome.DENIED or item.after_the_fact or now < self.expires_at
+        )
+
+    def bars(self, outcome: DecisionOutcome, item: ApprovalItem, now: datetime) -> bool:
+        """Whether this keeps its person from giving ``outcome`` now. A yes can be taken back
+        at any time before the action runs. A no cannot."""
+        if outcome is DecisionOutcome.DENIED and self.outcome is DecisionOutcome.APPROVED:
+            return False
+        return self.stands(item, now)
+
+    def signed_body(self) -> dict[str, Any]:
+        """The part the signature covers.
+
+        It covers a salted digest of the rationale, not the text, so the text can be
+        disposed of when its period ends and the vote still verifies.
+        """
+        return {
+            "approval_id": self.approval_id,
+            "action_digest": self.action_digest,
+            "packet_digest": self.packet_digest,
+            "outcome": self.outcome,
+            "approver_id": self.approver_id,
+            "approver_authority": self.approver_authority,
+            "decided_at": self.decided_at,
+            "expires_at": self.expires_at,
+            "rationale_digest": self.rationale_digest
+            or digest({"salt": self.rationale_salt, "rationale": self.rationale}),
+        }

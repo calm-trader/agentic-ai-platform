@@ -1,0 +1,235 @@
+{
+  "id": "healthcare",
+  "title": "US healthcare: HIPAA covered entities and their business associates",
+  "version": "2026.12.22",
+  "effective_from": "2026-12-22",
+  "labels": [
+    {
+      "id": "phi",
+      "title": "Protected health information",
+      "min_class": "regulated",
+      "fallback": "token",
+      "source": "hipaa.minimum-necessary"
+    },
+    {
+      "id": "phi.psychotherapy_notes",
+      "title": "Psychotherapy notes, kept apart from the medical record",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "obligations": [
+        "emit_enhanced_evidence",
+        "redact_protected_fields"
+      ],
+      "source": "hipaa.psychotherapy-notes"
+    },
+    {
+      "id": "phi.part2",
+      "title": "Substance use disorder records from a Part 2 program",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "obligations": [
+        "emit_enhanced_evidence",
+        "redact_protected_fields"
+      ],
+      "source": "part2.consent"
+    },
+    {
+      "id": "phi.part2.counseling_notes",
+      "title": "SUD counseling notes, kept apart from the record",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "obligations": [
+        "emit_enhanced_evidence",
+        "redact_protected_fields"
+      ],
+      "source": "part2.consent"
+    },
+    {
+      "id": "phi.self_pay_restricted",
+      "title": "Care the patient paid for in full and asked to keep from the health plan",
+      "min_class": "regulated",
+      "fallback": "token",
+      "source": "hipaa.patient-restrictions"
+    }
+  ],
+  "detectors": {
+    "email": "phi",
+    "us_phone": "phi"
+  },
+  "purposes": [
+    {
+      "id": "treatment",
+      "title": "Treating the patient",
+      "basis": "45 CFR 164.506(c)(1)-(2)"
+    },
+    {
+      "id": "treatment.care_coordination",
+      "title": "Coordinating a patient's care between providers",
+      "parent": "treatment",
+      "basis": "45 CFR 164.501, 164.506(c)"
+    },
+    {
+      "id": "treatment.referral",
+      "title": "Referring a patient to another provider",
+      "parent": "treatment",
+      "basis": "45 CFR 164.501, 164.506(c)"
+    },
+    {
+      "id": "payment",
+      "title": "Getting paid or paying for care",
+      "basis": "45 CFR 164.506(c)(1), (c)(3)"
+    },
+    {
+      "id": "payment.claim",
+      "title": "Preparing or answering a claim",
+      "parent": "payment",
+      "basis": "45 CFR 164.501"
+    },
+    {
+      "id": "payment.eligibility",
+      "title": "Checking coverage",
+      "parent": "payment",
+      "basis": "45 CFR 164.501"
+    },
+    {
+      "id": "operations",
+      "title": "Running the organisation",
+      "basis": "45 CFR 164.506(c)(1), (c)(4)-(5)"
+    },
+    {
+      "id": "operations.scheduling",
+      "title": "Booking and front desk work",
+      "parent": "operations",
+      "basis": "45 CFR 164.501"
+    },
+    {
+      "id": "operations.quality",
+      "title": "Quality assessment and improvement",
+      "parent": "operations",
+      "basis": "45 CFR 164.501"
+    },
+    {
+      "id": "individual_request",
+      "title": "Giving patients their own information",
+      "basis": "45 CFR 164.502(a)(1)(i), 164.524"
+    },
+    {
+      "id": "authorized_disclosure",
+      "title": "What a signed authorization allows, and nothing else",
+      "basis": "45 CFR 164.508"
+    },
+    {
+      "id": "public_health",
+      "title": "Public health activity",
+      "basis": "45 CFR 164.512(b)"
+    },
+    {
+      "id": "required_by_law",
+      "title": "A disclosure a named law requires",
+      "basis": "45 CFR 164.512(a)"
+    },
+    {
+      "id": "health_oversight",
+      "title": "Oversight by a health agency",
+      "basis": "45 CFR 164.512(d)"
+    },
+    {
+      "id": "legal_process",
+      "title": "Court orders, subpoenas and law enforcement requests",
+      "basis": "45 CFR 164.512(e)-(f)"
+    },
+    {
+      "id": "research",
+      "title": "Research",
+      "basis": "45 CFR 164.512(i)"
+    },
+    {
+      "id": "marketing",
+      "title": "Marketing. Registered so that it can be refused by name",
+      "basis": "45 CFR 164.508(a)(3)"
+    },
+    {
+      "id": "sale_of_phi",
+      "title": "Sale of health information. Registered so that it can be refused by name",
+      "basis": "45 CFR 164.508(a)(4)"
+    },
+    {
+      "id": "model_training",
+      "title": "Training a model. Not a HIPAA term: refused until a person has classified it",
+      "basis": "Our choice"
+    }
+  ],
+  "retention": [
+    {
+      "id": "hipaa_documentation",
+      "title": "Documentation HIPAA requires: authorizations, disclosure accounting, records of required actions",
+      "days": 2192,
+      "minimum": "6 years",
+      "source": "45 CFR 164.316(b)(2)(i), 164.530(j)(2)"
+    },
+    {
+      "id": "access_evidence",
+      "title": "Evidence no rule classified, such as an ordinary chart access",
+      "days": 2192,
+      "minimum": "Not set by HIPAA",
+      "source": "Our choice",
+      "note": "HIPAA states no period for access logs. We use the six years it sets for documentation."
+    },
+    {
+      "id": "clinical_record",
+      "title": "The medical record itself. State law decides, so no end is set here",
+      "days": null,
+      "minimum": "Set by state law",
+      "source": "State law. Medicare hospitals: at least 5 years, 42 CFR 482.24(b)(1). HIPAA sets no period"
+    }
+  ],
+  "default_retention": "access_evidence",
+  "requirements": {
+    "durable_store": true,
+    "asymmetric_signer": true,
+    "validated_models": true,
+    "model_agreements": {
+      "phi": [
+        "baa",
+        "no_training"
+      ],
+      "phi.psychotherapy_notes": [
+        "baa",
+        "no_training"
+      ],
+      "phi.part2": [
+        "baa",
+        "no_training"
+      ],
+      "phi.part2.counseling_notes": [
+        "baa",
+        "no_training"
+      ],
+      "phi.self_pay_restricted": [
+        "baa",
+        "no_training"
+      ]
+    },
+    "model_residency": [
+      "us"
+    ],
+    "forbid_offline_judge": true
+  },
+  "impact_classes": [
+    "administrative",
+    "patient-affecting",
+    "clinical-decision-support"
+  ],
+  "notes": [
+    "This profile supports controls a covered entity or business associate can use in its own HIPAA programme. It is not legal advice, and no product is certified by HHS.",
+    "Minimum necessary does not apply to disclosures to a provider, or requests by one, for treatment (45 CFR 164.502(b)(2)(i)). So no guardrail rule limits fields for treatment. A domain pack may still limit what a role sees.",
+    "Treatment, payment and operations do not narrow into each other. Moving between them needs a new run, started by a person.",
+    "Output fields that the guardrail lists do not name are dropped for payment, operations and the public-interest purposes. Use the field names from guardrails.json, or the field will not be returned.",
+    "Part 2 records and psychotherapy notes are labelled by the system they come from, never by a model or by a diagnosis code.",
+    "The 2026 Privacy Rule changes (91 FR 74848) take effect on 2027-01-19, with compliance by 2027-07-19. Some existing business associate agreements get longer, under 45 CFR 164.532(e). They are not applied here. The Security Rule changes (90 FR 898) are only proposed.",
+    "The accounting of disclosures in 42 CFR 2.25 has no compliance date yet. The data is recorded; no present duty is claimed.",
+    "A Social Security, card or bank routing number found in free text has no label here, so it is refused everywhere. An e-mail address or phone number counts as phi.",
+    "Residency in the United States is our default. Texas requires it for some records (Health and Safety Code 183.002). HIPAA does not.",
+    "State law is not covered beyond the controls listed. Add your states as a further guardrail pack."
+  ]
+}

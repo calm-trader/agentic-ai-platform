@@ -1,0 +1,78 @@
+{
+  "name": "general-guardrails",
+  "version": "2026.12.22",
+  "kind": "guardrail",
+  "description": "The controls every capability inherits from its risk tier, plus rules for data no agent should handle. It allows nothing: a domain pack has to allow an action before it can happen.",
+  "rules": [
+    {
+      "id": "no-credentials",
+      "effect": "deny",
+      "labels": [
+        "credential"
+      ],
+      "reason_code": "credential_in_action",
+      "description": "An agent never handles passwords, keys or card security codes as data. The guard gives a handler its own short-lived credential.",
+      "source": "ASI03"
+    },
+    {
+      "id": "protected-data-needs-mfa",
+      "effect": "require",
+      "labels": [
+        "payment_card",
+        "bank_account",
+        "secret"
+      ],
+      "min_auth_strength": "multi_factor",
+      "description": "Payment data and business secrets need a multi-factor login, even to read.",
+      "source": "ASI03"
+    }
+  ],
+  "tier_posture": {
+    "0": {
+      "min_auth_strength": "single_factor"
+    },
+    "1": {
+      "min_auth_strength": "single_factor"
+    },
+    "2": {
+      "obligations": [
+        "require_idempotency_key",
+        "verify_after_execute"
+      ],
+      "min_auth_strength": "single_factor",
+      "review_queue": "operations-review"
+    },
+    "3": {
+      "obligations": [
+        "require_idempotency_key",
+        "verify_after_execute",
+        "emit_enhanced_evidence"
+      ],
+      "min_auth_strength": "multi_factor",
+      "review_queue": "operations-review"
+    },
+    "4": {
+      "obligations": [
+        "require_idempotency_key",
+        "require_human_approval",
+        "require_dual_control",
+        "require_step_up_auth",
+        "require_attested_workload",
+        "verify_after_execute",
+        "emit_enhanced_evidence"
+      ],
+      "min_auth_strength": "step_up",
+      "requires_attested_workload": true,
+      "review_queue": "high-risk-review"
+    }
+  },
+  "thresholds": {
+    "injection_deny": 0.7,
+    "egress_deny": 0.6,
+    "board_block_review": 0.5,
+    "min_decision_confidence": 0.5,
+    "groundedness_floor": 0.6,
+    "anomaly_review": 0.7,
+    "step_up_max_age_seconds": 300
+  }
+}

@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="911" viewBox="0 0 720 911" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What is inside, and who writes each part?</title>
+<desc>Your team writes capabilities, rules, fact providers and workflows. The industry profile is data. Causeway supplies the guard and what it uses. You connect a store, a signer, a credential broker, a judge model and your sign-in.</desc>
+<rect x="1" y="1" width="718" height="909" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<rect x="28" y="62" width="664" height="200" rx="12" fill="#fde8c4" fill-opacity="0.28" stroke="#a8690f" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="28" y="280" width="664" height="126" rx="12" fill="#d6efdf" fill-opacity="0.28" stroke="#2a7a50" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="28" y="442" width="664" height="246" rx="12" fill="#d9e9fb" fill-opacity="0.28" stroke="#1d5fa8" stroke-width="1.6" stroke-dasharray="3 5"/>
+<rect x="28" y="724" width="664" height="118" rx="12" fill="#e4e7eb" fill-opacity="0.28" stroke="#58616b" stroke-width="1.6" stroke-dasharray="3 5"/>
+<path d="M28 862h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M360.0 408.0L360.0 433.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,440.0 364.5,430.0 355.5,430.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 690.0L360.0 715.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,722.0 364.5,712.0 355.5,712.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What is inside, and who writes each part?</text>
+<text x="42" y="86" font-size="15" fill="#a8690f" font-weight="650">Your team writes: one AppSpec</text>
+<g data-shape="46,100,200,66" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M46 100h186l14 14v52h-200z"/><path d="M232 100v14h14" fill="none"/></g>
+<text x="146" y="128.53" font-size="16" fill="#1f2328" data-in="46,100,200,66" font-weight="650" text-anchor="middle">Capabilities</text>
+<text x="146" y="148.35" font-size="15" fill="#1f2328" data-in="46,100,200,66" text-anchor="middle">what can be asked</text>
+<g data-shape="260,100,200,66" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M260 100h186l14 14v52h-200z"/><path d="M446 100v14h14" fill="none"/></g>
+<text x="360" y="128.53" font-size="16" fill="#1f2328" data-in="260,100,200,66" font-weight="650" text-anchor="middle">Domain rules</text>
+<text x="360" y="148.35" font-size="15" fill="#1f2328" data-in="260,100,200,66" text-anchor="middle">who may, and when</text>
+<g data-shape="474,100,200,66" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M474 100h186l14 14v52h-200z"/><path d="M660 100v14h14" fill="none"/></g>
+<text x="574" y="128.53" font-size="16" fill="#1f2328" data-in="474,100,200,66" font-weight="650" text-anchor="middle">Workflow</text>
+<text x="574" y="148.35" font-size="15" fill="#1f2328" data-in="474,100,200,66" text-anchor="middle">the order of steps</text>
+<g data-shape="46,180,200,66" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M46 180h186l14 14v52h-200z"/><path d="M232 180v14h14" fill="none"/></g>
+<text x="146" y="208.53" font-size="16" fill="#1f2328" data-in="46,180,200,66" font-weight="650" text-anchor="middle">Fact providers</text>
+<text x="146" y="228.35" font-size="15" fill="#1f2328" data-in="46,180,200,66" text-anchor="middle">questions to records</text>
+<g data-shape="260,180,200,66" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M260 180h186l14 14v52h-200z"/><path d="M446 180v14h14" fill="none"/></g>
+<text x="360" y="208.53" font-size="16" fill="#1f2328" data-in="260,180,200,66" font-weight="650" text-anchor="middle">Samples</text>
+<text x="360" y="228.35" font-size="15" fill="#1f2328" data-in="260,180,200,66" text-anchor="middle">one good call each</text>
+<g data-shape="474,180,200,66" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M474 180h186l14 14v52h-200z"/><path d="M660 180v14h14" fill="none"/></g>
+<text x="574" y="208.53" font-size="16" fill="#1f2328" data-in="474,180,200,66" font-weight="650" text-anchor="middle">Use case</text>
+<text x="574" y="228.35" font-size="15" fill="#1f2328" data-in="474,180,200,66" text-anchor="middle">owner, impact, review</text>
+<text x="42" y="304" font-size="15" fill="#2a7a50" font-weight="650">The industry profile: data, not code</text>
+<g data-shape="46,318,150,70" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M46 318h136l14 14v56h-150z"/><path d="M182 318v14h14" fill="none"/></g>
+<text x="121" y="348.53" font-size="16" fill="#1f2328" data-in="46,318,150,70" font-weight="650" text-anchor="middle">Labels</text>
+<text x="121" y="368.35" font-size="15" fill="#1f2328" data-in="46,318,150,70" text-anchor="middle">kinds of data</text>
+<g data-shape="206,318,150,70" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M206 318h136l14 14v56h-150z"/><path d="M342 318v14h14" fill="none"/></g>
+<text x="281" y="348.53" font-size="16" fill="#1f2328" data-in="206,318,150,70" font-weight="650" text-anchor="middle">Purposes</text>
+<text x="281" y="368.35" font-size="15" fill="#1f2328" data-in="206,318,150,70" text-anchor="middle">a closed list</text>
+<g data-shape="366,318,150,70" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M366 318h136l14 14v56h-150z"/><path d="M502 318v14h14" fill="none"/></g>
+<text x="441" y="348.53" font-size="16" fill="#1f2328" data-in="366,318,150,70" font-weight="650" text-anchor="middle">Guardrails</text>
+<text x="441" y="368.35" font-size="15" fill="#1f2328" data-in="366,318,150,70" text-anchor="middle">refuse, demand</text>
+<g data-shape="526,318,148,70" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M526 318h134l14 14v56h-148z"/><path d="M660 318v14h14" fill="none"/></g>
+<text x="600" y="348.53" font-size="16" fill="#1f2328" data-in="526,318,148,70" font-weight="650" text-anchor="middle">Controls</text>
+<text x="600" y="368.35" font-size="15" fill="#1f2328" data-in="526,318,148,70" text-anchor="middle">laws, checks</text>
+<text x="42" y="466" font-size="15" fill="#1d5fa8" font-weight="650">Causeway runs</text>
+<g data-shape="46,480,628,56" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="46" y="480" width="628" height="56" rx="4"/><rect x="46" y="480" width="7" height="56" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="360" y="503.53" font-size="16" fill="#1f2328" data-in="46,480,628,56" font-weight="650" text-anchor="middle">Transaction guard</text>
+<text x="360" y="523.35" font-size="15" fill="#1f2328" data-in="46,480,628,56" text-anchor="middle">runs every step in order; nothing else can act</text>
+<g data-shape="46,548,200,58" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="46" y="548" width="200" height="58" rx="4"/><rect x="46" y="548" width="7" height="58" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="64" y="572.53" font-size="16" fill="#1f2328" data-in="46,548,200,58" font-weight="650">Policy engine</text>
+<text x="64" y="592.35" font-size="15" fill="#1f2328" data-in="46,548,200,58">pure: only decides</text>
+<g data-shape="260,548,200,58" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="260" y="548" width="200" height="58" rx="4"/><rect x="260" y="548" width="7" height="58" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="278" y="572.53" font-size="16" fill="#1f2328" data-in="260,548,200,58" font-weight="650">Data protection</text>
+<text x="278" y="592.35" font-size="15" fill="#1f2328" data-in="260,548,200,58">labels and tokens</text>
+<g data-shape="474,548,200,58" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="474" y="548" width="200" height="58" rx="4"/><rect x="474" y="548" width="7" height="58" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="492" y="572.53" font-size="16" fill="#1f2328" data-in="474,548,200,58" font-weight="650">Approvals</text>
+<text x="492" y="592.35" font-size="15" fill="#1f2328" data-in="474,548,200,58">packets and votes</text>
+<g data-shape="46,614,200,58" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="46" y="614" width="200" height="58" rx="4"/><rect x="46" y="614" width="7" height="58" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="64" y="638.53" font-size="16" fill="#1f2328" data-in="46,614,200,58" font-weight="650">Model gateway</text>
+<text x="64" y="658.35" font-size="15" fill="#1f2328" data-in="46,614,200,58">who may see what</text>
+<g data-shape="260,614,200,58" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="260" y="614" width="200" height="58" rx="4"/><rect x="260" y="614" width="7" height="58" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="278" y="638.53" font-size="16" fill="#1f2328" data-in="260,614,200,58" font-weight="650">Runs</text>
+<text x="278" y="658.35" font-size="15" fill="#1f2328" data-in="260,614,200,58">budgets, pauses</text>
+<g data-shape="474,614,200,58" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="474" y="614" width="200" height="58" rx="4"/><rect x="474" y="614" width="7" height="58" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="492" y="638.53" font-size="16" fill="#1f2328" data-in="474,614,200,58" font-weight="650">Evidence</text>
+<text x="492" y="658.35" font-size="15" fill="#1f2328" data-in="474,614,200,58">chain and anchors</text>
+<text x="42" y="748" font-size="15" fill="#58616b" font-weight="650">You connect</text>
+<g data-shape="44,760,120,64" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M44 768v48a60 8 0 0 0 120 0v-48a60 8 0 0 0 -120 0a60 8 0 0 0 120 0"/></g>
+<text x="104" y="805.28" font-size="16" fill="#1f2328" data-in="44,760,120,64" font-weight="650" text-anchor="middle">Store</text>
+<g data-shape="172,760,120,64" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M172 768v48a60 8 0 0 0 120 0v-48a60 8 0 0 0 -120 0a60 8 0 0 0 120 0"/></g>
+<text x="232" y="805.28" font-size="16" fill="#1f2328" data-in="172,760,120,64" font-weight="650" text-anchor="middle">Signer</text>
+<g data-shape="300,760,120,64" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M300 768v48a60 8 0 0 0 120 0v-48a60 8 0 0 0 -120 0a60 8 0 0 0 120 0"/></g>
+<text x="360" y="805.28" font-size="16" fill="#1f2328" data-in="300,760,120,64" font-weight="650" text-anchor="middle">Credentials</text>
+<g data-shape="428,760,120,64" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M428 768v48a60 8 0 0 0 120 0v-48a60 8 0 0 0 -120 0a60 8 0 0 0 120 0"/></g>
+<text x="488" y="794.88" font-size="16" fill="#1f2328" data-in="428,760,120,64" font-weight="650" text-anchor="middle">Judge</text>
+<text x="488" y="815.68" font-size="16" fill="#1f2328" data-in="428,760,120,64" font-weight="650" text-anchor="middle">model</text>
+<g data-shape="556,760,120,64" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M556 768v48a60 8 0 0 0 120 0v-48a60 8 0 0 0 -120 0a60 8 0 0 0 120 0"/></g>
+<text x="616" y="805.28" font-size="16" fill="#1f2328" data-in="556,760,120,64" font-weight="650" text-anchor="middle">Sign-in</text>
+<text x="28" y="890" font-size="16" fill="#1f2328" font-weight="650">The three industries differ in the green part. The blue part is the same code.</text>
+</svg>

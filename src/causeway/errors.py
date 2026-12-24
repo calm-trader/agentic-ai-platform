@@ -13,6 +13,25 @@ authorization uncertainty must fail closed:
 
 from __future__ import annotations
 
+from enum import StrEnum
+
+
+class PublicCode(StrEnum):
+    """All a caller or a model is told about a refusal.
+
+    A precise reason can itself be a leak: "denied, information barrier" tells the
+    asker a deal exists, and "denied, SAR" is an offence. The exact reason goes to
+    restricted evidence. A rule may opt in to disclosing its reason.
+    """
+
+    NOT_PERMITTED = "not_permitted"
+    NEEDS_APPROVAL = "needs_approval"
+    INVALID_REQUEST = "invalid_request"
+    LIMIT_REACHED = "limit_reached"
+    UNAVAILABLE = "unavailable"
+    DUPLICATE = "duplicate"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+
 
 class CausewayError(Exception):
     """Base class for every platform failure."""
@@ -30,6 +49,12 @@ class ContractViolation(CausewayError):
     """A caller broke a canonical contract (bad shape, missing field)."""
 
     reason_code = "contract_violation"
+
+
+class KeyConflict(ContractViolation):
+    """An idempotency key is already held, by another action or in another run."""
+
+    reason_code = "idempotency_key_conflict"
 
 
 class AuthorityError(CausewayError):
@@ -82,7 +107,12 @@ class DigestMismatch(AuthorityError):
 
 
 class PolicyDenied(CausewayError):
-    """A policy decision point denied the action."""
+    """The action was refused.
+
+    What a caller of the guard gets says only the public code, unless the rule chose to
+    disclose its reason. The exact reason can itself be protected information, so it
+    is in restricted evidence: see ``Platform.why``.
+    """
 
     reason_code = "policy_denied"
 
@@ -90,21 +120,78 @@ class PolicyDenied(CausewayError):
         super().__init__(message)
         if reason_code:
             self.reason_code = reason_code
+        self.public_code: PublicCode = PublicCode.NOT_PERMITTED
+        self.action_id: str | None = None
+        self.retryable = False
+        self.disclosed = False
+        """Set when the rule that refused allows its reason to be told."""
 
 
 class ApprovalRequired(CausewayError):
     """The action needs a human decision that has not been made yet.
 
-    This is not a failure; it is the workflow's cue to checkpoint and pause.
-    It is an exception so that it cannot be mistaken for a receipt.
+    Not a failure: it is the workflow's cue to checkpoint and pause. Resume with
+    the ``action_id`` and ``run_id``. The guard stored the action, so there is nothing for
+    the caller to restate, or to change.
     """
 
     reason_code = "approval_required"
 
-    def __init__(self, message: str, *, approval_id: str, action_digest: str) -> None:
+    def __init__(self, message: str, *, action_id: str, approval_id: str, run_id: str) -> None:
         super().__init__(message)
+        self.run_id = run_id
+        self.action_id = action_id
         self.approval_id = approval_id
-        self.action_digest = action_digest
+
+
+class NotExecuted(CausewayError):
+    """Raised by a handler to promise that nothing happened downstream.
+
+    The only failure that frees an idempotency key. Any other exception leaves the
+    outcome unknown, because a timeout says nothing about whether the effect landed.
+    """
+
+    reason_code = "not_executed"
+
+
+class OutcomeUnknown(CausewayError):
+    """The attempt broke off and the effect may have landed. Reconcile, do not retry."""
+
+    reason_code = "outcome_unknown"
+
+    def __init__(self, message: str, *, action_id: str) -> None:
+        super().__init__(message)
+        self.action_id = action_id
+
+
+class FactUnavailable(CausewayError):
+    """A system of record could not be reached. Denied for now, and retryable."""
+
+    reason_code = "fact_unavailable"
+
+
+class CredentialUnavailable(CausewayError):
+    """No credential could be minted. Nothing ran, and trying later may help."""
+
+    reason_code = "credential_unavailable"
+
+
+class LimitReached(CausewayError):
+    """A cumulative limit has no headroom left for this action."""
+
+    reason_code = "limit_reached"
+
+
+class ProfileViolation(ConfigurationError):
+    """The deployment does not meet what its industry profile requires to start."""
+
+    reason_code = "profile_violation"
+
+
+class StoreUnavailable(CausewayError):
+    """The store failed. Nothing may execute without it."""
+
+    reason_code = "store_unavailable"
 
 
 class BudgetExhausted(CausewayError):
@@ -123,16 +210,6 @@ class ValidationFailed(CausewayError):
     """Typed intent failed the capability's schema or semantic validators."""
 
     reason_code = "validation_failed"
-
-
-class VerificationFailed(CausewayError):
-    """A side effect could not be verified after execution.
-
-    The action may or may not have happened; the run is marked for
-    reconciliation rather than retried blindly.
-    """
-
-    reason_code = "verification_failed"
 
 
 class JudgmentUnavailable(CausewayError):

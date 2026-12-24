@@ -14,11 +14,14 @@ and expensive contextual analysis runs only where risk requires it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import IntEnum, StrEnum
 
+from ..errors import PublicCode as PublicCode
 from .delegation import Constraints
+from .facts import Fact
 from .risk import RiskTier
 
 
@@ -57,11 +60,12 @@ class DecisionTier(IntEnum):
 
 
 class Obligation(StrEnum):
-    """A condition the caller must satisfy for an ALLOW to remain valid.
+    """Something that must be done for an ALLOW to stand.
 
-    Obligations are how policy says "yes, but". The transaction guard enforces
-    every obligation it receives and refuses any it does not recognise, so
-    adding an obligation to a policy pack can never silently become a no-op.
+    Obligations are how policy says "yes, but". The guard maps each one to code
+    that enforces it and refuses any it has no code for. A test runs each
+    obligation alone and proves it changes what happens, because in 0.1 one of
+    them was accepted and did nothing.
     """
 
     REQUIRE_HUMAN_APPROVAL = "require_human_approval"
@@ -73,15 +77,21 @@ class Obligation(StrEnum):
     VERIFY_AFTER_EXECUTE = "verify_after_execute"
     EMIT_ENHANCED_EVIDENCE = "emit_enhanced_evidence"
     REDACT_PROTECTED_FIELDS = "redact_protected_fields"
+    """Labelled output values are replaced by tokens or withheld before the caller sees them."""
+    REQUIRE_SEPARATION_OF_DUTIES = "require_separation_of_duties"
+    """The requester must not have performed a conflicting capability on this resource."""
+    RECORD_DISCLOSURE = "record_disclosure"
+    """Write a disclosure entry indexed by the person the data is about."""
+    RETAIN_AS_RECORD = "retain_as_record"
+    """Keep the evidence under the retention class the policy named."""
 
 
 @dataclass(frozen=True, slots=True)
 class PolicyDecision:
-    """The signed-off answer for one action digest.
+    """The policy engine's answer for one action digest.
 
-    Binding to ``action_digest`` is what makes a decision unspendable on any
-    other payload: the transaction guard re-derives the digest from the intent
-    it is about to execute and refuses if it differs.
+    Nothing outside the guard can hand one of these in: the guard has no method
+    that accepts a decision. In 0.1 it did, and a hand-made ALLOW executed.
     """
 
     decision_id: str
@@ -89,14 +99,25 @@ class PolicyDecision:
     effect: Effect
     risk_tier: RiskTier
     reason_code: str
+    """The exact reason. Restricted evidence only, unless ``disclose_reason``."""
     policy_version: str
     tier_reached: DecisionTier
     decided_at: datetime
+    public_code: PublicCode = PublicCode.NOT_PERMITTED
+    disclose_reason: bool = False
     obligations: frozenset[Obligation] = field(default_factory=frozenset)
     constraints: Constraints = field(default_factory=Constraints)
     explanation: str = ""
-    signals: dict[str, float] = field(default_factory=dict)
-    """Typed judgment signals that informed the decision, for replay and audit."""
+    signals: Mapping[str, float] = field(default_factory=dict)
+    """What judgment models said. They can only have tightened this decision."""
+    facts: tuple[Fact, ...] = ()
+    """What systems of record said, with their references."""
+    waived_facts: frozenset[str] = frozenset()
+    """Facts a declared emergency skipped. Always reviewed afterwards."""
+    matched_rules: tuple[str, ...] = ()
+    permitted_fields: frozenset[str] | None = None
+    """Output fields minimum necessary allows. ``None`` means no rule limited them."""
+    retention_class: str | None = None
 
     @property
     def allows_execution(self) -> bool:

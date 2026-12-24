@@ -1,93 +1,102 @@
 """The workflow runtime.
 
-Regulated and consequential journeys run as an explicit graph, not as an
-open-ended plan. That is the single biggest reliability decision in the
-platform, and it is worth being clear about what it costs and what it buys.
+A journey that matters runs as a graph somebody drew, not as a plan the model makes
+up on the way. That costs flexibility: a run can only follow declared edges, so a
+truly new situation ends it. In return a run can be checkpointed, paused for a
+person, continued after a crash, replayed, and reviewed by someone who does not
+write code.
 
-It costs flexibility: a workflow can only go where its edges go, so a genuinely
-novel situation ends the run rather than improvising through it.
+Open-ended reasoning still happens, inside a step. A step may not choose a next step
+outside its edges.
 
-It buys everything else. A graph can be checkpointed, so a run survives a
-restart. It can be paused for a human decision and resumed without losing
-causal state. It can declare, per step, whether a side effect happens and what
-compensates for it. It can be replayed, because the control flow is data rather
-than whatever the model decided that afternoon. And it can be reviewed by
-someone who is not an ML engineer, because it is a diagram.
-
-Open-ended reasoning still happens -- inside a step. A step may call a model,
-weigh options and draft. What it may not do is decide what the *next step* is
-outside the edges the workflow declared.
+Four things keep a resume honest. The state is in the store, not in a Python object.
+The version of the graph is pinned. Of two workers on one run, the one whose record is on
+file goes on, and the other stops at its next charge. And the action a run is waiting for
+is resumed by its id, with a check that the step still asks for the same thing.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import copy
+import threading
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from ..contracts.evidence import EventDomain
-from ..errors import ApprovalRequired, BudgetExhausted, ConfigurationError, ContractViolation
-from ..evidence import events as event_types
+from ..contracts.store import ENDED_RUNS, ActionStatus, EventDraft
+from ..errors import (
+    ApprovalRequired,
+    CausewayError,
+    ConfigurationError,
+    ContractViolation,
+    OutcomeUnknown,
+    PolicyDenied,
+    PublicCode,
+    StoreUnavailable,
+)
+from ..evidence import events
 
-if TYPE_CHECKING:  # pragma: no cover - import cycle only matters to type checkers
-    from ..sdk import AgentRun
+if TYPE_CHECKING:  # pragma: no cover
+    from ..sdk.run import AgentRun
 
 
 class RunStatus(StrEnum):
     """Where a run is."""
 
-    PENDING = "pending"
     RUNNING = "running"
-    PAUSED = "paused"
-    """Waiting on a human decision or an external event. Resumable."""
+    WAITING = "waiting"
+    """For a person, or for a system of record to come back. Resumable."""
+    BLOCKED = "blocked"
+    """An effect may or may not have landed. Reconcile the action, then resume."""
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
 
 
+RESUMABLE = frozenset({RunStatus.RUNNING, RunStatus.WAITING, RunStatus.BLOCKED})
+"""``RUNNING`` is here because that is what a killed process leaves behind."""
+
+
+ENDED = frozenset(RunStatus(status) for status in ENDED_RUNS)
+"""Nothing continues from here. See ``AgentRun.end``."""
+
+
 @dataclass(frozen=True, slots=True)
 class StepOutcome:
-    """What a step decided to do next.
-
-    ``next_step`` must name an edge the workflow declared. A step returning an
-    arbitrary string is a configuration error, not a new edge.
-    """
+    """What a step decided: an edge to follow, or the end."""
 
     next_step: str | None = None
     data: dict[str, Any] = field(default_factory=dict)
-    note: str = ""
 
     @staticmethod
     def go(next_step: str, **data: Any) -> StepOutcome:
-        """Continue to ``next_step``, merging ``data`` into run state."""
+        """Continue to ``next_step``, merging ``data`` into the run's state."""
         return StepOutcome(next_step=next_step, data=data)
 
     @staticmethod
     def finish(**data: Any) -> StepOutcome:
         """End the run successfully."""
-        return StepOutcome(next_step=None, data=data)
+        return StepOutcome(data=data)
 
 
-StepHandler = Callable[["AgentRun", dict[str, Any]], StepOutcome]
-"""A step's body. Receives the SDK handle and the run's accumulated state."""
+StepHandler = Callable[["AgentRun", Mapping[str, Any]], StepOutcome]
+"""A step's body. It gets the run and the state so far.
+
+A step can be entered twice, after a pause or a crash. Give every action in it an
+idempotency key that is the same both times."""
 
 
 @dataclass(frozen=True, slots=True)
 class Step:
-    """One node in the workflow graph."""
+    """One node of the graph."""
 
     id: str
     handler: StepHandler
     description: str = ""
-    edges: frozenset[str] = field(default_factory=frozenset)
-    """Every step this one may hand off to. Declared so the graph can be drawn,
-    reviewed and checked before it runs."""
-    has_side_effect: bool = False
-    """Whether this step can change the world. Drives checkpointing."""
-    compensation: str | None = None
-    """The capability that undoes this step, if it is reversible."""
+    edges: frozenset[str] = frozenset()
+    capabilities: frozenset[str] = frozenset()
+    """What this step may call. Anything else is refused, whatever the run holds."""
     terminal: bool = False
 
 
@@ -110,15 +119,16 @@ class Workflow:
         for step in self.steps:
             unknown = step.edges - set(by_id)
             if unknown:
-                raise ConfigurationError(
-                    f"workflow {self.id} step {step.id!r} declares edges to unknown steps "
-                    f"{sorted(unknown)}"
-                )
+                raise ConfigurationError(f"step {step.id!r} has unknown edges {sorted(unknown)}")
             if not step.edges and not step.terminal:
-                raise ConfigurationError(
-                    f"workflow {self.id} step {step.id!r} has no edges and is not terminal; "
-                    "a run would have nowhere to go"
-                )
+                raise ConfigurationError(f"step {step.id!r} has no edges and is not terminal")
+        reached, frontier = {self.start}, [self.start]
+        while frontier:
+            for edge in by_id[frontier.pop()].edges - reached:
+                reached.add(edge)
+                frontier.append(edge)
+        if reached != set(by_id):
+            raise ConfigurationError(f"steps nothing leads to: {sorted(set(by_id) - reached)}")
 
     def step(self, step_id: str) -> Step:
         """Look up a step."""
@@ -128,255 +138,329 @@ class Workflow:
         raise ConfigurationError(f"workflow {self.id} has no step {step_id!r}")
 
     @property
-    def irreversible_steps(self) -> tuple[Step, ...]:
-        """Side-effecting steps with no declared compensation.
-
-        The commitment boundary: everything before these can be unwound,
-        everything after cannot. Worth knowing before a run, not during one.
-        """
-        return tuple(
-            step for step in self.steps if step.has_side_effect and step.compensation is None
-        )
+    def capabilities(self) -> frozenset[str]:
+        """Everything any step may call. The ceiling to start a run with."""
+        return frozenset().union(*(step.capabilities for step in self.steps))
 
     def as_mermaid(self) -> str:
-        """Render the graph as Mermaid, for documentation and review."""
+        """Draw the graph. A step that can act is a slanted box naming what it calls."""
         lines = ["flowchart TD"]
         for step in self.steps:
-            # A side-effecting step is drawn as a parallelogram, so the
-            # commitment boundary is visible in the rendered diagram.
-            shape = (
-                f'{step.id}[/"{step.id}"/]'
-                if step.has_side_effect
-                else f'{step.id}["{step.id}"]'
+            calls = "<br/>".join(sorted(step.capabilities))
+            lines.append(
+                f'    {step.id}[/"{step.id}<br/>{calls}"/]'
+                if calls
+                else f'    {step.id}["{step.id}"]'
             )
-            lines.append(f"    {shape}")
-            for edge in sorted(step.edges):
-                lines.append(f"    {step.id} --> {edge}")
+            lines.extend(f"    {step.id} --> {edge}" for edge in sorted(step.edges))
         return "\n".join(lines)
 
 
 @dataclass(slots=True)
-class Checkpoint:
-    """Durable run state, written before and after every side effect."""
-
-    run_id: str
-    step_id: str
-    status: RunStatus
-    data: dict[str, Any]
-    budget: dict[str, int | str]
-    recorded_at: datetime
-    pending_approval_id: str | None = None
-    pending_action_digest: str | None = None
-
-
-@dataclass(slots=True)
 class RunState:
-    """The live state of one workflow run."""
+    """The state of one run. Everything here is written to the store."""
 
     run_id: str
     workflow_id: str
     workflow_version: str
     status: RunStatus
     current_step: str
+    owner: dict[str, Any]
+    """Who and what the run is for. A resume must present the same."""
     data: dict[str, Any] = field(default_factory=dict)
-    checkpoints: list[Checkpoint] = field(default_factory=list)
-    pending_approval_id: str | None = None
-    pending_action_digest: str | None = None
+    budget: dict[str, Any] = field(default_factory=dict)
+    pending: dict[str, Any] | None = None
+    """The action being waited for, and a digest of what the step asked."""
     error: str | None = None
     history: list[str] = field(default_factory=list)
 
     @property
-    def is_resumable(self) -> bool:
-        """Whether this run can be continued."""
-        return self.status in (RunStatus.PAUSED, RunStatus.PENDING, RunStatus.RUNNING)
+    def pending_action_id(self) -> str | None:
+        """The action this run waits for, if any."""
+        return self.pending["action_id"] if self.pending else None
 
-    def latest_checkpoint(self) -> Checkpoint | None:
-        """The most recent checkpoint, or ``None`` if the run never reached one."""
-        return self.checkpoints[-1] if self.checkpoints else None
+    @property
+    def pending_approval_id(self) -> str | None:
+        """The approval this run waits for, if any."""
+        return self.pending.get("approval_id") if self.pending else None
+
+    def as_json(self) -> dict[str, Any]:
+        """Plain values for the store."""
+        return {
+            **{name: getattr(self, name) for name in self.__slots__},
+            "status": self.status.value,
+        }
+
+    @staticmethod
+    def from_json(raw: Mapping[str, Any]) -> RunState:
+        """Rebuild a state the store returned. After a disposal only the status is left."""
+        blank = {"run_id": "", "workflow_id": "", "workflow_version": "", "current_step": ""}
+        return RunState(**{**blank, "owner": {}, **raw, "status": RunStatus(raw["status"])})
+
+
+class Checkpoints:
+    """The record of one run, as one worker keeps it.
+
+    A run can be resumed while another worker still holds it, because nobody can tell a
+    slow process from a dead one. So each save replaces exactly the state this worker saw
+    last. If something else is on file, another worker has gone on from there. This one is
+    then too late for good: it may neither write nor end the run.
+    """
+
+    def __init__(self, run: AgentRun, was: Mapping[str, Any] | None) -> None:
+        """``was`` is what the store held when this worker took the run up."""
+        self._run = run
+        self._was = copy.deepcopy(was)  # the state built from it shares its lists
+        self._unsure: Mapping[str, Any] | None = None
+        self._lock = threading.Lock()  # a step may work in several threads
+        self.overtaken = False
+
+    def save(self, state: RunState, *, event: EventDraft | None = None) -> bool:
+        """Store the state with what was used so far, and ``event`` with it. ``False`` if
+        another worker went on.
+
+        Raises ``ContractViolation`` when the run has ended.
+        """
+        store = self._run.platform.store
+        with self._lock:
+            state.budget = self._run.budget.snapshot()
+            now = copy.deepcopy(state.as_json())
+            if self._unsure is not None and store.load_run(state.run_id) == self._unsure:
+                self._was = self._unsure  # it did land, and only the answer was lost
+            self._unsure = now
+            if self.overtaken or not store.swap_run(
+                state.run_id, now, was=self._was, event=event
+            ):
+                self.overtaken = True
+                return False
+            self._was, self._unsure = now, None
+        return True
+
+    def ended(self) -> bool:
+        """Whether the end of the run is on file, whoever wrote it."""
+        raw = self._run.platform.store.load_run(self._run.run_id)
+        return raw is not None and raw["status"] in ENDED_RUNS
+
+    def stored(self) -> RunState:
+        """What the store says about a run that someone ended, or took over."""
+        raw = self._run.platform.store.load_run(self._run.run_id)
+        if raw is None:
+            raise ContractViolation(f"run {self._run.run_id} was never started")
+        return RunState.from_json(raw)
 
 
 class WorkflowRunner:
-    """Executes a workflow, checkpointing around side effects.
-
-    Pausing is not an error path. When a step needs a human decision the
-    transaction guard raises ``ApprovalRequired``; the runner catches it,
-    checkpoints, and marks the run ``PAUSED`` with the approval it is waiting
-    on. ``resume`` re-enters the same step once the decision exists, and the
-    step's idempotency key means re-running it cannot duplicate anything it
-    already did.
-    """
+    """Runs a workflow and writes its state around every step."""
 
     def __init__(self, workflow: Workflow, *, max_transitions: int = 100) -> None:
-        self._workflow = workflow
+        self.workflow = workflow
         self._max_transitions = max_transitions
 
-    @property
-    def workflow(self) -> Workflow:
-        """The graph this runner executes."""
-        return self._workflow
-
-    def start(self, run: AgentRun, *, initial: dict[str, Any] | None = None) -> RunState:
-        """Begin a run at the workflow's start step."""
+    def start(self, run: AgentRun, *, initial: Mapping[str, Any] | None = None) -> RunState:
+        """Begin at the start step."""
+        if run.platform.store.load_run(run.run_id) is not None:
+            raise ContractViolation(f"run {run.run_id} has already started; resume it")
         state = RunState(
             run_id=run.run_id,
-            workflow_id=self._workflow.id,
-            workflow_version=self._workflow.version,
+            workflow_id=self.workflow.id,
+            workflow_version=self.workflow.version,
             status=RunStatus.RUNNING,
-            current_step=self._workflow.start,
+            current_step=self.workflow.start,
+            owner=run.identity(),
             data=dict(initial or {}),
         )
-        run.ledger.append(
-            domain=EventDomain.AGENT,
-            event_type=event_types.RUN_STARTED,
-            run_id=run.run_id,
-            tenant=run.tenant,
-            actor=run.workload.service,
-            payload={
-                "workflow": self._workflow.id,
-                "workflow_version": self._workflow.version,
-                "principal_id": run.principal.id,
-                "started_at": datetime.now(UTC).isoformat(),
-                "budget": run.budget.budget.describe(),
-            },
+        run.record(
+            events.RUN_STARTED,
+            {"workflow": self.workflow.id, "workflow_version": self.workflow.version},
+            by_principal=True,
         )
-        return self._drive(run, state)
+        return self._drive(run, state, None)
 
-    def resume(self, run: AgentRun, state: RunState) -> RunState:
-        """Continue a paused run from its current step."""
-        if not state.is_resumable:
-            raise ContractViolation(
-                f"run {state.run_id} is {state.status.value} and cannot be resumed"
-            )
-        state.status = RunStatus.RUNNING
-        state.pending_approval_id = None
-        state.pending_action_digest = None
-        return self._drive(run, state)
+    def resume(self, run: AgentRun) -> RunState:
+        """Continue a run from the store, in this process or a new one.
 
-    def cancel(self, run: AgentRun, state: RunState, *, reason: str) -> RunState:
-        """Stop a run deliberately, recording why.
-
-        Cancellation is a first-class feature, not an exception: kill switches
-        and safe shutdown depend on there being a supported way to stop a run
-        that leaves the evidence chain intact.
+        A worker that still holds the run stops at the next thing it is charged for, and
+        gets back what is on file, as this one does if the other was faster. That can say
+        ``running``: it runs, only not here.
         """
-        state.status = RunStatus.CANCELLED
-        state.error = reason
-        self._checkpoint(run, state)
-        run.ledger.append(
-            domain=EventDomain.AGENT,
-            event_type=event_types.RUN_FINISHED,
-            run_id=run.run_id,
-            tenant=run.tenant,
-            actor=run.workload.service,
-            payload={
-                "status": RunStatus.CANCELLED.value,
-                "reason": reason,
-                "finished_at": datetime.now(UTC).isoformat(),
-                "steps": state.history,
-            },
-        )
-        return state
+        raw = run.platform.store.load_run(run.run_id)
+        if raw is None:
+            raise ContractViolation(f"run {run.run_id} was never started")
+        state = RunState.from_json(raw)
+        if state.status not in RESUMABLE:
+            raise ContractViolation(f"run {run.run_id} is {state.status.value}")
+        if (state.workflow_id, state.workflow_version) != (self.workflow.id, self.workflow.version):
+            raise ConfigurationError(
+                f"run {run.run_id} started on {state.workflow_id}@{state.workflow_version}"
+            )
+        if state.owner != run.identity():
+            raise ContractViolation("a run is resumed for the same person, purpose and subject")
+        run.budget.restore(state.budget)
+        run.budget.resume()
+        run.pending = state.pending
+        state.status, state.error = RunStatus.RUNNING, None
+        run.record(events.RUN_RESUMED, {"workflow": self.workflow.id}, by_principal=True)
+        return self._drive(run, state, raw)
 
-    def _drive(self, run: AgentRun, state: RunState) -> RunState:
-        """Run steps until the graph ends, pauses, or a budget stops it."""
-        transitions = 0
-        while state.status is RunStatus.RUNNING:
-            transitions += 1
-            if transitions > self._max_transitions:
-                # A graph that cycles is a bug in the graph, not a reason to
-                # keep spending. Stop, and say so.
-                state.status = RunStatus.FAILED
-                state.error = f"workflow exceeded {self._max_transitions} transitions"
-                break
+    def cancel(self, run: AgentRun, *, reason: str) -> RunState:
+        """Stop a run on purpose. An action that waits for approval is closed.
 
-            step = self._workflow.step(state.current_step)
+        An action that has started is not undone. Its outcome is recorded as usual.
+        """
+        if run.platform.store.load_run(run.run_id) is None:
+            raise ContractViolation(f"run {run.run_id} was never started")
+        return run.end(reason=reason)
+
+    def _drive(
+        self, run: AgentRun, state: RunState, was: Mapping[str, Any] | None
+    ) -> RunState:
+        """Take steps until the graph ends, waits, or something stops it."""
+        detail = ""
+        record = Checkpoints(run, was)
+        run.budget.keep = lambda: self._checkpoint(record, state)
+        for _ in range(self._max_transitions):
+            step = self.workflow.step(state.current_step)
             state.history.append(step.id)
             try:
-                run.budget.charge_step()
-                run.budget.check_wall_time()
-                if step.has_side_effect:
-                    # Checkpoint *before* the side effect, so a crash between
-                    # here and the receipt is recoverable rather than ambiguous.
-                    self._checkpoint(run, state)
-                outcome = step.handler(run, state.data)
-            except ApprovalRequired as pause:
-                state.status = RunStatus.PAUSED
-                state.pending_approval_id = pause.approval_id
-                state.pending_action_digest = pause.action_digest
-                self._checkpoint(run, state)
-                return state
-            except BudgetExhausted as exhausted:
-                state.status = RunStatus.FAILED
-                state.error = str(exhausted)
+                run.budget.charge_step()  # which also saves the state, before the step runs
+                run.budget.check_time()
+                with run.limited_to(step.capabilities):
+                    outcome = step.handler(run, state.data)
+            except ApprovalRequired:
+                return self._wait(run, state, record, RunStatus.WAITING, "approval_required")
+            except OutcomeUnknown as exc:
+                return self._wait(run, state, record, RunStatus.BLOCKED, exc.reason_code)
+            except PolicyDenied as exc:
+                if exc.retryable:
+                    return self._wait(
+                        run, state, record, RunStatus.WAITING, exc.public_code.value
+                    )
+                state.status, state.error = RunStatus.FAILED, exc.public_code.value
+                detail = exc.reason_code
+                break
+            except CausewayError as exc:
+                state.status, state.error, detail = RunStatus.FAILED, exc.reason_code, str(exc)
                 break
             except Exception as exc:
-                state.status = RunStatus.FAILED
-                state.error = f"{type(exc).__name__}: {exc}"
-                self._checkpoint(run, state)
-                run.ledger.append(
-                    domain=EventDomain.AGENT,
-                    event_type=event_types.RUN_FAILED,
-                    run_id=run.run_id,
-                    tenant=run.tenant,
-                    actor=run.workload.service,
-                    payload={
-                        "step": step.id,
-                        "error": type(exc).__name__,
-                        "detail": str(exc),
-                        "finished_at": datetime.now(UTC).isoformat(),
-                    },
+                state.status, state.error = RunStatus.FAILED, "step_error"
+                detail = f"{type(exc).__name__}: {exc}"
+                break
+
+            if self._left_open(run, state, last=outcome.next_step is None):
+                state.status, state.error = RunStatus.FAILED, "left_waiting"
+                detail = f"step {step.id!r} returned while its action is still open"
+                break
+            if outcome.next_step is None and self._helper_in_doubt(run):
+                return self._wait(
+                    run, state, record, RunStatus.BLOCKED, OutcomeUnknown.reason_code
                 )
-                return state
-
+            state.pending = run.pending = None
             state.data.update(outcome.data)
-            if step.has_side_effect:
-                self._checkpoint(run, state)
-
             if outcome.next_step is None:
-                state.status = RunStatus.COMPLETED
+                if step.terminal:
+                    state.status = RunStatus.COMPLETED
+                else:
+                    state.status, state.error = RunStatus.FAILED, "ended_early"
+                    detail = f"step {step.id!r} is not declared terminal"
                 break
             if outcome.next_step not in step.edges:
-                state.status = RunStatus.FAILED
-                state.error = (
-                    f"step {step.id!r} tried to go to {outcome.next_step!r}, "
-                    "which is not a declared edge"
-                )
+                state.status, state.error = RunStatus.FAILED, "undeclared_edge"
+                detail = f"step {step.id!r} tried to go to {outcome.next_step!r}"
                 break
             state.current_step = outcome.next_step
+        else:
+            state.status, state.error = RunStatus.FAILED, "too_many_transitions"
+        return run.close(state, detail=detail, record=record)
 
-        self._checkpoint(run, state)
-        run.ledger.append(
-            domain=EventDomain.AGENT,
-            event_type=(
-                event_types.RUN_FINISHED
-                if state.status is RunStatus.COMPLETED
-                else event_types.RUN_FAILED
-            ),
-            run_id=run.run_id,
-            tenant=run.tenant,
-            actor=run.workload.service,
-            payload={
-                "status": state.status.value,
-                "error": state.error,
-                "steps": state.history,
-                "budget": run.budget.snapshot(),
-                "finished_at": datetime.now(UTC).isoformat(),
-            },
+    @staticmethod
+    def _helper_in_doubt(run: AgentRun) -> bool:
+        """Whether something a subagent started may or may not have happened.
+
+        A step that catches such an error of its own knows about it and may hand it to
+        someone. Of a subagent's it may never have heard, so the run stays blocked until
+        the action is settled with ``reconcile``.
+        """
+        doubt = (ActionStatus.STARTED, ActionStatus.UNKNOWN, ActionStatus.UNVERIFIED)
+        # The run's own envelope has depth 0, and what it does itself has depth 1.
+        return any(
+            record.delegation.body.depth > 1
+            for status in doubt
+            for record in run.platform.guard.actions_of(
+                run.run_id, tenant=run.tenant, status=status
+            )
         )
+
+    @staticmethod
+    def _left_open(run: AgentRun, state: RunState, *, last: bool) -> bool:
+        """Whether a step went on as if the action it waits for did not exist.
+
+        The run would then complete while people can still approve the action, and its key
+        stays taken. A step may catch an unknown outcome and hand it to someone. It may not
+        forget to ask about one.
+        """
+        if run.pending is not None:
+            never_asked = run.pending is state.pending
+            if never_asked or not run.pending.get("unknown"):
+                return True
+        # A subagent may have asked, and only the store knows of that.
+        return last and bool(
+            run.platform.guard.actions_of(
+                run.run_id, tenant=run.tenant, status=ActionStatus.WAITING
+            )
+        )
+
+    def _wait(
+        self,
+        run: AgentRun,
+        state: RunState,
+        record: Checkpoints,
+        status: RunStatus,
+        code: str,
+    ) -> RunState:
+        """Stop the clock, remember what is being waited for, and let go."""
+        run.budget.pause()
+        state.status, state.error, state.pending = status, code, run.pending
+        try:
+            saved = record.save(state)
+        except ContractViolation:
+            if not record.ended():
+                raise
+            saved = False
+        if not saved:
+            return record.stored()
+        run.record(events.RUN_PAUSED, {"status": status.value, "step": state.current_step})
         return state
 
     @staticmethod
-    def _checkpoint(run: AgentRun, state: RunState) -> Checkpoint:
-        """Record durable state so the run survives a restart."""
-        checkpoint = Checkpoint(
-            run_id=state.run_id,
-            step_id=state.current_step,
-            status=state.status,
-            data=dict(state.data),
-            budget=run.budget.snapshot(),
-            recorded_at=datetime.now(UTC),
-            pending_approval_id=state.pending_approval_id,
-            pending_action_digest=state.pending_action_digest,
-        )
-        state.checkpoints.append(checkpoint)
-        return checkpoint
+    def _checkpoint(record: Checkpoints, state: RunState) -> None:
+        """Store the state and what was used, before the work that was just charged for.
+
+        In a step this is a refusal like any other: a run that ended elsewhere or was taken
+        over does no more work here, and one whose store is down waits.
+        """
+        refusal = PolicyDenied("another worker continues this run", reason_code="run_taken_over")
+        try:
+            if record.save(state):
+                return
+        except ContractViolation:
+            if not record.ended():
+                raise
+            refusal = PolicyDenied("this run has ended", reason_code="run_ended")
+        except StoreUnavailable:
+            refusal = PolicyDenied("the store is down", reason_code="store_unavailable")
+            refusal.public_code, refusal.retryable = PublicCode.UNAVAILABLE, True
+        raise refusal
+
+
+__all__ = [
+    "ENDED",
+    "RESUMABLE",
+    "Checkpoints",
+    "RunState",
+    "RunStatus",
+    "Step",
+    "StepHandler",
+    "StepOutcome",
+    "Workflow",
+    "WorkflowRunner",
+]

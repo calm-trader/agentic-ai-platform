@@ -1,21 +1,32 @@
-"""The evidence plane: append-only, tamper-evident, reconstructable."""
+"""The evidence plane: a tamper-evident chain, and the ways to read it back."""
 
 from . import events
-from .ledger import (
-    REDACTED,
-    EvidenceLedger,
-    InMemoryEvidenceLedger,
-    JsonlEvidenceLedger,
+from .anchor import Anchor, anchor, read_anchor, verify_anchor, write_anchor
+from .export import export_jsonl, verify_jsonl
+from .replay import (
+    HiddenValues,
+    HistoryEntry,
+    RunReconstruction,
+    forensic_package,
+    hidden_values_written,
+    history_for,
+    reconstruct,
 )
-from .replay import RunReconstruction, forensic_package, reconstruct
 
 __all__ = [
-    "REDACTED",
-    "EvidenceLedger",
-    "InMemoryEvidenceLedger",
-    "JsonlEvidenceLedger",
+    "Anchor",
+    "HiddenValues",
+    "HistoryEntry",
     "RunReconstruction",
+    "anchor",
     "events",
+    "export_jsonl",
     "forensic_package",
+    "hidden_values_written",
+    "history_for",
+    "read_anchor",
     "reconstruct",
+    "verify_anchor",
+    "verify_jsonl",
+    "write_anchor",
 ]

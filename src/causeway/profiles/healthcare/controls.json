@@ -1,0 +1,440 @@
+{
+  "profile": "healthcare",
+  "as_of": "2026-12-23",
+  "controls": [
+    {
+      "id": "hipaa.minimum-necessary",
+      "source": "45 CFR 164.502(b), 164.514(d)",
+      "title": "Minimum necessary",
+      "requirement": "Limit health information to what the purpose reasonably needs. This does not apply to disclosures to a provider, or requests by one, for treatment, nor to disclosures to the patient or under an authorization. An entire medical record needs specific justification.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
+      "coverage": "supported",
+      "mechanism": "Guardrail rules list the fields each non-treatment purpose may see. The handler is told which fields to fetch, and anything else is dropped. No rule limits treatment.",
+      "checks": [
+        "CW-DATA-05"
+      ],
+      "evidence": [
+        "tool.action_succeeded"
+      ],
+      "you_must": "Decide which roles need which fields, and give clinicians a fast way to see more. Review non-routine requests one by one."
+    },
+    {
+      "id": "hipaa.purpose-of-use",
+      "source": "45 CFR 164.506",
+      "title": "Treatment, payment and operations",
+      "requirement": "Health information may be used for treatment, payment and health care operations, each on its own conditions. Consent does not replace an authorization where one is required.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.506",
+      "coverage": "enforced",
+      "mechanism": "A purpose is a registered value set when a person starts the run. It can only become a narrower one below it, so treatment never becomes payment, operations or marketing.",
+      "checks": [
+        "CW-POL-06"
+      ],
+      "evidence": [
+        "tool.action_proposed"
+      ],
+      "you_must": "Decide who may start a run for which purpose. For another organisation's operations, confirm that both have a relationship with the patient."
+    },
+    {
+      "id": "hipaa.authorization",
+      "source": "45 CFR 164.508(a)(1), (b)(2), (b)(5), (c)",
+      "title": "Authorization, and its withdrawal",
+      "requirement": "Uses not otherwise permitted need a valid authorization and must stay within it. It is not valid if expired, incomplete or known to be revoked. The patient may revoke it in writing at any time, except where someone already relied on it.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title45-vol2/xhtml/CFR-2025-title45-vol2-sec164-508.html",
+      "coverage": "enforced",
+      "mechanism": "The rule asks a system of record for the fact authorization.valid. It is asked again after approval, just before the release, so a withdrawal in between stops it.",
+      "facts": ["authorization.valid"],
+      "checks": [
+        "CW-FACT-01",
+        "CW-FACT-02",
+        "CW-FACT-04"
+      ],
+      "evidence": [
+        "policy.evaluated",
+        "disclosure.recorded"
+      ],
+      "you_must": "Obtain and check the form itself. Record a revocation in the system of record as soon as it arrives."
+    },
+    {
+      "id": "hipaa.psychotherapy-notes",
+      "source": "45 CFR 164.501, 164.508(a)(2)",
+      "title": "Psychotherapy notes",
+      "requirement": "Notes of a counseling session that are kept apart from the medical record need an authorization for most uses, including most treatment uses by anyone but their author. Listed exceptions are narrow.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title45-vol2/xhtml/CFR-2025-title45-vol2-sec164-508.html",
+      "coverage": "supported",
+      "mechanism": "A separate label with its own fact and a human approval. The text never reaches the agent, and an emergency does not skip the fact.",
+      "checks": [],
+      "evidence": [
+        "policy.evaluated"
+      ],
+      "you_must": "Keep these notes in a separate store and label them there. Handle the listed exceptions by hand."
+    },
+    {
+      "id": "hipaa.marketing-and-sale",
+      "source": "45 CFR 164.508(a)(3)-(4), 164.502(a)(5)(ii)",
+      "title": "Marketing and sale",
+      "requirement": "Marketing with health information and any sale of it need an authorization, with narrow exceptions.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title45-vol2/xhtml/CFR-2025-title45-vol2-sec164-508.html",
+      "coverage": "supported",
+      "mechanism": "A deny rule on these purposes. It is stricter than the law, which allows them with an authorization.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Decide whether a message counts as marketing. Software cannot tell from its text."
+    },
+    {
+      "id": "hipaa.without-authorization",
+      "source": "45 CFR 164.512, 164.514(h)",
+      "title": "Public interest disclosures and verification",
+      "requirement": "Disclosures such as public health, oversight, court process and research are allowed without authorization only on stated conditions. The identity and authority of an unknown requester must be verified first.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
+      "coverage": "supported",
+      "mechanism": "A person approves every such action. The fact recipient.verified must come from your records, so an e-mail that claims to be a court is not enough.",
+      "checks": [
+        "CW-FACT-01",
+        "CW-HUM-01"
+      ],
+      "evidence": [
+        "human.approval_requested",
+        "disclosure.recorded"
+      ],
+      "you_must": "Have counsel or the privacy office judge each condition. Verify new recipients."
+    },
+    {
+      "id": "hipaa.patient-restrictions",
+      "source": "45 CFR 164.522",
+      "title": "Restrictions and preferred channels",
+      "requirement": "If a patient paid in full for a service and asks, do not tell the health plan about it for payment or operations, unless the law requires it. Accept reasonable requests to be contacted another way.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title45-vol2/pdf/CFR-2025-title45-vol2-sec164-522.pdf",
+      "coverage": "supported",
+      "mechanism": "A label with a deny rule for payment and operations. The reference app checks the patient's channel as a fact before a message.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Record the request where the data lives, and label the visit there."
+    },
+    {
+      "id": "hipaa.accounting",
+      "source": "45 CFR 164.528",
+      "title": "Accounting of disclosures",
+      "requirement": "On request, list disclosures of the last six years with date, recipient, what was disclosed and why. Treatment, payment and operations, disclosures to the patient and authorized disclosures are among the exceptions.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.528",
+      "coverage": "supported",
+      "mechanism": "Outside disclosures write an entry that can be looked up by patient. Authorized ones are recorded too, with their purpose, so you can leave them out of the accounting.",
+      "checks": [
+        "CW-EV-04"
+      ],
+      "evidence": [
+        "disclosure.recorded"
+      ],
+      "you_must": "Produce the accounting within 60 days, with one possible extension of 30. Add disclosures made outside this system."
+    },
+    {
+      "id": "hipaa.business-associates",
+      "source": "45 CFR 164.308(b), 164.502(e), 164.504(e)",
+      "title": "Business associates and model vendors",
+      "requirement": "A vendor that handles health information for you needs a written agreement first. HHS says this holds for a cloud provider that stores only encrypted data without the key. Applying it to a hosted model is our direct reading.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.hhs.gov/hipaa/for-professionals/special-topics/health-information-technology/cloud-computing/index.html",
+      "coverage": "supported",
+      "mechanism": "A model card lists its agreements and the labels it may see. Production does not start with a model that lacks the agreements. A judge that is not cleared gets tokens.",
+      "checks": [
+        "CW-DATA-07"
+      ],
+      "evidence": [
+        "judgment.requested"
+      ],
+      "you_must": "Sign the agreement and check that the vendor keeps to it. A model card is your statement, not proof."
+    },
+    {
+      "id": "hipaa.access-control",
+      "source": "45 CFR 164.312(a)(1), (a)(2)(i), 164.312(d)",
+      "title": "Access control and unique identity",
+      "requirement": "Let only authorised people and programs reach electronic health information, identify each user, and verify that they are who they claim to be.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-C",
+      "coverage": "supported",
+      "mechanism": "Every action carries a signed, short-lived envelope that names one person, one agent and one capability. Anything not allowed by a rule is refused. Who a person is comes from your identity provider.",
+      "checks": [
+        "CW-REG-01",
+        "CW-ID-01",
+        "CW-ID-02",
+        "CW-ID-04",
+        "CW-ID-05"
+      ],
+      "evidence": [
+        "tool.action_proposed",
+        "policy.denied"
+      ],
+      "you_must": "Prove identities, manage roles, and remove access when people leave."
+    },
+    {
+      "id": "hipaa.emergency-access",
+      "source": "45 CFR 164.312(a)(2)(ii)",
+      "title": "Emergency access procedure",
+      "requirement": "Have a way to reach needed health information in an emergency. (Required)",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-C",
+      "coverage": "supported",
+      "mechanism": "A person declares an emergency with a reason when the run starts. It skips only the facts a rule names, never a deny rule, and opens a review by someone else.",
+      "checks": [
+        "CW-HUM-08"
+      ],
+      "evidence": [
+        "human.emergency_review_opened"
+      ],
+      "you_must": "Say what counts as an emergency, and do the reviews. Keep a downtime procedure for when this system is down."
+    },
+    {
+      "id": "hipaa.audit-controls",
+      "source": "45 CFR 164.312(b), 164.308(a)(1)(ii)(D)",
+      "title": "Audit controls and activity review",
+      "requirement": "Record and examine activity in systems with electronic health information, and review the records regularly.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-C",
+      "coverage": "supported",
+      "mechanism": "Every action ends in a receipt or a recorded refusal, in a tamper-evident chain. Open evidence holds no protected values.",
+      "checks": [
+        "CW-EV-01",
+        "CW-EV-02",
+        "CW-EV-03"
+      ],
+      "evidence": [
+        "policy.denied",
+        "tool.action_stale",
+        "tool.action_succeeded"
+      ],
+      "you_must": "Read the records on a schedule. Recording is not examining."
+    },
+    {
+      "id": "hipaa.encryption",
+      "source": "45 CFR 164.312(a)(2)(iv), 164.312(e)(1), (e)(2)(ii)",
+      "title": "Encryption and transmission security",
+      "requirement": "Guard electronic health information against access in transit. Encryption, at rest and in transit, is an addressable specification today: assess it, then do it or document why not.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-C",
+      "coverage": "organisation",
+      "mechanism": "None. This library does not encrypt the store or the network.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Encrypt the database, its backups and every connection. Manage the keys."
+    },
+    {
+      "id": "hipaa.documentation",
+      "source": "45 CFR 164.316(b)(2)(i), 164.530(j)(2)",
+      "title": "Six years for required documentation",
+      "requirement": "Keep required policies, authorizations and records of required actions for six years from creation or from when they were last in effect, whichever is later.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title45-vol2/pdf/CFR-2025-title45-vol2-sec164-530.pdf",
+      "coverage": "supported",
+      "mechanism": "Rules put disclosure and consent evidence in a six-year retention class. Disposal keeps the chain and respects a legal hold. The class counts from creation.",
+      "checks": [
+        "CW-EV-05"
+      ],
+      "evidence": [
+        "protected.disposed"
+      ],
+      "you_must": "Keep a policy for six years after it stops being in effect. HIPAA states no period for raw access logs, so six years there is a choice."
+    },
+    {
+      "id": "records.medical-record-retention",
+      "source": "42 CFR 482.24(b)(1); HHS HIPAA FAQ",
+      "title": "Medical records have another clock",
+      "requirement": "HIPAA has no retention period for medical records. State law generally sets it. Hospitals in Medicare keep them for at least 5 years.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.hhs.gov/hipaa/for-professionals/faq/does-hipaa-require-covered-entities-to-keep-medical-records-for-any-period/index.html",
+      "coverage": "organisation",
+      "mechanism": "None. The class clinical_record has no end date, so nothing filed under it is disposed of by accident.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Set the period from your state's law, including the rules for minors."
+    },
+    {
+      "id": "clinical.orders",
+      "source": "42 CFR 482.24(c)(2)",
+      "title": "A clinician makes the order",
+      "requirement": "In hospitals, the ordering practitioner, or another practitioner who is responsible for the patient's care and allowed to by state law and hospital policy, must promptly date, time and authenticate every order. Our rule goes further: an agent never creates, changes or stops a medication order.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.govinfo.gov/link/cfr/42/482?link-type=pdf&sectionnum=24&year=mostrecent",
+      "coverage": "supported",
+      "mechanism": "The order capabilities are on the prohibited list. A refill request waits for a prescriber and uses the existing order unchanged. The code does not see whether people date, time and sign their orders.",
+      "checks": [
+        "CW-POL-01",
+        "CW-HUM-01",
+        "CW-HUM-03"
+      ],
+      "evidence": [
+        "policy.denied",
+        "human.approval_requested"
+      ],
+      "you_must": "Register any other capability that writes orders at tier R5. Software cannot recognise one with another name."
+    },
+    {
+      "id": "part2.consent",
+      "source": "42 CFR 2.13(a), 2.31, 2.33",
+      "title": "Substance use disorder records",
+      "requirement": "Records of a Part 2 program are used or disclosed only as Part 2 allows, usually with written consent. One consent may cover all future treatment, payment and operations. SUD counseling notes need a separate consent.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-42/chapter-I/subchapter-A/part-2",
+      "coverage": "enforced",
+      "mechanism": "A label of its own, set by the source system. The fact consent.part2 is asked for this patient, purpose and recipient, and asked again before the action. Counseling notes have a second label and fact.",
+      "facts": ["consent.part2", "consent.part2_counseling_notes"],
+      "checks": [
+        "CW-FACT-01"
+      ],
+      "evidence": [
+        "policy.evaluated",
+        "disclosure.recorded"
+      ],
+      "you_must": "Label records that came from a Part 2 program, also after you receive them. Record withdrawals at once."
+    },
+    {
+      "id": "part2.proceedings",
+      "source": "42 CFR 2.12(d)(1), 2.13(a)",
+      "title": "No use against the patient",
+      "requirement": "Part 2 records may not be used in proceedings against the patient without consent or a court order. This follows the record to whoever receives it.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-42/chapter-I/subchapter-A/part-2",
+      "coverage": "supported",
+      "mechanism": "A deny rule for the purpose legal_process on both Part 2 labels. No approval or emergency overrides it.",
+      "checks": [],
+      "evidence": [
+        "policy.denied"
+      ],
+      "you_must": "Send subpoenas and orders for these records to counsel."
+    },
+    {
+      "id": "part2.notice-and-emergency",
+      "source": "42 CFR 2.32, 2.51",
+      "title": "Notice with a disclosure, and medical emergencies",
+      "requirement": "A disclosure with consent carries a notice and a copy or clear explanation of the consent. In a medical emergency, when consent cannot be obtained, disclosure to medical personnel is allowed and must be documented at once in the patient's record.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.ecfr.gov/current/title-42/chapter-I/subchapter-A/part-2",
+      "coverage": "supported",
+      "mechanism": "An emergency records who, when and why, and opens a review. The reference app does not send Part 2 records outside, so it attaches no notice.",
+      "checks": [
+        "CW-HUM-08"
+      ],
+      "evidence": [
+        "human.emergency_review_opened",
+        "disclosure.recorded"
+      ],
+      "you_must": "Attach the notice and the consent when you disclose. Copy the emergency entry into the patient's record."
+    },
+    {
+      "id": "hipaa.privacy-rule-2026",
+      "source": "91 FR 74848 (2026-11-19)",
+      "title": "Privacy Rule changes, not yet in effect",
+      "requirement": "Final. Effective 2027-01-19, compliance by 2027-07-19. Some existing business associate agreements get longer, under 45 CFR 164.532(e). Access requests must be answered in 15 calendar days instead of 30, with one extension of up to 30. Disclosures to social and community services for one person's care coordination are expressly permitted.",
+      "status": "final_not_in_effect",
+      "status_date": "2026-12-23",
+      "url": "https://www.hhs.gov/hipaa/for-professionals/privacy/changes-support-coordinated-care-individual-engagement-reduce-regulatory-burdens-final-rule.html",
+      "coverage": "organisation",
+      "mechanism": "None. Nothing in this version relies on the new permissions.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Plan for the dates. Until then the 30-day limit in 45 CFR 164.524(b)(2) applies."
+    },
+    {
+      "id": "hipaa.security-rule-nprm",
+      "source": "90 FR 898 (2025-01-06), RIN 0945-AA22",
+      "title": "Security Rule changes, only proposed",
+      "requirement": "Proposed, not law. It would require encryption and multi-factor authentication with limited exceptions, and end the split between required and addressable. The federal agenda lists a final action for July 2027, which is a plan, not a commitment.",
+      "status": "proposed",
+      "status_date": "2026-12-23",
+      "url": "https://www.hhs.gov/hipaa/for-professionals/security/hipaa-security-rule-nprm/factsheet/index.html",
+      "coverage": "organisation",
+      "mechanism": "None claimed. This profile asks for multi-factor sign-in by our choice.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Follow the current Security Rule. Watch the rulemaking."
+    },
+    {
+      "id": "fda.clinical-decision-support",
+      "source": "FD&C Act 520(o)(1)(E); FDA guidance of 2026-01-29, docket FDA-2017-D-6569",
+      "title": "Is it a medical device?",
+      "requirement": "The statute sets the criteria under which decision support software is not a device. The FDA guidance explains them and is not binding. Software meant for patients can still be a device.",
+      "status": "guidance",
+      "status_date": "2026-12-23",
+      "url": "https://www.fda.gov/regulatory-information/search-fda-guidance-documents/clinical-decision-support-software",
+      "coverage": "organisation",
+      "mechanism": "None. The reference app gives no diagnosis and no treatment advice.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Get a regulatory decision for your intended use before release, and write it down."
+    },
+    {
+      "id": "civil-rights.decision-tools",
+      "source": "45 CFR 92.210",
+      "title": "No discrimination through decision tools",
+      "requirement": "Covered entities must not discriminate through patient care decision support tools. They must make reasonable, ongoing efforts to find tools that use race, color, national origin, sex, age or disability, and to reduce the risk.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2025-title45-vol1/pdf/CFR-2025-title45-vol1-sec92-210.pdf",
+      "coverage": "organisation",
+      "mechanism": "None. The capability list and the model catalog can serve as the start of an inventory.",
+      "checks": [],
+      "evidence": [],
+      "you_must": "Keep the inventory, test for unequal results, and act on them."
+    },
+    {
+      "id": "onc.information-blocking",
+      "source": "45 CFR 171.103",
+      "title": "Refusing to share can also break the law",
+      "requirement": "A practice likely to interfere with access, exchange or use of electronic health information can be information blocking, unless a law requires it or an exception applies. A provider must know the practice is unreasonable.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.govinfo.gov/content/pkg/CFR-2024-title45-vol2/pdf/CFR-2024-title45-vol2-part171.pdf",
+      "coverage": "organisation",
+      "mechanism": "None that decides it. Every refusal is recorded with its exact reason, which helps you find requests that need a person.",
+      "checks": [],
+      "evidence": [
+        "policy.denied",
+        "tool.action_stale"
+      ],
+      "you_must": "Send refused outside requests to a person, and record which exception applies."
+    },
+    {
+      "id": "ca.ai-messages",
+      "source": "California AB 3030 (operative 2025-01-01)",
+      "title": "Notice on AI-written patient messages",
+      "requirement": "In California, a health facility, clinic or practice that sends clinical information written by generative AI must say so and explain how to reach a person. A message read and reviewed by a licensed or certified provider is exempt.",
+      "status": "in_force",
+      "status_date": "2026-12-23",
+      "url": "https://www.mbc.ca.gov/Resources/Medical-Resources/GenAI-Notification.aspx",
+      "coverage": "supported",
+      "mechanism": "Patient messages wait for a person. The reference app also adds the notice and a contact route to every message, in code, not by the model.",
+      "checks": [
+        "CW-HUM-01"
+      ],
+      "evidence": [
+        "human.approval_requested"
+      ],
+      "you_must": "Check your own states. Do not rely on the exemption unless the reviewer is licensed or certified."
+    }
+  ]
+}

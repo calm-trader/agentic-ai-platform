@@ -1,54 +1,36 @@
-# 0007 — The offline judge is the default
+# 0007 The offline judge is the default, and never for production
 
-**Status:** Accepted · **Date:** 2026-09-18
+**Status:** Accepted. Changed in 0.2
+**Date:** 2026-09-18 · [All decisions](README.md)
 
-## Context
+## The problem
 
-A platform whose control paths depend on a hosted model has three problems:
+If tests need a hosted model, they sometimes fail because the model answered differently. A team then learns to
+ignore failures, and nobody can tell a bug in the gate from a change in the model.
 
-* **Tests become model tests.** An assertion that a prohibited action is denied starts failing
-  because a model phrased something differently today, and the team learns to ignore red CI.
-* **The local sandbox is not local.** A developer needs credentials before anything runs.
-* **Nobody can measure the platform separately from the model.** A regression in the
-  transaction guard and a regression in the model look the same.
+## The decision
 
-## Decision
+The default judge is `OfflineSystemOne`. It is a set of fixed cues, not a model. It gives the same answer
+every time and sends nothing anywhere. All tests and all examples run on it, without a key or a
+network.
 
-The default `SystemOne` implementation is `OfflineSystemOne`: a deterministic, cue-driven
-fixture. `default_judge()` returns the hosted model only when `TYPESAFE_API_KEY` is set, and
-falls back to the fixture if constructing the hosted client fails.
+## Changed in 0.2
 
-Every golden path, every test and the full demo run with no API key and no network. CI asserts
-this by running `examples/run_sparring_partner.py`.
+- **A key in the environment changes nothing.** In 0.1 it was enough to switch to the hosted judge. A
+  variable that was set for another tool could have sent case data to an outside company. Now you
+  construct `HostedSystemOne` yourself and give it a card in the catalogue.
+- **Production refuses it.** All three industry profiles stop at the start if the judge is the offline one.
 
-The fixture produces probabilities from a logistic over matched cue weights, so it yields
-genuine intermediate values and real uncertainty — code that thresholds on confidence gets
-exercised rather than always seeing 0.0 and 1.0.
+## Rejected
 
-## Alternatives rejected
+- **Recorded answers of a real model.** Every better wording of a question breaks the recording. So nobody
+  improves the wording.
+- **A small local model.** No network, but still a different answer now and then, and a heavy package.
+- **A fake for each test.** Then nobody ever runs the real parts together.
 
-**Recorded model responses (VCR-style).** Faithful to real model behaviour, and brittle: any
-change to a question's wording invalidates the cassette, which discourages improving the
-questions.
+## What it costs
 
-**A small local model.** Removes the network but not the nondeterminism, and adds a heavyweight
-test dependency.
-
-**Mocking the judge per test.** What most projects do. It makes each test readable and makes
-the *system* untested: nobody ever runs the real composition of guardrails, board and policy.
-
-## Consequences
-
-**Good.** CI tests the platform. A developer runs the whole paved road on a laptop. Swapping
-judgment providers is a constructor argument.
-
-**Costs.**
-
-* The fixture must be taught about each scenario through cues. That is fixture maintenance, and
-  `capabilities/sparring_partner/sandbox.py` is where it accumulates.
-* **A green test suite says nothing about model quality.** This is the important one. Model
-  quality needs its own offline eval harness against recorded cases — which is named in
-  [10 Operations](../architecture/10-operations.md) and is not built.
-* A cue-driven fixture can be tuned until the demo looks good. The mitigation is that the
-  fixture only ever answers questions; it cannot change what the platform *does* with an answer,
-  and that is what the tests assert.
+- **A green test run says nothing about your model.** Test the judge
+  yourself, on your own texts. We have no tool for that yet.
+- The cues can be tuned until a demo looks good. They can only answer questions, though. They cannot
+  change what the gate does with an answer.

@@ -1,0 +1,127 @@
+"""Anchors: a signed note of where the chain ended, kept somewhere else.
+
+A hash chain proves its events agree with each other. It cannot prove that the last
+hundred were not cut off, or that the whole chain was not rebuilt from scratch: both
+results are perfectly consistent. An anchor stored outside the reach of whoever can
+write the store closes that gap, up to the moment it was taken.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
+
+from ..authority.signer import Signer
+from ..canonical import canonical_json
+from ..contracts.store import ChainHead, Store
+from ..errors import EvidenceChainBroken, SignatureInvalid
+from ..policy import strict
+
+FORMAT: Final = "causeway-anchor/1"
+
+
+@dataclass(frozen=True, slots=True)
+class Anchor:
+    """A signed chain head."""
+
+    sequence: int
+    event_hash: str | None
+    taken_at: datetime
+    signature: str
+    key_id: str
+    algorithm: str
+
+    @property
+    def head(self) -> ChainHead:
+        """The position this anchor fixes."""
+        return ChainHead(sequence=self.sequence, event_hash=self.event_hash)
+
+    def signed_body(self) -> dict[str, Any]:
+        """The part the signature covers."""
+        return _body(self.head, self.taken_at)
+
+
+def _body(head: ChainHead, taken_at: datetime) -> dict[str, Any]:
+    return {"sequence": head.sequence, "event_hash": head.event_hash, "taken_at": taken_at}
+
+
+def anchor(store: Store, signer: Signer, *, now: datetime | None = None) -> Anchor:
+    """Sign the current head. Refuses a chain that is already broken."""
+    # Head first: an event added in between is then simply not covered.
+    head = store.head()
+    store.verify()
+    taken_at = now or datetime.now(UTC)
+    signature, key_id = signer.sign("anchor", _body(head, taken_at))
+    return Anchor(
+        sequence=head.sequence,
+        event_hash=head.event_hash,
+        taken_at=taken_at,
+        signature=signature,
+        key_id=key_id,
+        algorithm=signer.algorithm,
+    )
+
+
+def write_anchor(held: Anchor, path: str | Path) -> None:
+    """Write ``held`` as one line of JSON. Never over an anchor that is already there.
+
+    Keep it where nobody who can write the store can reach it.
+    """
+    with Path(path).open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(canonical_json({"format": FORMAT, **asdict(held)}) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def read_anchor(path: str | Path) -> Anchor:
+    """Read an anchor file. It proves nothing until ``verify_anchor`` checks it."""
+    source = Path(path)
+    with strict.StrictObject(strict.read_json(source), source.name) as obj:
+        if obj.need("format", strict.text) != FORMAT:
+            raise ValueError(f"{source.name} is not a Causeway anchor")
+        return Anchor(
+            sequence=obj.need("sequence", strict.integer(0)),
+            event_hash=obj.need("event_hash", strict.optional(strict.text)),
+            taken_at=datetime.fromisoformat(obj.need("taken_at", strict.text)),
+            signature=obj.need("signature", strict.text),
+            key_id=obj.need("key_id", strict.text),
+            algorithm=obj.need("algorithm", strict.text),
+        )
+
+
+def verify_anchor(store: Store, held: Anchor, signer: Signer) -> None:
+    """Check that the store still contains the history ``held`` was taken from.
+
+    Detects truncation below the anchor, and any rewrite of the events before it,
+    including one that recomputed every hash.
+
+    It cannot detect:
+
+    * anything after the anchor. Events added later and then cut off leave no trace,
+      so how often you take an anchor is how much you can lose;
+    * a change by someone who holds the signing key, or who can also replace the
+      anchor. With ``HmacSigner`` every verifier holds that key;
+    * an event that was false, or never written, in the first place;
+    * a change to the action, approval or run tables, which are not in the chain.
+    """
+    if held.algorithm != signer.algorithm or not signer.verify(
+        "anchor", held.signed_body(), held.signature, held.key_id
+    ):
+        raise SignatureInvalid("the anchor is not authentic")
+    store.verify()
+    check_contains(held.head, {e.sequence: e.event_hash for e in store.events()})
+
+
+def check_contains(head: ChainHead, hashes: dict[int, str]) -> None:
+    """Whether a verified chain, given as its hashes, passes through ``head``."""
+    if head.sequence == 0:
+        return
+    if head.sequence not in hashes:
+        raise EvidenceChainBroken(
+            f"the chain ends before event {head.sequence}, which an anchor proves existed"
+        )
+    if hashes[head.sequence] != head.event_hash:
+        raise EvidenceChainBroken(f"history up to event {head.sequence} was rewritten")
