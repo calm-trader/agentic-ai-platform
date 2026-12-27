@@ -23,8 +23,6 @@ from causeway.templates.general.facts import Shop
 KEY = b"a test key that is long enough...."
 
 
-
-
 def spec(folder: Path) -> AppSpec:
     """The general starter app, with handlers that print and leave a trace on disk."""
     shop = Shop()
@@ -37,13 +35,20 @@ def spec(folder: Path) -> AppSpec:
         with log.open("a") as handle:
             handle.write(f"{intent.amount}\n")
         shop.refund(str(intent.idempotency_key), str(intent.resource), intent.amount or Decimal(0))
+        if barrier := os.environ.get("REFUND_BARRIER"):
+            # Tell the client the money moved. Wait before returning the receipt.
+            ready, resume = map(int, barrier.split())
+            os.write(ready, b"!")
+            os.read(resume, 1)
         return CapabilityResult({"status": "refunded"})
 
     def read(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         if sys.stdin.read():
             raise RuntimeError("a handler could read the protocol stream")
         name = "x" * int(os.environ.get("NAME_LENGTH", "5"))
-        return CapabilityResult({"name": "Robin Vale", "email": "robin@example.com", "paid": name})
+        return CapabilityResult(
+            {"name": "Robin Vale", "email": "robin@example.com", "paid": name}, subject="CUS-1001"
+        )
 
     reader, refunder = app.capabilities
     return replace(

@@ -157,14 +157,14 @@ def new_version(case: Case) -> str:
     bench = case.bench()
     waiting = bench.must_wait(bench.call())
     bench.approve(waiting)
-    released = bench.twin(version=f"{case.capability.version}-conformance")
+    released = bench.twin(summary=case.capability.summary + " Updated.")
     released.must_refuse(
-        "an approved action after a new version was deployed",
+        "an approved action under different code at the same version",
         lambda: released.resume(waiting),
-        "stale_version",
+        "stale_code",
         before="minted",
     )
-    return "approved, then a new version was deployed: refused"
+    return "changed only the tool summary after approval, refused before minting"
 
 
 @check("CW-ID-08")
@@ -177,7 +177,8 @@ def credentials(case: Case) -> str:
     require(broker.minted == 0, "a credential was minted before anyone had approved")
     bench.approve(waiting)
     bench.must_resume(waiting)
-    require(broker.minted == 1, f"one permitted action minted {broker.minted} credentials")
+    require(broker.minted == len(bench.world.ran),
+            f"one permitted action minted {broker.minted} credentials")
 
     refused = case.bench(rules=(prohibition(case),))
     refused.must_refuse(
@@ -191,7 +192,7 @@ def credentials(case: Case) -> str:
         grant.scope == {f"{case.capability.id}:invoke"} and grant.resource == _resource(bench),
         "the credential covers more than this capability and resource",
     )
-    return "none while waiting, none when refused, exactly one when permitted"
+    return "none while waiting, none when refused, one per handler call when permitted"
 
 
 def _resource(bench: Bench) -> str | None:
@@ -210,7 +211,8 @@ def _root(
     return bench.platform.issuer.root(
         principal=call.principal,
         workload=call.workload,
-        run_id="run-conformance",
+        # A run that did begin. Else the lack of a model budget would stop it as well.
+        run_id=bench.begin(bench.call()).run_id,
         domain=bench.platform.spec.name,
         capabilities=capabilities,
         purpose=call.purpose,
@@ -220,3 +222,16 @@ def _root(
         constraints=Constraints(max_risk_tier=RiskTier.R4_HIGH_CONSEQUENCE),
         now=bench.world.clock.now,
     )
+
+
+@check("CW-ID-09")
+def wrong_grant(case: Case) -> str:
+    for scope in (frozenset[str](), frozenset({f"{case.capability.id}:invoke", "other:invoke"})):
+        bench = case.bench()
+        bench.world.broker.change = lambda grant, scope=scope: replace(grant, scope=scope)
+        bench.must_refuse(
+            "a grant with missing or wider scope",
+            lambda bench=bench: bench.finish(bench.call()),  # type: ignore[misc]
+            "grant_mismatch",
+        )
+    return "neither grant reached the handler"

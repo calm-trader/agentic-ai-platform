@@ -48,7 +48,7 @@ class RunStatus(StrEnum):
     WAITING = "waiting"
     """For a person, or for a system of record to come back. Resumable."""
     BLOCKED = "blocked"
-    """An effect may or may not have landed. Reconcile the action, then resume."""
+    """Reconcile an uncertain action or read an expired token's source, then resume."""
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -111,6 +111,10 @@ class Workflow:
     description: str = ""
 
     def __post_init__(self) -> None:
+        for what, name in (("id", self.id), ("version", self.version)):
+            events.check_identifier(f"the {what} of a workflow", name)
+        for step in self.steps:
+            events.check_identifier("a step id", step.id)
         by_id = {step.id: step for step in self.steps}
         if len(by_id) != len(self.steps):
             raise ConfigurationError(f"workflow {self.id} has duplicate step ids")
@@ -221,7 +225,7 @@ class Checkpoints:
 
         Raises ``ContractViolation`` when the run has ended.
         """
-        store = self._run.platform.store
+        store = self._run.platform._store
         with self._lock:
             state.budget = self._run.budget.snapshot()
             now = copy.deepcopy(state.as_json())
@@ -238,12 +242,12 @@ class Checkpoints:
 
     def ended(self) -> bool:
         """Whether the end of the run is on file, whoever wrote it."""
-        raw = self._run.platform.store.load_run(self._run.run_id)
+        raw = self._run.platform._store.load_run(self._run.run_id)
         return raw is not None and raw["status"] in ENDED_RUNS
 
     def stored(self) -> RunState:
         """What the store says about a run that someone ended, or took over."""
-        raw = self._run.platform.store.load_run(self._run.run_id)
+        raw = self._run.platform._store.load_run(self._run.run_id)
         if raw is None:
             raise ContractViolation(f"run {self._run.run_id} was never started")
         return RunState.from_json(raw)
@@ -258,7 +262,7 @@ class WorkflowRunner:
 
     def start(self, run: AgentRun, *, initial: Mapping[str, Any] | None = None) -> RunState:
         """Begin at the start step."""
-        if run.platform.store.load_run(run.run_id) is not None:
+        if run.platform._store.load_run(run.run_id) is not None:
             raise ContractViolation(f"run {run.run_id} has already started; resume it")
         state = RunState(
             run_id=run.run_id,
@@ -269,9 +273,9 @@ class WorkflowRunner:
             owner=run.identity(),
             data=dict(initial or {}),
         )
-        run.record(
+        run._record(
             events.RUN_STARTED,
-            {"workflow": self.workflow.id, "workflow_version": self.workflow.version},
+            run.versions(state),
             by_principal=True,
         )
         return self._drive(run, state, None)
@@ -283,7 +287,7 @@ class WorkflowRunner:
         gets back what is on file, as this one does if the other was faster. That can say
         ``running``: it runs, only not here.
         """
-        raw = run.platform.store.load_run(run.run_id)
+        raw = run.platform._store.load_run(run.run_id)
         if raw is None:
             raise ContractViolation(f"run {run.run_id} was never started")
         state = RunState.from_json(raw)
@@ -296,10 +300,9 @@ class WorkflowRunner:
         if state.owner != run.identity():
             raise ContractViolation("a run is resumed for the same person, purpose and subject")
         run.budget.restore(state.budget)
-        run.budget.resume()
         run.pending = state.pending
         state.status, state.error = RunStatus.RUNNING, None
-        run.record(events.RUN_RESUMED, {"workflow": self.workflow.id}, by_principal=True)
+        run._record(events.RUN_RESUMED, run.versions(state), by_principal=True)
         return self._drive(run, state, raw)
 
     def cancel(self, run: AgentRun, *, reason: str) -> RunState:
@@ -307,7 +310,7 @@ class WorkflowRunner:
 
         An action that has started is not undone. Its outcome is recorded as usual.
         """
-        if run.platform.store.load_run(run.run_id) is None:
+        if run.platform._store.load_run(run.run_id) is None:
             raise ContractViolation(f"run {run.run_id} was never started")
         return run.end(reason=reason)
 
@@ -315,8 +318,14 @@ class WorkflowRunner:
         self, run: AgentRun, state: RunState, was: Mapping[str, Any] | None
     ) -> RunState:
         """Take steps until the graph ends, waits, or something stops it."""
+        run.budget.resume()
+        try:
+            return self._steps(run, state, Checkpoints(run, was))
+        finally:
+            run.budget.pause()
+
+    def _steps(self, run: AgentRun, state: RunState, record: Checkpoints) -> RunState:
         detail = ""
-        record = Checkpoints(run, was)
         run.budget.keep = lambda: self._checkpoint(record, state)
         for _ in range(self._max_transitions):
             step = self.workflow.step(state.current_step)
@@ -330,16 +339,18 @@ class WorkflowRunner:
                 return self._wait(run, state, record, RunStatus.WAITING, "approval_required")
             except OutcomeUnknown as exc:
                 return self._wait(run, state, record, RunStatus.BLOCKED, exc.reason_code)
-            except PolicyDenied as exc:
-                if exc.retryable:
-                    return self._wait(
-                        run, state, record, RunStatus.WAITING, exc.public_code.value
-                    )
-                state.status, state.error = RunStatus.FAILED, exc.public_code.value
-                detail = exc.reason_code
-                break
             except CausewayError as exc:
-                state.status, state.error, detail = RunStatus.FAILED, exc.reason_code, str(exc)
+                if exc.reason_code == "token_expired":
+                    return self._wait(run, state, record, RunStatus.BLOCKED, exc.reason_code)
+                if isinstance(exc, PolicyDenied):
+                    if exc.retryable:
+                        return self._wait(
+                            run, state, record, RunStatus.WAITING, exc.public_code.value
+                        )
+                    state.error, detail = exc.public_code.value, exc.reason_code
+                else:
+                    state.error, detail = exc.reason_code, str(exc)
+                state.status = RunStatus.FAILED
                 break
             except Exception as exc:
                 state.status, state.error = RunStatus.FAILED, "step_error"
@@ -370,7 +381,7 @@ class WorkflowRunner:
             state.current_step = outcome.next_step
         else:
             state.status, state.error = RunStatus.FAILED, "too_many_transitions"
-        return run.close(state, detail=detail, record=record)
+        return run._close(state, detail=detail, record=record)
 
     @staticmethod
     def _helper_in_doubt(run: AgentRun) -> bool:
@@ -383,7 +394,7 @@ class WorkflowRunner:
         doubt = (ActionStatus.STARTED, ActionStatus.UNKNOWN, ActionStatus.UNVERIFIED)
         # The run's own envelope has depth 0, and what it does itself has depth 1.
         return any(
-            record.delegation.body.depth > 1
+            record.delegation.body.depth > 1 and not record.accepted_by_person
             for status in doubt
             for record in run.platform.guard.actions_of(
                 run.run_id, tenant=run.tenant, status=status
@@ -428,7 +439,7 @@ class WorkflowRunner:
             saved = False
         if not saved:
             return record.stored()
-        run.record(events.RUN_PAUSED, {"status": status.value, "step": state.current_step})
+        run._record(events.RUN_PAUSED, run.standing(state))
         return state
 
     @staticmethod

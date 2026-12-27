@@ -13,14 +13,21 @@ free again, and the retry paid twice.
 An action whose outcome nobody knows is `unknown`, and it stays so until someone finds out. While it is
 unknown:
 
-- the key stays taken, so the same request cannot run again;
-- the amount counts against the limit, as if it had gone, for as long as the limit looks back;
-- a disclosure is on record as "may have been sent";
+- the key stays taken, so the same request cannot run again
+- the amount counts against the limit, as if it had gone, for as long as the limit looks back
+- a disclosure is on record as "may have been sent"
 - the workflow stops at this step.
 
 `reconcile` asks the other system by key. It may answer "I cannot tell", and then nothing changes.
 
-Only `NotExecuted` frees the key. It is a promise by the handler that nothing happened.
+After start, only certainty that nothing happened frees the key. The handler can
+raise `NotExecuted`. After a lost reply the reconciler can return `False`.
+A person can also [settle the doubt](../how-it-works/states.md#getting-out-of-unknown).
+
+A recovered record or `True` establishes delivery. Success still needs the result
+checks and verification. A previous failure stands. A payment known to have
+landed can stay unverified. It counts toward totals but no longer blocks a
+[different payment](../how-it-works/decision.md#money-over-time) on its own.
 
 ## Rejected
 
@@ -33,6 +40,6 @@ Only `NotExecuted` frees the key. It is a promise by the handler that nothing ha
 ## What it costs
 
 - Somebody has to look at unknown actions every day.
-- Each handler needs a `reconciler`, and writing one often shows that the other system cannot answer. It is
-  better to learn that before the first incident.
+- Lists require a `reconciler`. For other writes, leaving it out can leave an
+  uncertain action open indefinitely. Test the lookup before the first incident.
 - A customer may wait longer for a second try that would have been safe.

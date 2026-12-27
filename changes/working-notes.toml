@@ -1,0 +1,52 @@
+never = "Working notes must never keep accepting reads or writes after the tenant or platform is stopped."
+harm = "An operator could stop the desk while its agents continued exchanging notes."
+strength = 3
+why_not_stronger = "A switch may change during a run."
+attacked = "not yet"
+
+[honest]
+"a narrow switch leaves unrelated work alone" = "tests/test_people.py::test_another_tenants_switch_and_a_narrow_one_leave_them_alone"
+"normal task notes carry source pages" = "tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"
+
+[ways_in]
+act = "does not apply: working notes go through the memory plane without an action"
+workflow = "does not apply: workflows use the same memory plane and delegation"
+adapters = "does not apply: tool servers have no independent task memory"
+other_run = "tests/test_memory_plane.py::test_working_notes_belong_to_one_run"
+undo = "does not apply: task notes have no compensating action"
+person = "tests/test_security_team.py::test_working_notes_stop_with_everything_else"
+
+[later]
+repeated = "tests/test_security_team.py::test_working_notes_stop_with_everything_else"
+restarted = "tests/test_memory_plane.py::test_keep_after_restart"
+stopped_half_way = "tests/test_memory_plane.py::test_memory_without_a_store_or_with_a_failing_one_keeps_nothing"
+waits_for_a_person = "does not apply: task notes need no human vote"
+two_releases = "does not apply: the switches are read from the shared store without any version filter"
+disposed = "tests/test_memory_plane.py::test_ending_a_run_clears_its_notes_only"
+
+[silence]
+missing = "tests/test_package1.py::test_missing_note"
+unknown = "tests/test_memory_plane.py::test_memory_without_a_store_or_with_a_failing_one_keeps_nothing"
+part = "tests/test_memory_plane.py::test_memory_without_a_store_or_with_a_failing_one_keeps_nothing"
+
+[same]
+"which switches apply to the delegation" = "causeway.knowledge.memory:_check_switches"
+
+[settings]
+left_out = "tests/test_memory_plane.py::test_memory_without_a_store_or_with_a_failing_one_keeps_nothing"
+cannot_work = "tests/test_memory_plane.py::test_a_case_id_goes_with_case_memory_only"
+
+[outside]
+real_form = "tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"
+odd_text = "tests/test_memory_plane.py::test_note_spelling"
+fewer_rights = "tests/test_memory_plane.py::test_a_lapsed_envelope_reads_nothing"
+large = "does not apply: a working note is a single value addressed by one key"
+unsigned = "tests/test_memory_plane.py::test_signed_owner"
+who_pays = "tests/test_people.py::test_another_tenants_switch_and_a_narrow_one_leave_them_alone"
+
+[[guard]]
+file = "src/causeway/knowledge/memory.py"
+line = "if off := self._evidence().switched_off([\"all\", f\"tenant:{body.tenant}\"]):"
+without = "if off := self._evidence().switched_off([f\"tenant:{body.tenant}\"]):"
+red = ["tests/test_security_team.py::test_working_notes_stop_with_everything_else"]
+green = ["tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"]

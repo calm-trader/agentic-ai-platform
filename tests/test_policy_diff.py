@@ -13,9 +13,17 @@ from causeway.contracts.facts import FactCondition
 from causeway.contracts.identity import AuthStrength
 from causeway.contracts.policy import Effect, Obligation
 from causeway.contracts.risk import RiskTier
+from causeway.errors import ConfigurationError
 from causeway.policy.diff import ChangeKind, diff, widens
 from causeway.policy.pack import Rule, RuleEffect, Thresholds, TierPosture
-from policy_kit import Case, allow, domain, engine, guardrail
+from policy_kit import Case, domain, engine, guardrail
+from policy_kit import allow as grounded
+
+
+def allow(**changes: Any) -> Rule:
+    """Use bare permissions too, so the diff covers removal with and without demands."""
+    return grounded(facts=(), **changes)
+
 
 WIDER, TIGHTER, NEUTRAL = ChangeKind.WIDENING, ChangeKind.TIGHTENING, ChangeKind.NEUTRAL
 APPROVE = frozenset({Obligation.REQUIRE_HUMAN_APPROVAL})
@@ -144,12 +152,12 @@ def test_the_engine_tells_what_the_first_rule_allows() -> None:
 def test_removing_an_allow_rule_can_widen() -> None:
     """The trap: its demands go with it, and a second rule still allows the action."""
     careful = allow(id="careful", obligations=APPROVE)
-    old, new = domain(allow(), careful), domain(allow())
+    old, new = domain(grounded(), careful), domain(grounded())
     assert Case().decide(engine(guardrail(), old)).effect is Effect.REVIEW
     assert Case().decide(engine(guardrail(), new)).effect is Effect.ALLOW
     assert widens(diff(old, new))
     # Narrowing the rule has the same effect as removing it.
-    narrowed = domain(allow(), replace(careful, purposes=frozenset({"billing"})))
+    narrowed = domain(grounded(), replace(careful, purposes=frozenset({"billing"})))
     assert widens(diff(old, narrowed))
 
 
@@ -182,3 +190,124 @@ def test_widening_changes_come_first() -> None:
 
 def test_packs_of_different_kinds_are_never_called_safe() -> None:
     assert widens(diff(domain(), guardrail()))
+
+
+@pytest.mark.parametrize(
+    ("rule", "more", "fewer"),
+    [
+        (DENY, TIGHTER, WIDER),
+        (BASE, TIGHTER, WIDER),
+        (allow(), WIDER, TIGHTER),
+        (allow(obligations=APPROVE), WIDER, WIDER),
+    ],
+)
+def test_touch_reach(rule: Rule, more: ChangeKind, fewer: ChangeKind) -> None:
+    from causeway.contracts.risk import Touches
+
+    if rule.effect is RuleEffect.ALLOW:
+        with pytest.raises(ConfigurationError, match="use touches on a deny or require rule"):
+            replace(rule, touches=frozenset({Touches.RIGHT}))
+        return
+    one = replace(rule, touches=frozenset({Touches.RIGHT}))
+    two = replace(one, touches=one.touches | {Touches.MESSAGE})
+    other = replace(rule, touches=frozenset({Touches.MESSAGE}))
+    for old, new, kind in (
+        (one, two, more), (two, rule, more), (rule, one, fewer), (two, one, fewer),
+        (one, other, WIDER),
+    ):
+        (change,) = diff(domain(old), domain(new))
+        assert change.path == f"rules[{rule.id}].touches"
+        assert change.kind is kind
+
+
+def test_diff_fields() -> None:
+    from dataclasses import fields
+
+    from causeway.contracts.risk import Touches
+    from causeway.policy.pack import NoPerson, PolicyPack, compose
+    from policy_kit import NOW
+
+    edits = {
+        "id": "s", "effect": RuleEffect.ALLOW, "capabilities": frozenset({"other"}),
+        "principal_roles": frozenset({"staff"}), "purposes": frozenset({"care"}),
+        "domains": frozenset({"clinic"}), "labels": frozenset({"mrn"}),
+        "amount_over": Decimal(1), "risk_tier_at_least": RiskTier(3),
+        "min_auth_strength": None, "obligations": frozenset(), "facts": (),
+        "waivable_facts": frozenset({"consent"}), "permitted_fields": None,
+        "unless": FactCondition("exception"),
+        "retention_class": None, "reason_code": "closed", "disclose_reason": True,
+        "description": "changed", "source": "control", "touches": frozenset({Touches.RIGHT}),
+    }
+    assert edits.keys() == {f.name for f in fields(Rule)}
+    for key, value in edits.items():
+        rule = DENY if key in {"effect", "reason_code"} else BASE
+        if key == "unless":
+            rule = replace(rule, obligations=frozenset())
+        assert diff(domain(rule), domain(replace(rule, **{key: value}))), key
+
+    base = guardrail()
+    composed = compose(base)
+    waiver = NoPerson("one", "act", "Director", "Staff reviewed the record", NOW.date())
+    waived = domain(allow(), no_person=(waiver,))
+    packs = {
+        "name": (base, guardrail(name="other")),
+        "version": (base, replace(base, version="2")),
+        "kind": (base, domain()),
+        "rules": (base, guardrail(DENY)),
+        "owns_domains": (domain(), domain(owns_domains=frozenset({"lab"}))),
+        "tier_posture": (base, guardrail(tier_posture={RiskTier(2): TierPosture(APPROVE)})),
+        "thresholds": (base, guardrail(thresholds=Thresholds(injection_deny=0.1))),
+        "hard_deny_capabilities": (base, guardrail(hard_deny_capabilities=frozenset({"act"}))),
+        "description": (base, guardrail(description="changed")),
+        "parts": (composed, compose(guardrail(description="changed"))),
+        "no_person": (domain(allow()), waived),
+    }
+    assert packs.keys() == {f.name for f in fields(PolicyPack)}
+    for key, (old, new) in packs.items():
+        assert any(c.path.startswith(key) for c in diff(old, new)), key
+    assert widens(diff(base, waived))
+
+
+def test_a_waiver_is_widening() -> None:
+    from causeway.policy.pack import NoPerson
+    from policy_kit import NOW
+
+    one = NoPerson("w1", "act", "Director", "Staff checked the record", NOW.date())
+    plain = domain(allow())
+    waived = replace(plain, no_person=(one,))
+    later = replace(waived, no_person=(replace(one, until=one.until + timedelta(days=1)),))
+    assert widens(diff(plain, waived))
+    assert widens(diff(waived, later))
+    assert not widens(diff(later, waived))
+    assert not widens(diff(waived, plain))
+
+
+def test_moving_a_waiver_is_widening() -> None:
+    from causeway.policy.pack import NoPerson
+    from policy_kit import NOW
+
+    one = NoPerson("w1", "act", "Director", "Staff checked the record", NOW.date())
+    rule = allow(capabilities=frozenset({"act", "send"}))
+    old = domain(rule, no_person=(one,))
+    new = domain(rule, no_person=(replace(one, capability="send"),))
+    assert [(change.path, change.kind) for change in diff(old, new)] == [("no_person[w1]", WIDER)]
+
+
+def test_the_gate_sees_a_waiver_in_a_new_pack() -> None:
+    from causeway.cli.packs import _changes
+    from causeway.policy import NoPerson
+    from policy_kit import NOW
+
+    waiver = NoPerson("w1", "act", "Director", "Staff checked the record", NOW.date())
+    changes = _changes(None, domain(allow(), no_person=(waiver,)))
+    assert any(item.path == "no_person[w1]" and item.kind is WIDER for item in changes)
+
+
+def test_unless_widens() -> None:
+    plain = replace(BASE, obligations=frozenset())
+    short = replace(plain, unless=FactCondition("exception", timedelta(seconds=1)))
+    long = replace(plain, unless=FactCondition("exception"))
+    for old, new in ((plain, short), (short, long)):
+        (change,) = diff(domain(old), domain(new))
+        assert change.kind is WIDER and change.path == "rules[r].unless"
+        assert not widens(diff(domain(new), domain(old)))

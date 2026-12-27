@@ -1,0 +1,60 @@
+never = "Renaming a capability must never split its history across active names."
+harm = "A customer could lose an available return or have the wrong amount counted."
+strength = 2
+why_not_stronger = "Successors depend on the previous declarations on this store."
+attacked = "not yet"
+
+[honest]
+"roll back before anyone uses the new name" = "tests/test_old_and_new_release.py::test_a_release_can_go_back"
+"a renamed return frees the original amount" = "tests/test_limits.py::test_a_renamed_return_still_frees_the_payment"
+
+[ways_in]
+act = "tests/test_old_and_new_release.py::test_an_old_worker_stops_once_its_capability_has_a_new_name"
+workflow = "does not apply: workflow declarations cannot change the platform name map"
+adapters = "does not apply: the name map is registered before tools are served"
+other_run = "tests/test_old_and_new_release.py::test_an_old_worker_in_the_overlap_does_not_bring_the_old_name_back"
+undo = "tests/test_repeats.py::test_renamed_loan_and_return"
+person = "tests/test_old_and_new_release.py::test_a_release_can_go_back"
+
+[later]
+repeated = "tests/test_repeats.py::test_restoring_a_name_keeps_the_intervening_keys"
+restarted = "tests/test_old_and_new_release.py::test_an_old_worker_stops_once_its_capability_has_a_new_name"
+stopped_half_way = "tests/test_second_look.py::test_a_start_that_fails_halfway_is_not_on_record"
+waits_for_a_person = "tests/test_repeats.py::test_renamed_noes"
+two_releases = "tests/test_old_and_new_release.py::test_an_old_name_cannot_go_to_another_capability"
+disposed = "does not apply: family membership comes from platform starts without user text"
+
+[silence]
+missing = "tests/test_platform_start.py::test_disappearing_id"
+unknown = "tests/test_platform_start.py::test_a_former_name_has_one_successor"
+part = "tests/test_repeats.py::test_renamed_totals_and_keys"
+
+[same]
+"which ids belong together" = "causeway.stores._rules:check_start"
+"how is the stored id written" = "causeway.stores._rules:scope_in_the_open"
+
+[settings]
+left_out = "tests/test_platform_start.py::test_disappearing_id"
+cannot_work = "tests/test_old_and_new_release.py::test_an_old_name_cannot_go_to_another_capability"
+
+[outside]
+real_form = "tests/test_old_and_new_release.py::test_a_release_can_go_back"
+odd_text = "tests/test_repeats.py::test_a_rename_keeps_the_original_lookup_key"
+fewer_rights = "does not apply: the platform reads starts independently of the calling user"
+large = "does not apply: the store reads the whole declaration history without a result limit"
+unsigned = "tests/test_old_and_new_release.py::test_an_old_name_cannot_go_to_another_capability"
+who_pays = "tests/test_old_and_new_release.py::test_an_old_worker_stops_once_its_capability_has_a_new_name"
+
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = "if name in heirs and used(name)"
+without = "if name in heirs"
+red = ["tests/test_old_and_new_release.py::test_a_release_can_go_back"]
+green = ["tests/test_old_and_new_release.py::test_an_old_worker_stops_once_its_capability_has_a_new_name"]
+
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = "if len(owners.intersection(today[\"capability_ids\"])) > 1:"
+without = "if False:"
+red = ["tests/test_old_and_new_release.py::test_an_old_name_cannot_go_to_another_capability"]
+green = ["tests/test_old_and_new_release.py::test_a_release_can_go_back"]

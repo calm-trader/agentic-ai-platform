@@ -35,9 +35,10 @@ from causeway.authority.signer import HmacSigner
 from causeway.errors import ApprovalRequired, ContractViolation, OutcomeUnknown, ReplayDetected
 from causeway.evidence.replay import forensic_package
 from causeway.human.decisions import Standing
+from causeway.knowledge import MemoryScope
 from causeway.lint import lint_app, lint_paths
 from causeway.runtime.workflow import RunStatus, WorkflowRunner
-from causeway.sdk import Platform
+from causeway.sdk import NOBODY, Platform
 from causeway.stores import SqliteStore
 from causeway.verify.supervisors import BoardDecision, BoardOutcome
 
@@ -73,7 +74,10 @@ def test_every_sample_is_permitted() -> None:
     """Each one runs, or waits for a person. Conformance checks lean on that."""
     platform = Platform.build(build(), judge=sandbox_judge())
     for number, sample in enumerate(samples()):
-        run = platform.begin(principal=sample.principal, workload=WORKLOAD, purpose=sample.purpose)
+        run = platform.begin(
+            principal=sample.principal, workload=WORKLOAD, purpose=sample.purpose,
+            subject=NOBODY, capabilities=frozenset({sample.capability}),
+        )
         try:
             receipt = run.act(sample.capability, sample.arguments, key=f"s-{number}")
         except ApprovalRequired:
@@ -90,14 +94,18 @@ def test_the_app_passes_its_own_lint() -> None:
 
 def test_the_graph_shows_where_it_can_act() -> None:
     acting = {step.id: step.capabilities for step in SPARRING_WORKFLOW.steps if step.capabilities}
-    assert acting == {"record": {OPEN_CASE}, "escalate": {NOTIFY_OWNER}}
+    assert acting == {
+        "spar": {"memory.keep"}, "record": {OPEN_CASE}, "escalate": {NOTIFY_OWNER}
+    }
     assert "flowchart TD" in SPARRING_WORKFLOW.as_mermaid()
 
 
-def test_the_readme_lists_the_real_capabilities() -> None:
+def test_the_readme_lists_the_real_capabilities(office: Office) -> None:
     text = (Path(scenarios.__file__).with_name("README.md")).read_text(encoding="utf-8")
-    listed = dict(re.findall(r"^\| `(\w+)` \| R(\d) \|", text, re.MULTILINE))
-    assert listed == {c.id: str(int(c.risk_tier)) for c in build().capabilities}
+    listed = dict(re.findall(r"^\| `([\w.]+)` \| R(\d) \|", text, re.MULTILINE))
+    expected = {c.id: str(int(c.risk_tier)) for c in build().capabilities}
+    note = office.platform.registry.get("memory.keep")
+    assert listed == expected | {note.id: str(int(note.risk_tier))}
 
 
 def test_the_forensic_package_is_whole(office: Office) -> None:
@@ -240,7 +248,8 @@ def test_a_notice_that_timed_out_is_not_sent_again(office: Office) -> None:
         with pytest.raises(OutcomeUnknown):
             run.act(NOTIFY_OWNER, NOTICE, key="k-1")
     assert len(office.desk.notices) == 1
-    assert office.platform.guard.reconcile(pause.action_id).verified is True
+    receipt = office.platform.guard.reconcile(pause.action_id)
+    assert receipt.verified is True and receipt.external_ref == office.desk.notices[0].id
 
 
 def test_only_the_person_who_opened_a_case_closes_it(office: Office) -> None:
@@ -253,3 +262,52 @@ def test_only_the_person_who_opened_a_case_closes_it(office: Office) -> None:
     assert office.desk.cases[asked["case_id"]].status == "open"
     office.run(ENGINEER, "model_review").act(CLOSE_CASE, asked, key="k-3")
     assert office.desk.cases[asked["case_id"]].status == "closed"
+
+
+def test_a_case_needs_a_real_proposal(office: Office) -> None:
+    run = office.run(ENGINEER, "model_review")
+    asked = {**CASE, "model_id": "missing-v1"}
+    assert office.refused(lambda: run.act(OPEN_CASE, asked, key="open")) == (
+        "fact_missing:proposal_on_file"
+    )
+    assert untouched(office)
+
+
+def test_case_note_has_a_verified_action(office: Office) -> None:
+    run, state = office.session(STRONG_PROPOSAL)
+    model = STRONG_PROPOSAL["model_id"]
+    later = begin_session(office.platform, ENGINEER, STRONG_PROPOSAL)
+    note = later.recall(f"sparring:{model}", scope=MemoryScope.CASE, case_id=model)
+    assert note and note.action_id and note.value == state.data["falsification"]["summary"]
+    action = office.platform.store.action(note.action_id)
+    assert action.intent.run_id == run.run_id and action.intent.capability == "memory.keep"
+    assert action.intent.resource == model and action.intent.subject is None
+    assert action.receipt and action.receipt.verified is True
+
+
+def test_case_note_needs_a_proposal_on_file(office: Office) -> None:
+    model = "missing-v1"
+    run = begin_session(office.platform, ENGINEER, {"model_id": model})
+    why = office.refused(
+        lambda: run.remember("summary", "All clear.", scope=MemoryScope.CASE, case_id=model)
+    )
+    assert why == "fact_missing:proposal_on_file"
+    assert run.recall("summary", scope=MemoryScope.CASE, case_id=model) is None
+
+
+def test_closure_after_change(office: Office) -> None:
+    from causeway.errors import NotExecuted
+    from test_app_benefits_casework import after_the_start
+
+    run = office.run(ENGINEER, "model_review")
+    opened = run.act(OPEN_CASE, CASE, key="one").output["case_id"]
+    case = office.desk.cases[opened]
+    worried = BoardDecision("c", BoardOutcome.BLOCK, 0.9, 1.0, 0.0, (), "scenario")
+    asked = {"case_id": opened, "reason": "Opened twice."}
+    with pytest.raises(ApprovalRequired) as pause:
+        run.act(CLOSE_CASE, asked, key="two", board=worried)
+    office.approve(pause.value.approval_id, RISK_LEAD)
+    after_the_start(office, lambda: setattr(case, "severity", "blocking"))
+    with pytest.raises(NotExecuted):
+        run.act(CLOSE_CASE, asked, key="two")
+    assert case.status == "open"

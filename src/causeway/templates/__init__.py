@@ -25,6 +25,7 @@ _FILES = (
     "intake.toml",
     "policy.json",
     "policy_cases.json",
+    "production.py",
     "session.json",
     "test_app.py",
 )
@@ -69,7 +70,8 @@ def write_template(profile: str, name: str, parent: Path) -> tuple[Path, ...]:
     review_by = today + timedelta(days=365)
     written = []
     for file in _FILES:
-        text = source.joinpath(file).read_text(encoding="utf-8")
+        root = resources.files(__name__) if file == "production.py" else source
+        text = root.joinpath(file).read_text(encoding="utf-8")
         text = text.replace("starter_app", name).replace("starter-app", name.replace("_", "-"))
         # The first review is due a year from the day the app is made.
         text = text.replace(_REVIEW_BY, _as_source(review_by))

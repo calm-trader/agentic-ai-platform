@@ -77,7 +77,10 @@ def _one_transaction(place: Place) -> str:
         store,
         "a move to started without begin_action, where nothing is checked,",
         lambda: store.move_action(
-            other.intent.action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.STARTED
+            other.intent.action_id,
+            expected=ActionStatus.PROPOSED,
+            to=ActionStatus.STARTED,
+            events=[make.started(other)],
         ),
         ContractViolation,
         about=[other],
@@ -150,9 +153,7 @@ def _one_approval(place: Place) -> str:
         DigestMismatch,
         about=[item, other],
     )
-    second = make.approval(item)
-    store.save_approval(second)
-    make.cast(store, second, "supervisor-1")
+    _, second = make.waiting(store, "supervisor-1")
     refused(
         store,
         "another approval than the one the action waits for",
@@ -161,7 +162,7 @@ def _one_approval(place: Place) -> str:
         about=[item],
     )
     review = make.approval(other, after_the_fact=True)
-    store.save_approval(review)
+    make.review(store, review)
     make.cast(store, review, "supervisor-1")
     refused(
         store,
@@ -222,7 +223,8 @@ def _votes_now(place: Place) -> str:
     just = short.expires_at - TICK
     allowed("a start with both votes still good", lambda: begin(two, asked, at=just))
 
-    denied, asked = make.waiting(store, "supervisor-1")
+    # A new question cannot repeat one a person turned down in this run.
+    denied, asked = make.waiting(store, "supervisor-1", resource="account-7")
     make.cast(other, asked, "supervisor-2", outcome=DecisionOutcome.DENIED)
     refused(
         store,
@@ -245,7 +247,7 @@ def _votes_now(place: Place) -> str:
     just_before = asked.expires_at - TICK
     allowed("a start just in time", lambda: begin(late, asked, at=just_before))
 
-    raced, asked = make.waiting(store, "supervisor-1")
+    raced, asked = make.waiting(store, "supervisor-1", resource="account-8")
     meanwhile(
         place,
         "a denial",
@@ -437,9 +439,7 @@ def _both_halves(place: Place) -> str:
     behind = partial(store.people_behind, item.intent.action_id, frozenset({PAYEE}))
     if behind() != {make.PERSON}:
         fail("people_behind does not name exactly who did the conflicting step here")
-    other.move_action(
-        undone.intent.action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.DENIED
-    )
+    make.move(other, undone, ActionStatus.DENIED)
     if behind():
         fail("a step in another tenant, on another resource or refused counts against somebody")
     allowed("a start nobody else did a step for", lambda: begin(item, approval))
@@ -502,9 +502,7 @@ def _limits(place: Place) -> str:
     make.finish(other, old, ActionStatus.UNKNOWN)
     over("an unknown outcome counts", item, once)
     over("the end of the window", item, once, at=now + once.limit.window - TICK)
-    other.move_action(
-        old.intent.action_id, expected=ActionStatus.UNKNOWN, to=ActionStatus.NOT_EXECUTED
-    )
+    make.move(other, old, ActionStatus.NOT_EXECUTED, was=ActionStatus.UNKNOWN)
     fits("it is certain that the other did not happen", item, once)
     after = make.proposed(store, **who)
     fits("a new window", after, once, at=now + once.limit.window + TICK)

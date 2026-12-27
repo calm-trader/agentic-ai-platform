@@ -1,50 +1,48 @@
 # Level 1: who talks to whom
 
-**Level 1 of 4.** Causeway as one box, and everything around it.
-Up: [the idea](0-the-idea.md) · Down: [the parts inside](2-the-parts.md)
-
 ![The agent and its model sit in an untrusted zone. They can only propose to Causeway. A member of staff starts the run. Causeway talks to your systems, a reviewer and a model provider, and an auditor reads its evidence.](../charts/l1-context.svg)
 
-[How to read the charts](../index.md#how-to-read-the-charts)
+The person using the app and the person the work concerns can be different. A coordinator signs in.
+The run concerns one patient. The agent may propose a refill. Only a prescriber may approve it in
+the [sample clinic](../../apps/patient_access/capabilities.py).
 
-## The lines that matter
+## Who can say what
 
-**The agent and everything it reads are not trusted.** That includes the model, its prompt, the documents it
-was given and what other agents told it. The only door is `run.act(...)`: a capability name, its arguments,
-and a key.
-
-**The person at the start is trusted for who they are.** Your sign-in says who that is, and Causeway cannot
-check it. If your identity provider, which the chart does not show, says the wrong thing, everything after
-it is wrong. The person, the purpose and the one patient or customer are signed when the run starts, and the
-agent cannot change them later.
-
-**Your systems of record are trusted for facts.** The guard asks them closed questions, and no text from the
-model goes into a question. They are also where the action finally happens.
-
-**The judge model is trusted for a warning only.** Data goes to it, so it needs an entry in the model
-catalogue. Values it is not cleared for reach it as tokens.
-
-**The approver is trusted for one decision.** They get a packet that the guard made from the action itself.
-The agent may add a note, and the note is marked as the agent's.
-
-## What each side holds
-
-| | Holds | Never holds |
+| Participant | What the guard uses | What remains your responsibility |
 |---|---|---|
-| Agent | Tokens, short answers, receipts | Keys, passwords, exact reasons, real protected values |
-| Causeway | The signing key, the store, the rules | Your users' passwords |
-| Handler | One credential for one action, for two minutes by default | A credential for anything else |
-| Your systems | The real data | Any need to trust the agent |
+| Sign-in service | A verified identity, tenant, roles and time of sign-in | Check that the person and roles are right |
+| Application | The purpose, subject and set of capabilities for this run | Give it only what this job needs |
+| Agent and helpers | A proposal and optional note | Treat prompts, documents and model answers as untrusted |
+| System of record | Dated answers to specific questions from the guard | Check the actual record, including who owns it |
+| Judge | Signals about a proposal | A warning may be wrong. A low score grants no right |
+| Approver | A vote on the packet the guard showed | Give the role to someone who can check the request |
+| Credential broker | A short-lived grant for the handler | Make the receiving system enforce those rights |
+| Handler | A result, possibly a reference from the other system | Do only the work that was approved |
 
-The agent also gets real values if you say so. If a model has a contract that covers a kind of data, you can
-clear it for that label. From then on the run is marked, and [what it can send is limited](data.md).
+## How a run gets its rights
+
+In production, `platform.sign_in` calls your verifier. The platform attaches proof to the principal
+it returns. A principal assembled from a name and roles alone cannot open a run. After a restart,
+sign in again.
+
+`platform.begin` checks the tenant and signs a [delegation](delegation.md). Give the run a subject,
+or `NOBODY` for work about no particular person. A helper can narrow the delegation. It cannot
+change the patient. Calls by helpers and the judge draw on the run's budget.
+
+## Where data goes
+
+A model normally works with tokens for protected values. If cleared to see a value, it may repeat it
+in other words. [The data checks](data.md) limit where the run can send information next.
+
+A message to a person is itself an action. The agent can request registered words, quote a reviewed
+source or propose text for review. An auditor can follow the [evidence](evidence.md) from the
+request to the outcome.
 
 ## Where the box ends
 
-Causeway runs as a library inside your Python service, or as a tool server that speaks the Model Context
-Protocol. The blue box has an identity of its own only if you deploy it that way: as its own process, under
-its own operating system user, with the only network path to your systems. As a library it shares the
-agent's process, and code there can go around it. The [threat model](../threat-model.md) says what that
-means.
+As a library, Causeway shares a Python process with your code. If the agent can execute untrusted
+code, give the guard its own operating system identity. Keep credentials and network access to
+your systems on that side. A tool server alone does not set those permissions. Code inside the
+guard's process still has its rights. See the [threat model](../threat-model.md).
 
-Next: [the parts inside the box](2-the-parts.md).
+[The idea](0-the-idea.md) · [Next, the parts inside](2-the-parts.md)

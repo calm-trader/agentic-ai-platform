@@ -10,15 +10,20 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date
-from typing import TYPE_CHECKING, Any
+from datetime import date, timedelta
+from enum import Enum
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
 
 from ..contracts.facts import FactProvider
 from ..contracts.identity import Principal
 from ..contracts.purpose import Purpose
+from ..evidence.events import check_identifier
 from ..knowledge.retrieval import Chunk
 from ..policy.pack import PolicyPack
 from ..registry.capability import Capability
+from ..required import UNSET, missing
+from .speech import Statement
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..profiles import Profile
@@ -59,11 +64,51 @@ class Sample:
     subject: str | None = None
 
 
+class Many(Enum):
+    """An app open to every tenant."""
+
+    MANY = "many"
+
+
+class Nobody(Enum):
+    """A run about no particular person."""
+
+    NOBODY = "nobody"
+
+
+MANY: Final = Many.MANY
+NOBODY: Final = Nobody.NOBODY
+
+
+@dataclass(frozen=True, slots=True)
+class Daily:
+    """Limits per tenant and person for one UTC day."""
+
+    runs: int = 200
+    model_tokens: int = 5_000_000
+
+
+def _require_scope(thing: str, capabilities: object, subject: object) -> None:
+    """A session and a direct call must name the same two things."""
+    if not isinstance(capabilities, frozenset) or not all(
+        isinstance(name, str) and name for name in capabilities
+    ):
+        raise missing(thing, "say what this run may use: capabilities=frozenset({...})")
+    if subject is not NOBODY and not (isinstance(subject, str) and subject.strip()):
+        raise missing(thing, "say whom the run is about: subject='CUS-1001', or subject=NOBODY")
+
+
+NO_OVERLAP: Final = timedelta(0)
+
+
 @dataclass(frozen=True, slots=True)
 class AppSpec:
     """One team's application on the platform."""
 
     name: str
+    version: str
+    """The version of your agent: code, prompts and workflows together. It has no default,
+    and it stands on every event of a run, or nobody could say later which agent it was."""
     profile: Profile
     use_case: UseCase
     capabilities: tuple[Capability, ...]
@@ -86,7 +131,44 @@ class AppSpec:
     """Every role your sign-in can give a person. The linter compares your rules with it: a
     misspelled role in a deny rule stops nobody, and nothing else would say so."""
 
+    tenants: frozenset[str] | Many = field(kw_only=True)
+    if not TYPE_CHECKING:
+        tenants = UNSET
+    statements: tuple[Statement, ...] = ()
+    daily: Daily = Daily()
+    code_roots: tuple[Path, ...] = ()
+    retired: tuple[str, ...] | frozenset[str] = ()
+    """Ids removed without a successor, including those retired in earlier releases."""
+    overlap: timedelta = NO_OVERLAP
+    """How long workers with older rules may go on beside this release. At zero they stop
+    acting when its first worker starts. Give a rolling release the minutes it takes."""
+    prompts: tuple[Path, ...] = ()
+    """Prompt and template files whose bytes belong to this build."""
+
     def __post_init__(self) -> None:
+        if not isinstance(self.prompts, tuple) or not all(
+            isinstance(path, Path) for path in self.prompts
+        ):
+            raise missing(
+                f"app {self.name!r}", 'expected a tuple of paths: write prompts=(Path("task.md"),)'
+            )
+        if not isinstance(self.overlap, timedelta) or not (
+            timedelta(0) <= self.overlap <= timedelta(days=7)
+        ):
+            raise missing(
+                f"app {self.name!r}", "overlap is zero to 7 days: overlap=timedelta(minutes=30)"
+            )
+        if self.tenants is not MANY and not (
+            isinstance(self.tenants, frozenset)
+            and self.tenants
+            and all(isinstance(t, str) and t.strip() for t in self.tenants)
+        ):
+            raise missing(
+                f"app {self.name!r}",
+                "say which tenants may use it: tenants=frozenset({...}), or tenants=MANY",
+            )
+        check_identifier("the name of an app", self.name)
+        check_identifier("the version of an app", self.version)
         named = {c.id: c.bindings.subject for c in self.capabilities}
         samples = tuple(_about_someone(sample, named) for sample in self.samples)
         object.__setattr__(self, "samples", samples)

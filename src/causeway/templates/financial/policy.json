@@ -22,6 +22,14 @@
       "facts": [{"name": "fee.within_refund_policy", "max_age_seconds": 300}],
       "obligations": ["require_human_approval"],
       "description": "A refund needs a fee that the refund policy covers, and a person who agrees."
+    },
+    {
+      "id": "confirm-refunded",
+      "effect": "allow",
+      "capabilities": ["say.refunded"],
+      "principal_roles": ["service_agent"],
+      "purposes": ["customer_servicing"],
+      "description": "Confirm the verified refund."
     }
   ]
 }

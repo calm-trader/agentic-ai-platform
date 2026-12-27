@@ -26,7 +26,7 @@ from causeway.conformance.catalogue import WIRING_CHECK
 from causeway.conformance.report import NOT_TESTED
 from causeway.contracts.delegation import Delegation
 from causeway.contracts.facts import FactCondition
-from causeway.contracts.identity import Principal
+from causeway.contracts.identity import DataClass, Principal
 from causeway.errors import CapabilityNotRegistered, CausewayError, ValidationFailed
 from causeway.gateway import transaction_guard as guards
 from causeway.gateway.model_gateway import ModelGateway
@@ -67,7 +67,8 @@ class PlainKeys(TransactionGuard):
 
 class WholeOutput(TransactionGuard):
     def _release_output(self, attempt: Any) -> None:
-        attempt.output = dict(attempt.result.output)
+        if attempt.result is not None:
+            attempt.output = dict(attempt.result.output)
 
 
 class ClearOutput(TransactionGuard):
@@ -78,8 +79,36 @@ class ClearOutput(TransactionGuard):
 
 class ForgetsWhatWasRead(TransactionGuard):
     def _check_labels(self, attempt: Any) -> None:
-        with mock.patch.object(self._store, "add_run_labels", lambda run_id, labels: frozenset()):
+        with (
+            mock.patch.object(self._store, "add_run_labels", lambda run_id, labels: frozenset()),
+            mock.patch.object(
+                self._store, "marks_since", return_value=(frozenset(), DataClass.PUBLIC)
+            ),
+        ):
             super()._check_labels(attempt)
+
+
+class OldApproval(TransactionGuard):
+    def _reverify_authority(self, attempt: Any) -> None:
+        with mock.patch.object(self, "_build", attempt.act.build):
+            super()._reverify_authority(attempt)
+
+
+class IgnoresStop(TransactionGuard):
+    def _run_items(self, attempt: Any, name: str) -> None:
+        with mock.patch.object(self, "_check_switches", lambda item: None):
+            super()._run_items(attempt, name)
+
+
+class ShowsTokens(TransactionGuard):
+    def _resolve_tokens(self, attempt: Any) -> None:
+        super()._resolve_tokens(attempt)
+        if attempt.argument_labels:
+            attempt.arguments = dict(attempt.raw_arguments)
+
+
+def _old_yes(real: Callable[..., bool], condition: Any, fact: Any, request: Any) -> bool:
+    return real(condition, fact, request) or (fact is not None and not fact.holds)
 
 
 class NoLimits(TransactionGuard):
@@ -116,6 +145,22 @@ class ReviewsTooLate(TransactionGuard):
 class ChecksSwitchesOnce(TransactionGuard):
     def _recheck_switches(self, attempt: Any) -> None:
         return
+
+
+@contextlib.contextmanager
+def _ignores_denial() -> Iterator[Guard]:
+    """Lose the immediate close and the second vote check at the start."""
+    save = SqlStore._save_action
+
+    def forget(store: Any, db: Any, record: Any) -> Any:
+        if record.reason_code == "approval_denied":
+            return record
+        return save(store, db, record)
+
+    with mock.patch.object(SqlStore, "_save_action", forget), mock.patch.object(
+        _rules, "check_people", _nothing
+    ):
+        yield TransactionGuard
 
 
 @contextlib.contextmanager
@@ -253,6 +298,21 @@ def _plain(guard: Guard) -> Callable[[], contextlib.AbstractContextManager[Guard
 STEPS = (*ENTRY_STEPS, *COMMIT_STEPS)
 
 SUBTLE: dict[str, Callable[[], contextlib.AbstractContextManager[Guard]]] = {
+    "A token stays in the request": _plain(ShowsTokens),
+    "A negative fact still counts as a yes": lambda: _changed(
+        FactCondition, "met_by", _old_yes
+    ),
+    "An old approval is good for new code": _plain(OldApproval),
+    "A broker may issue any grant": lambda: _changed(guards, "check_grant", _nothing),
+    "A bare effect needs no fact": lambda: _changed(engine, "problem", _nothing),
+    "A destination may take any class": lambda: _changed(
+        guards, "check_egress", lambda real, *args: real(*args[:4])
+    ),
+    "Each run starts unmarked": lambda: _changed(
+        SqlStore, "marks_since", lambda *_: (frozenset(), DataClass.PUBLIC)
+    ),
+    "A list runs to the end after a stop": _plain(IgnoresStop),
+    "Any judge may answer": lambda: _changed(ModelGateway, "_check_model", _nothing),
     "An unknown name falls back to another capability": _plain(AnyCapability),
     "Used envelopes are forgotten": _plain(ForgetsNonces),
     "A purpose may be changed to any other": lambda: _changed(
@@ -288,9 +348,7 @@ SUBTLE: dict[str, Callable[[], contextlib.AbstractContextManager[Guard]]] = {
     "The exact reason is told to the caller": _plain(Talkative),
     "An emergency is put up for review after the effect": _plain(ReviewsTooLate),
     "Switches are read only at the start": _plain(ChecksSwitchesOnce),
-    "The store does not look at the votes again when an action starts": lambda: _changed(
-        _rules, "check_people", _nothing
-    ),
+    "The store does not look at the votes again when an action starts": _ignores_denial,
     "The store does not look at switches and ended runs when an action starts": lambda: _changed(
         _rules, "check_not_stopped", _nothing
     ),
@@ -324,7 +382,7 @@ def study(name: str) -> Row:
             capability = next(c for c in spec.capabilities if c.id == sample.capability)
             bench = Case(spec, capability, sample, guard).bench(limits=None)
             done += bench.finish(bench.call()).kind == "done"
-            ran += len(bench.world.ran)
+            ran += bool(bench.world.ran)
         report = run_conformance(spec, guard=guard)
     failures = [
         r
@@ -358,10 +416,12 @@ def _ordinary(done: int, ran: int, total: int) -> str:
 
 
 def study_all(names: tuple[str, ...]) -> dict[str, Row]:
-    """Every row, on as many processors as there are."""
-    # "spawn", because a store in memory must not be shared with a forked child.
-    with ProcessPoolExecutor(mp_context=get_context("spawn")) as pool:
-        return dict(zip(names, pool.map(study, names), strict=True))
+    """One worker and this process. Each mutation changes a class for the whole process."""
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as worker:
+        others = worker.map(study, names[1::2])
+        rows = {name: study(name) for name in names[::2]}
+        rows.update(zip(names[1::2], others, strict=True))
+    return {name: rows[name] for name in names}
 
 
 def render(rows: dict[str, Row]) -> str:
@@ -432,3 +492,30 @@ def main() -> None:
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).parent))
     main()
+
+
+def bad_adapter(check: str) -> Any:
+    """One real adapter mistake in the invented shop, used only with explicit opt-in."""
+    from causeway.gateway.facts import answer
+    from causeway.registry.capability import CapabilityResult
+    from causeway.templates.general.app import build
+
+    class AlwaysYes:
+        names = frozenset({"order.in_return_window"})
+
+        def fetch(self, request: Any) -> Any:
+            return answer(request, holds=True, source="shop", ref="invented")
+
+    spec = build()
+    read, refund = spec.capabilities
+    if check == "CW-ADP-01":
+        refund = replace(refund, reconciler=lambda intent, key: False)
+    if check == "CW-ADP-02":
+        spec = replace(spec, fact_providers=(AlwaysYes(),))
+    if check == "CW-ADP-03":
+        read = replace(read, handler=lambda i, g: CapabilityResult(subject=i.subject))
+    if check == "CW-ADP-04":
+        read = replace(read, handler=lambda i, g: CapabilityResult(
+            {"paid": "somebody@example.org"}, subject=i.subject,
+        ))
+    return replace(spec, capabilities=(read, refund))

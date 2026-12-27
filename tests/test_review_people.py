@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,7 @@ from causeway.authority.ecdsa import EcdsaSigner
 from causeway.authority.signer import HmacSigner
 from causeway.contracts.delegation import BreakGlass, Constraints
 from causeway.contracts.human import ApprovalRequirement, DecisionOutcome
-from causeway.contracts.identity import DataClass, check_id
+from causeway.contracts.identity import DataClass, Principal, check_id
 from causeway.contracts.risk import RiskTier
 from causeway.contracts.store import ActionStatus
 from causeway.errors import (
@@ -34,18 +34,19 @@ from causeway.errors import (
 )
 from causeway.evidence import events
 from causeway.evidence.replay import forensic_package
-from causeway.gateway.model_gateway import ModelReply, RunContext
+from causeway.gateway.model_gateway import ModelReply
 from causeway.judgment import default_judge
 from causeway.knowledge.memory import MemoryScope
 from causeway.knowledge.retrieval import Chunk
 from causeway.profiles import RetentionRule, load_profile
-from causeway.registry.models import ModelCard, ModelCatalog, ModelRefused, ModelStatus
+from causeway.registry.models import ModelCard, ModelCatalog, ModelRefused, Validation
 from causeway.runtime.budgets import RunBudget
 from causeway.runtime.workflow import RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
 from causeway.sdk import Platform
 from causeway.sdk.app import AppSpec
-from causeway.stores import MemoryStore, SqliteStore, codec
+from causeway.stores import SqliteStore, codec
 from causeway.templates.government.app import build as build_government
+from causeway.templates.government.app import staff
 from guard_kit import (
     AUDITOR,
     AUTHORITY,
@@ -64,6 +65,7 @@ from guard_kit import (
     fields_only,
     raising,
 )
+from test_reported_failures import LibraryBroker
 
 YES, NO = DecisionOutcome.APPROVED, DecisionOutcome.DENIED
 OpenStore = Callable[[Path], SqliteStore]
@@ -81,15 +83,29 @@ GOOD = ModelCard(
     id="judge-7",
     version="1",
     provider="in-house",
-    status=ModelStatus.VALIDATED,
+    validation=Validation("agency-report", 100, "Review lead", NOW.date(), date.max),
+    serves=frozenset({default_judge().model_id}),
     residency="us",
+    max_call_tokens=1000,
     agreements=frozenset({"no_training_on_agency_data", "authorized_for_cui"}),
 )
+
+
+def writer(name: str = "writer", **changes: Any) -> ModelCard:
+    return replace(GOOD, id=name, serves=frozenset({name}), **changes)
+
+
 BAD = {
-    "is not validated": replace(GOOD, id="writer", status=ModelStatus.UNVALIDATED),
-    "runs in 'elsewhere'": replace(GOOD, id="writer", residency="elsewhere"),
-    "agreement on file": replace(GOOD, id="writer", agreements=frozenset()),
+    "is not validated": writer(validation=None),
+    "runs in 'elsewhere'": writer(residency="elsewhere"),
+    "agreement on file": writer(agreements=frozenset()),
 }
+
+
+class AgencyLogin:
+    def verify(self, token: str, *, now: datetime) -> Principal:
+        assert token == "staff-ticket"
+        return replace(staff("worker-1", "caseworker"), authenticated_at=now)
 
 
 class RealJudge:
@@ -102,11 +118,19 @@ class RealJudge:
 def in_production(
     path: Path, open_store: OpenStore, *cards: ModelCard, tag_key: bytes = KEY
 ) -> Platform:
+    from test_platform_start import proof_for
+
     private, _ = EcdsaSigner.generate()
     spec = build_government()
+    spec = replace(spec, use_case=replace(spec.use_case, review_by=date.max))
+    with Platform.build(spec) as sandbox:
+        proof = proof_for(spec, sandbox.registry)
     return Platform.build(
-        replace(spec, use_case=replace(spec.use_case, review_by=date.max)),
+        spec,
+        sign_in=AgencyLogin(),
+        release=proof,
         environment="production",
+        credentials=LibraryBroker(),
         store=open_store(path / "agency.db"),
         signer=EcdsaSigner(active_key_id="k", private_key=private, tag_key=tag_key),
         judge=RealJudge(),
@@ -126,17 +150,17 @@ def test_production_checks_every_model_in_the_catalogue(
 def test_production_starts_with_a_good_second_model_and_a_retired_one(
     tmp_path: Path, open_store: OpenStore
 ) -> None:
-    retired = replace(BAD["agreement on file"], id="old", status=ModelStatus.RETIRED)
-    in_production(tmp_path, open_store, replace(GOOD, id="writer"), retired)
+    retired = replace(BAD["agreement on file"], id="old", retired=True)
+    in_production(tmp_path, open_store, writer(), retired)
 
 
 class Client:
     def __init__(self) -> None:
         self.asked: list[str] = []
 
-    def complete(self, model_id: str, messages: Any) -> ModelReply:
+    def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
         self.asked.append(model_id)
-        return ModelReply("fine")
+        return ModelReply("fine", served_by=model_id)
 
 
 @pytest.mark.parametrize("problem", BAD)
@@ -144,19 +168,21 @@ def test_a_model_registered_after_the_start_is_checked_at_the_call(
     tmp_path: Path, open_store: OpenStore, problem: str
 ) -> None:
     platform = in_production(tmp_path, open_store)
-    platform.models._catalog.register(BAD[problem])
-    platform.models._catalog.register(replace(GOOD, id="writer-2"))
+    with pytest.raises(ConfigurationError, match="in use"):
+        platform.models._catalog.register(BAD[problem])
+    # Even if one gets in, the call checks its card again.
+    platform.models._catalog = ModelCatalog([GOOD, BAD[problem], writer("writer-2")])
+    run = platform.begin(
+        principal=platform.sign_in("staff-ticket"),
+        workload=WORKLOAD,
+        purpose="claimant_service",
+        capabilities=frozenset({"case.read"}),
+        subject="CL-1001",
+    )
     client = Client()
 
     def ask(model_id: str) -> None:
-        platform.models.complete(
-            RunContext("r", "t", "agent", "p", RiskTier.R1_INTERNAL_READ, None),
-            platform.guard.vault("r"),
-            model_id,
-            client,
-            [{"role": "user", "content": "hello"}],
-            {},
-        )
+        run.complete(model_id, client, [{"role": "user", "content": "hello"}])
 
     with pytest.raises(ModelRefused):
         ask("writer")
@@ -344,13 +370,14 @@ def test_threads_of_one_step_do_not_overtake_each_other(desk: Desk) -> None:
 
 
 @pytest.mark.parametrize("which", range(1, 6))
+@pytest.mark.parametrize("write", [1, 2], ids=["tool_count", "checkpoint"])
 def test_a_checkpoint_that_landed_and_said_it_did_not_is_still_ours(
-    desk: Desk, which: int
+    desk: Desk, which: int, write: int
 ) -> None:
     """A dropped connection must not look like another worker."""
 
     def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
-        desk.store.fail_after = desk.store.writes + 1
+        desk.store.fail_after = desk.store.writes + write
         for _ in range(which):
             with suppress(PolicyDenied):
                 run.act("read_member", READ)
@@ -375,11 +402,13 @@ def test_ending_a_run_from_elsewhere_keeps_what_it_used(desk: Desk) -> None:
     assert (state.status, state.budget["tool_calls"]) == (RunStatus.CANCELLED, 2)
 
 
-# -- C11: a capability without destinations sends nowhere --------------------------------
+# -- C11: a run cannot add a recipient --------------------------------------------------
 
 
 def test_a_run_cannot_open_a_way_out_the_capability_does_not_have(store: Any) -> None:
-    desk = Desk(store, change=fields_only("send_notice", lambda c: replace(c, destinations=None)))
+    desk = Desk(store, change=fields_only("send_notice", lambda c: replace(
+        c, destinations={"member-portal"}
+    )))
     for bounds in (None, Constraints(destinations=frozenset({"letter"}))):
         run = desk.run(constraints=bounds)
         assert desk.refused(lambda r=run: r.act("send_notice", NOTICE, key="k")) == (  # type: ignore[misc]
@@ -483,7 +512,8 @@ def test_another_app_with_the_same_key_refuses_the_envelope(desk: Desk) -> None:
         spec: AppSpec = replace(desk.platform.spec, **changes)
         platform = Platform.build(
             spec,
-            store=MemoryStore(clock=lambda: desk.now),
+            store=desk.store,  # where the run is on file
+            shares_store_with=frozenset({desk.platform.spec.name}),
             signer=HmacSigner({"k1": KEY}, "k1"),
             clock=lambda: desk.now,
         )
@@ -813,23 +843,29 @@ def test_nobody_signs_in_as_the_platforms_own_tenant(desk: Desk) -> None:
 
 
 def test_an_overdue_review_comes_before_the_next_emergency(desk: Desk) -> None:
-    def emergency(who: Any = CLERK) -> Any:
+    def emergency(who: Any = CLERK, run_id: str | None = None) -> Any:
         flood = BreakGlass("the cellar is flooding", who.id, desk.now + timedelta(days=1))
-        return desk.run(who, emergency=flood)
+        return desk.run(who, emergency=flood, run_id=run_id)
 
-    _, pause = desk.waiting("send_notice", NOTICE, run=emergency())
+    run, pause = desk.waiting("send_notice", NOTICE, run=emergency())
     desk.vote(pause.approval_id, LEAD)
     desk.resume(pause)
     review = desk.events(events.EMERGENCY_REVIEW_OPENED)[-1].payload["approval_id"]
     emergency()  # not overdue yet
     desk.wait(days=1)
-    with pytest.raises(ContractViolation, match=f"review {review} in queue .* was due by"):
-        emergency()
-    assert desk.events(events.POLICY_DENIED)[-1].actor == CLERK.id
+    before = run.report()
+    retry = desk.platform.run_id_for("next", principal=CLERK, subject="M-1001")
+    for requested in (None, retry):
+        with pytest.raises(ContractViolation, match=f"review {review} in queue .* was due by"):
+            emergency(run_id=requested)
+    denials = desk.events(events.POLICY_DENIED)
+    assert all(event.actor == CLERK.id for event in denials)
+    assert len({event.run_id for event in denials}) == 2
+    assert run.report() == before
     desk.run()  # ordinary work goes on
     emergency(replace(CLERK, id="clerk-omar"))  # and a colleague can still help
     desk.vote(review, SECOND_LEAD)
-    emergency()
+    emergency(run_id=retry)
 
 
 def test_an_action_that_never_ran_holds_nobody_back(desk: Desk) -> None:
@@ -837,7 +873,7 @@ def test_an_action_that_never_ran_holds_nobody_back(desk: Desk) -> None:
     flood = BreakGlass("the cellar is flooding", CLERK.id, NOW + timedelta(hours=1))
     _, pause = desk.waiting("send_notice", NOTICE, run=desk.run(emergency=flood))
     desk.vote(pause.approval_id, LEAD)
-    desk.store.fail_before = desk.store.writes + 3
+    desk.store.fail_before = desk.store.writes + 2
     with pytest.raises(PolicyDenied):
         desk.resume(pause)
     desk.store.heal()
@@ -860,7 +896,8 @@ def test_an_approver_takes_a_yes_back_while_the_action_waits(desk: Desk) -> None
     for outcome in (YES, NO):
         with pytest.raises(ReplayDetected, match="already decided"):
             desk.vote(pause.approval_id, LEAD, outcome)
-    desk.vote(pause.approval_id, SECOND_LEAD)
+    with pytest.raises(ContractViolation, match="closed"):
+        desk.vote(pause.approval_id, SECOND_LEAD)
     assert desk.refused(lambda: desk.resume(pause)) == "approval_denied"
     assert not desk.library.landed
 
@@ -921,7 +958,7 @@ def test_an_action_changed_on_file_does_not_start(desk: Desk) -> None:
 def test_every_record_type_can_be_read_back_with_its_enums() -> None:
     for kind in codec.STORABLE.values():
         if hasattr(kind, "__dataclass_fields__"):
-            codec._hints(kind)
+            codec._enum_hints(kind)
 
 
 # -- A tag key anybody can guess ---------------------------------------------------------------
@@ -935,3 +972,41 @@ def test_production_refuses_a_tag_key_that_is_not_random(
         in_production(tmp_path, open_store, tag_key=weak)
     with pytest.raises(ConfigurationError, match="at least 32"):
         in_production(tmp_path, open_store, tag_key=b"short")
+
+
+@pytest.mark.parametrize("address", [False, True])
+def test_disposed_original(store: Any, no_window: None, address: bool) -> None:
+    from test_returns import payment, reversible_return
+
+    desk = Desk(store, change=reversible_return)
+    run = desk.run()
+    args = dict(LEND, remark="4 Mill Lane") if address else LEND
+    first = run.act("lend_tool", args, key="initial")
+    run.end()
+    dispose(desk)
+    assert store.action(first.action_id).redacted
+    back = desk.run().act("take_back", SELL, key="back")
+    last = desk.run().act("sell_tool", SELL, key="again")
+    assert payment(desk).address_changes == (last.action_id, back.action_id) + (
+        (first.action_id,) if address else ()
+    )
+    assert store.action(last.action_id).can_restore_address
+
+
+def test_disposal_keeps_the_address_warning_without_the_address(
+    store: Any, no_window: None,
+) -> None:
+    from guard_kit import NOTICE
+    from test_guard_last_moment import address_book
+
+    desk = Desk(store, change=address_book)
+    run = desk.run()
+    receipt = run.act("lend_tool", dict(LEND, remark="4 Mill Lane"), key="move")
+    run.end()
+    dispose(desk)
+    blank = store.action(receipt.action_id)
+    assert blank.redacted and not blank.intent.arguments
+    _, pause = desk.waiting("send_notice", NOTICE)
+    item = store.approval(pause.approval_id)[0]
+    assert "address on file" in item.packet.facts[0]
+    assert "4 Mill Lane" not in str(item.packet.facts)

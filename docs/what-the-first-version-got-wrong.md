@@ -20,7 +20,7 @@ expected, and nobody had written down what an attacker would try.
 | 7 | The rule said "hide protected fields". Nothing was hidden | The duty was on the list, and no code did it | Every duty has code, and a duty without code is a refusal | [`test_guard_obligations.py`](../tests/test_guard_obligations.py) |
 | 8 | Joining two rule files made one of them weaker | The later file replaced the tier of the earlier one | Joining takes the stricter value of each | [`test_policy_properties.py`](../tests/test_policy_properties.py) |
 | 9 | The disk was full, and a payment left no trace | The record was written after the effect | "Started" is written before, in one transaction | `CW-RUN-06` |
-| 10 | An envelope for one patient allowed an action that named nobody | No value was read as "no problem" | A bound on a value nobody stated is a no | [`test_policy_engine.py`](../tests/test_policy_engine.py) |
+| 10 | An envelope for one patient allowed an action that named nobody | No value was read as "no problem" | A write in a run about one patient must name that patient | [`test_policy_engine.py`](../tests/test_policy_engine.py) |
 | 11 | After a restart, the log no longer verified | The log was a text file that forgot where it ended | The store keeps the chain. The text file is an export only | [`test_store_processes.py`](../tests/test_store_processes.py) |
 
 You can run all eleven, against 0.1 and against this version, side by side. It needs the git history,
@@ -77,8 +77,8 @@ except CausewayError as problem:
 ```
 
 ```text output
-['entry_steps', 'commit_steps', 'submit', 'resume', 'simulate', 'recover', 'sweep', 'reconcile', 'agent_clear_labels', 'vault', 'end_run', 'actions_of']
-capability 'wire.send': a side effect needs a verifier; declare a compensation, or say irreversible=True; R3 and above must name who can approve
+['entry_steps', 'commit_steps', 'submit', 'resume', 'simulate', 'recover', 'stuck', 'mark_unknown', 'beyond_reconciling', 'sweep', 'reconcile', 'agent_clear_labels', 'vault', 'end_run', 'actions_of', 'waiting_under']
+capability 'wire.send': say what it touches: touches=Touches.NOTHING for a read, or one or more of RECORD, MESSAGE, MONEY, RIGHT, CARE, SYSTEM; a side effect needs a verifier; declare a compensation, or say irreversible=True; R3 and above must name who can approve
 ```
 
 ## What was wrong in the documentation

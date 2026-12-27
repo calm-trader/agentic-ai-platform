@@ -132,13 +132,13 @@ def load_opener(reference: str) -> Callable[[str], Store]:
     return found
 
 
-def load_app(reference: str) -> Target:
+def load_app(reference: str, *, close_factory: bool = True) -> Target:
     """Import the module, and call what it names unless that is the app already."""
     here = Path.cwd()
     module, made = _named("--app", "my_app.app:build", reference)
     if not isinstance(made, (AppSpec, Platform)):
         made = _made_by(reference, made)
-        if isinstance(made, Platform):
+        if close_factory and isinstance(made, Platform):
             _OPENED.append(made.close)
     file = getattr(module, "__file__", None)
     own = Path(file) if file else None

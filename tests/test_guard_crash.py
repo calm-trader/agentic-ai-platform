@@ -16,7 +16,7 @@ from causeway.contracts.store import ActionStatus
 from causeway.errors import ApprovalRequired, NotExecuted, OutcomeUnknown
 from causeway.runtime.workflow import RunStatus, WorkflowRunner
 from causeway.stores import SqliteStore
-from guard_kit import CLERK, LEND, REFUND, WORKLOAD, Desk, ToolLibrary
+from guard_kit import CLERK, CRASHED, LEND, REFUND, WORKLOAD, Desk, ToolLibrary
 from test_guard_run import LENDING
 
 HERE = Path(__file__).parent
@@ -27,7 +27,8 @@ def crash(
     folder: Path, moment: str, journey: str, open_store: Callable[[Path], SqliteStore]
 ) -> Desk:
     """Let a child die at ``moment``, then open what it left in this process."""
-    path = os.pathsep.join([str(HERE), str(HERE.parent / "src")])
+    # The digest follows imports. Give the child the same source roots as pytest.
+    path = os.pathsep.join([str(HERE), str(HERE.parent / "src"), str(HERE.parent)])
     done = subprocess.run(
         [sys.executable, str(HERE / "guard_crash_child.py"), str(folder), moment, journey],
         env={**os.environ, "PYTHONPATH": path},
@@ -88,7 +89,7 @@ def test_killed_with_an_approval_on_file(
     desk = crash(tmp_path, "waiting", "refund", open_store)
     (record,) = desk.store.actions()
     assert record.status is S.WAITING and desk.guard.recover() == ()
-    receipt = desk.guard.resume(record.intent.action_id, run_id="run_crash")
+    receipt = desk.guard.resume(record.intent.action_id, run_id=CRASHED)
     assert receipt.verified is True and desk.library.did("refund_deposit") == 1
 
 
@@ -114,7 +115,7 @@ def test_a_killed_workflow_continues_where_it_was(
     runner = WorkflowRunner(LENDING)
 
     def rejoin() -> object:
-        run = desk.platform.rejoin("run_crash", principal=CLERK, workload=WORKLOAD)
+        run = desk.platform.rejoin(CRASHED, principal=CLERK, workload=WORKLOAD)
         return runner.resume(run)
 
     if moment == "after the effect":

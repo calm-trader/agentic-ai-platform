@@ -174,8 +174,8 @@ def do_refund(desk: Desk, ready: Any) -> ExecutionReceipt:
 
 
 JOURNEYS = {
-    "lend_tool": (prepare_lend, do_lend, 8),
-    "refund_deposit": (prepare_refund, do_refund, 2),
+    "lend_tool": (prepare_lend, do_lend, 12),
+    "refund_deposit": (prepare_refund, do_refund, 4),
 }
 
 
@@ -236,7 +236,9 @@ def test_the_store_fails_at_each_write(desk: Desk, what: str, turn: int, trouble
 def test_the_table_of_writes_is_complete(tmp_path: Any) -> None:
     """If the guard writes more often one day, the test above must follow."""
     for prepare, act, count in JOURNEYS.values():
-        assert writes_in(lambda: Desk(WatchedMemory()), prepare, act) == count
+        # The last write only records time after the guard returned. Its failure
+        # is tested separately because the receipt is already on file.
+        assert writes_in(lambda: Desk(WatchedMemory()), prepare, act) == count + 1
 
 
 def test_an_approval_survives_a_store_that_blinked(desk: Desk) -> None:
@@ -460,27 +462,28 @@ def test_only_a_proposal_expires(desk: Desk, status: S) -> None:
     assert desk.status(action_id) is status
 
 
-def test_an_item_opened_just_before_the_action_was_lost_is_withdrawn(desk: Desk) -> None:
-    """The slow process had already put the question in the queue when the other one took
+def test_a_question_about_an_action_that_was_lost_is_never_put(desk: Desk) -> None:
+    """The slow process was about to put the question in the queue when the other one took
     the key. Nobody may be asked about an action that is over."""
-    opened, save = [], desk.store.save_approval
+    opened, move = [], desk.store.move_action
 
-    def another_takes_the_key(item: Any) -> None:
-        save(item)
-        opened.append(item)
-        if len(opened) == 1:
-            desk.wait(minutes=6)
-            with pytest.raises(ApprovalRequired):
-                desk.run().act("refund_deposit", REFUND, key="k")
+    def another_takes_the_key(action_id: str, *, approval: Any = None, **how: Any) -> Any:
+        if approval is not None:
+            opened.append(approval)
+            if len(opened) == 1:
+                desk.wait(minutes=6)
+                with pytest.raises(ApprovalRequired):
+                    desk.run().act("refund_deposit", REFUND, key="k")
+        return move(action_id, approval=approval, **how)
 
-    desk.store.save_approval = another_takes_the_key
+    desk.store.move_action = another_takes_the_key
     with pytest.raises(PolicyDenied) as caught:
         desk.run().act("refund_deposit", REFUND, key="k")
     assert (str(caught.value), caught.value.retryable) == ("unavailable", True)
     lost, kept = opened
     assert lost.action_id == caught.value.action_id
     assert [i.approval_id for i in desk.queue()] == [kept.approval_id]
-    with pytest.raises(ContractViolation, match="closed with its action"):
+    with pytest.raises(ContractViolation, match="there is no approval"):
         desk.vote(lost.approval_id)
     desk.vote(kept.approval_id)
     assert desk.guard.resume(kept.action_id, run_id=kept.run_id).verified is True

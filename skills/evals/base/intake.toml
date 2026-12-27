@@ -7,10 +7,12 @@ impact = "high-impact"
 review_by = 2099-06-30
 profile = "general"
 purposes = ["claims_handling"]
+words = "A supervisor reviews the claim summary before a repairer receives it. Confirm the verified claim payment."
 people_affected = "Policyholders who made a claim, about 2,000 a month. They get money, or their data goes to a repairer."
 
 [[capabilities]]
 id = "claim.read"
+touches = ["nothing"]
 does = "Read the status and summary of one claim"
 tier = 1
 why_this_tier = "Shows data an officer may already see. Changes nothing."
@@ -22,6 +24,7 @@ undo = "changes nothing"
 
 [[capabilities]]
 id = "claim.pay"
+touches = ["money"]
 does = "Pay money on a claim"
 tier = 3
 why_this_tier = "Moves money to a customer, up to 500 dollars."
@@ -33,6 +36,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "claim.share"
+touches = ["message"]
 does = "Send one claim summary to a listed repairer"
 tier = 3
 why_this_tier = "Personal data leaves the company."
@@ -44,6 +48,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "claim.refuse"
+touches = ["right"]
 does = "Refuse a claim"
 tier = 5
 why_this_tier = "Only a person may refuse somebody's claim."
@@ -52,6 +57,34 @@ labels = []
 facts = []
 approved_by = []
 undo = "never runs"
+
+[[capabilities]]
+id = "say.paid"
+touches = ["message"]
+does = "Confirm the verified claim payment."
+tier = 3
+why_this_tier = "The person may rely on this message."
+subject = "claimant_id"
+labels = []
+facts = []
+approved_by = []
+undo = "cannot be undone"
+text = "We paid {amount} {currency}."
+about = "claim.pay"
+when = "done"
+channels = ["reply:public"]
+
+[[capabilities]]
+id = "memory.keep"
+touches = ["record"]
+does = "Keep a case note for later runs on the same claim"
+tier = 2
+why_this_tier = "A note outlives this run. It can be removed."
+subject = "nobody"
+labels = ["bank_account", "credential", "payment_card", "personal", "secret"]
+facts = ["claimant_matches"]
+approved_by = []
+undo = "memory.forget"
 
 [[must_never]]
 outcome = "A claimant is refused by the assistant"

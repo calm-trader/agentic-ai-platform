@@ -1,10 +1,9 @@
 name: ci
 
+# A person starts it by hand, because each run can cost money. `make check` runs the same
+# checks on your own machine.
 on:
-  push:
-    branches: ["**"]
-  # For changes from a fork, which push nothing here.
-  pull_request:
+  workflow_dispatch:
 
 # The job reads the code and tests it. It never writes to the repository.
 permissions:

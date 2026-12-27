@@ -21,6 +21,13 @@ Write down what the team said. If they do not know, write `TBD`: the check stops
 open question on the page is worth more than your guess. Do not fill in an owner, an approver,
 an impact class or a tier for them. You may propose one and say why.
 
+Ask what people will be told, through which channel and who checks each claim. Record that in
+`words` and list every effect of each capability in `touches`.
+
+Include each `say.<id>` and each allowed `memory.keep` or `memory.forget` in the capability
+list. Ask which action proves each statement and which notes survive a run. Record the
+exact words, outcome and channels as shown in `references/intake-template.toml`.
+
 Challenge three answers in particular, because these are the ones people get wrong:
 
 - **People affected** means the people the outcome lands on. "Our staff" is nearly never all.
@@ -49,7 +56,7 @@ say where you doubt it, also when the script passes.
 ## Only a person can decide
 
 The owner agrees to the page: the impact class, the tiers, who approves, any outcome that only
-people prevent, and any exception for a write that nobody can undo (`references/questions.md`). When page and code differ, the owner says which one is right. Never edit
+people prevent, and any `no_person` waiver (`references/questions.md`). When page and code differ, the owner says which one is right. Never edit
 the intake to match the code on your own.
 
 ## Report

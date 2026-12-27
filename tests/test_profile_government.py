@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -13,18 +14,19 @@ import pytest
 import causeway
 import causeway.templates
 from causeway.contracts.action import ActionIntent, CredentialGrant
-from causeway.contracts.facts import Fact, FactRequest
+from causeway.contracts.facts import Fact, FactCondition, FactRequest
 from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
 from causeway.contracts.labels import Fallback
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import PolicyDenied
 from causeway.gateway.facts import answer
 from causeway.judgment.offline import OfflineSystemOne
 from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect, RuleQuery
 from causeway.profiles import load_profile
-from causeway.registry.capability import Capability, CapabilityResult
-from causeway.sdk.app import AppSpec, UseCase
+from causeway.registry.capability import ArgumentBindings, Capability, CapabilityResult
+from causeway.sdk.app import NOBODY, AppSpec, UseCase
 from causeway.sdk.platform import Platform
+from policy_kit import CASE_ID
 
 FILES = Path(causeway.__file__).parent / "profiles" / "government"
 INTERNAL = (
@@ -182,31 +184,31 @@ def note_taker(label: str, ran: list[str]) -> Platform:
         version="1",
         kind=PackKind.DOMAIN,
         owns_domains=frozenset({"notes"}),
-        rules=(Rule("file-note", RuleEffect.ALLOW, capabilities=frozenset({"note.file"})),),
+        rules=(Rule(
+            "file-note", RuleEffect.ALLOW, capabilities=frozenset({"note.file"}),
+            facts=(FactCondition("case.exists"),),
+        ),),
     )
     asked = {fact.name for rule in profile.guardrails.rules for fact in rule.facts}
+    note = Capability(
+        id="note.file", version="1", owner="Test Owner", domain="notes", summary="File a note",
+        touches=Touches.RECORD, risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
+        arguments=(CASE_ID,), bindings=ArgumentBindings(resource="case_id"),
+        labels=frozenset({label}), handler=handler,
+        verifier=lambda intent, result: True, compensation_capability="note.remove",
+    )
+    undo = replace(note, id="note.remove", summary="Remove a note",
+                   compensation_capability="note.file")
     return Platform.build(
         AppSpec(
+            tenants=frozenset({"t"}),
             name="notes",
+            version="1.0.0",
             profile=profile,
             use_case=UseCase("T-1", "Notes", "Test Owner", "high-impact", date(2027, 6, 30)),
-            capabilities=(
-                Capability(
-                    id="note.file",
-                    version="1",
-                    owner="Test Owner",
-                    domain="notes",
-                    summary="File a note",
-                    risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
-                    arguments=(),
-                    labels=frozenset({label}),
-                    handler=handler,
-                    verifier=lambda intent, result: True,
-                    irreversible=True,
-                ),
-            ),
+            capabilities=(note, undo),
             domain_packs=(pack,),
-            fact_providers=(SaysYes(frozenset(asked)),),
+            fact_providers=(SaysYes(frozenset(asked | {"case.exists"})),),
         ),
         judge=OfflineSystemOne(),
     )
@@ -224,8 +226,11 @@ def caseworker() -> Principal:
 
 def file_note(platform: Platform, purpose: str) -> None:
     workload = WorkloadIdentity("notes", "1", "sandbox", attested=True)
-    run = platform.begin(principal=caseworker(), workload=workload, purpose=purpose)
-    run.act("note.file", {}, key="note")
+    run = platform.begin(
+        principal=caseworker(), workload=workload, purpose=purpose,
+        capabilities=frozenset({"note.file"}), subject=NOBODY,
+    )
+    run.act("note.file", {"case_id": "r1"}, key="note")
 
 
 @pytest.mark.parametrize(
@@ -244,7 +249,8 @@ def test_a_label_stops_the_action(label: str, purpose: str, reason: str) -> None
     with pytest.raises(PolicyDenied) as refusal:
         file_note(platform, purpose)
     assert refusal.value.action_id is not None
-    assert platform.why(refusal.value.action_id, reader=caseworker(), reason="test") == reason
+    why = platform.why(refusal.value.action_id, reader=caseworker(), reason="test")
+    assert why.partition(": ")[0] == reason
     assert not ran
 
 
@@ -273,7 +279,7 @@ def test_the_same_note_is_filed_when_the_label_allows_it(label: str, purpose: st
     ],
 )
 def test_where_the_notice_facts_are_asked(purpose: str, held: bool) -> None:
-    """Anything that reaches the person needs them, except when serving that person. The
+    """A change to a right needs them, except when serving that person. The
     starter works there, so its README has to say so."""
     profile = load_profile("government")
     (rule,) = [
@@ -282,6 +288,7 @@ def test_where_the_notice_facts_are_asked(purpose: str, held: bool) -> None:
     purposes = [p.id for p in profile.purposes.all()]
     line = frozenset(p for p in purposes if profile.purposes.may_narrow(p, purpose))
     query = RuleQuery(
+        touches=frozenset({Touches.RIGHT}),
         capability="payment.suspend",
         domain="benefits",
         roles=frozenset(),
@@ -292,6 +299,174 @@ def test_where_the_notice_facts_are_asked(purpose: str, held: bool) -> None:
         risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
     )
     assert rule.matches(query) is held
+    assert not rule.matches(replace(query, touches=frozenset()))  # Tier alone is not enough.
     if not held:
         starter = Path(causeway.templates.__file__).parent / "government" / "README.md"
         assert f"`{purpose}` asks for none of them" in " ".join(starter.read_text().split())
+
+
+def test_requesting_evidence_is_not_a_determination() -> None:
+    profile = load_profile("government")
+    rule = next(rule for rule in profile.guardrails.rules
+                if rule.id == "gov-adverse-determination-due-process")
+    query = RuleQuery(
+        capability="evidence.request", domain="benefits", roles=frozenset(),
+        purpose="appeal_review", purpose_line=frozenset({"appeal_review"}),
+        labels=frozenset(), amount=None, risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
+        touches=frozenset({Touches.MESSAGE}),
+    )
+    assert not rule.matches(query)
+
+
+class Appeals:
+    names = frozenset({
+        "ai_use_authorized", "notice_states_reasons", "notice_states_appeal_rights",
+        "match_contest_period_closed", "match_independently_verified", "no_match_used",
+    })
+
+    def __init__(self, evidence: str) -> None:
+        self.evidence = evidence
+        self.asked: list[str] = []
+
+    def fetch(self, request: FactRequest) -> Fact | None:
+        self.asked.append(request.name)
+        if request.resource != "r40":
+            return None
+        if request.name.startswith("match_"):
+            return None
+        fact = answer(request, holds=True, source="appeals", ref="receipts-r40")
+        if request.name != "no_match_used":
+            return fact
+        if self.evidence == "wrong":
+            return replace(fact, request_digest="other")
+        if self.evidence == "expired":
+            return replace(fact, expires_at=request.at)
+        if self.evidence == "missing":
+            return None
+        return replace(fact, holds=self.evidence == "receipts")
+
+
+def appeal(files: Appeals, *more: FactCondition) -> Platform:
+    from causeway.contracts.human import ApprovalRequirement
+
+    restore = Capability(
+        id="appeal.restore", version="1", owner="Appeals", domain="agency",
+        summary="Restore a benefit", touches=Touches.RIGHT, irreversible=True,
+        arguments=(CASE_ID,), bindings=ArgumentBindings(resource="case_id"),
+        handler=lambda *_: CapabilityResult(external_ref="r40"),
+        verifier=lambda intent, result: result.external_ref == intent.resource,
+        reconciler=lambda *_: None,
+        approval=ApprovalRequirement("appeals", frozenset({"official"})),
+    )
+    allow = Rule("appeal", RuleEffect.ALLOW, capabilities=frozenset({restore.id}),
+                 purposes=frozenset({"appeal_review"}), facts=more)
+    pack = PolicyPack("agency", "1", PackKind.DOMAIN, (allow,), frozenset({"agency"}))
+    return Platform.build(AppSpec(
+        name="agency", version="1", profile=load_profile("government"),
+        use_case=UseCase("A-1", "Appeals", "Office", "high-impact", date.max),
+        capabilities=(restore,), domain_packs=(pack,), fact_providers=(files,),
+        tenants=frozenset({"t"}),
+    ))
+
+
+def clerk(platform: Platform) -> Any:
+    return platform.begin(
+        principal=caseworker(), workload=WorkloadIdentity("agency", "1", "sandbox", attested=True),
+        purpose="appeal_review", subject=NOBODY, capabilities=frozenset({"appeal.restore"}),
+    )
+
+
+def test_appeal_without_match() -> None:
+    from causeway.contracts.human import DecisionOutcome
+    from causeway.errors import ApprovalRequired
+
+    files = Appeals("receipts")
+    with appeal(files) as platform:
+        run = clerk(platform)
+        with pytest.raises(ApprovalRequired) as pause:
+            run.act("appeal.restore", {"case_id": "r40"}, key="rent")
+        official = replace(caseworker(), id="reviewer", roles=frozenset({"official"}))
+        item = platform.approvals.look(pause.value.approval_id, reader=official, reason="decide")
+        assert any("no_match_used" in fact for fact in item.packet.facts)
+        platform.approvals.vote(
+            approval_id=item.approval_id, approver=official, outcome=DecisionOutcome.APPROVED,
+            packet_digest=item.packet_digest, now=platform.clock(),
+        )
+        assert run.act("appeal.restore", {"case_id": "r40"}, key="rent").verified
+        assert not any(name.startswith("match_") for name in files.asked)
+
+
+@pytest.mark.parametrize("evidence", ["missing", "wrong", "expired", "match"])
+def test_no_match_needs_a_record(evidence: str) -> None:
+    with appeal(Appeals(evidence)) as platform:
+        run = clerk(platform)
+        with pytest.raises(PolicyDenied) as denied:
+            run.act("appeal.restore", {"case_id": "r40"}, key="rent")
+        why = platform.why(denied.value.action_id, reader=caseworker(), reason="test")
+        assert why.partition(": ")[0] == (
+            "fact_missing:match_contest_period_closed"
+        )
+        decision = platform.guard.simulate(
+            capability_id="appeal.restore", arguments={"case_id": "r40"},
+            delegation=run.delegation, facts={"ai_use_authorized": True},
+        )
+        assert "no_match_used" in decision.explanation
+
+
+def test_no_match_cannot_lift_a_separate_demand() -> None:
+    with appeal(Appeals("receipts"), FactCondition("match_independently_verified")) as platform:
+        with pytest.raises(PolicyDenied) as denied:
+            clerk(platform).act("appeal.restore", {"case_id": "r40"}, key="rent")
+        why = platform.why(denied.value.action_id, reader=caseworker(), reason="test")
+        assert why.partition(": ")[0] == (
+            "fact_missing:match_independently_verified"
+        )
+
+
+def test_a_desk_that_never_uses_matches() -> None:
+    from causeway.errors import ApprovalRequired
+
+    files = Appeals("receipts")
+    files.names = frozenset(name for name in files.names if not name.startswith("match_"))
+    with appeal(files) as platform, pytest.raises(ApprovalRequired):
+        clerk(platform).act("appeal.restore", {"case_id": "r40"}, key="rent")
+
+
+def test_notice_is_unconditional() -> None:
+    rules = load_profile("government").guardrails.rules
+    notice, match = [r for r in rules if r.source == "GOV-DP-01"]
+    assert notice.unless is None
+    assert {f.name for f in notice.facts} == {
+        "notice_states_reasons", "notice_states_appeal_rights"
+    }
+    assert match.unless == FactCondition("no_match_used")
+    assert match.purposes == notice.purposes and match.touches == notice.touches
+    assert {f.name for f in match.facts} == {
+        "match_independently_verified", "match_contest_period_closed"
+    }
+
+
+def test_missing_providers_name_both_paths() -> None:
+    from causeway.errors import ProfileViolation
+
+    files = Appeals("missing")
+    files.names -= {"no_match_used"}
+    with appeal(files):
+        pass
+    files.names -= {"match_contest_period_closed"}
+    with pytest.raises(ProfileViolation, match=r"match_contest_period_closed.*or.*no_match_used"):
+        appeal(files)
+
+
+def test_appeal_hint() -> None:
+    from causeway.evidence import events
+
+    with appeal(Appeals("missing")) as platform:
+        run = clerk(platform)
+        with pytest.raises(PolicyDenied) as denied:
+            run.act("appeal.restore", {"case_id": "r40"}, key="rent")
+        reason = platform.why(denied.value.action_id, reader=caseworker(), reason="Review")
+        event = next(e for e in platform.store.events(run_id=run.run_id)
+                     if e.event_type == events.POLICY_DENIED)
+        detail = platform.store.protected(event.protected_ref, reader=caseworker(), reason="Read")
+        assert "no_match_used" in reason and detail["detail"] in reason

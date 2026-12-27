@@ -9,13 +9,28 @@ model, so a model can never talk its way past them.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
+from ..contracts.identity import DataClass
 from ..contracts.labels import LabelScheme
 from ..contracts.policy import PublicCode
+from ..contracts.store import Store
 from ..errors import PolicyDenied
-from ..registry.capability import ArgumentSpec, ArgumentType, Capability
-from .detect import detect, detector_labels
+from .detect import Detector, detect, detector_labels, format_problem, link_host
+
+if TYPE_CHECKING:
+    from ..registry.capability import ArgumentSpec, Capability
+
+
+def outbound_marks(
+    store: Store, run_id: str, tenant: str, principal: str, subject_ref: str | None, now: datetime,
+) -> tuple[frozenset[str], DataClass]:
+    """Changing runs cannot shed what the same person has just read."""
+    labels = store.add_run_labels(run_id, frozenset())
+    level = store.raise_run_class(run_id)
+    earlier, highest = store.marks_since(tenant, principal, subject_ref, now - timedelta(hours=24))
+    return labels | earlier, max(level, highest, key=lambda item: item.rank)
 
 
 class ProtectionRefused(PolicyDenied):
@@ -34,13 +49,8 @@ class ProtectionRefused(PolicyDenied):
 
 
 def is_prose(spec: ArgumentSpec) -> bool:
-    """Whether an argument can carry sentences.
-
-    A string with no pattern can, whether or not its author remembered to say
-    ``free_text``, so forgetting the flag does not switch the detectors off.
-    """
-    text = spec.type in (ArgumentType.STRING, ArgumentType.STRING_LIST)
-    return spec.free_text or (text and spec.pattern is None)
+    """Whether an argument is declared as text."""
+    return spec.text is not None
 
 
 def check_arguments(
@@ -50,14 +60,16 @@ def check_arguments(
     labels: LabelScheme,
     *,
     detectors: Mapping[str, str] | None = None,
-) -> None:
+) -> frozenset[str]:
     """Refuse an argument that carries a label its specification does not accept.
 
     ``argument_labels`` comes from ``TokenVault.resolve_tree``. The detectors then
-    run over prose arguments. What they find belongs to the label with the same id
+    check prose and look for keys in ids. A hit belongs to the label with the same id
     as the detector, or the one ``detectors`` names, and is refused unless the
     argument accepts that label.
     """
+    from ..registry.capability import Text
+
     specs = {spec.name: spec for spec in capability.arguments}
     for name, found in argument_labels.items():
         spec = specs.get(name)
@@ -69,20 +81,37 @@ def check_arguments(
         for label_id in sorted(found):
             _accept(spec, label_id, labels)
 
+    detected: set[str] = set()
     label_for = detector_labels(labels, detectors)
     for name, spec in specs.items():
-        if name not in arguments or not is_prose(spec):
+        if name not in arguments:
             continue
         value = arguments[name]
         for text in value if isinstance(value, (list, tuple)) else (value,):
-            for hit in detect(str(text), context=name):
+            if spec.text is Text.FOR_A_PERSON and (problem := format_problem(str(text))):
+                raise ProtectionRefused(f"{name!r}: {problem}", reason_code="hidden_character")
+            hits = detect(str(text), context=name, keys_only=not is_prose(spec))
+            for hit in hits:
+                if hit.detector is Detector.LINK:
+                    host = link_host(str(text)[hit.start:hit.end].lower())
+                    if not host or not isinstance(spec.links, frozenset) or host not in spec.links:
+                        raise ProtectionRefused(
+                            f"{name!r}: host refused: leave out the link or list its host in links",
+                            reason_code="link_not_allowed",
+                        )
+            for hit in hits:
+                if hit.detector is Detector.LINK:
+                    continue
                 label = label_for(hit.detector)
                 if label is None:
                     raise ProtectionRefused(
-                        f"{name!r} contains a {hit.detector.value}, which has no label here",
+                        f"{name!r} contains a {hit.detector.value}, which has no label here: "
+                        "leave out the value",
                         reason_code="undeclared_identifier",
                     )
                 _accept(spec, label, labels)
+                detected.add(label)
+    return frozenset(detected)
 
 
 def _accept(spec: ArgumentSpec, label_id: str, labels: LabelScheme) -> None:
@@ -90,12 +119,14 @@ def _accept(spec: ArgumentSpec, label_id: str, labels: LabelScheme) -> None:
         # Accepting it in the specification does not help: the action record would
         # keep the value, and this data may not be kept.
         raise ProtectionRefused(
-            f"{spec.name!r} carries {label_id!r}, which may never be stored",
+            f"{spec.name!r} carries {label_id!r}, which may never be stored: "
+            "leave out the value",
             reason_code="label_not_storable",
         )
     if label_id not in spec.accepts_labels:
         raise ProtectionRefused(
-            f"{spec.name!r} does not accept {label_id!r}", reason_code="label_not_accepted"
+            f"{spec.name!r} does not accept {label_id!r}: leave out the value",
+            reason_code="label_not_accepted",
         )
 
 
@@ -124,11 +155,17 @@ def accepted_labels(capability: Capability) -> frozenset[str]:
     return capability.labels.union(*(spec.accepts_labels for spec in capability.arguments))
 
 
+def class_fits(capability: Capability, destination: str, needed: DataClass) -> bool:
+    ceiling = capability.class_for(destination)
+    return isinstance(ceiling, DataClass) and needed.rank <= ceiling.rank
+
+
 def check_egress(
     capability: Capability,
     destination: str | None,
     argument_labels: Mapping[str, frozenset[str]],
     run_labels: frozenset[str],
+    run_class: DataClass = DataClass.PUBLIC,
 ) -> None:
     """Refuse to send data somewhere the capability was not registered to send it.
 
@@ -136,9 +173,10 @@ def check_egress(
     clear. A model can restate what it read in words no pattern recognises, so once
     it has read a label, everything it writes is treated as carrying that label.
     Values that stayed tokens add nothing to the mark.
+    A statement carries only the slots checked when it was registered.
     """
     if destination is None:
-        if capability.destinations is not None:
+        if capability.destinations is not None and not capability.stays_inside:
             raise ProtectionRefused(
                 f"{capability.id!r} needs a destination", reason_code="destination_missing"
             )
@@ -156,9 +194,17 @@ def check_egress(
             f"{capability.id!r} may not send {sorted(carried - accepted)}",
             reason_code="egress_label_refused",
         )
+    if capability.compiled:
+        return
     if run_labels - accepted:
         raise ProtectionRefused(
             f"the run has read {sorted(run_labels - accepted)}, which {capability.id!r} "
             "may not send",
             reason_code="egress_run_label_refused",
+        )
+    if not class_fits(capability, destination, run_class):
+        raise ProtectionRefused(
+            f"{capability.id!r}: class refused: choose a destination cleared "
+            f"for {run_class.value}",
+            reason_code="egress_class_refused",
         )

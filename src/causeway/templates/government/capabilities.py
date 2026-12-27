@@ -10,16 +10,19 @@ from datetime import timedelta
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.human import ApprovalRequirement
+from causeway.contracts.identity import DataClass
 from causeway.contracts.limits import Limit, LimitScope
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import NotExecuted
 from causeway.registry.capability import (
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Text,
 )
 
 from .facts import Agency
@@ -36,7 +39,8 @@ def capabilities(agency: Agency) -> tuple[Capability, ...]:
         if claimant is None:
             raise NotExecuted("there is no such claimant")
         return CapabilityResult(
-            {"name": claimant.name, "missing": claimant.missing, "due": claimant.due}
+            {"name": claimant.name, "missing": claimant.missing, "due": claimant.due},
+            subject=claimant.id,
         )
 
     def send_letter(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
@@ -46,13 +50,18 @@ def capabilities(agency: Agency) -> tuple[Capability, ...]:
             # "it may have", and somebody has to look.
             raise NotExecuted("nothing was sent")
         agency.sent[key] = str(intent.arguments["body"])
+        return confirmation(key)
+
+    def confirmation(key: str) -> CapabilityResult:
         return CapabilityResult({"status": "sent"}, external_ref=f"letter/{key}")
 
     def letter_landed(intent: ActionIntent, result: CapabilityResult) -> bool:
         return agency.sent.get(intent.idempotency_key or "") == str(intent.arguments["body"])
 
-    def did_it_land(intent: ActionIntent, key: str | None) -> bool | None:
-        return (key or "") in agency.sent
+    def did_it_land(intent: ActionIntent, key: str | None) -> CapabilityResult | bool | None:
+        if key is None:
+            return None
+        return confirmation(key) if key in agency.sent else False
 
     return (
         Capability(
@@ -61,6 +70,7 @@ def capabilities(agency: Agency) -> tuple[Capability, ...]:
             owner="Director of Casework",
             domain="benefits",
             summary="Read which documents a claimant's case still needs",
+            touches=Touches.NOTHING,
             risk_tier=RiskTier.R1_INTERNAL_READ,
             arguments=(CLAIMANT,),
             bindings=ArgumentBindings(subject="claimant_id"),
@@ -80,6 +90,7 @@ def capabilities(agency: Agency) -> tuple[Capability, ...]:
             owner="Director of Casework",
             domain="benefits",
             summary="Send a claimant a letter asking for documents",
+            touches=Touches.MESSAGE,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 CLAIMANT,
@@ -89,13 +100,13 @@ def capabilities(agency: Agency) -> tuple[Capability, ...]:
                     ArgumentType.STRING,
                     "The letter",
                     max_length=600,
-                    free_text=True,
+                    text=Text.FOR_A_PERSON,
                     accepts_labels=RECORD,
                 ),
             ),
             bindings=ArgumentBindings(subject="claimant_id", destination="channel"),
-            destinations=frozenset({"portal"}),
-            outputs=(OutputSpec("status"),),
+            destinations={"portal": DataClass.RESTRICTED},
+            outputs=(OutputSpec("status", OPEN),),
             labels=RECORD,
             irreversible=True,
             limits=(Limit(LimitScope.SUBJECT, timedelta(days=1), max_count=3),),

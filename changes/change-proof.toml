@@ -1,0 +1,102 @@
+never = "A broken test, a different source path or an empty answer must never count as proof."
+harm = "A maintainer could accept a rule without evidence that it works."
+strength = 3
+why_not_stronger = "Only pytest can say what ran and why it failed."
+attacked = "An independent reviewer who did not write the change found that a fixture error could count as proof and a linked card could escape the tree. Both were repaired. The last look found nothing serious in the check for repeated calls."
+# Several calls under one test id do not tell us which case proved the rule.
+# Tell the author how to give each case its own id. Keep rejecting missing calls.
+
+ways_in = "does not apply: the local card command has no agent actions"
+
+[honest]
+"a test sees the changed value" = "tests/test_changes.py::test_small_proof"
+"a whole test includes the case that fails" = "tests/test_changes.py::test_whole_test_and_named_neighbour"
+"a source change with a card" = "tests/test_changes.py::test_a_commit_without_a_card_is_found"
+
+[later]
+repeated = "tests/test_changes.py::test_small_proof"
+restarted = "tests/test_changes.py::test_private_copy"
+stopped_half_way = "tests/test_changes.py::test_private_copy"
+waits_for_a_person = "does not apply: no proof waits for a person"
+two_releases = "tests/test_changes.py::test_private_copy"
+disposed = "tests/test_changes.py::test_private_copy"
+
+[silence]
+missing = "tests/test_changes.py::test_bad_card"
+unknown = "tests/test_changes.py::test_broken_call"
+part = ["tests/test_changes.py::test_subtest_advice", "tests/test_changes.py::test_no_evidence", "tests/test_changes.py::test_filtered_cases"]
+
+[same]
+"which file is inside the tree" = "tools.change:_inside"
+
+[settings]
+left_out = ["tests/test_changes.py::test_bad_card", "tests/test_changes.py::test_card_path"]
+cannot_work = [
+    "tests/test_changes.py::test_bad_guard",
+    "tests/test_changes.py::test_relative_guard",
+    "tests/test_changes.py::test_overlapping_quote",
+]
+
+[outside]
+real_form = ["tests/test_changes.py::test_broken_call", "tests/test_changes.py::test_subtest_advice"]
+odd_text = ["tests/test_changes.py::test_paths", "tests/test_changes.py::test_external_card"]
+fewer_rights = "tests/test_changes.py::test_skips_do_not_prove_a_guard"
+large = "does not apply: pytest reports are read in full"
+unsigned = "tests/test_changes.py::test_late_card"
+who_pays = "tests/test_changes.py::test_private_copy"
+
+[[guard]]
+file = "tools/change/_pytest_proof.py"
+line = "elif not isinstance(error, (AssertionError, pytest.fail.Exception, refusal)):"
+without = "elif False:"
+red = ["tests/test_changes.py::test_broken_call"]
+green = ["tests/test_changes.py::test_small_proof"]
+
+[[guard]]
+file = "tools/change/__init__.py"
+line = "baseline, out = _run(src, tests)"
+without = 'baseline, out = _run(ROOT / "src", tests)'
+red = ["tests/test_changes.py::test_same_import_path"]
+green = ["tests/test_changes.py::test_small_proof"]
+
+[[guard]]
+file = "tools/change/__init__.py"
+line = "if not names:"
+without = "if False:"
+red = ["tests/test_changes.py::test_bad_card[honest]"]
+green = ["tests/test_changes.py::test_small_proof"]
+
+[[guard]]
+file = "tools/change/__init__.py"
+line = 'if guard["line"] == guard["without"]:'
+without = "if False:"
+red = ["tests/test_changes.py::test_bad_guard[unchanged]"]
+green = ["tests/test_changes.py::test_small_proof"]
+
+[[guard]]
+file = "tools/change/__init__.py"
+line = "and path.resolve().is_relative_to(root)"
+without = "and True"
+red = ["tests/test_changes.py::test_paths"]
+green = ["tests/test_changes.py::test_small_proof"]
+
+[[guard]]
+file = "tools/change/__init__.py"
+line = 'status in ("A", "M") and is_card(name)'
+without = "is_card(name)"
+red = ["tests/test_changes.py::test_deleted_card"]
+green = ["tests/test_changes.py::test_late_card"]
+
+[[guard]]
+file = "tools/change/_pytest_proof.py"
+line = 'if any(error is fault for fault in _fixture_errors):'
+without = 'if False:'
+red = ["tests/test_changes.py::test_lazy_fixture[True]"]
+green = ["tests/test_changes.py::test_lazy_fixture[False]"]
+
+[[guard]]
+file = "tools/change/_results.py"
+line = 'if steps.count("call") > 1:'
+without = "if False:"
+red = ["tests/test_changes.py::test_subtest_advice"]
+green = ["tests/test_changes.py::test_whole_test_and_named_neighbour"]

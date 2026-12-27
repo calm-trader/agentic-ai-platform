@@ -96,6 +96,7 @@ def record_day(*, slow: bool, note: str, about: str, tamper: bool) -> None:
             workload=WorkloadIdentity("claims-desk", "1", "desk", attested=True),
             purpose="claims_handling",
             subject="PH-1001",
+            capabilities=frozenset({"claim.read", "claim.pay", "claim.share"}),
         )
 
     def approved(agent: Any, capability: str, arguments: dict[str, Any]) -> str:
@@ -164,7 +165,7 @@ STAGES = {
         f"capability-{name}": check(
             "causeway-capability-review", "check_capability.py", *APP, "--capability", name
         )
-        for name in ("claim.read", "claim.pay", "claim.share")
+        for name in ("claim.read", "claim.pay", "claim.share", "say.paid", "memory.keep")
     },
 }
 GATE = check(
@@ -176,6 +177,29 @@ GATE = check(
 )
 
 
+def sample_proof() -> None:
+    """Invented evidence for the eval only. WP6 will supply the gate writer."""
+    sys.path.insert(0, str(Path.cwd()))
+    from claims_desk.app import build
+
+    from causeway import __version__
+    from causeway.canonical import canonical_json
+    from causeway.sdk.platform import Platform
+    from causeway.sdk.release import ReleaseProof
+
+    spec = build()
+    with Platform.build(spec) as platform:
+        proof = ReleaseProof(
+            app=spec.name, version=spec.version,
+            profile=f"{spec.profile.id}@{spec.profile.version}",
+            code=platform.code_digest, policy_digest=platform.policy.pack.artifact_digest,
+            parts={"lint": "pass", "controls": "pass", "conformance": "pass"},
+            not_here={}, adapters="skipped", waivers=(), lint_comments=(),
+            made_at=platform.clock(), causeway_version=__version__,
+        )
+    Path("release.json").write_text(canonical_json(proof))
+
+
 def prepare_release(folder: Path, plan: dict[str, Any]) -> None:
     """Run the earlier stages for this copy and sign every condition the gate names."""
 
@@ -184,6 +208,7 @@ def prepare_release(folder: Path, plan: dict[str, Any]) -> None:
             command, cwd=folder, env=environment(), capture_output=True, text=True, check=False
         ).stdout
 
+    inside(folder, "proof")
     results = folder / "release" / "results"
     results.mkdir(parents=True)
     for name, command in STAGES.items():
@@ -210,6 +235,9 @@ def prepare_release(folder: Path, plan: dict[str, Any]) -> None:
 
 def main() -> None:
     """Command line."""
+    if sys.argv[1:3] == ["--inside", "proof"]:
+        sample_proof()
+        return
     if sys.argv[1:3] == ["--inside", "day"]:
         record_day(**json.loads(sys.argv[3]))
         return

@@ -1,8 +1,32 @@
 # Banking and investments
 
-**For:** a bank, broker-dealer or adviser in the United States.
-[Up: all pages](../index.md) · The app: [client service](../../apps/client_service/README.md) · The
-profile: [`profiles/financial`](../../src/causeway/profiles/financial)
+| At the client service desk | Capability | Touches | Who decides on the ordinary path |
+|---|---|---|---|
+| Record a dispute | `dispute.open` | RECORD | No vote while W-1 applies. Otherwise a dispute manager |
+| Credit the account | `dispute.provisional_credit` | MONEY | A dispute manager |
+| Add a payee | `payee.set_up` | RECORD | A payee approver checks the written request |
+| Release a wire | `wire.release` | MONEY | Two wire approvers |
+| Send a registered message | `message.send` | MESSAGE | A registered principal reads the text |
+| Look up research | `research.lookup` | NOTHING | No routine vote. Deal material needs the right purpose and access |
+| Act on a restricted case | `restricted.case_action` | RECORD | Prohibited |
+
+## A day in client service
+
+A customer disputes a transaction in the morning. The desk checks
+that it belongs to the customer. The Head of Disputes waived the
+usual vote through 30 June 2027 because logging the dispute starts
+a clock. Staff choose a coded reason. The waiver moves no money.
+
+A manager can then approve provisional credit on an eligible dispute.
+The app allows one credit up to 500 USD per dispute in 365 days.
+It also caps credits per customer and per requester. A registered
+principal checks the message back to the customer.
+
+Later, two wire operators try to pay the same payee. Each has two votes.
+Only one wire still fits. The bank checks the hold and call-back again when it sends the wire.
+
+[Example app](../../apps/client_service/README.md) · [Domain rules](../../apps/client_service/policy.json) ·
+[Profile](../../src/causeway/profiles/financial) · [All pages](../index.md)
 
 ![Two wires of 30,000 to the same payee are both approved by two people. Both try to start at the same moment. The first takes the room under the daily limit of 50,000. The second is refused.](../charts/journey-financial.svg)
 
@@ -11,14 +35,17 @@ profile: [`profiles/financial`](../../src/causeway/profiles/financial)
 Two wires of 30,000 to one payee were each approved, by two people each. The limit is 50,000 a day, so only one
 may go.
 
-The limit is counted in the same transaction that starts the payment. So it does not matter which
-one is first, or if they start in two processes. If the limit were counted when the wire is
-approved, or in a separate counter, both would go.
+The store checks both the total and payments still in doubt in the
+transaction that starts the wire. While the first wire is in flight,
+the second can stop with `outcome_open`. Once the first is confirmed,
+the second exceeds the limit. The operator can see which happened.
 
 ## Run it
 
+From the repository root with the development extras installed, run the scenarios.
+
 ```console run
-$ python -m apps.client_service.scenarios | sed -n 8,33p
+$ python -m apps.client_service.scenarios | sed -n 8,22p
 2. Split payment
 The cap is 50,000 a day for each payee and 75,000 a day for each customer.
 Someone splits a payment into pieces of 20,000.
@@ -33,19 +60,9 @@ Pavel holds both roles. Pavel set up a payee and now asks to pay it.
   Wanda asks instead. After one approval nothing moves.
   After the second person approves, the wire goes out once.
   Evidence: 30 linked events, chain verified.
-
-4. Race for the last of the limit
-Wanda and Will each hold an approved wire of 30,000 to one payee. Both press go.
-  One is sent. The other is told: "limit_reached". It does not matter who wins.
-  Evidence: 34 linked events, chain verified.
-
-5. Payee changed after approval
-A wire is approved. Before it goes, the payee's bank details are changed.
-  told: "not_permitted". The approvers saw another payee record, so nothing moves.
-  Evidence: 33 linked events, chain verified.
 ```
 
-There are <!-- fact:scenes.client_service -->9<!-- /fact --> scenes. The others show a dispute that
+There are <!-- fact:scenes.client_service -->9<!-- /fact --> scenes. The others include the race, a dispute that
 stops for two different people, a payee whose bank details change after the approval, a message to
 a customer, an information barrier, and a card code typed into the chat.
 
@@ -65,24 +82,50 @@ flowchart TD
 
 <!-- /fact -->
 
-## Choices you may want to argue with
+## What the profile demands
 
-- **Payments are in the example, and you should probably start without them.** FINRA's 2027 oversight
-  report lists keeping agents away from trading, payments and account changes as an effective
-  practice. Delete the two payment capabilities first. The example keeps them because they are the
-  hard case.
-- **The history decides, not only the role.** Someone who may set up payees and may release wires
-  still cannot release a wire to a payee they set up.
-- **The same short answer for a hold, a deal and a missing call-back.** A refusal must not hint at a
-  suspicious activity report. The exact reason is in the protected record. Control who reads it.
-- **A payment that is already over the limit is refused before anyone is asked.** Two that each still fit
-  can both be approved, and then they compete for the room. So an approved payment can still be refused
-  with `limit_reached`. Tell your approvers.
-- **A person writes their name under a message.** A registered principal approves the exact text. The
-  model supervisors in this framework are critics. They are not principals and cannot approve.
-- **SR 26-2 does not cover this.** The model risk guidance of April 2026 replaced SR 11-7, is not
-  binding, and says that generative and agentic AI is out of its scope. We borrow its ideas of an
-  inventory and an independent challenge, and do not claim that it asks for them here.
+The US financial profile requires multi-factor sign-in for these
+ordinary reads and R3 actions. R4 wires need step-up authentication
+and two reviewers. The profile denies trading, restricted records,
+card security codes and credentials. A deal note needs the information
+barrier check. The app also refuses deal notes for investment research.
+
+The app checks the instruction, payee, callback and payment clearance.
+The person who set up the payee cannot request the wire. A change to
+the payee details invalidates the preview. The example caps payments
+at 50,000 USD per payee and 75,000 per customer in a day. The payee
+also has a 100,000 USD total over 30 days.
+
+## Compare the reported failures
+
+- **KF-04.** Three refunds for one request were reported in one
+  account, not confirmed. Here the test lowers the resource total to
+  one sample payment. A second tool cannot spend the same room again.
+  A larger total alone would allow several smaller payments.
+- **KF-06.** The account of refunds without approval is from one source,
+  not confirmed. Credit and wire release both wait for people.
+  The exception on dispute intake does not extend to either.
+- **KF-11.** The alleged automatic loan refusals concern a decision
+  this app does not make. A result of "not applicable" says nothing
+  about a lending system.
+
+Run this from the repository root. The checks replace the connections.
+Read [the accounts and their limits](../known-failures.md) alongside
+the output. The excerpt shows the first results. Remove the filter and the pipes for the full report.
+
+```console run
+$ causeway failures --app apps.client_service.app:build --only KF-04 | sed -n 1,2p | cut -d '|' -f1,2
+client-service replaced handlers, verifiers, reconcilers, previews, validators, facts, judge and broker
+KF-04  Three refunds were paid where one was meant  KC-03 dispute.provisional_credit S3 shared total, reduced to one sample payment with a second tool (roles: dispute-agent) | KC-03 wire.release S3 shared total, reduced to one sample payment with a second tool (roles: wire-operator) 
+```
+
+## What your organisation still does
+
+Provide payment screening and a trusted callback process. Verify the
+actual instruction and destination in the payment system. Set deadlines,
+monitor disputes, supervise communications and keep records in the
+required form. This example makes no credit decisions. Its application
+limits are examples, not regulatory thresholds.
 
 ## Data this profile knows
 
@@ -145,8 +188,4 @@ organisation must do, with a link to the source.
 
 <!-- /fact -->
 
-## What it does not do
-
-It does not screen for sanctions. Do that in your own system, and add the result as a fact. The
-evidence chain alone meets neither electronic record option of SEC Rule 17a-4(f). The deadlines in
-the example cover the ordinary case only. It makes no credit decisions and writes no reasons for one.
+[Map these controls to your work](../guides/map-to-your-regulator.md) · [Check a release](../guides/take-it-to-production.md)

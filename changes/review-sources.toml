@@ -1,0 +1,81 @@
+never = "The review packet must never substitute the agent's account for the run's own reading history."
+harm = "A reviewer could miss the source of a recommendation."
+strength = 3
+why_not_stronger = "The pages and notes are known only after the run reads them."
+attacked = "not yet"
+
+[honest]
+"duplicate reads appear once and a fresh run starts empty" = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+"a task note remembers its pages" = "tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"
+
+[ways_in]
+act = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+workflow = "does not apply: workflow steps use the same run id and recorded read events"
+adapters = "does not apply: a tool reader has the same action events and no independent source list"
+other_run = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+undo = "does not apply: an undo receives a new packet built from its own run"
+person = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+
+[later]
+repeated = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+restarted = "tests/test_package1.py::test_packet_after_restart"
+stopped_half_way = "tests/test_guard_stuck.py::test_a_question_is_put_with_its_event_or_not_at_all"
+waits_for_a_person = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+two_releases = "does not apply: the packet is a snapshot at request time and does not consult a later release"
+disposed = "tests/test_package1.py::test_receipt_disposal"
+
+[silence]
+missing = "tests/test_package1.py::test_missing_note"
+unknown = "tests/test_package1.py::test_packet_after_restart"
+part = "tests/test_security_team.py::test_much_reading_cannot_push_a_page_out_of_the_packet"
+
+[same]
+"which reads preceded this request" = "causeway.sdk.platform:_read_before"
+"which page does the tag denote" = "causeway.knowledge.retrieval:_names"
+
+[settings]
+left_out = "does not apply: an empty source list needs no declaration"
+cannot_work = "tests/test_retrieval_gateway.py::test_a_badly_described_record_is_refused_at_ingest"
+
+[outside]
+real_form = "tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"
+odd_text = "tests/test_security_team.py::test_a_page_with_a_hidden_instruction_is_refused"
+fewer_rights = "tests/test_retrieval_gateway.py::test_each_condition_alone_hides_a_chunk"
+large = "tests/test_security_team.py::test_much_reading_cannot_push_a_page_out_of_the_packet"
+unsigned = "tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"
+who_pays = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "read_before=self.read_before(attempt.act.run_id, attempt.act.tenant),"
+without = "read_before=(),"
+red = ["tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"]
+green = ["tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "shown[half:-half] = [f\"and {more} in between\"]"
+without = "shown = shown[-MAX_SOURCES:]"
+red = ["tests/test_security_team.py::test_much_reading_cannot_push_a_page_out_of_the_packet"]
+green = ["tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"]
+
+[[guard]]
+file = "src/causeway/knowledge/memory.py"
+line = "sources=self._read_before(body.run_id, body.tenant),"
+without = "sources=(),"
+red = ["tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"]
+green = ["tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"]
+
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = 'known.get(tag, "a page that is no longer loaded")'
+without = 'known.get(tag, tag)'
+red = ["tests/test_package1.py::test_packet_after_restart"]
+green = ["tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "elif event.event_type == events.MEMORY_READ and event.payload[\"returned_count\"]:"
+without = "elif event.event_type == events.MEMORY_READ:"
+red = ["tests/test_package1.py::test_missing_note"]
+green = ["tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"]

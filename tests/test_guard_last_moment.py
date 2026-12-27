@@ -5,7 +5,6 @@ Each test is one finding, with the honest use next to it that has to keep workin
 
 from __future__ import annotations
 
-import json
 import threading
 from collections.abc import Callable
 from dataclasses import replace
@@ -25,16 +24,16 @@ from causeway.evidence import events
 from causeway.human.decisions import DEFAULT_VALIDITY
 from causeway.policy.pack import Rule, RuleEffect
 from causeway.registry.capability import (
+    OPEN,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
 )
-from causeway.stores import SqliteStore, codec
+from causeway.stores import SqliteStore
 from guard_kit import (
     AUDITOR,
-    LEAD,
     LEND,
     NOTICE,
     READ,
@@ -69,7 +68,7 @@ def shows_a_name(item: Capability) -> Capability:
     def handler(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         return CapabilityResult({"name": NAME, "note": "card 4111 1111 1111 1111", "n": 7})
 
-    outputs = (OutputSpec("name", "personal"), OutputSpec("note"), OutputSpec("n"))
+    outputs = (OutputSpec("name", "personal"), OutputSpec("note", OPEN), OutputSpec("n", OPEN))
     return replace(item, handler=handler, outputs=outputs)
 
 
@@ -123,8 +122,10 @@ def test_an_answer_settled_later_is_masked_too(
         desk.run().act("lend_tool", LEND, key="k")
     after = Desk(open_store(tmp_path / "s.db"), **how)
     after.library.remembers = lambda there: True
-    receipt = after.guard.reconcile(unsure.value.action_id)
-    assert NAME not in str(receipt.output) and "4111" not in str(receipt.output)
+    with pytest.raises(OutcomeUnknown, match="landed") as closed:
+        after.guard.reconcile(unsure.value.action_id)
+    assert NAME not in str(closed.value) and "4111" not in str(closed.value)
+    assert after.store.action(unsure.value.action_id).receipt.verified is False
 
 
 # -- C4: a helper that holds less does not finish what a wider one asked for --------
@@ -184,12 +185,12 @@ def test_without_an_approval_nobody_read_anything(desk: Desk) -> None:
 
 
 @pytest.mark.parametrize(
-    ("now", "still_good"),
+    "now",
     [
-        (ApprovalRequirement("desk-leads", frozenset({"lead"}), quorum=2), False),
-        (ApprovalRequirement("desk-leads", frozenset({"director"})), False),
-        (ApprovalRequirement("desk-leads", frozenset({"lead", "director"})), True),
-        (ApprovalRequirement("other-queue", frozenset({"lead"})), True),
+        ApprovalRequirement("desk-leads", frozenset({"lead"}), quorum=2),
+        ApprovalRequirement("desk-leads", frozenset({"director"})),
+        ApprovalRequirement("desk-leads", frozenset({"lead", "director"})),
+        ApprovalRequirement("other-queue", frozenset({"lead"})),
     ],
     ids=["two people", "somebody else", "more may approve", "another queue"],
 )
@@ -197,7 +198,6 @@ def test_an_old_yes_counts_only_under_todays_approval_rule(
     tmp_path: Path,
     open_store: Callable[[Path], SqliteStore],
     now: ApprovalRequirement,
-    still_good: bool,
 ) -> None:
     desk = Desk(open_store(tmp_path / "s.db"))
     _, pause = desk.approved()
@@ -205,10 +205,8 @@ def test_an_old_yes_counts_only_under_todays_approval_rule(
         open_store(tmp_path / "s.db"),
         change=fields_only("refund_deposit", lambda item: replace(item, approval=now)),
     )
-    if still_good:
-        assert today.resume(pause).verified is True
-        return
-    assert today.refused(lambda: today.resume(pause)) == "stale_decision"
+    assert today.refused(lambda: today.resume(pause)) == "stale_code"
+    assert not today.library.landed
     assert today.status(pause.action_id) is S.STALE
     # The key is free, so it can be asked under the new rule.
     _, again = today.waiting()
@@ -238,7 +236,7 @@ def releases_fields(item: Capability) -> Capability:
         item,
         arguments=(*item.arguments, asked),
         bindings=replace(item.bindings, fields="fields"),
-        outputs=(OutputSpec("reference"), *(OutputSpec(name) for name in names)),
+        outputs=(OutputSpec("reference", OPEN), *(OutputSpec(name, OPEN) for name in names)),
     )
 
 
@@ -270,7 +268,11 @@ def test_a_disclosure_names_only_the_fields_that_were_allowed(
         desk.resume(pause)
     if outcome == "restarted":
         desk.guard.recover()
-    desk.guard.reconcile(pause.action_id)
+    if outcome == "unverified":
+        with pytest.raises(OutcomeUnknown, match="landed"):
+            desk.guard.reconcile(pause.action_id)
+    else:
+        desk.guard.reconcile(pause.action_id)
     assert told(desk) == [(False, ["name"]), (True, ["name"])]
 
 
@@ -289,7 +291,8 @@ def test_what_the_handler_says_it_sent_is_still_known_when_it_is_settled(store: 
     desk.library.confirms = False
     with pytest.raises(OutcomeUnknown):
         desk.resume(pause)
-    desk.guard.reconcile(pause.action_id)
+    with pytest.raises(OutcomeUnknown, match="landed"):
+        desk.guard.reconcile(pause.action_id)
     assert told(desk) == [(False, ["name"]), (True, ["name"])]
 
 
@@ -477,29 +480,6 @@ def test_the_decision_on_the_receipt_is_in_the_record(desk: Desk) -> None:
     assert grounds["effect"] == "review" and grounds["obligations"] and grounds["signals"]
 
 
-# -- records from before ------------------------------------------------------------
-
-
-def test_a_waiting_action_from_before_these_fields_still_finishes(desk: Desk) -> None:
-    _, pause = desk.approved()
-    with desk.store._transaction() as db:
-        (text,) = db.execute(
-            "SELECT body FROM actions WHERE action_id = ?", (pause.action_id,)
-        ).fetchone()
-        body = json.loads(text)
-        for name in ("approvers", "released", "clear_labels"):
-            del body["fields"][name]
-        db.execute(
-            "UPDATE actions SET body = ? WHERE action_id = ?",
-            (json.dumps(body), pause.action_id),
-        )
-    old = desk.store.action(pause.action_id)
-    assert (old.approvers, old.released, old.clear_labels) == ((), None, None)
-    assert codec.loads(codec.dumps(old), type(old)) == old
-    receipt = desk.resume(pause)
-    assert receipt.verified and desk.store.action(pause.action_id).approvers == (LEAD.id,)
-
-
 def test_a_helper_does_not_finish_it_by_asking_before_it_waits(desk: Desk) -> None:
     """While the first request is still being checked, a repeat must not get hold of its id."""
     run = desk.run()
@@ -528,7 +508,7 @@ def test_what_an_agent_typed_is_not_confirmed_when_it_is_masked_again(
         def handler(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
             return CapabilityResult({"said": f"noted: {intent.arguments['remark']}"})
 
-        return replace(item, handler=handler, outputs=(OutputSpec("said"),))
+        return replace(item, handler=handler, outputs=(OutputSpec("said", OPEN),))
 
     how: dict[str, Any] = {"profile": plain_profile(), "change": fields_only("lend_tool", says)}
     desk = Desk(open_store(tmp_path / "s.db"), **how)
@@ -545,3 +525,368 @@ def test_what_an_agent_typed_is_not_confirmed_when_it_is_masked_again(
     again.act("read_member", READ)
     for who, ask in asks.items():
         assert again.act("lend_tool", ask, key=who).output == {"said": f"noted: for {who}"}
+
+
+def test_a_new_build_ends_what_waits(desk: Desk) -> None:
+    _, pause = desk.approved()
+    desk = Desk(desk.store, desk.library, change=lambda cap: replace(cap, summary="Revised"))
+    assert desk.refused(lambda: desk.resume(pause)) == "stale_code"
+    assert "propose the action again" in detail(desk, events.ACTION_STALE)["detail"]
+    assert desk.status(pause.action_id) is S.STALE
+    assert not desk.broker.minted
+
+
+def test_the_same_build_again_keeps_it(desk: Desk) -> None:
+    _, pause = desk.approved()
+    intent = desk.store.action(pause.action_id).intent
+    assert intent.build == desk.platform.code_digest.all
+    assert intent.digest != replace(intent, build="second").digest
+    again = Desk(desk.store, desk.library)
+    begin = desk.store.begin_action
+    starts = []
+
+    def start(*args: Any, **how: Any) -> Any:
+        starts.append(how["conditions"].build)
+        return begin(*args, **how)
+
+    desk.store.begin_action = start
+    assert again.resume(pause).build == intent.build
+    assert starts == [intent.build]
+
+
+def test_the_waiver_goes_with_the_start(store: Any) -> None:
+    from causeway.policy import NoPerson
+    from guard_kit import NOW
+
+    waiver = NoPerson("W-1", "send_notice", "Desk lead", "Staff approved this letter", NOW.date())
+    desk = Desk(store, waivers=(waiver,))
+    begin = store.begin_action
+    starts = []
+
+    def start(*args: Any, **how: Any) -> Any:
+        starts.append(how["conditions"].waiver_ends_at)
+        return begin(*args, **how)
+
+    store.begin_action = start
+    desk.run().act("send_notice", NOTICE, key="notice")
+    assert starts == [waiver.ends_at]
+    assert desk.events(events.ACTION_STARTED)[0].payload["waiver"] == "W-1"
+
+
+def test_resource_amounts_use_the_shared_total(desk: Desk) -> None:
+    _, pause = desk.waiting()
+    intent = desk.store.action(pause.action_id).intent
+    cap = desk.guard._registry.get("refund_deposit")
+    subject, resource = desk.guard._limit_checks(cap, intent)
+    assert subject.capability == "refund_deposit"
+    assert resource.capability is None
+
+
+def test_every_destination_must_fit_the_declared_labels(store: Any) -> None:
+    from causeway.errors import ConfigurationError
+
+    def share(cap: Capability) -> Capability:
+        return replace(cap, labels=frozenset({"personal"}))
+
+    with pytest.raises(ConfigurationError, match=r"letter.*raise the channel class to restricted"):
+        Desk(store, change=fields_only("send_notice", share))
+
+
+def test_clear_data_needs_a_cleared_destination(store: Any) -> None:
+    from causeway.contracts.identity import DataClass
+
+    def share(cap: Capability) -> Capability:
+        member, channel, letter = cap.arguments
+        return replace(cap, arguments=(member, channel, replace(
+            letter, accepts_labels=frozenset({"personal"}),
+        )), destinations={"letter": DataClass.PUBLIC, "member-portal": DataClass.RESTRICTED})
+
+    desk = Desk(store, change=fields_only("send_notice", share))
+    assert desk.refused(lambda: desk.run().act("send_notice", NOTICE, key="letter")) == (
+        "egress_class_refused"
+    )
+    desk.waiting("send_notice", dict(NOTICE, channel="member-portal"), key="portal")
+
+
+def test_a_label_seen_in_clear_raises_the_class(store: Any) -> None:
+    from causeway.contracts.identity import DataClass
+    from causeway.registry.capability import Text
+
+    def share(cap: Capability) -> Capability:
+        note = ArgumentSpec("note", ArgumentType.STRING, "Optional note", required=False,
+                            text=Text.FOR_A_PERSON, max_length=120,
+                            accepts_labels=frozenset({"personal"}))
+        return replace(cap, arguments=(*cap.arguments, note),
+                       destinations={"letter": DataClass.PUBLIC,
+                                     "member-portal": DataClass.RESTRICTED})
+
+    desk = Desk(store, change=fields_only("send_notice", share), profile=plain_profile(),
+                agent_model="offline-judge")
+    read = desk.run().act("read_member", READ)
+    assert read.output["name"] == NAME
+    assert desk.refused(lambda: desk.run().act("send_notice", NOTICE, key="public")) == (
+        "egress_class_refused"
+    )
+    desk.waiting("send_notice", dict(NOTICE, channel="member-portal"), key="portal")
+
+
+def address_book(cap: Capability) -> Capability:
+    from causeway.contracts.identity import DataClass
+
+    if cap.id == "lend_tool":
+        *other, days, address = cap.arguments
+        return replace(cap, arguments=(*other, replace(days, names_party=False),
+                                       replace(address, holds_address=True)))
+    if cap.id == "send_notice":
+        return replace(cap, labels=frozenset({"personal"}),
+                       destinations={"letter": DataClass.RESTRICTED,
+                                     "member-portal": DataClass.RESTRICTED})
+    return cap
+
+
+@pytest.mark.parametrize("previous", [False, True])
+def test_return_without_address(store: Any, previous: bool) -> None:
+    check_return(store, previous=previous, updated=False)
+
+
+@pytest.mark.parametrize("hours", [1, 80])
+def test_real_restoration(store: Any, hours: int) -> None:
+    check_return(store, previous=True, updated=True, hours=hours)
+
+
+def check_return(store: Any, *, previous: bool, updated: bool, hours: int = 80) -> None:
+    from causeway.errors import ContractViolation
+    from guard_kit import CLERK, OTHER_CLERK, SELL
+
+    desk = Desk(store, change=address_book)
+    if previous:
+        desk.run().act("lend_tool", dict(LEND, remark="4 Mill Lane"), key="first")
+    desk.wait(hours=hours)
+    clerk = replace(CLERK, authenticated_at=desk.now)
+    args = dict(LEND, tool_id="T-043")
+    if updated:
+        args["remark"] = "5 Mill Lane"
+    desk.run(clerk).act("lend_tool", args, key="second")
+    desk.wait(minutes=3)
+    other = replace(OTHER_CLERK, authenticated_at=desk.now)
+    desk.run(other).act("take_back", dict(SELL, tool_id="T-043"), key="return")
+    desk.wait(minutes=1)
+    _, pause = desk.waiting(run=desk.run(clerk))
+    item = store.approval(pause.approval_id)[0]
+    # Either direction can put back the address, even if this loan omitted it.
+    assert len(item.address_changes) == 2 + int(previous and hours < 72)
+    with pytest.raises(ContractViolation, match="conflicting step"):
+        desk.vote(pause.approval_id, other)
+
+
+def test_new_address_overrides_a_waiver_until_expiry(store: Any) -> None:
+    from datetime import date
+
+    from causeway.errors import ContractViolation
+    from causeway.policy import NoPerson
+    from guard_kit import CLERK, OTHER_CLERK
+
+    waiver = NoPerson("W-1", "send_notice", "Desk lead",
+                      "Staff approved this letter", date(2026, 5, 10))
+    before = Desk(store, change=address_book, waivers=(waiver,))
+    before.run(OTHER_CLERK).act("lend_tool", dict(LEND, remark="4 Mill Lane"), key="move")
+    desk = Desk(store, change=lambda cap: replace(address_book(cap), version="2"),
+                waivers=(waiver,))
+    desk.wait(minutes=3)
+    _, pause = desk.waiting("send_notice", NOTICE)
+    item = store.approval(pause.approval_id)[0]
+    assert item.packet.facts[0] == (
+        f"The address on file was changed 3 minutes ago by {OTHER_CLERK.id}"
+    )
+    with pytest.raises(ContractViolation, match="conflicting step"):
+        desk.vote(pause.approval_id, OTHER_CLERK)
+    desk.vote(pause.approval_id)
+    desk.resume(pause)
+    desk.run().act("take_back", dict(READ, tool_id="T-042"), key="undo")
+    _, pause = desk.waiting("send_notice", NOTICE, key="restored")
+    assert len(store.approval(pause.approval_id)[0].address_changes) == 2
+    desk.run().act("lend_tool", dict(LEND, remark="5 Mill Lane"), key="again")
+    desk.wait(hours=72)
+    desk.run(replace(CLERK, authenticated_at=desk.now)).act("send_notice", NOTICE, key="later")
+
+
+def test_an_undo_declared_later_restores_the_old_address(store: Any) -> None:
+    from causeway.contracts.risk import RiskTier
+    from guard_kit import OTHER_CLERK
+
+    def once(cap: Capability) -> Capability:
+        cap = address_book(cap)
+        return cap if cap.id != "lend_tool" else replace(
+            cap, compensation_capability=None, irreversible=True,
+            risk_tier=RiskTier.R3_CUSTOMER_IMPACT)
+
+    before = Desk(store, change=once)
+    _, pause = before.approved("lend_tool", dict(LEND, remark="4 Mill Lane"),
+                               run=before.run(OTHER_CLERK))
+    before.resume(pause)
+    desk = Desk(store, change=address_book)
+    _, pause = desk.waiting(key="before")
+    assert store.approval(pause.approval_id)[0].address_changes
+    desk.run().act("take_back", dict(READ, tool_id="T-042"), key="undo")
+    _, pause = desk.waiting(key="after")
+    assert len(store.approval(pause.approval_id)[0].address_changes) == 2
+
+
+def test_a_renamed_return_restores_the_old_address(store: Any) -> None:
+    from guard_kit import OTHER_CLERK
+    from test_repeats import rename
+
+    desk = Desk(store, change=address_book)
+    desk.run(OTHER_CLERK).act("lend_tool", dict(LEND, remark="4 Mill Lane"), key="move")
+    pay = frozenset({"refund_deposit"})
+    run = rename(desk, take_back="give_back")
+    _, pause = desk.waiting(run=desk.run(capabilities=pay), key="before")
+    assert store.approval(pause.approval_id)[0].address_changes
+    run.act("give_back", dict(READ, tool_id="T-042"), key="undo")
+    _, pause = desk.waiting(run=desk.run(capabilities=pay), key="after")
+    assert len(store.approval(pause.approval_id)[0].address_changes) == 2
+
+
+def test_new_address_after_the_vote_stops_payment(store: Any) -> None:
+    from guard_kit import OTHER_CLERK
+
+    desk = Desk(store, change=address_book)
+    _, pause = desk.approved()
+    other = desk.run(OTHER_CLERK)
+
+    def move() -> None:
+        desk.broker.when_asked = lambda: None
+        other.act("lend_tool", dict(LEND, remark="4 Mill Lane"), key="move")
+
+    desk.broker.when_asked = move
+    with pytest.raises(PolicyDenied) as denied:
+        desk.resume(pause)
+    assert desk.why(denied.value.action_id) == "stale_decision"
+    assert desk.library.did("lend_tool") == 1
+    assert not desk.library.did("refund_deposit")
+
+
+def test_confirmed_disclosure(store: Any) -> None:
+    from causeway.evidence import history_for
+    from guard_kit import CLERK
+
+    def sends(item: Capability) -> Capability:
+        return replace(item, reconciler=lambda i, k: CapabilityResult(disclosed=("deadline",)))
+
+    demand = rule("tell", "send_notice", obligations=frozenset({Obligation.RECORD_DISCLOSURE}))
+    desk = Desk(store, rules=(demand,), change=fields_only("send_notice", sends))
+    store._clock = lambda: desk.now
+    _, pause = desk.approved("send_notice", NOTICE)
+    desk.library.after = raising(TimeoutError())
+    with pytest.raises(OutcomeUnknown):
+        desk.resume(pause)
+    first, = desk.events(events.DISCLOSURE_RECORDED)
+    assert first.subject_ref
+    assert "may_have_been_disclosed" in {e.kind for e in history_for(store, first.subject_ref)}
+    desk.wait(hours=1)
+    assert desk.guard.reconcile(pause.action_id).verified
+    _, confirmed = desk.events(events.DISCLOSURE_RECORDED)
+    assert told(desk)[1] == (True, ["deadline"]) and first.recorded_at < confirmed.recorded_at
+    history = history_for(store, first.subject_ref)
+    entry, = [e for e in history if "disclosed" in e.kind]
+    assert entry.kind == "disclosed" and entry.at == first.recorded_at
+    assert entry.protected_ref == confirmed.protected_ref
+    assert [e.kind for e in history if e.on_behalf_of == CLERK.id and "accessed" in e.kind] == [
+        "accessed"
+    ]
+    assert desk.library.did("send_notice") == 1
+
+
+def late_lookup(
+    store: Any, names: tuple[str, ...], pending: bool, *, settled: bool = False,
+) -> Desk:
+    answers = iter((True, CapabilityResult({"email": "mailbox"}, disclosed=names), True))
+    verdicts = iter((None, None if pending else True, True))
+
+    def sends(cap: Capability) -> Capability:
+        return replace(releases_fields(cap), reconciler=lambda i, k: next(answers),
+                       verifier=lambda i, r: next(verdicts))
+
+    demand = rule("tell", "send_notice", obligations=frozenset({Obligation.RECORD_DISCLOSURE}))
+    desk = Desk(store, rules=(demand,), change=fields_only("send_notice", sends))
+    _, pause = desk.approved("send_notice", NOTICE)
+    desk.library.after = raising(TimeoutError())
+    with pytest.raises(OutcomeUnknown):
+        desk.resume(pause)
+    with pytest.raises(OutcomeUnknown):
+        desk.guard.reconcile(pause.action_id)
+    if settled:
+        from test_receipt_progress import settle
+
+        settle(desk, pause.action_id)
+    if pending:
+        with pytest.raises(OutcomeUnknown):
+            desk.guard.reconcile(pause.action_id)
+    else:
+        assert desk.guard.reconcile(pause.action_id).verified
+    return desk
+
+
+WIDE = ["email", "name", "reference", "tools_out"]
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_late_disclosure(store: Any, pending: bool) -> None:
+    from causeway.evidence import history_for
+
+    d = late_lookup(store, ("email",), pending)
+    assert told(d) == [(False, WIDE), (True, WIDE), (True, ["email"])]
+    first, _, latest = d.events(events.DISCLOSURE_RECORDED)
+    assert first.subject_ref
+    entry, = [e for e in history_for(store, first.subject_ref) if "disclosed" in e.kind]
+    assert entry.kind == "disclosed" and entry.sequence == first.sequence
+    assert entry.protected_ref == latest.protected_ref
+    store.verify()
+
+
+def test_no_disclosure_detail(store: Any) -> None:
+    d = late_lookup(store, (), False)
+    assert told(d) == [(False, WIDE), (True, WIDE)]
+    assert store.actions()[0].released == frozenset(WIDE)
+    store.verify()
+
+
+def test_settled_disclosure(store: Any) -> None:
+    d = late_lookup(store, ("email",), True, settled=True)
+    expected = [(False, WIDE), (True, WIDE), (True, ["email"])]
+    assert told(d) == expected
+    row, = store.actions()
+    assert row.released == {"email"} and row.verification_pending
+    assert d.guard.reconcile(row.intent.action_id).verified
+    assert told(d) == expected
+    store.verify()
+
+
+def test_settled_without_detail(store: Any) -> None:
+    d = late_lookup(store, (), True, settled=True)
+    assert told(d) == [(False, WIDE), (True, WIDE)]
+    assert store.actions()[0].released == frozenset(WIDE)
+
+
+def test_settled_list_disclosure(store: Any) -> None:
+    from test_guard_items import ASK, Loans
+    from test_receipt_progress import settle
+
+    loans = Loans()
+    demand = rule("tell", "lend_tool", obligations=frozenset({Obligation.RECORD_DISCLOSURE}))
+
+    def batch(cap: Capability) -> Capability:
+        return replace(loans.batch(cap), verifier=lambda i, r: None,
+                       reconciler=lambda i, k: CapabilityResult(disclosed=("loan",)))
+
+    d = Desk(store, loans, rules=(demand,), change=fields_only("lend_tool", batch))
+    loans.after = raising(TimeoutError())
+    with pytest.raises(OutcomeUnknown) as lost:
+        d.run().act("lend_tool", ASK, key="one")
+    action = lost.value.action_id
+    settle(d, action)
+    for _ in range(2):
+        with pytest.raises(OutcomeUnknown, match="not checked yet"):
+            d.guard.reconcile(action)
+    assert told(d)[1:] == [(True, ["loan"])]
+    store.verify()

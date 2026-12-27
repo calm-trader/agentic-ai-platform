@@ -2,7 +2,7 @@
 
 1. Composition only tightens. What any guardrail pack refuses, the composed pack
    refuses, and what any guardrail pack demands, it demands.
-2. ``diff`` can be trusted when it reports no widening.
+2. For a policy that can start, ``diff`` can be trusted when it reports no widening.
 
 Seeds are fixed, so a failure repeats. Each test also counts how often the
 interesting case came up, because a property that is never exercised proves nothing.
@@ -22,12 +22,26 @@ import pytest
 
 from causeway.contracts.facts import FactCondition
 from causeway.contracts.identity import AuthStrength
+from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.policy import Effect, Obligation, PolicyDecision
-from causeway.contracts.risk import RiskTier
-from causeway.policy.diff import diff, widens
+from causeway.contracts.risk import RiskTier, Touches
+from causeway.policy.diff import ChangeKind, diff, widens
+from causeway.policy.grounds import ungrounded
 from causeway.policy.pack import PolicyPack, Rule, RuleEffect, Thresholds, TierPosture
 from causeway.registry.capability import ArgumentBindings, ArgumentSpec, ArgumentType
-from policy_kit import CLEAN, NOW, Case, allow, capability, domain, engine, guardrail
+from policy_kit import (
+    CLEAN,
+    LABELS,
+    NOW,
+    PURPOSES,
+    RECORD,
+    Case,
+    allow,
+    capability,
+    domain,
+    engine,
+    guardrail,
+)
 
 CAPABILITIES = ("act", "send")
 ROLES = ("nurse", "clerk")
@@ -44,9 +58,21 @@ DUTIES = tuple(
 )
 RANK = {Effect.DENY: 0, Effect.REVIEW: 1, Effect.ALLOW: 2}
 MONEY = {
-    "arguments": (ArgumentSpec("amount", ArgumentType.DECIMAL, "How much"),),
-    "bindings": ArgumentBindings(amount="amount", fixed_currency="USD"),
+    "touches": Touches.MONEY, "reconciler": lambda *_: None,
+    "limits": (Limit(LimitScope.SUBJECT, timedelta(days=365), max_amount=Decimal(2000)),),
+    "arguments": (
+        ArgumentSpec("amount", ArgumentType.DECIMAL, "How much"),
+        ArgumentSpec("subject", ArgumentType.STRING, "Patient", pattern="pt-[0-9]+"),
+    ),
+    "bindings": ArgumentBindings(amount="amount", fixed_currency="USD", subject="subject"),
 }
+
+
+def can_start(case: Case, *packs: PolicyPack) -> bool:
+    """Only compare permissions when the older policy passes ungrounded for this capability."""
+    return not ungrounded(
+        [case.capability], packs, LABELS, general=frozenset(), purposes=PURPOSES
+    )
 
 
 def some(rng: random.Random, items: Iterable[Any], chance: float) -> frozenset[Any]:
@@ -133,10 +159,13 @@ def random_case(rng: random.Random) -> tuple[Case, tuple[Any, ...]]:
     """A request and the facts on file. Leans towards requests that can succeed."""
     capability_id = rng.choice(CAPABILITIES)
     pays = rng.random() < 0.5
+    tier = RiskTier(rng.randint(0, 4))
+    irreversible = rng.random() < 0.2 and tier >= RiskTier.R3_CUSTOMER_IMPACT
+    pays = pays and tier >= RiskTier.R3_CUSTOMER_IMPACT
     built = capability(
-        RiskTier(rng.randint(0, 4)),
+        tier,
         id=capability_id,
-        irreversible=rng.random() < 0.2,
+        irreversible=irreversible,
         **(MONEY if pays else {}),
     )
     intent: dict[str, Any] = {"labels": some(rng, LABEL_IDS, 0.5), "subject": "pt-1"}
@@ -250,7 +279,8 @@ def test_composition_only_tightens(seed: int) -> None:
             seen[decision.effect] += 1
             for rail, single in alone_with:
                 alone = case.decide(single, *on_file)
-                assert RANK[decision.effect] <= RANK[alone.effect]
+                if can_start(case, rail, business):
+                    assert RANK[decision.effect] <= RANK[alone.effect]
                 if guardrail_refuses(rail, case, on_file):
                     seen["refused by a guardrail"] += 1
                     assert decision.effect is Effect.DENY
@@ -312,7 +342,7 @@ def test_no_widening_means_no_request_gets_more(seed: int) -> None:
     """Stronger than "nothing becomes allowed": a denial does not become a review either."""
     rng = random.Random(1000 + seed)
     seen: Counter[str] = Counter()
-    for _ in range(80):
+    for _ in range(120):
         rail, business = random_guardrail(rng, "base"), random_domain(rng)
         if rng.random() < 0.5:
             new_rail, new_business = mutate(rng, rail), business
@@ -320,10 +350,13 @@ def test_no_widening_means_no_request_gets_more(seed: int) -> None:
         else:
             new_rail, new_business = rail, mutate(rng, business)
             changes = diff(business, new_business)
-        before, after = engine(rail, business), engine(new_rail, new_business)
+        before = engine(rail, business)
+        after = engine(new_rail, new_business)
         quiet = not widens(changes)
         for _ in range(12):
             case, on_file = random_case(rng)
+            if not can_start(case, rail, business):
+                continue
             old, new = case.decide(before, *on_file), case.decide(after, *on_file)
             if quiet:
                 seen["quiet"] += 1
@@ -336,5 +369,34 @@ def test_no_widening_means_no_request_gets_more(seed: int) -> None:
     assert min(seen[key] for key in ("quiet", "tightened", "widened for real")) >= 5, seen
 
 
+def test_a_new_requirement_can_ground_a_bare_allow() -> None:
+    case = Case()
+    business = domain(allow(facts=()))
+    old = guardrail()
+    new = guardrail(Rule("known", RuleEffect.REQUIRE, facts=(RECORD,)))
+    assert not can_start(case, old, business)
+    assert case.decide(engine(old, business)).reason_code == "ungrounded_effect"
+    assert can_start(case, new, business)
+    assert case.decide(engine(new, business)).effect is Effect.ALLOW
+    assert [change.kind for change in diff(old, new)] == [ChangeKind.TIGHTENING]
+
+
 def test_the_kit_starts_from_an_allowed_action() -> None:
     assert Case().decide(engine(guardrail(), domain(allow()))).effect is Effect.ALLOW
+
+
+def test_no_effect_without_fact_or_person() -> None:
+    rng = random.Random(73)
+    seen: Counter[str] = Counter()
+    for _ in range(120):
+        built = engine(random_guardrail(rng, "base"), random_domain(rng),
+                       general_facts=frozenset({"on_ward"}))
+        for _ in range(20):
+            case, facts = random_case(rng)
+            decision = case.decide(built, *facts)
+            if not case.capability.risk_tier.has_side_effect or case.emergency:
+                continue
+            seen[decision.reason_code] += 1
+            if decision.effect is Effect.ALLOW:
+                assert "consent" in {fact.name for fact in decision.facts}
+    assert min(seen[key] for key in ("ungrounded_effect", "allowed", "approval_required")) > 0

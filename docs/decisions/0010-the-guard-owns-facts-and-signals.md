@@ -13,7 +13,8 @@ An input that the caller hands over can be wrong or made up. In 0.1 the calling 
 The guard has one entrance, `submit`: a capability, its arguments, an envelope and a key. From those it
 works out the rest.
 
-- Amount, recipient, subject and record are read from the arguments that will run.
+- The guard reads bound values from the arguments. A destination can also be fixed.
+  A statement about an action inherits its resource, amount and currency.
 - Facts and signals are fetched by the guard, for this action.
 - The text for the approver is made from the action and from your systems. An agent's note is allowed and
   is marked as such.

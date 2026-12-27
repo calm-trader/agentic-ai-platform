@@ -62,6 +62,7 @@ class Roles:
     def __init__(self, project: Project) -> None:
         self.project = project
         self.roles: dict[Function, set[Role]] = {}
+        self.handlers: dict[ast.Call, set[Function]] = {}
         self._calls: dict[Function, list[ast.Call]] = {}
         self._targets: dict[ast.Call, frozenset[Function]] = {}
         self._callers: dict[Function, list[tuple[ast.Call, Function]]] = {}
@@ -123,23 +124,26 @@ class Roles:
                 for name in CALLBACKS:
                     expr = argument(call, name, _HANDLER_POSITION if name == "handler" else None)
                     if expr is not None:
-                        self._assign_role(expr, function.scope, Role(name), set())
+                        callbacks = set(self._callbacks(expr, function.scope, set()))
+                        for callback in callbacks:
+                            self.roles.setdefault(callback, set()).add(Role(name))
+                        if name == "handler":
+                            self.handlers[call] = self._reach(callbacks)
         for cls in self.project.classes.values():
             if self._is_provider(cls):
                 for name in ("fetch", "names", "__init__"):
                     if name in cls.methods:
                         self.roles.setdefault(cls.methods[name], set()).add(Role.PROVIDER)
 
-    def _assign_role(
-        self, expr: ast.expr, scope: Scope, role: Role, seen: set[tuple[Function, str]]
-    ) -> None:
+    def _callbacks(
+        self, expr: ast.expr, scope: Scope, seen: set[tuple[Function, str]]
+    ) -> Iterator[Function]:
         for value in self.project.resolve(expr, self.project.scope_at.get(expr, scope)):
-            for function in self.functions_of(value):
-                self.roles.setdefault(function, set()).add(role)
+            yield from self.functions_of(value)
         if isinstance(expr, ast.Call):
             # ``handler=audited(release)`` or ``partial(release, client)``.
             for inner in (*expr.args, *(k.value for k in expr.keywords)):
-                self._assign_role(inner, scope, role, seen)
+                yield from self._callbacks(inner, scope, seen)
         if isinstance(expr, ast.Name):
             # ``def build(id, handler): return Capability(..., handler=handler)``.
             owner = scope.function
@@ -150,7 +154,7 @@ class Roles:
             for call, caller in self._callers.get(owner, []):
                 given = argument(call, expr.id, names.index(expr.id))
                 if given is not None:
-                    self._assign_role(given, caller.scope, role, seen)
+                    yield from self._callbacks(given, caller.scope, seen)
 
     def _is_provider(self, cls: Class) -> bool:
         if any(is_causeway(base, "FactProvider") for base in self.project.bases(cls)):

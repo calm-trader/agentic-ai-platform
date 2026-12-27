@@ -10,7 +10,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from ..contracts.delegation import SignedDelegation
-from ..errors import AudienceMismatch, AuthorityError, DelegationExpired, SignatureInvalid
+from ..errors import (
+    AudienceMismatch,
+    AuthorityError,
+    DelegationExpired,
+    PolicyDenied,
+    SignatureInvalid,
+)
 from .signer import Signer
 
 CLOCK_LEEWAY = timedelta(seconds=30)
@@ -20,7 +26,11 @@ CLOCK_LEEWAY = timedelta(seconds=30)
 class DelegationVerifier:
     """Checks a presented envelope before any authority is derived from it."""
 
-    def __init__(self, signer: Signer, *, leeway: timedelta = CLOCK_LEEWAY) -> None:
+    def __init__(
+        self, signer: Signer, *, leeway: timedelta = CLOCK_LEEWAY,
+        needs_subject: frozenset[str] = frozenset(),
+    ) -> None:
+        self._needs_subject = needs_subject
         self._signer = signer
         self._leeway = leeway
 
@@ -52,3 +62,10 @@ class DelegationVerifier:
             raise AuthorityError(
                 f"delegation {body.delegation_id} must be narrowed to exactly {capability!r}"
             )
+        if body.subject is None and capability in self._needs_subject:
+            refusal = PolicyDenied(
+                "run: this capability needs a subject: begin with subject='CUS-1001'",
+                reason_code="subject_missing",
+            )
+            refusal.disclosed = True
+            raise refusal

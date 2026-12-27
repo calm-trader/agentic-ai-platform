@@ -3,7 +3,16 @@
   "title": "US federal civilian agency",
   "version": "2026.12",
   "effective_from": "2026-12-22",
+  "general_facts": ["ai_use_authorized"],
   "labels": [
+    {
+      "id": "credential",
+      "title": "Password, key or session token",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "storable": false,
+      "source": "GOV-NIST-01"
+    },
     {
       "id": "cui_basic",
       "title": "Controlled unclassified information, basic",

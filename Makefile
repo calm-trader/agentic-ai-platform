@@ -1,4 +1,4 @@
-.PHONY: help install test lint typecheck demo holes docs check
+.PHONY: help install test lint typecheck demo holes cards docs check
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -21,7 +21,10 @@ demo:  ## Run the sparring partner golden path end to end against the offline ju
 holes:  ## Run the eleven September attacks against 0.1 and this tree
 	PYTHONPATH=src python -m tools.holes
 
-check: lint typecheck test demo holes  ## Everything CI runs, because CI runs this
+cards:  ## Take each guard named in changes/ out once and see its tests fail
+	python -m tools.change prove
+
+check: lint typecheck test demo holes cards  ## Everything CI runs, because CI runs this
 
 docs:  ## List the documentation tree
 	@find docs -name '*.md' | sort

@@ -22,6 +22,14 @@
       "facts": [{"name": "order.in_return_window", "max_age_seconds": 300}],
       "obligations": ["require_human_approval"],
       "description": "A refund needs an order that can still be returned, and a person who agrees."
+    },
+    {
+      "id": "confirm-refunded",
+      "effect": "allow",
+      "capabilities": ["say.refunded"],
+      "principal_roles": ["care_agent"],
+      "purposes": ["customer_service"],
+      "description": "Confirm the verified refund."
     }
   ]
 }

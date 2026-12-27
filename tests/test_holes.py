@@ -71,6 +71,8 @@ def test_a_forgotten_key_would_be_noticed(monkeypatch: pytest.MonkeyPatch) -> No
     )
     # A run remembers by itself what it waits for. Take that away too.
     monkeypatch.setattr(AgentRun, "pending", property(lambda run: None, lambda run, value: None))
+    # An open payment also stops the retry, before review and again at the start.
+    monkeypatch.setattr("causeway.stores._rules.check_payment", lambda *_: None)
     assert ATTACKS["retry_after_timeout"][1]().open
 
 

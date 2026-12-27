@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import Protocol, runtime_checkable
 
 from ..contracts.action import ActionIntent, CredentialGrant
+from ..errors import CredentialUnavailable
 from ..ids import new_id
 from ..registry.capability import Capability
 
@@ -20,9 +21,43 @@ DEFAULT_GRANT_LIFETIME = timedelta(minutes=2)
 """Long enough for one call. Not long enough to be worth stealing."""
 
 
+def _environment(audience: str) -> str:
+    """Platform audiences have the form tool-gateway:environment:app."""
+    return audience.partition(":")[2].partition(":")[0]
+
+
+def check_grant(
+    grant: CredentialGrant,
+    intent: ActionIntent,
+    fields: frozenset[str],
+    audience: str,
+    now: datetime,
+) -> None:
+    """A broker may narrow the fields, but may change nothing else about the request."""
+    if not (
+        isinstance(grant, CredentialGrant)
+        and grant.audience == audience
+        and grant.environment == _environment(audience)
+        and grant.resource == intent.resource
+        and grant.idempotency_key == intent.idempotency_key
+        and grant.scope == frozenset({f"{intent.capability}:invoke"})
+        and isinstance(grant.fields, frozenset)
+        and grant.fields <= fields
+        and isinstance(grant.expires_at, datetime)
+        and grant.expires_at.utcoffset() is not None
+        and now < grant.expires_at <= now + timedelta(minutes=15)
+    ):
+        raise CredentialUnavailable(
+            "grant: does not fit this action: issue only the requested rights for up to 15 minutes",
+            reason_code="grant_mismatch",
+        )
+
+
 @runtime_checkable
 class CredentialBroker(Protocol):
     """Mints one scoped, short-lived credential for one action."""
+
+    sandbox: bool
 
     def mint(
         self,
@@ -40,6 +75,8 @@ class CredentialBroker(Protocol):
 class LocalCredentialBroker:
     """Sandbox broker. Issues references and holds no secrets."""
 
+    sandbox = True
+
     def __init__(self, *, lifetime: timedelta = DEFAULT_GRANT_LIFETIME) -> None:
         self._lifetime = lifetime
 
@@ -56,6 +93,7 @@ class LocalCredentialBroker:
         return CredentialGrant(
             grant_id=new_id("grant"),
             audience=audience,
+            environment=_environment(audience),
             scope=frozenset({f"{capability.id}:invoke"}),
             resource=intent.resource,
             expires_at=now + self._lifetime,

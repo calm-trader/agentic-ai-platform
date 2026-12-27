@@ -1,0 +1,61 @@
+never = "A call awaiting a person must never lose its answer solely because the session hour ended."
+harm = "The operator would have to ask for the same work again."
+strength = 3
+why_not_stronger = "Only the waiting action and the eventual vote identify what can finish."
+attacked = "not yet"
+
+[honest]
+"a matching late repeat with or without a client key" = "tests/test_security_team.py::test_a_yes_after_the_session_hour_is_not_lost"
+"normal calls before expiry" = "tests/test_adapters_mcp.py::test_a_refund_waits_for_a_person_in_another_process_and_happens_once"
+
+[ways_in]
+act = "does not apply: only the tool server has this session deadline"
+workflow = "does not apply: a workflow has its own waiting state"
+adapters = "tests/test_security_team.py::test_a_yes_after_the_session_hour_is_not_lost"
+other_run = "tests/test_adapters_mcp.py::test_another_session_shares_nothing_with_this_one"
+undo = "does not apply: compensation is a separate call without a special session path"
+person = "tests/test_adapters_mcp.py::test_a_refund_waits_for_a_person_in_another_process_and_happens_once"
+
+[later]
+repeated = "tests/test_security_team.py::test_a_yes_after_the_session_hour_is_not_lost"
+restarted = "tests/test_package1.py::test_late_decimal_after_restart"
+stopped_half_way = "tests/test_adapters_mcp.py::test_a_refund_waits_for_a_person_in_another_process_and_happens_once"
+waits_for_a_person = "tests/test_security_team.py::test_a_yes_after_the_session_hour_is_not_lost"
+two_releases = "tests/test_guard_stuck.py::test_an_approval_does_not_carry_over_to_another_version"
+disposed = "tests/test_store_disposal.py::test_a_run_waits_for_its_last_action"
+
+[silence]
+missing = "tests/test_security_team.py::test_a_yes_after_the_session_hour_is_not_lost"
+unknown = "tests/test_adapters_mcp.py::test_unknown_outcome_is_an_error"
+part = "tests/test_adapters_mcp.py::test_two_refunds_wait_independently"
+
+[same]
+"which call is repeated" = "causeway.adapters.mcp:_key"
+"which action is waiting" = "causeway.gateway.transaction_guard:waiting_under"
+"what can still finish" = "causeway.adapters.mcp:_late"
+
+[settings]
+left_out = "tests/test_adapters_mcp.py::test_a_durable_store_needs_a_session_with_an_id"
+cannot_work = "tests/test_adapters_mcp.py::test_an_unreadable_call_key_is_a_plain_refusal_on_record"
+
+[outside]
+real_form = "tests/test_security_team.py::test_a_yes_after_the_session_hour_is_not_lost"
+odd_text = "tests/test_adapters_mcp.py::test_malformed_input_is_answered_and_the_next_message_still_works"
+fewer_rights = "tests/test_adapters_mcp.py::test_the_client_cannot_vote_or_reach_the_guard"
+large = "tests/test_adapters_mcp.py::test_a_result_that_is_too_long_still_says_it_was_done"
+unsigned = "tests/test_adapters_mcp.py::test_the_principal_cannot_be_named_in_a_call"
+who_pays = "tests/test_adapters_mcp.py::test_two_refunds_wait_independently"
+
+[[guard]]
+file = "src/causeway/adapters/mcp.py"
+line = "return _tool_result(self._late(given, name, arguments))"
+without = "return _tool_result(_over())"
+red = ["tests/test_security_team.py::test_a_yes_after_the_session_hour_is_not_lost"]
+green = ["tests/test_adapters_mcp.py::test_a_session_ends_an_hour_after_the_sign_in_whenever_the_server_starts"]
+
+[[guard]]
+file = "src/causeway/adapters/mcp.py"
+line = "arguments = capability.as_written(arguments)"
+without = "arguments = dict(arguments)"
+red = ["tests/test_package1.py::test_late_decimal_after_restart"]
+green = ["tests/test_adapters_mcp.py::test_a_session_ends_an_hour_after_the_sign_in_whenever_the_server_starts"]

@@ -10,6 +10,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Final
 
+from causeway.errors import NotExecuted
+from causeway.registry.capability import CapabilityResult
+
 TENANT: Final = "fernway"
 """An invented company."""
 
@@ -27,6 +30,17 @@ class Case:
     """Who asked for it. Nobody else may close it."""
     status: str = "open"
     closed_reason: str = ""
+
+    def opened_by_requester(self, requester: str) -> bool:
+        return self.opened_by == requester
+
+    def close(self, requester: str, reason: str) -> None:
+        """Check the stored opener at the write, even after a successful fact check."""
+        if not self.opened_by_requester(requester):
+            raise NotExecuted("case: different opener: ask the opener to close it")
+        if self.status != "open":
+            raise NotExecuted("case: already closed: choose an open case")
+        self.status, self.closed_reason = "closed", reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,24 +61,29 @@ class ReviewDesk:
     reconciler answer "did this land?" after a timeout.
     """
 
+    proposals: frozenset[str] = frozenset()
     cases: dict[str, Case] = field(default_factory=dict)
     notices: list[Notice] = field(default_factory=list)
     validations: dict[str, str] = field(default_factory=dict)
     """Model id to the validation record that currently stands."""
     production: dict[str, str] = field(default_factory=dict)
     """Model id to the validation record it was promoted on."""
-    written: dict[str, str] = field(default_factory=dict)
-    """Key to the id of what it wrote."""
+    written: dict[str, CapabilityResult] = field(default_factory=dict)
+    """The original reply for each key, even if the connection dropped."""
     after_write: Callable[[], None] = lambda: None
     """Runs once a write has landed. A scenario uses it to lose the connection."""
 
-    def wrote(self, key: str | None, record_id: str) -> None:
+    def wrote(self, key: str | None, result: CapabilityResult) -> CapabilityResult:
         """Note that a write landed, then hand control to whatever comes next."""
         if key is not None:
-            self.written[key] = record_id
+            self.written[key] = result
         self.after_write()
+        return result
 
 
 def synthetic_desk() -> ReviewDesk:
     """A desk with one validated model."""
-    return ReviewDesk(validations={"churn-propensity-v4": "VAL-2291"})
+    return ReviewDesk(
+        proposals=frozenset({"churn-propensity-v3", "churn-propensity-v4", "churn-propensity-v5"}),
+        validations={"churn-propensity-v4": "VAL-2291"},
+    )

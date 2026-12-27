@@ -33,6 +33,7 @@ from store_helpers import (
     NOW,
     approval_for,
     begin,
+    move,
     proposed,
     record,
     vote_event,
@@ -51,6 +52,13 @@ def meanwhile(desk: Desk, happens: Callable[[], object]) -> None:
         happens()
 
     desk.broker.when_asked = once
+
+
+def test_wait_during_mint(desk: Desk) -> None:
+    run = desk.run()
+    meanwhile(desk, lambda: desk.waiting(run=desk.run(run_id=run.run_id)))
+    assert run.act("lend_tool", LEND, key="loan").verified
+    assert len(desk.events(events.ACTION_STARTED)) == len(desk.queue()) == 1
 
 
 def deny(desk: Desk, pause: ApprovalRequired) -> None:
@@ -153,27 +161,22 @@ def put(store: AnyStore, *votes: Callable[[Any], Any], quorum: int = 1) -> tuple
     store.create_action(item, proposed(item))
     approval = approval_for(item)
     approval = replace(approval, requirement=replace(approval.requirement, quorum=quorum))
-    store.save_approval(approval)
-    store.move_action(
-        item.intent.action_id,
-        expected=S.PROPOSED,
-        to=S.WAITING,
-        approval_id=approval.approval_id,
-    )
+    move(store, item, S.WAITING, approval=approval)
     for cast in votes:
         vote = cast(approval)
-        store.add_vote(vote, vote_event(approval, vote.approver_id))
+        store.add_vote(vote, vote_event(approval, vote.approver_id, vote.outcome))
     return item, approval
 
 
 def refuses(store: AnyStore, item: Any, approval: Any, **how: Any) -> CausewayError:
     """Try to start, and check that nothing at all was written."""
     before = store.head()
+    expected = how.pop("status", S.WAITING)
     how |= {"expected": S.WAITING, "approval_id": approval.approval_id}
     with pytest.raises(CausewayError) as caught:
         begin(store, item, **how)
     assert store.head() == before
-    assert store.action(item.intent.action_id).status is S.WAITING
+    assert store.action(item.intent.action_id).status is expected
     assert store.approval(approval.approval_id)[2] is False
     return caught.value
 
@@ -193,7 +196,7 @@ def test_a_quorum_is_counted_on_votes_that_are_good_now(store: AnyStore) -> None
 def test_no_vote_and_one_no_start_nothing(store: AnyStore) -> None:
     assert isinstance(refuses(store, *put(store)), ApprovalRequired)
     no = yes("t.brandt", outcome=DecisionOutcome.DENIED)
-    refusal = refuses(store, *put(store, yes("s.okafor"), no))
+    refusal = refuses(store, *put(store, yes("s.okafor"), no), status=S.DENIED)
     assert isinstance(refusal, PolicyDenied) and refusal.reason_code == "approval_denied"
 
 
@@ -228,7 +231,7 @@ def test_a_conflicting_step_taken_meanwhile_counts(store: AnyStore, who: str) ->
     store.create_action(other, proposed(other))
     refusal = refuses(store, item, approval, conflicts_with=frozenset({"set_up_payee"}))
     assert refusal.reason_code == "separation_of_duties"
-    store.move_action(other.intent.action_id, expected=S.PROPOSED, to=S.DENIED)
+    move(store, other, S.DENIED)
     begin(
         store,
         item,
@@ -250,3 +253,33 @@ def test_the_clock_is_read_inside_the_transaction(store: AnyStore) -> None:
 
     begin(store, item, clock=clock)
     assert inside == [True]
+
+
+def test_a_waiver_that_ended_before_the_start(store: AnyStore) -> None:
+    item, approval = put(store, yes("s.okafor"))
+    refusal = refuses(store, item, approval, waiver_ends_at=NOW)
+    assert isinstance(refusal, PolicyDenied) and refusal.reason_code == "waiver_ended"
+    assert "ask again" in str(refusal)
+    begin(
+        store, item, expected=S.WAITING, approval_id=approval.approval_id,
+        waiver_ends_at=NOW + timedelta(microseconds=1),
+    )
+
+
+def test_a_started_payment_blocks_an_alias(desk: Desk) -> None:
+    from guard_kit import REFUND
+    from test_one_spelling import member
+
+    book = Desk(desk.store, change=member(r"[Mm]-\d+"))
+    _, first = book.approved()
+    alias = "m-01001"
+    _, second = book.approved(run=book.run(subject=alias),
+                              arguments=dict(REFUND, member_id=alias), key="new")
+
+    def during() -> None:
+        book.library.before = lambda: None
+        assert book.refused(lambda: book.resume(second)) == "outcome_open"
+
+    book.library.before = during
+    assert book.resume(first).verified
+    assert len(book.library.grants) == 1

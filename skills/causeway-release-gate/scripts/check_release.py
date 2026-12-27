@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ElementTree
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -42,12 +42,14 @@ from _support import (
 )
 
 from causeway.conformance.catalogue import WIRING_CHECK
+from causeway.conformance.report import NOT_TESTED
 from causeway.contracts.risk import RiskTier
 from causeway.errors import CausewayError
 from causeway.lint import Severity, lint_app, lint_paths
 from causeway.profiles import Control, ControlStatus, Coverage
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import PRODUCTION, Platform
+from causeway.sdk.release import REMAKE, check_release
 
 CONDITIONS = 3
 PASS, FAIL, NONE, NA = "passed", "FAILED", "NOT EVIDENCED", "does not apply"
@@ -85,6 +87,7 @@ def main() -> int:
     options = parser("Decide on a release.")
     options.add_argument("--app", required=True, help="module:function returning the AppSpec")
     options.add_argument("--results", type=Path, help="folder with the other skills' JSON results")
+    options.add_argument("--proof", type=Path, help="the gate proof for this build")
     options.add_argument("--signoffs", type=Path, help="what people signed for this release")
     options.add_argument("--production", help="module:function returning the production Platform")
     options.add_argument("--open-store", help="module:function opening a test store of your class")
@@ -94,7 +97,7 @@ def main() -> int:
 
     try:
         spec = load_app(args.app)
-        Platform.build(spec)
+        checked = Platform.build(spec)
     except (Refused, CausewayError) as exc:
         broken = Finding("CANNOT-START", args.app, str(exc), "Repair the app first.")
         return finish("Release gate: NO-GO", [broken], as_json=args.json)
@@ -104,13 +107,30 @@ def main() -> int:
         return PASSED
 
     stops: list[Finding] = []
+    scope = "declarations and guard, handlers not run"
+    if args.proof or args.production:
+        path = args.proof or Path("release.json")
+        proof, faults = check_release(
+            path, spec, checked.code_digest, checked.policy.pack.artifact_digest
+        )
+        for fault in faults:
+            stops.append(Finding("PROOF", str(path), fault, REMAKE))
+        if not faults and proof and proof.adapters == "pass":
+            scope = "handlers run on your test system according to the release proof"
+    for pack in spec.domain_packs:
+        for waiver in pack.no_person:
+            if datetime.now(UTC) >= waiver.ends_at:
+                stops.append(Finding(
+                    "ENDED", waiver.capability, f"{waiver.id} ended on {waiver.until}",
+                    "Remove the ended waiver and run the gate again.",
+                ))
     asked: list[Condition] = []
     built: list[Platform] = []
     earlier = results(args.results, release)
     excepted = exceptions(earlier)
     for part in (
-        linted(spec, entry_of(args.app), {(item["waiver"], item["reason"]) for item in excepted}),
-        irreversible(excepted, spec.use_case.owner),
+        linted(spec, entry_of(args.app)),
+        waiver_conditions(spec, excepted),
         stages(spec, earlier),
         wired(spec, args.production, release, built),
     ):
@@ -146,18 +166,16 @@ def main() -> int:
 
     conditions, refused = signed(asked, args.signoffs, release)
     stops += refused
-    return report(release, stops, conditions, table, as_json=args.json)
+    return report(release, stops, conditions, table, scope=scope, as_json=args.json)
 
 
 # -- the parts of the evidence -------------------------------------------------
 
 
 def linted(
-    spec: AppSpec, entry: Path | None, excepted: Collection[tuple[str, str]]
+    spec: AppSpec, entry: Path | None
 ) -> Iterator[Finding | Condition]:
-    """The linter. Errors stop the release. Someone answers for each waiver.
-
-    A waiver behind an exception in the intake is listed as that exception, and not twice.
+    """The linter. Errors stop the release. Someone answers for each lint comment.
     """
     sources = sources_of(spec, ())
     result = lint_paths(sources, extra_outbound=spec.extra_outbound).merge(
@@ -168,8 +186,6 @@ def linted(
             yield Finding(item.rule, f"{item.path}:{item.line}", item.message, item.fix)
     for waiver in result.waivers:
         place = f"{Path(waiver.path).name}:{waiver.line}"
-        if waiver.rule == "CWL203" and (place, waiver.reason) in excepted:
-            continue
         yield Condition(f"waiver:{waiver.rule}:{place}", waiver.reason, spec.use_case.owner)
 
 
@@ -187,7 +203,7 @@ def results(folder: Path | None, release: str) -> dict[str, list[dict[str, Any]]
 
 
 def exceptions(found: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, str]]:
-    """Writes the intake lets stay below tier 3 although nobody can undo them."""
+    """Waivers acknowledged in the current intake."""
     return [
         item
         for result in found.get("Design intake", [])
@@ -196,15 +212,24 @@ def exceptions(found: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, str]
     ]
 
 
-def irreversible(excepted: Iterable[Mapping[str, str]], owner: str) -> Iterator[Condition]:
-    """Each exception, as something the owner looks at again for this release."""
-    for item in excepted:
-        yield Condition(
-            f"exception:{item['capability']}@{item['version']}",
-            "It cannot be undone and is below tier 3. In the intake this is acknowledged by a "
-            f"named owner, {item['acknowledged_by']}: {item['reason']}",
-            owner,
-        )
+def waiver_conditions(
+    spec: AppSpec, excepted: Iterable[Mapping[str, str]]
+) -> Iterator[Condition]:
+    """Always show the actual pack, even when the intake is stale."""
+    known = {(item["capability"], item["waiver"]): item for item in excepted}
+    for pack in spec.domain_packs:
+        for waiver in pack.no_person:
+            item = known.get((waiver.capability, waiver.id))
+            what = (
+                f"{waiver.id} lifts review for {waiver.capability} until {waiver.until}. "
+                f"{waiver.owner}: {waiver.reason}"
+            )
+            if item and item.get("acknowledged_by") == spec.use_case.owner:
+                what += f" Acknowledged in intake by a named owner, {item['acknowledged_by']}."
+                name = f"exception:{waiver.capability}@{item['version']}"
+            else:
+                name = f"waiver:no_person:{waiver.capability}"
+            yield Condition(name, what, spec.use_case.owner)
 
 
 def stages(
@@ -262,11 +287,19 @@ def by_check(results: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     """One outcome per check id over all capabilities. One failure is a failure."""
     states: dict[str, set[str]] = {}
     for result in results:
-        states.setdefault(result["check"], set()).add(result["status"])
-    return {
-        name: FAIL if "fail" in seen else PASS if "pass" in seen else NA
-        for name, seen in states.items()
-    }
+        seen = states.setdefault(result["check"], set())
+        seen.add(result["status"])
+        if result["status"] == "not_applicable" and result.get("detail", "").startswith(NOT_TESTED):
+            seen.add(PARTLY)
+    outcomes = {}
+    for name, seen in states.items():
+        if "fail" in seen:
+            outcomes[name] = FAIL
+        elif "pass" not in seen:
+            outcomes[name] = NA
+        else:
+            outcomes[name] = PARTLY if PARTLY in seen else PASS
+    return outcomes
 
 
 def about(control: Control, results: Iterable[Mapping[str, Any]]) -> dict[str, str]:
@@ -379,7 +412,12 @@ def signed(
         return asked, []
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-        entries = {str(entry["item"]): entry for entry in record["signoffs"]}
+        entries = {}
+        for entry in record["signoffs"]:
+            item = entry["item"]
+            if not isinstance(item, str) or not item.strip() or item in entries:
+                raise CannotCheck(f"{path}: invalid or repeated item: name each condition once")
+            entries[item] = entry
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise CannotCheck(f"{path} cannot be read as sign-offs") from exc
     if record.get("release") != release:
@@ -408,14 +446,15 @@ def signed(
 def faulty(entry: Mapping[str, Any]) -> str:
     """Why a sign-off is no sign-off, or an empty string."""
     for name in ("by", "role", "on", "evidence"):
-        if not str(entry.get(name, "")).strip():
+        value = entry.get(name)
+        if not isinstance(value, str) or not value.strip():
             return f"it has no {name!r}"
     try:
-        if date.fromisoformat(str(entry["on"])) > datetime.now(UTC).date():
+        if date.fromisoformat(entry["on"]) > datetime.now(UTC).date():
             return "it is dated in the future"
     except ValueError:
         return "its date is not a date"
-    if HOLLOW.search(str(entry["evidence"])):
+    if HOLLOW.search(entry["evidence"]):
         return f"its evidence is a promise: {entry['evidence']!r}"
     return ""
 
@@ -426,6 +465,7 @@ def report(
     conditions: list[Condition],
     table: list[Row],
     *,
+    scope: str,
     as_json: bool,
 ) -> int:
     """Print the verdict, its reasons, and the control table."""
@@ -436,6 +476,7 @@ def report(
             json.dumps(
                 {
                     "check": "Release gate",
+                    "scope": scope,
                     "release": release,
                     "verdict": verdict.lower(),
                     "findings": [asdict(item) for item in stops],
@@ -446,7 +487,7 @@ def report(
             )
         )
     else:
-        print(f"Release gate: {verdict}\n  release {release}")
+        print(f"Release gate: {verdict} ({scope})\n  release {release}")
         for stop in stops:
             print(f"STOPS {stop.code} {stop.where}: {stop.problem}\n    fix: {stop.fix}")
         for item in conditions:

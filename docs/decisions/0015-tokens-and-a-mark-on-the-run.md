@@ -11,13 +11,16 @@ And if a model has read a diagnosis, it can say it again in words that no search
 ## The decision
 
 - A value with a label reaches a model as a token, unless the model is cleared for that label. The guard
-  puts the value back before any rule, limit or approver looks.
-- If a model does see a label in clear, the **run** is marked. From then on it can only send to places that
-  accept that label. The mark never comes off.
+  restores the value for a new proposal before any rule, limit or approver looks.
+- When a model sees protected data in clear, the store marks the run. An ordinary message
+  needs a capability that accepts the labels and a destination cleared for the data class.
+  For [compiled statements](0021-words-are-effects.md), the guard checks the slots and channel.
 - Rules for the label also apply to what a marked run writes, if it writes a text. The check of a single
   argument does not look at the mark, because that would stop nearly every write of a cleared run.
 
-So the control is on where text may go, and not on what is in it.
+Declare where text goes, including search words on reads. Use `INSIDE` for
+text that stays in your own systems. The guard cannot inspect the handler's
+network calls.
 
 ## Rejected
 
@@ -28,8 +31,15 @@ So the control is on where text may go, and not on what is in it.
 
 ## What it costs
 
-- A cleared run is limited for the rest of its life. Sometimes you must start a new one.
+- A mark lasts for the run. The guard also checks marks from the last 24 hours for the same
+  tenant and principal when the subjects match or either run says `NOBODY`. Starting another
+  run about the same case keeps that restriction.
 - An agent writes worse text around a token than around a real value.
-- Tokens live in the memory of the process. After a restart, old ones no longer work. Waiting actions are
-  not affected.
-- A field without a label is not protected. Everything depends on the label.
+- Tokens live in one process. After a restart, repeat the effect in the same run
+  and purpose with the same key and arguments as written, including the tokens.
+  The guard can recognise the stored request before restoring values. An approved
+  request can proceed. A finished one can return its receipt without repeating the
+  effect. A new use of a token the process cannot restore gives
+  [`token_expired`](../how-it-works/3-one-action.md#what-the-agent-is-told).
+- Each output must name a label or say `OPEN`. Detectors scan open values too, but they
+  recognise only some shapes. Choosing the right label still matters.

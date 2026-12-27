@@ -1,23 +1,37 @@
 """Control-plane registries: what the platform is willing to run."""
 
 from .capability import (
+    INSIDE,
+    OPEN,
+    ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityRegistry,
     CapabilityResult,
+    OutputSpec,
+    Text,
 )
-from .models import ModelCard, ModelCatalog, ModelKind, ModelRefused, ModelStatus
+from .code import CodeDigest, code_digest
+from .models import ModelCard, ModelCatalog, ModelKind, ModelRefused, ModelStatus, Validation
 
 __all__ = [
+    "INSIDE",
+    "OPEN",
+    "ArgumentBindings",
     "ArgumentSpec",
     "ArgumentType",
     "Capability",
     "CapabilityRegistry",
     "CapabilityResult",
+    "CodeDigest",
     "ModelCard",
     "ModelCatalog",
     "ModelKind",
     "ModelRefused",
     "ModelStatus",
+    "OutputSpec",
+    "Text",
+    "Validation",
+    "code_digest",
 ]

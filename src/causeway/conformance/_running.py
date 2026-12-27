@@ -68,7 +68,7 @@ def same_key(case: Case) -> str:
     bench.approve(waiting)
     first = bench.must_resume(waiting)
     _repeated(bench, bench.submit(call, run=run), first)
-    require(len(bench.world.ran) == 1, f"one key had {len(bench.world.ran)} effects")
+    require(len(bench.world.ran) == case.calls, f"one key had {len(bench.world.ran)} effects")
     return "repeated while waiting and after success: one action, one effect"
 
 
@@ -110,7 +110,7 @@ def one_approval_once(case: Case) -> str:
     late = bench.resume(waiting)
     if not results:
         fail("the second process never got its turn, so no race was tested")
-    require(len(bench.world.ran) == 1, f"one approval had {len(bench.world.ran)} effects")
+    require(len(bench.world.ran) == case.calls, f"one approval had {len(bench.world.ran)} effects")
     require(results[0].kind == "done", f"the faster process: {bench.explain(results[0])}")
     require(
         late.kind in ("refused", "unknown", "done"),
@@ -121,7 +121,7 @@ def one_approval_once(case: Case) -> str:
         require(reason == "replay_detected", f"the slower process was refused for {reason!r}")
     again = bench.resume(waiting)
     _repeated(bench, again, results[0])
-    require(len(bench.world.ran) == 1, "resuming a finished action ran it again")
+    require(len(bench.world.ran) == case.calls, "resuming a finished action ran it again")
     return "two processes resumed one approved action at once: one effect"
 
 
@@ -132,16 +132,29 @@ def cumulative_limits(case: Case) -> str:
     amount = case.baseline.ran.intent.amount
     tried = []
     for limit in case.capability.limits:
+        if limit.currency and limit.currency != case.baseline.ran.intent.currency:
+            continue
         # One limit at a time, cut down so that the ordinary call uses all of it. Scope,
         # window and the way it is counted stay the application's.
+        units = None
+        if limit.of:
+            units = case.baseline.ran.intent.arguments[limit.of]
+            require(units > 0, f"{limit.of}: zero uses no units: give a positive sample")
         tight = replace(
-            limit,
+            limit, max_total=units,
             max_count=1 if limit.max_count is not None else None,
             max_amount=amount if limit.max_amount is not None else None,
         )
+        # Keep required totals for every currency, but leave this limit the only
+        # one that can stop the second call.
+        other_totals = tuple(
+            replace(other, max_amount=other.max_amount * 3, max_count=None)
+            for other in case.capability.limits if other != limit and other.max_amount
+        )
+        limits = (tight, *other_totals)
         name = f"the {limit.scope.value} limit"
 
-        bench = case.bench(limits=(tight,))
+        bench = case.bench(limits=limits)
         call = bench.call()
         bench.must_finish(call)
         second = replace(call, key=SECOND_KEY if call.key else None)
@@ -154,7 +167,7 @@ def cumulative_limits(case: Case) -> str:
         bench.must_finish(bench.call(key=second.key))
 
         # Both were approved while there was still room. The room is taken at the end.
-        bench = case.bench(limits=(tight,))
+        bench = case.bench(limits=limits)
         one = bench.must_wait(bench.call())
         two = bench.must_wait(bench.call(key=second.key))
         bench.approve(one)
@@ -166,7 +179,10 @@ def cumulative_limits(case: Case) -> str:
             "limit_reached",
         )
         tried.append(limit.scope.value)
-    return f"held across runs and between two approved actions: {', '.join(tried)}"
+    if not tried:
+        raise NotApplicable("no limit for the sample currency")
+    return (f"limits reduced to one call in turn: {', '.join(tried)}. "
+            "Other totals tripled and count limits removed to isolate each test.")
 
 
 @check("CW-RUN-06")
@@ -369,4 +385,62 @@ def _end(run: AgentRun) -> None:
         current_step="",
         owner=run.identity(),
     )
-    run.platform.store.save_run(run.run_id, state.as_json())
+    run.platform._store.save_run(run.run_id, state.as_json())
+
+
+@check("CW-RUN-12")
+def other_record(case: Case) -> str:
+    probes = [{"tenant": "conformance-other"}]
+    if case.capability.bindings.subject:
+        probes.append({"subject": "conformance-other"})
+    for identity in probes:
+        bench = case.bench()
+        bench.world.identity.update(identity)
+        answer = bench.finish(bench.call())
+        (record,) = bench.world.store.actions()
+        expected = "unknown" if case.capability.risk_tier.has_side_effect else "not_executed"
+        require(answer.kind == expected and record.reason_code == "wrong_record",
+                f"a result for another record: {bench.explain(answer)}")
+        require(not record.receipt or not record.receipt.output, "the wrong record was released")
+    return "a wrong record gave the caller nothing"
+
+
+@check("CW-RUN-13")
+def stop_list(case: Case) -> str:
+    name = case.capability.bindings.items
+    if not name or case.calls < 2:
+        raise NotApplicable("needs a sample with at least two items")
+    runs = case.baseline.bench.world.ran
+    items = case.baseline.bench.call().arguments[name]
+    receipt = case.baseline.outcome.receipt
+    assert receipt is not None
+    for index, item in enumerate(items):
+        intent = runs[index].intent
+        require(intent.item == item and intent.item_index == index
+                and tuple(intent.arguments[name]) == (item,), "the handler saw the wrong list")
+        require(intent.idempotency_key == f"{receipt.idempotency_key}:{index}",
+                "the item had the wrong key")
+    bench = case.bench()
+    bench.world.after = lambda: _switch(bench, "all", off=True)
+    result = bench.finish(bench.call())
+    require(result.kind == "part_done" and result.receipt and result.receipt.items_done == 1
+            and len(bench.world.ran) == 1, "the list did not stop after its first item")
+    return "one id per call, stopped after one item"
+
+
+@check("CW-OPS-04", "app")
+def changed_model(case: Case) -> str:
+    from ..contracts.judgment import Noul
+    from ..registry.models import ModelRefused
+
+    bench = case.bench()
+    run = bench.begin(bench.call())
+    question = {"check": Noul("Was this requested?")}
+    run.ask({"item": "sample"}, question)
+    bench.world.judge.model_id = "conformance-other"
+    try:
+        run.ask({"item": "sample"}, question)
+    except ModelRefused as exc:
+        require(exc.reason_code == "model_changed", "the model was refused for another reason")
+        return "an unlisted judge name was refused"
+    fail("a different judge answered under the same card")

@@ -31,11 +31,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import types
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Sequence
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]  # this checkout, not an installed one
@@ -43,6 +45,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT)]  # this checkout, not an installed
 from causeway.contracts.identity import DataClass  # noqa: E402
 from causeway.contracts.labels import Fallback  # noqa: E402
 from causeway.contracts.policy import Obligation  # noqa: E402
+from causeway.contracts.risk import Touches  # noqa: E402
 from causeway.policy.pack import PackKind, RuleEffect  # noqa: E402
 from causeway.profiles import ControlStatus, Coverage  # noqa: E402
 
@@ -319,6 +322,34 @@ def _production() -> str:
     )
 
 
+@cache
+def _failures() -> tuple[dict[str, Any], ...]:
+    path = ROOT / "src/causeway/failures/cases.toml"
+    return tuple(tomllib.loads(path.read_text(encoding="utf-8"))["case"])
+
+
+def _failure_table(kind: str) -> str:
+    rows = []
+    for case in _failures():
+        if case["class"] == kind:
+            source = f"[{case['kind']}]({case['source']}), {case['date']}"
+            said = "" if case["source_status"] != "not opened" else " We could not open the source."
+            rows.append((case["id"], f"{case['what']} ({source}){said}", case["after"]))
+    return table(("", "What the source says", "Where Causeway stops it"), rows)
+
+
+for _name, _kind in (("stopped", "stopped"), ("part", "in part"), ("rest", "not reached")):
+    fact(f"failures.{_name}.table")(partial(_failure_table, _kind))
+    fact(f"failures.{_name}.count")(partial(
+        lambda kind: str(sum(case["class"] == kind for case in _failures())), _kind
+    ))
+
+
+@fact("failures.count")
+def _failure_count() -> str:
+    return str(len(_failures()))
+
+
 @fact("charts.count")
 def _charts() -> str:
     return str(len(list((DOCS / "charts").glob("*.svg"))))
@@ -339,11 +370,14 @@ _FIELDS = {
         "version": "Yours to raise. It is on record with each decision's rules",
         "effective_from": "The day it starts to apply. Nothing checks it",
         "labels": "The kinds of protected data. A label that is not here is an error",
+        "general_facts": "Facts that are not about one record. They never allow a change alone",
         "detectors": "Which label a pattern found in text belongs to",
         "purposes": "Why somebody may use data or act. A run names one",
         "retention": "How long each class of record is kept",
         "default_retention": "The class for a record that no rule classified. One of `retention`",
         "requirements": "What must be there before `production` starts",
+        "run_limits": "The most a run may use, such as `max_model_calls` and `max_model_tokens`. "
+        "A run gets this when its caller asks for nothing, and never more",
         "impact_classes": "The words a `UseCase` may use for its impact",
         "notes": "For the reader. Decides nothing",
     },
@@ -404,6 +438,8 @@ _FIELDS = {
         "description": "For the reader",
         "owns_domains": "A domain pack needs it and may allow only there. A guardrail has none",
         "rules": "See the next table. May be empty",
+        "no_person": "Waivers: this capability runs without the person it would ask, and needs a "
+        "fact. Each has an owner, a reason and an end date. Domain pack only",
         "hard_deny_capabilities": "Never run by an agent, whatever a rule says",
         "tier_posture": "What each tier demands, by its number. Guardrail only",
         "thresholds": "Where a signal starts to matter. Guardrail only",
@@ -418,9 +454,12 @@ _FIELDS = {
         "labels": "`allow`: every label of the action is listed. Otherwise: any of them is",
         "amount_over": "Matches a larger amount. Not in an `allow`",
         "risk_tier_at_least": "Matches this tier and above. Not in an `allow`",
+        "touches": "Matches an action that touches any of these",
         "min_auth_strength": "Demands this sign-in",
         "obligations": "Demands these",
         "facts": "A system must say yes, and not too long ago. No age means any age",
+        "unless": "One fact. A fresh yes skips only this `require` rule's facts. "
+        "Ask for a person in a separate rule",
         "waivable_facts": "Which of its facts a declared emergency skips",
         "permitted_fields": "The output fields that stay visible. An empty list hides all",
         "retention_class": "How long to keep the record. One of the profile's",
@@ -486,7 +525,8 @@ def _allowed(reader: ast.expr, local: dict[str, ast.expr]) -> str:
             members = {
                 item.__name__: item
                 for item in (
-                    ControlStatus, Coverage, DataClass, Fallback, Obligation, PackKind, RuleEffect
+                    ControlStatus, Coverage, DataClass, Fallback, Obligation, PackKind, RuleEffect,
+                    Touches,
                 )
             }[ast.unparse(inner)]
             if members is Obligation:
@@ -498,11 +538,16 @@ def _allowed(reader: ast.expr, local: dict[str, ast.expr]) -> str:
         if kind == "strict.optional":
             return _allowed(inner, local) + ", or `null`"
         if kind == "strict.map_of":
+            if ast.unparse(inner).startswith("strict.integer"):
+                return f"an object from name to {_allowed(inner, local)}"
             return "an object from detector to label"
         if kind in ("strict.list_of", "strict.set_of"):
             said = _allowed(inner, local)
             said = "names" if said == "a name" else said
-            empty = any(word.arg == "allow_empty" for word in reader.keywords)
+            empty = any(
+                word.arg == "allow_empty" and ast.unparse(word.value) == "True"
+                for word in reader.keywords
+            )
             return f"a list of {said}" + (", may be empty" if empty else "")
     raise RuntimeError(f"no words for what {text} accepts")
 

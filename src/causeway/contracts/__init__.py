@@ -15,7 +15,14 @@ from .delegation import BreakGlass, Constraints, Delegation, SignedDelegation
 from .evidence import EventDomain, EvidenceEvent
 from .facts import Fact, FactCondition, FactProvider, FactRequest
 from .human import ApprovalItem, ApprovalRequirement, DecisionOutcome, EvidencePacket, Vote
-from .identity import AuthStrength, DataClass, Principal, PrincipalKind, WorkloadIdentity
+from .identity import (
+    AuthStrength,
+    DataClass,
+    Principal,
+    PrincipalKind,
+    SignInVerifier,
+    WorkloadIdentity,
+)
 from .judgment import (
     Answer,
     Choice,
@@ -34,10 +41,11 @@ from .labels import DataLabel, Fallback, LabelScheme
 from .limits import Limit, LimitCheck, LimitScope
 from .policy import DecisionTier, Effect, Obligation, PolicyDecision, PublicCode
 from .purpose import Purpose, PurposeRegistry
-from .risk import RiskTier
+from .risk import FLOOR, RiskTier, Touches
 from .store import ActionRecord, ActionStatus, ChainHead, EventDraft, Store
 
 __all__ = [
+    "FLOOR",
     "ActionIntent",
     "ActionRecord",
     "ActionStatus",
@@ -86,10 +94,12 @@ __all__ = [
     "RiskTier",
     "Score",
     "ScoreAnswer",
+    "SignInVerifier",
     "SignedDelegation",
     "State",
     "Store",
     "SystemOne",
+    "Touches",
     "Usage",
     "Vote",
     "WorkloadIdentity",

@@ -22,16 +22,18 @@ from causeway.contracts.delegation import Constraints, Delegation, SignedDelegat
 from causeway.contracts.identity import DataClass, Principal, PrincipalKind, WorkloadIdentity
 from causeway.contracts.labels import DataLabel, Fallback, LabelScheme
 from causeway.contracts.purpose import Purpose, PurposeRegistry
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import Touches
 from causeway.contracts.store import EventDraft
 from causeway.protect.vault import TokenVault
 from causeway.registry.capability import (
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Text,
 )
 
 NOW = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
@@ -73,6 +75,7 @@ class FakeStore:
     drafts: list[EventDraft] = field(default_factory=list)
     run_labels: dict[str, frozenset[str]] = field(default_factory=dict)
     run_classes: dict[str, DataClass] = field(default_factory=dict)
+    runs: dict[str, Mapping[str, Any]] = field(default_factory=dict)
     off: set[str] = field(default_factory=set)
     broken: bool = False
 
@@ -96,8 +99,32 @@ class FakeStore:
         self.run_classes[run_id] = max(held, data_class, key=lambda item: item.rank)
         return self.run_classes[run_id]
 
+    def marks_since(
+        self, tenant: str, principal_id: str, subject: str | None, since: datetime
+    ) -> tuple[frozenset[str], DataClass]:
+        # This stand-in has no other runs. Cross-run tests use both real stores.
+        return frozenset(), DataClass.PUBLIC
+
     def switched_off(self, scopes: Sequence[str]) -> str | None:
         return next((scope for scope in scopes if scope in self.off), None)
+
+    def load_run(self, run_id: str) -> Mapping[str, Any] | None:
+        return self.runs.get(run_id)
+
+    def swap_run(
+        self,
+        run_id: str,
+        state: Mapping[str, Any],
+        *,
+        was: Mapping[str, Any] | None,
+        event: EventDraft | None = None,
+    ) -> bool:
+        if self.runs.get(run_id) != was:
+            return False
+        if event is not None:
+            self.append(event)
+        self.runs[run_id] = state
+        return True
 
     def types(self) -> list[str]:
         return [draft.event_type for draft in self.drafts]
@@ -162,7 +189,7 @@ def capability(**changes: Any) -> Capability:
         "owner": "records",
         "domain": "care",
         "summary": "Release a record",
-        "risk_tier": RiskTier.R1_INTERNAL_READ,
+        "touches": Touches.NOTHING,
         "arguments": (
             ArgumentSpec(
                 "patient",
@@ -175,11 +202,12 @@ def capability(**changes: Any) -> Capability:
                 "message",
                 ArgumentType.STRING,
                 "Cover note",
-                free_text=True,
+                text=Text.SEARCH_WORDS, max_length=500,
                 required=False,
                 accepts_labels=frozenset({"phi"}),
             ),
-            ArgumentSpec("comment", ArgumentType.STRING, "Internal comment", required=False),
+            ArgumentSpec("comment", ArgumentType.STRING, "Internal comment", required=False,
+                         text=Text.SEARCH_WORDS, max_length=500),
             ArgumentSpec("pay", ArgumentType.DECIMAL, "Pay", required=False),
             ArgumentSpec(
                 "recipient",
@@ -190,7 +218,9 @@ def capability(**changes: Any) -> Capability:
         ),
         "bindings": ArgumentBindings(destination="recipient"),
         "destinations": frozenset({"clinic", "lab"}),
-        "outputs": (OutputSpec("status"), OutputSpec("record", "phi"), OutputSpec("mrn", "mrn")),
+        "outputs": (
+            OutputSpec("status", OPEN), OutputSpec("record", "phi"), OutputSpec("mrn", "mrn"),
+        ),
         "handler": lambda intent, grant: CapabilityResult(),
     }
     return Capability(**{**settings, **changes})
@@ -208,3 +238,39 @@ __all__ = [
     "principal",
     "vault",
 ]
+
+
+class PersonalNotes:
+    """A test directory confirms the preference belongs to the signed-in person."""
+
+    names = frozenset({"notes.owner"})
+
+    def fetch(self, request: Any) -> Any:
+        from causeway.gateway.facts import answer
+
+        return answer(request, holds=request.resource == request.principal_id,
+                      source="directory", ref="owner")
+
+
+def with_notes(spec: Any) -> Any:
+    from dataclasses import replace
+
+    from causeway.contracts.facts import FactCondition
+    from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect
+
+    grant = Rule("keep", RuleEffect.ALLOW, capabilities=frozenset({"memory.keep"}),
+                 facts=(FactCondition("notes.owner"),))
+    notes = PolicyPack("notes", "1", PackKind.DOMAIN, (grant,), frozenset({"memory"}))
+    roles = spec.roles.union(*(c.approval.authority for c in spec.capabilities if c.approval))
+    return replace(spec, roles=roles | {"platform-approver"},
+                   domain_packs=(*spec.domain_packs, notes),
+                   fact_providers=(*spec.fact_providers, PersonalNotes()))
+
+
+def allow_notes(desk: Any) -> None:
+    from causeway.sdk import Platform
+
+    desk.platform = Platform.build(
+        with_notes(desk.platform.spec), clock=lambda: desk.now, store=desk.store,
+        signer=desk.platform.signer, judge=desk.judge,
+    )

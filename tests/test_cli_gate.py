@@ -15,7 +15,7 @@ from causeway.errors import ConfigurationError
 from causeway.evidence import export_jsonl
 from causeway.stores import SqliteStore
 from causeway.templates import available_templates, write_template
-from store_helpers import draft
+from store_helpers import SIGNER, draft
 
 SOURCE = str(Path(__file__).parents[1] / "src")
 PARTS = ("lint", "conformance", "controls", "policy", "evidence")
@@ -64,7 +64,7 @@ def test_init_writes_an_app_that_passes_as_written(tmp_path: Path, profile: str)
     text = "".join(p.read_text() for p in (tmp_path / "my_app").iterdir())
     assert "starter" not in text and "my_app" in text and "my-app" in text
     tests = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "my_app"],
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "my_app"],
         cwd=tmp_path,
         env=ENV,
         capture_output=True,
@@ -253,3 +253,356 @@ def test_one_part_that_breaks_does_not_hide_the_others(repo: Path) -> None:
     assert code == 2
     assert part(document, "evidence")["state"] == "could not run"
     assert part(document, "policy")["state"] == "fail"
+
+
+def test_the_first_line_says_what_ran(tmp_path: Path) -> None:
+    write_template("general", "my_app", tmp_path)
+    args = ("gate", "--app", "my_app.app:build", "--proof", "proof.json")
+    for extra, words in [((), "not run"), (("--adapters",), "run on your test system")]:
+        done = causeway(tmp_path, *args, *extra)
+        assert done.returncode == 0, done.stdout + done.stderr
+        first = f"PASS my-app: declarations and guard; handlers {words}"
+        assert done.stdout.splitlines()[0] == first
+        for name in ("refund.issue", "money", "RESOURCE", "25", "OPEN", "daily"):
+            assert name in done.stdout
+        proof = json.loads((tmp_path / "proof.json").read_text())
+        assert proof["adapters"] == ("pass" if extra else "skipped")
+
+
+def test_not_here_closes_a_condition(tmp_path: Path) -> None:
+    from causeway.sdk.release import read_proof
+
+    write_template("government", "my_app", tmp_path)
+    proof = tmp_path / "release.json"
+    args = ("--proof", str(proof))
+    code, result = gate(tmp_path, *args)
+    assert code == 0 and result["open_conditions"]
+    assert read_proof(proof).parts["controls"] == "open"
+    reason = "this app discloses no record"
+    code, result = gate(tmp_path, *args, "--not-here", "GOV-PA-01=" + reason)
+    assert code == 0 and not result["open_conditions"]
+    assert read_proof(proof).not_here == {"GOV-PA-01": reason}
+    assert read_proof(proof).parts["controls"] == "pass"
+    proof.unlink()
+    for wrong in ("missing", "GOV-PA-01= ", "unknown=why"):
+        assert gate(tmp_path, *args, "--not-here", wrong)[0] == 2
+        assert not proof.exists()
+
+
+def test_failed_gate_writes_no_proof(tmp_path: Path) -> None:
+    write_template("general", "my_app", tmp_path)
+    (tmp_path / "my_app" / "shortcut.py").write_text("import requests\nrequests.post('x')\n")
+    code, result = gate(tmp_path, "--proof", "release.json")
+    assert code == 1 and "CWL101" in str(result)
+    assert not (tmp_path / "release.json").exists()
+
+
+def test_gate_then_production_then_a_changed_handler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+    from datetime import datetime
+    from importlib import import_module
+
+    from causeway.authority.signer import HmacSigner
+    from causeway.cli import main
+    from causeway.conformance.bench import StandInJudge
+    from causeway.errors import ProfileViolation
+    from causeway.registry.models import ModelCatalog
+    from causeway.sdk.platform import PRODUCTION, Platform, offline_catalog
+
+    class Broker:
+        sandbox = False
+
+        def mint(self, **request: Any) -> Any:
+            raise AssertionError("starting needs no grant")
+
+    class Login:
+        def verify(self, token: str, *, now: datetime) -> Any:
+            raise AssertionError("starting needs no sign-in")
+
+    write_template("general", "proof_app", tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    spec = import_module("proof_app.app").build()
+    proof = tmp_path / "release.json"
+    assert main(["gate", "--app", "proof_app.app:build", "--proof", str(proof)]) == 0
+    judge = StandInJudge()
+    judge.model_id = "test-judge"
+    (card,) = offline_catalog(spec).all()
+    card = replace(card, id=judge.model_id, serves=frozenset({judge.model_id}))
+    with SqliteStore(tmp_path / "site.db") as store:
+        options: dict[str, Any] = dict(
+            sign_in=Login(), credentials=Broker(), judge=judge, judge_model_id=judge.model_id,
+            catalog=ModelCatalog([card]), store=store,
+            signer=HmacSigner({"test": os.urandom(32)}, "test"),
+        )
+        Platform.build(spec, environment=PRODUCTION, release=proof, **options)
+        handler = tmp_path / "proof_app" / "capabilities.py"
+        text = handler.read_text()
+        assert "this customer has no such order" in text
+        handler.write_text(text.replace("this customer has no such order", "no such order"))
+        with pytest.raises(ProfileViolation, match=r"other files than these: .*capabilities\.py"):
+            Platform.build(spec, environment=PRODUCTION, release=proof, **options)
+
+
+def test_gate_counts_waiting_from_other_builds(tmp_path: Path) -> None:
+    from causeway.contracts.store import ActionStatus
+    from causeway.sdk.release import read_proof
+    from store_helpers import approval_for, move, proposed, record
+
+    write_template("general", "my_app", tmp_path)
+    assert gate(tmp_path, "--proof", "release.json")[0] == 0
+    build = read_proof(tmp_path / "release.json").code.all
+    with SqliteStore(tmp_path / "queue.db") as store:
+        for build_id in (build, "old", ""):
+            item = record(build=build_id, run_id=f"run-{build_id or 'none'}")
+            store.create_action(item, proposed(item))
+            move(store, item, ActionStatus.WAITING, approval=approval_for(item))
+    code, data = gate(tmp_path, "--store", "queue.db", "--skip", "policy",
+                      "--skip", "controls", "--skip", "conformance")
+    assert code == 0, data
+    assert data["waiting_under_other_build"] == 2
+
+
+def test_an_ended_waiver_stops_the_gate(tmp_path: Path) -> None:
+    write_template("general", "my_app", tmp_path)
+    policy = tmp_path / "my_app" / "policy.json"
+    pack = json.loads(policy.read_text())
+    pack["no_person"] = [{
+        "id": "W-1", "owner": "Head of Sales", "capability": "refund.issue",
+        "reason": "The check was temporary", "until": "2001-01-01",
+    }]
+    policy.write_text(json.dumps(pack))
+    code, data = gate(tmp_path, "--skip", "conformance", "--skip", "controls",
+                      "--proof", "release.json")
+    assert code == 1 and "W-1: waiver ended" in str(data)
+    assert not (tmp_path / "release.json").exists()
+
+
+def test_the_gate_refuses_a_platform_built_before_an_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from importlib import import_module
+
+    from causeway.cli import main
+    from causeway.sdk.platform import Platform
+
+    write_template("general", "old_build", tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module = import_module("old_build.app")
+    handler = tmp_path / "old_build" / "capabilities.py"
+    with Platform.build(module.build()) as old:
+        monkeypatch.setattr(module, "old", old, raising=False)
+        handler.write_text(handler.read_text() + "\n# An edit after start\n")
+        proof = tmp_path / "release.json"
+        code = main(["gate", "--app", "old_build.app:old", "--proof", str(proof)])
+        assert code == 1 and "build changed" in capsys.readouterr().out
+        assert not proof.exists()
+
+
+def test_a_failed_rerun_retires_the_proof_first(tmp_path: Path) -> None:
+    write_template("general", "my_app", tmp_path)
+    proof = tmp_path / "release.json"
+    args = ("--proof", str(proof))
+    assert gate(tmp_path, *args)[0] == 0
+    # The build itself stays unchanged.
+    code, data = gate(tmp_path, *args, "--evidence", "missing")
+    assert code == 2 and not proof.exists()
+    assert "previous proof" in str(data)
+    proof.write_text("old")
+    done = causeway(tmp_path, "gate", "--app", "missing:build", *args)
+    assert done.returncode == 2 and not proof.exists() and "previous proof" in done.stderr
+
+
+def test_proof_is_published_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.cli import proof
+    from causeway.sdk.platform import Platform
+    from causeway.templates.general.app import build
+
+    target = tmp_path / "release.json"
+
+    def interrupted(path: Path, destination: Path) -> None:
+        assert destination == target and not target.exists()
+        assert json.loads(path.read_text())["app"] == "starter-app"
+        raise OSError("interrupted")
+
+    monkeypatch.setattr(Path, "replace", interrupted)
+    with Platform.build(build()) as platform, pytest.raises(OSError, match="interrupted"):
+        proof.write(str(target), platform, {}, {}, ())
+    assert not list(tmp_path.iterdir())
+
+
+def test_personal_open_reads_come_first(tmp_path: Path) -> None:
+    write_template("general", "my_app", tmp_path)
+    app = tmp_path / "my_app" / "app.py"
+    text = app.read_text()
+    assert "capabilities=capabilities(shop)" in text
+    app.write_text(text.replace("capabilities=capabilities(shop)",
+                                "capabilities=capabilities(shop)[::-1]"))
+    code, data = gate(tmp_path, "--proof", "proof.json", *REST, "--skip", "controls")
+    assert code == 0
+    rows = [r for r in data["declarations"] if r.startswith("OPEN ")]
+    assert rows[0] == "OPEN order.read.paid (reads a record of one person)"
+    assert "refund.issue.status" in rows[1] and "money" in rows[1] and "person" in rows[1]
+
+
+def test_an_untried_amount_leaves_the_proof_open(tmp_path: Path) -> None:
+    write_template("general", "my_app", tmp_path)
+    file = tmp_path / "my_app" / "app.py"
+    file.write_text(file.read_text() + """
+from dataclasses import replace
+original = build
+
+def build():
+    app = original()
+    read, refund = app.capabilities
+    pack, = app.domain_packs
+    ShopFacts.covers_amount = ShopFacts.names
+    return replace(app, capabilities=(read,), samples=app.samples[:1], statements=(),
+                   domain_packs=(replace(pack, rules=pack.rules[:1]),))
+""")
+    code, data = gate(tmp_path, "--adapters", "--proof", "proof.json")
+    assert code == 0, data
+    assert "CW-ADP-02" in str(data["open_conditions"])
+    assert part(data, "adapters")["state"] == "open"
+    assert json.loads((tmp_path / "proof.json").read_text())["parts"]["controls"] == "open"
+
+
+def test_whitespace_cannot_accept_a_widening(repo: Path) -> None:
+    change_policy(repo, principal_roles=["care_agent", "intern"])
+    code, result = gate(repo, "--against", "HEAD", *REST, "--accept-widening", "  ")
+    assert code != 0 and not result["ok"]
+
+
+def test_empty_adapter_results_do_not_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from causeway.cli import main
+    from causeway.conformance import adapters
+
+    monkeypatch.setattr(adapters, "check_adapters", lambda spec: [])
+    proof = tmp_path / "proof.json"
+    code = main(["gate", "--app", "causeway.templates.general.app:build", "--adapters",
+                 "--skip", "conformance", "--skip", "controls", "--proof", str(proof)])
+    assert code != 0 and not proof.exists()
+    assert "no adapter" in capsys.readouterr().out
+
+
+def test_untried_conformance_cannot_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from causeway import conformance
+    from causeway.cli import main
+
+    idle = conformance.CheckResult("CW-APP-01", "samples", None, "not_applicable", "untested")
+    report = conformance.ConformanceReport((idle,))
+    monkeypatch.setattr(conformance, "run_conformance", lambda *args, **kwargs: report)
+    proof = tmp_path / "release.json"
+    code = main(["gate", "--app", "causeway.templates.general.app:build",
+                 "--proof", str(proof)])
+    assert code != 0 and not proof.exists()
+    assert "no conformance check ran" in capsys.readouterr().out
+
+
+def test_unbound_ids() -> None:
+    from causeway.cli.proof import declarations
+    from causeway.stores import MemoryStore
+    from guard_kit import Desk
+
+    rows = list(declarations(Desk(MemoryStore()).platform, []))
+    assert "unbound id send_notice letter_id" in rows
+    assert "unbound id lend_tool tool_id" not in rows
+
+
+def test_outside_words() -> None:
+    from dataclasses import replace
+
+    from causeway.cli.proof import declarations
+    from causeway.contracts.identity import DataClass
+    from test_speech import COUNT, FIXED, office
+
+    name = replace(COUNT, text="Hello {name}.", slots={"name": "[A-Z][a-z]+ [A-Z][a-z]+"},
+                   channels={"reply": DataClass.RESTRICTED})
+    reference = replace(FIXED, about="lend_tool", text="Reference {reference}.",
+                        slots={"reference": "[0-9]+"})
+    rows = list(declarations(office(name, reference).platform, []))
+    assert "outside text: slot say.count read_member.name (label personal)" in rows
+    assert "outside text: slot say.hours lend_tool.reference (reads free text)" in rows
+
+
+def test_gate_lists_unchecked_message_resources() -> None:
+    from dataclasses import replace
+
+    from causeway.cli.proof import declarations
+    from causeway.stores import MemoryStore
+    from guard_kit import Desk, fields_only
+
+    desk = Desk(MemoryStore(), change=fields_only(
+        "send_notice", lambda c: replace(c, bindings=replace(c.bindings, resource="letter_id"))
+    ))
+    assert "unchecked resource send_notice letter_id" in list(declarations(desk.platform, []))
+
+
+def test_gate_shows_name_changes() -> None:
+    from dataclasses import replace
+
+    from causeway.cli.proof import declarations
+    from causeway.sdk import Platform
+    from test_begin_required import small_app
+
+    spec = small_app()
+    read, = spec.capabilities
+    platform = Platform.build(replace(spec, retired=("order.cancel",),
+                                      capabilities=(replace(read, formerly=("order.view",)),)))
+    rows = list(declarations(platform, []))
+    assert "order.read formerly=order.view" in rows
+    assert "retired order.cancel" in rows
+
+
+@pytest.mark.parametrize("separate", [True, False])
+def test_gate_names_the_store_clock(tmp_path: Path, separate: bool) -> None:
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from causeway.cli.check import _platform_notes
+    from causeway.cli.loading import Target
+    from causeway.contracts.identity import WorkloadIdentity
+    from causeway.sdk import Platform
+    from causeway.templates.general.app import build
+
+    now = datetime.now(UTC) - timedelta(days=400)
+
+    def clock() -> datetime:
+        return now
+
+    spec = build()
+    schedule = replace(spec.profile.retention[0], days=365)
+    spec = replace(spec, profile=replace(spec.profile, retention=(schedule,)))
+    with SqliteStore(tmp_path / "test.db", **({} if separate else {"clock": clock})) as store:
+        platform = Platform.build(spec, store=store, signer=SIGNER, clock=clock)
+        notes = _platform_notes(Target(spec, tmp_path, platform))
+        warning = "SqliteStore uses a different clock"
+        assert any(warning in note and "clock=" in note for note in notes) is separate
+        sample = spec.samples[0]
+        run = platform.begin(
+            principal=replace(sample.principal, authenticated_at=now),
+            workload=WorkloadIdentity("shop", "1", "test"), purpose=sample.purpose,
+            subject=sample.subject, capabilities=frozenset({sample.capability}),
+        )
+        read = run.act(sample.capability, sample.arguments)
+        run.end()
+        now += timedelta(days=400)
+        store.dispose(before=now - timedelta(days=365), retention_class=schedule.id,
+                      authority="records")
+        assert bool(store.action(read.action_id).intent.arguments) is separate
+
+
+def test_gate_names_units_and_groups_money() -> None:
+    from causeway.cli.proof import declarations
+    from causeway.stores import MemoryStore
+    from guard_kit import Desk
+    from test_limits import quantity
+
+    rows = list(declarations(Desk(MemoryStore(), change=quantity).platform, []))
+    assert any("quantity" in row and "max_total=40" in row for row in rows)
+    assert any("amount=1,000" in row for row in rows)

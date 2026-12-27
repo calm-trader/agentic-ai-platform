@@ -5,9 +5,13 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind
+from causeway.contracts.action import ActionIntent, CredentialGrant
+from causeway.contracts.identity import AuthStrength, DataClass, Principal, PrincipalKind
+from causeway.errors import NotExecuted
 from causeway.policy import load_pack
 from causeway.profiles import load_profile
+from causeway.registry.capability import CapabilityResult
+from causeway.sdk import Statement
 from causeway.sdk.app import AppSpec, Sample, UseCase
 
 from .capabilities import capabilities
@@ -34,8 +38,18 @@ def build(clinic: Clinic | None = None) -> AppSpec:
     nurse = staff("nurse-1", "nurse")
     patient = {"patient_id": "PT-1001"}
     message = patient | {"channel": "portal", "body": "Please arrive ten minutes early."}
+
+    def remind(intent: ActionIntent, grant: CredentialGrant, text: str) -> CapabilityResult:
+        key = intent.idempotency_key
+        if not key or intent.subject not in clinic.patients:
+            raise NotExecuted("nothing was sent")
+        clinic.reminders[key] = (intent.subject, text)
+        return CapabilityResult(external_ref=f"reminder/{key}")
+
     return AppSpec(
+        tenants=frozenset({"example-clinic"}),
         name="starter-app",
+        version="1.0.0",
         profile=load_profile("healthcare"),
         use_case=UseCase(
             id="AI-001",
@@ -45,6 +59,19 @@ def build(clinic: Clinic | None = None) -> AppSpec:
             review_by=date(2027, 12, 1),
         ),
         capabilities=capabilities(clinic),
+        statements=(
+            Statement(
+                id="reminder",
+                version="1",
+                owner="Director of Patient Access",
+                summary="Remind the patient when to arrive",
+                domain="patient_access",
+                text="Please arrive ten minutes early.",
+                about=None,
+                channels={"portal": DataClass.REGULATED},
+                deliver=remind,
+            ),
+        ),
         domain_packs=(load_pack(Path(__file__).with_name("policy.json")),),
         fact_providers=(ClinicFacts(clinic),),
         # Every role your sign-in gives. The linter finds a rule that names another one.

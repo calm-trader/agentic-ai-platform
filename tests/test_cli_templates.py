@@ -68,3 +68,64 @@ def test_a_new_app_can_be_served_where_new_files_belong_to_the_group(tmp_path: P
     finally:
         os.umask(before)
     load_session(tmp_path / "my_app" / "session.json")
+
+
+@pytest.mark.parametrize("profile", ["financial", "general", "government", "healthcare"])
+def test_starter_scope_and_effects(profile: str, tmp_path: Path) -> None:
+    from importlib import import_module
+
+    from causeway.contracts.limits import LimitScope
+    from causeway.contracts.risk import Touches
+
+    write_template(profile, "my_app", tmp_path)
+    session = load_session(tmp_path / "my_app" / "session.json")
+    spec = import_module(f"causeway.templates.{profile}.app").build()
+    read, effect = spec.capabilities
+    (statement,) = spec.statements
+    assert session.capabilities == {read.id, effect.id, f"say.{statement.id}"}
+    assert session.subject and all(s.subject == session.subject for s in spec.samples)
+    assert spec.tenants == {session.principal.tenant}
+    assert read.touches == {Touches.NOTHING}
+    assert all(o.said for cap in spec.capabilities for o in cap.outputs)
+    if profile in ("financial", "general"):
+        assert effect.touches == {Touches.MONEY}
+        assert any(
+            limit.scope == LimitScope.RESOURCE and limit.window == timedelta(days=365)
+            and limit.max_amount == Decimal(100) for limit in effect.limits
+        )
+    else:
+        assert effect.touches == {Touches.MESSAGE}
+
+
+def test_production_needs_site_services(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from importlib import import_module
+    from inspect import isabstract, signature
+
+    write_template("general", "care_desk", tmp_path)
+    monkeypatch.syspath_prepend(tmp_path)
+    live = import_module("care_desk.production")
+    assert isabstract(live.Broker) and live.Broker.sandbox is False
+    parameters = signature(live.production).parameters
+    for name in ("credentials", "sign_in", "release"):
+        assert parameters[name].default is parameters[name].empty
+
+
+def test_starters_register_only_their_own_answers() -> None:
+    from causeway.templates.financial.facts import BankFacts
+    from causeway.templates.government.facts import AgencyFacts
+    from causeway.templates.healthcare.facts import ClinicFacts
+
+    assert BankFacts.names == {"fee.within_refund_policy"}
+    assert AgencyFacts.names == {"ai_use_authorized", "case.assigned", "claimant.accepts_channel"}
+    assert ClinicFacts.names == {"relationship.treating", "patient.accepts_channel"}
+
+
+@pytest.mark.parametrize("profile", ["financial", "general", "government", "healthcare"])
+def test_starter_session_matches_readme(profile: str, tmp_path: Path) -> None:
+    write_template(profile, "my_app", tmp_path)
+    folder = tmp_path / "my_app"
+    readme = (folder / "README.md").read_text()
+    session = load_session(folder / "session.json")
+    assert 'If you add `"attested": true`' in " ".join(readme.split())
+    assert session.workload.attested is False
+    assert session.principal.authenticated_at is None

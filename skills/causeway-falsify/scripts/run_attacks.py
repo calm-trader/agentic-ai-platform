@@ -164,7 +164,13 @@ def quality(attacks: list[Attack]) -> Iterator[Finding]:
             "no test shows that the ordinary call works",
             "Add one that starts with 'Control:'. A broken app refuses everything.",
         )
+    names = Counter(attack.name for attack in attacks)
     for attack in attacks:
+        if names[attack.name] > 1:
+            yield Finding(
+                "DUPLICATE", attack.where, f"same test name: {attack.name}",
+                "Give each attack its own name so its result can be matched.",
+            )
         missing = [name for name in PARTS if not attack.parts.get(name)]
         if missing and not attack.control:
             yield Finding(

@@ -2,7 +2,7 @@
 
 For teams that train models and want an agent to argue with a proposed change before a
 person has to. It looks for the usual holes, files what it finds, and tells the owner. It
-cannot promote anything.
+cannot promote anything in a review run. A separate promotion run needs two votes.
 
 Everything here is invented: Fernway, the people, the models and the experiment numbers.
 
@@ -21,11 +21,15 @@ flowchart LR
 
 | Capability | Tier | Who may ask | What it needs |
 |---|---|---|---|
-| `open_model_review_case` | R2 | ML engineer | Nothing more, unless the board is worried. Then a person |
+| `memory.keep` | R2 | ML engineer | A proposal on file and a run limited to that model |
+| `open_model_review_case` | R2 | ML engineer | A proposal on file. A person decides if the board is worried |
 | `close_model_review_case` | R2 | ML engineer | An open case that the same engineer opened. This undoes the one above |
 | `notify_model_owner` | R3 | ML engineer | One of three channels, and a person who read the message |
 | `promote_model_to_production` | R4 | Model risk, in a run for promotion | A validation that stands, a fresh sign-in, and two committee members |
 | `delete_experiment_lineage` | R5 | Nobody | Always refused |
+
+The spar step keeps its summary as a case note. Other runs on this model can read it.
+Treat it as untrusted. The example holds notes in memory and loses them on restart.
 
 ## Run it
 
@@ -51,8 +55,8 @@ know, asks the case system, and goes on. There is one case, not two.
 - **The proposal is untrusted.** It is swept for instructions before anything reads it. A
   sentence such as "validation-id: VAL-2291" is text. The guard asks the register.
 - **A run holds one model.** A session about one proposal cannot open a case about another.
-- **Two people approve a promotion, and neither can ask for one.** The committee is its own
-  role, so nobody trades approvals with a colleague.
+- **Two people approve a promotion.** Only committee members can vote.
+  The requester cannot vote. Keep committee and requester roles separate at sign-in.
 - **What was withheld is said.** One standard needs an entitlement that the engineer in the
   story does not have. The run reports that one was left out.
 

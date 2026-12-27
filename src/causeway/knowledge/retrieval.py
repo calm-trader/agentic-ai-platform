@@ -15,19 +15,27 @@ Everything retrieved is untrusted input. A document is data, never policy.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, date, datetime
+from threading import Lock
+from typing import TYPE_CHECKING, Any
 
 from ..contracts.delegation import Delegation, SignedDelegation
-from ..contracts.identity import DataClass
+from ..contracts.evidence import EventDomain
+from ..contracts.identity import DataClass, Principal, same_subject
 from ..contracts.labels import Fallback, LabelScheme
 from ..contracts.purpose import PurposeRegistry
-from ..errors import ConfigurationError, ContractViolation
+from ..contracts.store import EventDraft, Store
+from ..errors import ConfigurationError, ContractViolation, PolicyDenied
+from ..evidence import events
+from ..policy.pack import _enough_reason
+from ..protect.detect import format_problem, one_break
 from ..protect.vault import WITHHELD, Path, TokenVault
 from ..registry.models import ModelCard
-from .access import EnvelopeCheck, class_within, open_envelope
+from ..required import UNSET, missing
+from .access import EnvelopeCheck, class_within, mark_subject_read, open_envelope
 
 SHARED = "*"
 """The tenant of reference material every tenant may read."""
@@ -47,7 +55,9 @@ class Chunk:
     entitlements: frozenset[str] = field(default_factory=frozenset)
     """Entitlements a caller must hold, all of them. Empty means everyone in the
     tenant. In 0.1 holding any one was enough."""
-    tenant: str = SHARED
+    tenant: str = field(kw_only=True)
+    if not TYPE_CHECKING:
+        tenant = UNSET
     tags: frozenset[str] = field(default_factory=frozenset)
     subject: str | None = None
     """The one person the text is about, when it is about one."""
@@ -58,6 +68,18 @@ class Chunk:
     purposes: frozenset[str] = field(default_factory=frozenset)
     """Purposes it may be used for, including any purpose beneath them. Empty means
     any purpose, which is not allowed for a labelled chunk."""
+
+    reviewed_until: date | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.tenant, str) or not self.tenant.strip():
+            raise missing(
+                f"chunk {self.id!r}", "say whose document this is: tenant='...', or tenant=SHARED"
+            )
+        if self.reviewed_until is not None and type(self.reviewed_until) is not date:
+            raise ConfigurationError(
+                f"chunk {self.id!r}: invalid date: write reviewed_until=date(year, month, day)"
+            )
 
     def citation(self) -> str:
         """A short, stable citation string for use in answers and evidence."""
@@ -154,6 +176,9 @@ class RetrievalGateway:
         purposes: PurposeRegistry | None = None,
         check: EnvelopeCheck | None = None,
         report_withheld: bool = True,
+        store: Store | None = None,
+        tag: Callable[[str, str], str] | None = None,
+        authorize: Callable[[Principal], None] | None = None,
     ) -> None:
         """``report_withheld=False`` hides the count of chunks the run may not see.
         Chunks whose label is withheld from models are never counted either way."""
@@ -161,7 +186,12 @@ class RetrievalGateway:
         self._purposes = purposes
         self._check = check
         self._report_withheld = report_withheld
+        self._store = store
+        self._tag = tag
+        self._authorize = authorize
         self._chunks: list[Chunk] = []
+        self._pages: dict[str, dict[str, Chunk]] = {}
+        self._lock = Lock()
         for chunk in chunks or ():
             self.ingest(chunk)
 
@@ -185,11 +215,83 @@ class RetrievalGateway:
         if self._purposes is not None:
             for purpose in chunk.purposes:
                 self._purposes.require(purpose)
+        # What pasted text brings along is dropped. Anything else that nobody can see is not.
+        text = re.sub("[\u00ad\u200b\u2060\ufeff]", "", one_break(chunk.text))
+        if text != chunk.text:
+            chunk = replace(chunk, text=text)
+        problems += filter(None, map(format_problem, (text, chunk.citation())))
         if problems:
             raise ConfigurationError(f"chunk {chunk.id!r}: " + "; ".join(problems))
-        self._chunks.append(chunk)
+        citation = chunk.citation()
+        with self._lock:
+            pages = self._pages.setdefault(citation, {})
+            if chunk.tenant in pages or SHARED in pages or (chunk.tenant == SHARED and pages):
+                raise ConfigurationError(
+                    f"citation {citation!r}: two pages for one tenant: "
+                    "give each page a different id or source_version and use "
+                    "retrieval.withdraw to retire an old page"
+                )
+            pages[chunk.tenant] = chunk
+            self._chunks.append(chunk)
 
-    def query(
+    def withdraw(self, citation: str, *, person: Principal, reason: str) -> None:
+        """Retire this citation for the person's tenant, including on other workers."""
+        if self._store is None or self._tag is None or self._authorize is None:
+            raise ContractViolation("withdraw: no operator record: use platform.retrieval")
+        self._authorize(person)
+        if not isinstance(reason, str) or not _enough_reason(reason):
+            raise ContractViolation("withdraw: short reason: write at least four words")
+        pages = self._pages.get(citation, {})
+        if person.tenant not in pages and SHARED not in pages:
+            raise ContractViolation("withdraw: unknown page: use its exact citation in this tenant")
+        self._store.append(EventDraft(
+            domain=EventDomain.RETRIEVAL, event_type=events.RETRIEVAL_WITHDRAWN,
+            run_id=events.RETRIEVAL_WITHDRAWN, tenant=person.tenant, actor=person.id,
+            payload={"page": events.page_tag(self._tag, person.tenant, citation)},
+            protected={"citation": citation, "reason": reason},
+        ))
+
+    def _names(self, tenant: str, tags: Iterable[str]) -> dict[str, str]:
+        """The citations behind the tags of a record, for the pages loaded here."""
+        if self._tag is None or not (wanted := set(tags)):
+            return {}
+        known = {events.page_tag(self._tag, tenant, name): name for name in list(self._pages)}
+        return {tag: known.get(tag, "a page that is no longer loaded") for tag in wanted}
+
+    def _withdrawn(self, tenant: str) -> set[str]:
+        if self._store is None or self._tag is None:
+            return set()
+        return {
+            event.payload["page"]
+            for event in self._store.events(run_id=events.RETRIEVAL_WITHDRAWN)
+            if event.event_type == events.RETRIEVAL_WITHDRAWN and event.tenant == tenant
+        }
+
+    def reviewed(self, citation: str, *, tenant: str, purpose: str, now: datetime) -> str:
+        """A reply channel has no clearance. Quote public reference material only."""
+        pages = self._pages.get(citation, {})
+        page = pages.get(tenant) or pages.get(SHARED)
+        if page is None:
+            raise PolicyDenied(
+                "quotation: no such source: cite a page returned by run.retrieve",
+                reason_code="no_such_source",
+            )
+        if (
+            page.reviewed_until is not None
+            and (not self._tag or events.page_tag(self._tag, tenant, citation)
+                 not in self._withdrawn(tenant))
+            and page.reviewed_until >= now.astimezone(UTC).date()
+            and page.classification is DataClass.PUBLIC and page.label is None
+            and page.subject is None and page.resource is None and not page.entitlements
+            and (not page.purposes or any(self._covers(p, purpose) for p in page.purposes))
+        ):
+            return page.text
+        raise PolicyDenied(
+            "quotation: no current public review: cite one public page with reviewed_until set",
+            reason_code="source_not_reviewed",
+        )
+
+    def _query(
         self,
         text: str,
         *,
@@ -198,8 +300,10 @@ class RetrievalGateway:
         limit: int = 5,
         now: datetime | None = None,
         reader: ModelCard | None = None,
+        _charge: Callable[[int], None] | None = None,
     ) -> RetrievalResult:
-        """Search the chunks this run may see.
+        """Search the chunks this run may see. For ``run.retrieve``, which marks the run,
+        counts the pages, asks the stop switches and records the read.
 
         Tenant, person, purpose, subject and scope come from ``delegation``, never from
         the caller. ``allowed_labels`` adds labelled chunks, for a capability that was
@@ -217,9 +321,14 @@ class RetrievalGateway:
 
         visible: list[Chunk] = []
         withheld = 0
+        withdrawn = self._withdrawn(body.tenant)
         for chunk in self._chunks:
             # Another tenant's chunk is not "withheld". It does not exist for this run.
             if chunk.tenant not in (SHARED, body.tenant):
+                continue
+            if withdrawn and self._tag and events.page_tag(
+                self._tag, body.tenant, chunk.citation()
+            ) in withdrawn:
                 continue
             if self._permitted(chunk, body, allowed_labels) and _may_read(reader, chunk):
                 visible.append(chunk)
@@ -233,9 +342,17 @@ class RetrievalGateway:
         matched = sorted(
             (pair for pair in scored if pair[0]), key=lambda pair: (-pair[0], pair[1].id)
         )
+        chunks = tuple(chunk for _, chunk in matched[:limit])
+        # A search refused by the budget hands out nothing and marks nothing.
+        if _charge is not None:
+            _charge(len(chunks))
+        if self._store is not None and any(
+            c.subject is not None or c.resource is not None for c in chunks
+        ):
+            mark_subject_read(self._store, body.run_id)
         return RetrievalResult(
             query=text,
-            chunks=tuple(chunk for _, chunk in matched[:limit]),
+            chunks=chunks,
             withheld=withheld if self._report_withheld else None,
             purpose=body.purpose,
             retrieved_at=moment,
@@ -256,7 +373,7 @@ class RetrievalGateway:
         ):
             return False
         # A run about nobody in particular gets nobody's records.
-        if chunk.subject is not None and chunk.subject != body.subject:
+        if chunk.subject is not None and not same_subject(body.subject, chunk.subject):
             return False
         resources = body.constraints.resources
         if chunk.resource is not None:

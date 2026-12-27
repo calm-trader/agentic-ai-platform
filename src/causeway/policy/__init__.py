@@ -2,7 +2,9 @@
 
 from .diff import ChangeKind, PolicyChange, diff, widens
 from .engine import SIGNAL_RANGES, PolicyEngine, Reason, fact_request, released_fields
+from .grounds import ungrounded
 from .pack import (
+    NoPerson,
     PackKind,
     PolicyPack,
     Rule,
@@ -16,6 +18,7 @@ from .pack import (
 __all__ = [
     "SIGNAL_RANGES",
     "ChangeKind",
+    "NoPerson",
     "PackKind",
     "PolicyChange",
     "PolicyEngine",
@@ -30,5 +33,6 @@ __all__ = [
     "fact_request",
     "load_pack",
     "released_fields",
+    "ungrounded",
     "widens",
 ]

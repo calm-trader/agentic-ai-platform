@@ -29,14 +29,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..errors import ConfigurationError
-from . import _store_basics, _store_starts, _store_upkeep
+from . import _store_basics, _store_starts, _store_upkeep, _store_watching
 from ._store_bench import STORE_CHECKS, OpenStore, Place
 from .bench import Failed, NotApplicable, _plain
 from .report import CheckResult, Status
 
 __all__ = ["STORE_CHECKS", "OpenStore", "StoreReport", "run_store_contract"]
 
-_MODULES = (_store_basics, _store_starts, _store_upkeep)
+_MODULES = (_store_basics, _store_starts, _store_upkeep, _store_watching)
 """Imported because importing them registers their checks."""
 
 

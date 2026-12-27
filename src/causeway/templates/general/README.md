@@ -3,6 +3,9 @@
 A customer care agent that can read an order and refund it. The agent proposes. Rules
 decide, a person approves each refund, and everything leaves a record.
 
+After a verified refund, `run.say("refunded", action=receipt.action_id)` confirms the amount
+from the record. A waiting refund or another customer's receipt cannot supply it.
+
 Read in this order: `capabilities.py` (what can happen), `policy.json` (who may, and when),
 `facts.py` (what policy asks your systems), `app.py` (all of it as one value).
 

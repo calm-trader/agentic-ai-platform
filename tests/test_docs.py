@@ -263,6 +263,23 @@ def test_the_name_check_can_fail() -> None:
 
 # -- words ----------------------------------------------------------------------
 
+@pytest.mark.parametrize(("page", "words"), [
+    ("guides/say-something-to-a-customer.md", ("LimitScope.RESOURCE", "order", "refund")),
+    ("guides/build-a-capability.md", ("RECORD", "require_human_approval")),
+    ("how-it-works/decision.md", ("RECORD", "require_human_approval")),
+    ("guides/build-a-capability.md", ("price", "discount", "rate", "minimum")),
+    ("how-it-works/data.md", ("card", "redact_protected_fields", "token")),
+])
+def test_the_guide_explains_the_bound(page: str, words: tuple[str, ...]) -> None:
+    paragraphs = prose(DOCS / page).split("\n\n")
+    assert any(all(word in paragraph for word in words) for paragraph in paragraphs)
+
+
+def test_the_quickstart_explains_keys_before_the_first_write() -> None:
+    before, _, _ = (DOCS / "guides/quickstart.md").read_text().partition('key="request-1"')
+    assert "across runs" in before and "requester" in before
+
+
 NOT_HERE = {
     "\N{EM DASH}": "use a full stop",
     "robust": "say what it survives",

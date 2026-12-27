@@ -1,8 +1,9 @@
-"""The source rules, CWL101 to CWL121."""
+"""The source rules, CWL101 to CWL123."""
 
 from __future__ import annotations
 
 import ast
+import hashlib
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -33,7 +34,7 @@ _GUARDED_TYPES = (
     *("HmacSigner", "EcdsaSigner", "Signer"),
 )
 _STORE_WRITES = frozenset(
-    {"create_action", "move_action", "begin_action", "save_approval", "add_vote", "spend"}
+    {"create_action", "move_action", "begin_action", "save_review", "add_vote", "spend"}
 )
 _SUBMITS = frozenset({"submit", "resume", "invoke", "invoke_tool"})
 _RUN_MAKERS = frozenset({"AgentRun", "begin", "rejoin", "spawn", "current"})
@@ -75,6 +76,10 @@ _SAFE_FIELDS = frozenset(
     | {"tenant", "purpose", "grant_id", "audience", "expires_at", "name", "at"}
 )
 """Identifiers and codes of an intent, grant or fact request that carry nobody's data."""
+_MEASURES = frozenset(
+    {"builtins.len", "builtins.bool", "builtins.isinstance", "builtins.hash", "hashlib.new"}
+    | {f"hashlib.{name}" for name in hashlib.algorithms_guaranteed}
+)
 _COPIES = frozenset(
     {"str", "repr", "dict", "list", "tuple", "set", "sorted", "format", "int", "float", "vars"}
     | {"dumps", "copy", "deepcopy", "asdict", "Decimal", "pformat", "getattr", "ascii", "bytes"}
@@ -152,10 +157,13 @@ class _Checker:
             else:
                 self._outside(function)
         self._logged_arguments()
+        self._unsafe_text()
         return self._found
 
     def _add(self, rule: str, function: Function, node: ast.AST, message: str) -> None:
         line = getattr(node, "lineno", 1)
+        if rule == "CWL109":
+            message += ": include code loaded at run time in AppSpec.code_roots"
         self._found.append(finding(rule, function.module.path, line, message))
 
     def _values(self, node: ast.expr) -> Values:
@@ -1065,6 +1073,163 @@ class _Checker:
                 return None
         known = [part for part in parts if part is not None]
         return set().union(*known) if parts and len(known) == len(parts) else None
+
+    # --- CWL122 and CWL123: where text goes --------------------------------
+
+    def _unsafe_text(self) -> None:
+        """Follow local names and helper arguments. A stored value can escape this check."""
+        text = self._text_arguments()
+        for rule in ("CWL122", "CWL123"):
+            names: dict[Function, set[str]] = {}
+            seeds: dict[Function, set[ast.AST]] = {}
+            todo = []
+            for function in self._project.functions.values():
+                sources = {
+                    node for node in function.nodes
+                    if self._text_source(node, rule, text[function])
+                }
+                if sources:
+                    todo.append(function)
+                names[function] = set()
+                seeds[function] = sources
+            while todo:
+                function = todo.pop()
+                local, found = names[function], seeds[function]
+                before = -1
+                while before != len(local):
+                    before = len(local)
+                    for node in function.nodes:
+                        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+                            if node.value is None or not self._contains(node.value, local, found):
+                                continue
+                            targets = (node.targets if isinstance(node, ast.Assign)
+                                       else [node.target])
+                            local.update(t.id for t in targets if isinstance(t, ast.Name))
+                for call in self._roles.calls(function):
+                    for target in self._roles.targets(call):
+                        for index, param in enumerate(target.params):
+                            given = argument(call, param.arg, index)
+                            if given is not None and self._contains(given, local, found):
+                                self._pass_on(target, names, {param.arg}, todo)
+            for function, local in names.items():
+                if local or seeds[function]:
+                    self._text_sinks(function, rule, local, seeds[function])
+
+    def _text_arguments(self) -> dict[Function, set[str]]:
+        """Use the text names of every handler that reaches this function.
+
+        If we cannot place the function or read its argument list, use all known
+        text names so that an uncertain match still gives a finding.
+        """
+        specs: dict[ast.Call, str | None] = {}
+        for function in self._project.functions.values():
+            for call in self._roles.calls(function):
+                if not any(is_causeway(v, "ArgumentSpec") for v in self._values(call.func)):
+                    continue
+                specs[call] = None
+                text = argument(call, "text", 9)
+                if text is None or (isinstance(text, ast.Constant) and text.value is None):
+                    continue
+                key = argument(call, "name", 0)
+                if key is not None:
+                    specs[call] = self._project.text(key, function.scope)
+
+        all_text = {name for name in specs.values() if name is not None}
+        by_function: dict[Function, set[str]] = {}
+        for call, handlers in self._roles.handlers.items():
+            names = self._declared_text(call, specs, all_text)
+            for handler in handlers:
+                by_function.setdefault(handler, set()).update(names)
+        return {f: by_function.get(f, all_text) for f in self._project.functions.values()}
+
+    def _declared_text(
+        self, call: ast.Call, specs: Mapping[ast.Call, str | None], unknown: set[str]
+    ) -> set[str]:
+        """Read a tuple of arguments, following local names to their declarations."""
+        names: set[str] = set()
+        pending = [argument(call, "arguments", 6)]
+        seen: set[ast.expr] = set()
+        while pending:
+            expr = pending.pop()
+            if expr is None or expr in seen:
+                return unknown
+            seen.add(expr)
+            if isinstance(expr, ast.Call) and expr in specs:
+                if name := specs[expr]:
+                    names.add(name)
+            elif isinstance(expr, (ast.Tuple, ast.List)):
+                pending.extend(expr.elts)
+            elif isinstance(expr, ast.Name):
+                bindings = self._project.scope_at[expr].find(expr.id) or []
+                values = [b.expr for b in bindings if b.kind != "annotation"]
+                pending.extend(values or [None])
+            else:
+                return unknown
+        return names
+
+    def _text_source(self, node: ast.AST, rule: str, text: set[str]) -> bool:
+        if rule == "CWL122":
+            return isinstance(node, ast.Attribute) and node.attr == "text" and any(
+                v.endswith((".complete().text", "ModelReply().text")) for v in self._values(node)
+            )
+        if not text:
+            return False
+        if isinstance(node, ast.Subscript):
+            base, key = node.value, node.slice
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.func.attr == "get" and node.args):
+            base, key = node.func.value, node.args[0]
+        else:
+            return False
+        return any(v.endswith(".arguments") for v in self._values(base)) and (
+            self._project.text(key, self._project.scope_at[node]) in text
+        )
+
+    def _contains(self, expr: ast.AST, names: set[str], sources: set[ast.AST]) -> bool:
+        if expr in sources or (isinstance(expr, ast.Name) and expr.id in names):
+            return True
+        if isinstance(expr, ast.Compare) or (
+            isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not)
+        ):
+            return False
+        if isinstance(expr, ast.Call):
+            if isinstance(expr.func, ast.Attribute) and expr.func.attr == "say":
+                return False
+            calls = self._values(expr.func)
+            if calls and calls <= _MEASURES:
+                return False
+        return any(self._contains(child, names, sources) for child in ast.iter_child_nodes(expr))
+
+    def _text_sinks(
+        self, function: Function, rule: str, names: set[str], sources: set[ast.AST]
+    ) -> None:
+        for call in self._roles.calls(function):
+            values = self._values(call.func)
+            methods = {last(value) for value in values}
+            given = [*call.args, *(kw.value for kw in call.keywords)]
+            if rule == "CWL122":
+                if not (
+                    methods & {"print", "Response", "JSONResponse", "HttpResponse", "jsonify",
+                               "PlainTextResponse", "HTMLResponse", "write", "send_text"}
+                    or self._roles.touches_outside(call)
+                ):
+                    continue
+                message = "this sends model text without run.say"
+            else:
+                if methods & {"execute", "executescript", "executemany", "query", "read_sql"}:
+                    # A second argument of bound values is the safe way to do this.
+                    given = call.args[:1] + [
+                        k.value for k in call.keywords if k.arg in {"sql", "query", "statement"}
+                    ]
+                elif not any(
+                    v in {"builtins.eval", "builtins.exec", "builtins.compile"}
+                    or rule_for(v, self._project.outbound) == "CWL102"
+                    for v in values
+                ):
+                    continue
+                message = "this runs a text argument as code"
+            if any(self._contains(value, names, sources) for value in given):
+                self._add(rule, function, call, message)
 
     # --- CWL120: arguments in logs -----------------------------------------
 

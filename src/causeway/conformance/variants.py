@@ -84,12 +84,13 @@ def similar(pattern: str, text: str) -> Iterator[str]:
 
 def made_up(capability: Capability) -> dict[str, Any]:
     """Some value for every required argument, for a capability that may never run."""
+    # A valid id or piece of text can be limited to one character.
     plain: dict[ArgumentType, Any] = {
-        ArgumentType.STRING: "conformance",
+        ArgumentType.STRING: "x",
         ArgumentType.INTEGER: 1,
         ArgumentType.DECIMAL: Decimal(1),
         ArgumentType.BOOLEAN: True,
-        ArgumentType.STRING_LIST: ["conformance"],
+        ArgumentType.STRING_LIST: ["x"],
     }
     allowed = capability.destinations
     values: dict[str, Any] = {}

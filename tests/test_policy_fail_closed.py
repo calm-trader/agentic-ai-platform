@@ -15,6 +15,7 @@ from apps.sparring_partner.facts import CaseSystem, ValidationRegister
 from apps.sparring_partner.records import synthetic_desk
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
+from causeway.contracts.facts import Fact, FactRequest
 from causeway.contracts.identity import (
     AuthStrength,
     Principal,
@@ -22,10 +23,11 @@ from causeway.contracts.identity import (
     WorkloadIdentity,
 )
 from causeway.contracts.policy import DecisionTier, Effect, Obligation, PolicyDecision
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import PolicyDenied
+from causeway.gateway.facts import answer
 from causeway.policy.engine import PolicyEngine
-from causeway.policy.pack import compose, load_pack
+from causeway.policy.pack import Rule, RuleEffect, compose, load_pack
 from causeway.profiles import load_profile
 from causeway.registry.capability import (
     ArgumentBindings,
@@ -34,14 +36,29 @@ from causeway.registry.capability import (
     Capability,
     CapabilityResult,
 )
-from causeway.sdk.app import AppSpec, UseCase
+from causeway.sdk.app import NOBODY, AppSpec, UseCase
 from causeway.sdk.platform import Platform
-from policy_kit import CLEAN, NOW, Case, capability
+from policy_kit import CASE_ID, CLEAN, NOW, RECORD, Case, capability
 
 PROFILE = load_profile("general")
 PACK = load_pack(
     Path(__file__).resolve().parents[1] / "apps" / "sparring_partner" / "policy.json"
 )
+# The app's own rule asks for the proposal. The notice has a bare permission here.
+PACK = replace(PACK, rules=(*PACK.rules, Rule(
+    "review-record", RuleEffect.REQUIRE, facts=(RECORD,),
+    capabilities=frozenset({"notify_model_owner"}),
+)))
+ON_FILE = "proposal_on_file"
+
+
+class ReviewRecords:
+    names = frozenset({RECORD.name})
+
+    def fetch(self, request: FactRequest) -> Fact:
+        return answer(request, holds=True, source="review", ref="review-1")
+
+
 ENGINE = PolicyEngine(
     compose(PROFILE.guardrails, PACK), labels=PROFILE.labels, purposes=PROFILE.purposes
 )
@@ -50,14 +67,20 @@ OPEN_CASE = capability(id="open_model_review_case", domain="ml-platform")
 NOTIFY = capability(
     RiskTier.R3_CUSTOMER_IMPACT,
     id="notify_model_owner",
+    touches=Touches.MESSAGE,
     domain="ml-platform",
-    arguments=(ArgumentSpec("to", ArgumentType.STRING, "Channel", pattern=".+"),),
-    bindings=ArgumentBindings(destination="to"),
+    # A message about a record asks nobody only if the record was checked.
+    arguments=(
+        replace(CASE_ID, resolves=ON_FILE),
+        ArgumentSpec("to", ArgumentType.STRING, "Channel", pattern="[a-z-]{1,32}"),
+    ),
+    bindings=ArgumentBindings(destination="to", resource="case_id"),
     destinations=frozenset({"model-owner-direct"}),
 )
 PROMOTE = capability(
     RiskTier.R4_HIGH_CONSEQUENCE,
     id="promote_model_to_production",
+    touches=Touches.SYSTEM,
     domain="ml-platform",
     irreversible=True,
 )
@@ -75,7 +98,7 @@ SEND = ENGINEER.but(capability=NOTIFY, intent={"destination": "model-owner-direc
 
 
 def decide(case: Case) -> PolicyDecision:
-    return case.decide(ENGINE)
+    return case.decide(ENGINE, case.fact(ON_FILE))
 
 
 def refused(case: Case, reason: str) -> PolicyDecision:
@@ -170,6 +193,7 @@ def test_an_agent_never_handles_a_credential() -> None:
 def test_denied_actions_never_reach_a_handler() -> None:
     """Through the whole platform: a denial raises, and the handler is not called."""
     desk = synthetic_desk()
+    desk.proposals = desk.proposals | {"r1"}
     calls: list[str] = []
 
     def handler(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
@@ -188,14 +212,17 @@ def test_denied_actions_never_reach_a_handler() -> None:
     platform = Platform.build(
         AppSpec(
             name="fail-closed",
+            tenants=frozenset({"north"}),
+            version="1.0.0",
             profile=PROFILE,
             use_case=UseCase("U-1", "Review models", "Head of Models", "standard", date.max),
             capabilities=capabilities,
             domain_packs=(PACK,),
-            fact_providers=(ValidationRegister(desk), CaseSystem(desk)),
+            fact_providers=(ValidationRegister(desk), CaseSystem(desk), ReviewRecords()),
         )
     )
     run = platform.begin(
+        subject=NOBODY, capabilities=platform.registry.ids(),
         principal=Principal(
             id="p.one",
             kind=PrincipalKind.HUMAN,
@@ -207,7 +234,7 @@ def test_denied_actions_never_reach_a_handler() -> None:
         purpose="model_review",
     )
     with pytest.raises(PolicyDenied) as caught:
-        run.act("promote_model_to_production", {}, key="k-1")
+        run.act("promote_model_to_production", {"case_id": "r1"}, key="k-1")
     assert caught.value.reason_code == "not_permitted"
     assert calls == []
     assert caught.value.action_id is not None
@@ -221,9 +248,9 @@ def test_denied_actions_never_reach_a_handler() -> None:
         ),
         reason="test",
     )
-    assert exact == "purpose_mismatch"
+    assert exact.partition(": ")[0] == "purpose_mismatch"
     # The same run can act where the pack allows it, so the refusal was the reason.
-    run.act("open_model_review_case", {}, key="k-2")
+    run.act("open_model_review_case", {"case_id": "r1"}, key="k-2")
     assert calls == ["open_model_review_case"]
 
 

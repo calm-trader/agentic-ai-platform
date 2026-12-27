@@ -269,7 +269,11 @@ def test_a_disclosure_says_how_sure_it_is(
     with pytest.raises(OutcomeUnknown):
         desk.resume(pause)
     assert entries() == certain
-    desk.guard.reconcile(pause.action_id)
+    if trouble.get("confirms") is False:
+        with pytest.raises(OutcomeUnknown, match="landed"):
+            desk.guard.reconcile(pause.action_id)
+    else:
+        desk.guard.reconcile(pause.action_id)
     assert entries() == [*certain, True]
 
 

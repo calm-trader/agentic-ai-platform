@@ -16,7 +16,10 @@ from causeway.sdk import AgentRun, Platform
 def new_run_each_time(platform: Platform, who, where, arguments):
     for attempt in range(3):
         try:
-            run = platform.begin(principal=who, workload=where, purpose="p")
+            run = platform.begin(
+                principal=who, workload=where, purpose="p", subject="C-7",
+                capabilities=frozenset({"pay"}),
+            )
             return run.act("pay", arguments, key=f"pay-{attempt}")
         except Exception:  # expect: CWL116, CWL117
             continue

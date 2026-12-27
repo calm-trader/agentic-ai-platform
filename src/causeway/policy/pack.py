@@ -18,9 +18,10 @@ A pack built in Python passes the same checks as one loaded from JSON.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
-from datetime import timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
@@ -31,12 +32,17 @@ from ..canonical import digest
 from ..contracts.facts import FactCondition
 from ..contracts.identity import AuthStrength
 from ..contracts.policy import Obligation
-from ..contracts.risk import RiskTier
+from ..contracts.risk import RiskTier, Touches
 from ..errors import ConfigurationError
+from ..required import UNSET
 from . import strict
 
 if TYPE_CHECKING:
-    from ..registry.capability import CapabilityRegistry
+    from ..registry.capability import Capability, CapabilityRegistry
+
+
+ASKS = frozenset({Obligation.REQUIRE_HUMAN_APPROVAL, Obligation.REQUIRE_DUAL_CONTROL})
+"""Obligations that put a person in between."""
 
 
 class RuleEffect(StrEnum):
@@ -73,6 +79,7 @@ class RuleQuery:
     labels: frozenset[str]
     amount: Decimal | None
     risk_tier: RiskTier
+    touches: frozenset[Touches]
     retold: frozenset[str] = frozenset()
     """What the action may say in other words. It can only make a rule stricter: a deny or
     a demand sees it as a label, and an allow has to name it as well."""
@@ -131,6 +138,14 @@ class Rule:
     description: str = ""
     source: str = ""
     """The control this rule comes from, as an id in the profile's controls."""
+    touches: frozenset[Touches] = frozenset()
+    unless: FactCondition | None = None
+    """A yes from the record lifts only this require rule's facts."""
+
+    @property
+    def questions(self) -> tuple[FactCondition, ...]:
+        """Everything this rule can ask the record, on either path."""
+        return (self.unless, *self.facts) if self.unless else self.facts
 
     def __post_init__(self) -> None:
         owner = f"rule {self.id!r}"
@@ -138,9 +153,17 @@ class Rule:
         for name in ("capabilities", "principal_roles", "purposes", "domains", "labels",
                      "obligations", "waivable_facts"):
             _check_type(owner, name, getattr(self, name), frozenset)
+        if not isinstance(self.touches, frozenset) or not all(
+            isinstance(item, Touches) for item in self.touches
+        ):
+            raise ConfigurationError(
+                f"{owner}: invalid touches: write touches=frozenset({{Touches.RIGHT}})"
+            )
         problems: list[str] = []
         demands = self.has_demands
         if self.effect is RuleEffect.ALLOW:
+            if self.touches:
+                problems.append("allow rule: use touches on a deny or require rule")
             if not self.capabilities:
                 problems.append("an allow rule must name its capabilities")
             if self.amount_over is not None or self.risk_tier_at_least is not None:
@@ -158,12 +181,24 @@ class Rule:
             problems.append("reason_code belongs on a deny rule")
         if self.disclose_reason and self.effect is not RuleEffect.DENY and not self.facts:
             problems.append("disclose_reason needs a rule that can refuse: a deny, or facts")
+        if self.unless is not None:
+            if not isinstance(self.unless, FactCondition):
+                raise ConfigurationError(
+                    f"{owner}: invalid unless: write unless=FactCondition('on_file')"
+                )
+            strict.name(self.unless.name, f"{owner}.unless")
+            if self.effect is not RuleEffect.REQUIRE:
+                problems.append("only facts can be skipped: put unless on a require rule")
+            if not self.facts:
+                problems.append("unless has no facts to skip: add facts or remove unless")
+            if self.obligations & ASKS:
+                problems.append("unless only skips facts: ask for a person in a separate rule")
         names = [condition.name for condition in self.facts]
         if len(set(names)) != len(names):
             problems.append("a fact is demanded twice")
         if not self.waivable_facts <= set(names):
             problems.append("waivable_facts names a fact the rule does not demand")
-        for condition in self.facts:
+        for condition in self.questions:
             age = condition.max_age
             if age is not None and (age <= timedelta(0) or age.microseconds):
                 problems.append(f"max_age of {condition.name!r} must be whole seconds above zero")
@@ -187,10 +222,17 @@ class Rule:
             or self.retention_class is not None
         )
 
+    def matches_effects(self, touches: frozenset[Touches], tier: RiskTier) -> bool:
+        if self.risk_tier_at_least is not None and tier < self.risk_tier_at_least:
+            return False
+        return not self.touches or bool(self.touches & touches)
+
     def matches(self, query: RuleQuery) -> bool:
         """Whether this rule applies to the action."""
         grants = self.effect is RuleEffect.ALLOW
         if self.capabilities and query.capability not in self.capabilities:
+            return False
+        if not self.matches_effects(query.touches, query.risk_tier):
             return False
         if self.principal_roles and not self.principal_roles & query.roles:
             return False
@@ -206,11 +248,9 @@ class Rule:
                 return False
             if not grants and not self.labels & seen:
                 return False
-        if self.amount_over is not None and (
-            query.amount is None or query.amount <= self.amount_over
-        ):
-            return False
-        return self.risk_tier_at_least is None or query.risk_tier >= self.risk_tier_at_least
+        return self.amount_over is None or (
+            query.amount is not None and query.amount > self.amount_over
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,6 +329,67 @@ FLOORS = frozenset({"min_decision_confidence", "groundedness_floor"})
 """Thresholds where a higher number is stricter. For all others, lower is stricter."""
 
 
+def _enough_reason(reason: str) -> bool:
+    if sum(any(c.isalpha() for c in word) for word in reason.split()) >= 4:
+        return True
+    # Count only letters from scripts that normally omit spaces between words.
+    scripts = {"CJK", "HIRAGANA", "KATAKANA", "THAI", "LAO", "KHMER", "MYANMAR",
+               "TIBETAN", "TANGUT", "YI", "JAVANESE", "BALINESE"}
+    return sum(c.isalpha() and unicodedata.name(c, "").partition(" ")[0] in scripts
+               for c in reason) >= 10
+
+
+@dataclass(frozen=True, slots=True)
+class NoPerson:
+    """A time-limited waiver of a person deciding every call of one capability."""
+
+    id: str
+    capability: str
+    owner: str
+    reason: str
+    until: date
+    if not TYPE_CHECKING:
+        id = capability = owner = reason = until = UNSET
+
+    def __post_init__(self) -> None:
+        # Use the same role test as CWL210. Lint itself imports policy.
+        from ..lint.declarations import _is_alias
+
+        for name in ("id", "capability"):
+            try:
+                strict.name(getattr(self, name), name)
+            except ConfigurationError as exc:
+                raise ConfigurationError(f"no_person: invalid {name}: write a plain name") from exc
+        place = f"no_person {self.id!r}"
+        if not isinstance(self.owner, str) or _is_alias(self.owner):
+            raise ConfigurationError(f"{place}: invalid owner: name a role such as Head of Care")
+        if not isinstance(self.reason, str) or not self.reason.strip():
+            raise ConfigurationError(f"{place}: empty reason: write why this needs no person "
+                                     "in at least four words or 10 letters in scripts "
+                                     "without word spaces")
+        if not _enough_reason(self.reason):
+            raise ConfigurationError(
+                f"{place}: short reason: write why this needs no person in at least four words"
+                " or 10 letters in scripts without word spaces"
+            )
+        latest = datetime.now(UTC).date() + timedelta(days=366)
+        if type(self.until) is not date or self.until > latest:
+            raise ConfigurationError(
+                f"{place}: invalid end: write until as a date at most 366 days from today"
+            )
+
+    @property
+    def ends_at(self) -> datetime:
+        """The first instant the waiver no longer applies."""
+        return datetime.combine(self.until + timedelta(days=1), time.min, UTC)
+
+    def to_document(self) -> dict[str, str]:
+        return {
+            "id": self.id, "capability": self.capability, "owner": self.owner,
+            "reason": self.reason, "until": self.until.isoformat(),
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class PolicyPack:
     """A versioned set of rules and, in a guardrail pack, tier postures and thresholds."""
@@ -307,6 +408,7 @@ class PolicyPack:
     description: str = ""
     parts: tuple[PolicyPack, ...] = ()
     """The packs a composed pack was made from."""
+    no_person: tuple[NoPerson, ...] = ()
 
     def __post_init__(self) -> None:
         owner = f"policy pack {self.name!r}"
@@ -319,6 +421,7 @@ class PolicyPack:
         if repeated:
             problems.append(f"rule ids repeat: {repeated}")
         allows = [rule for rule in self.rules if rule.effect is RuleEffect.ALLOW]
+        self._check_waivers(owner, allows)
         if self.kind is PackKind.GUARDRAIL:
             if allows:
                 problems.append(f"a guardrail pack cannot allow: {[rule.id for rule in allows]}")
@@ -350,6 +453,57 @@ class PolicyPack:
             object.__setattr__(self, "rules", bound)
         object.__setattr__(self, "tier_posture", MappingProxyType(dict(self.tier_posture)))
 
+    def _check_waivers(self, owner: str, allows: list[Rule]) -> None:
+        if not isinstance(self.no_person, tuple) or not all(
+            isinstance(item, NoPerson) for item in self.no_person
+        ):
+            raise ConfigurationError(f"{owner}: invalid no_person: supply a tuple of NoPerson")
+        if self.kind is PackKind.COMPOSED and self.no_person != tuple(
+            item for part in self.parts for item in part.no_person
+        ):
+            raise ConfigurationError(f"{owner}: waivers differ from the packs: use compose()")
+        if not self.no_person:
+            return
+        if self.kind is PackKind.GUARDRAIL:
+            raise ConfigurationError(f"{owner}: guardrail: put no_person in the domain pack")
+        for field_name in ("id", "capability"):
+            if len({getattr(item, field_name) for item in self.no_person}) != len(self.no_person):
+                raise ConfigurationError(
+                    f"{owner}: repeated {field_name}: use one waiver per capability and id"
+                )
+        for item in self.no_person:
+            if not any(item.capability in rule.capabilities for rule in allows):
+                raise ConfigurationError(
+                    f"{owner}: no_person {item.id!r} for {item.capability!r}: "
+                    "name a capability this pack allows"
+                )
+
+    def waiver_for(self, capability: Capability) -> NoPerson | None:
+        """Only the owner can waive. The registry supplies the actual domain and arguments."""
+        for part in self.parts or (self,):
+            for item in part.no_person:
+                if item.capability != capability.id:
+                    continue
+                if capability.domain not in part.owns_domains:
+                    raise ConfigurationError(
+                        f"{part.label}: {item.id} is for another domain: "
+                        f"put no_person in the pack that owns {capability.domain}"
+                    )
+                if capability.unresolved_items:
+                    raise ConfigurationError(
+                        f"{item.capability}: items have no fact: add resolves= to the list "
+                        f"or remove no_person {item.id!r}"
+                    )
+                if Touches.SYSTEM in capability.touches and any(
+                    arg.text is not None for arg in capability.arguments
+                ):
+                    raise ConfigurationError(
+                        f"{item.capability}: SYSTEM takes text and a person reads every call: "
+                        f"remove no_person {item.id!r}"
+                    )
+                return item
+        return None
+
     @property
     def label(self) -> str:
         """``name@version``, as recorded on every decision."""
@@ -377,6 +531,8 @@ class PolicyPack:
             "rules": [rule_document(rule) for rule in self.rules],
             "hard_deny_capabilities": sorted(self.hard_deny_capabilities),
         }
+        if self.no_person:
+            document["no_person"] = [item.to_document() for item in self.no_person]
         if self.owns_domains:
             document["owns_domains"] = sorted(self.owns_domains)
         if self.tier_posture:
@@ -404,7 +560,7 @@ class PolicyPack:
 
     def fact_names(self) -> frozenset[str]:
         """Every fact any rule can demand, including those an emergency may skip."""
-        return frozenset(condition.name for rule in self.rules for condition in rule.facts)
+        return frozenset(condition.name for rule in self.rules for condition in rule.questions)
 
     def unresolved(self, registry: CapabilityRegistry) -> tuple[str, ...]:
         """Capabilities and domains this pack names that are not registered.
@@ -438,6 +594,9 @@ class PolicyPack:
         for pack in packs:
             if pack.kind is not PackKind.DOMAIN:
                 continue
+            for item in pack.no_person:
+                if item.capability in registry.ids():
+                    pack.waiver_for(registry.get(item.capability))
             problems += [f"{item} is not registered" for item in pack.unresolved(registry)]
             for rule in pack.rules:
                 if rule.effect is not RuleEffect.ALLOW:
@@ -516,6 +675,7 @@ def compose(*packs: PolicyPack, name: str = "composed", version: str = "") -> Po
         ),
         description="composed from " + ", ".join(pack.label for pack in packs),
         parts=packs,
+        no_person=tuple(item for pack in packs for item in pack.no_person),
     )
 
 
@@ -544,6 +704,7 @@ def read_pack(raw: Any, path: str) -> PolicyPack:
                     strict.fail(f"{path}.{key}", "belongs in a guardrail pack")
         values: dict[str, Any] = {
             "name": obj.need("name", strict.name),
+            "no_person": obj.get("no_person", strict.list_of(_read_waiver, allow_empty=True), ()),
             "version": obj.need("version", strict.name),
             "kind": kind,
             "description": obj.get("description", strict.optional_text, ""),
@@ -560,6 +721,18 @@ def read_pack(raw: Any, path: str) -> PolicyPack:
     return strict.build(path, lambda: PolicyPack(**values))
 
 
+def _read_waiver(raw: Any, path: str) -> NoPerson:
+    with strict.StrictObject(raw, path) as obj:
+        # Let NoPerson give the same advice for a missing word in JSON and Python.
+        return strict.build(path, lambda: NoPerson(
+            id=obj.get("id", strict.name, UNSET),
+            capability=obj.get("capability", strict.name, UNSET),
+            owner=obj.get("owner", strict.optional_text, UNSET),
+            reason=obj.get("reason", strict.optional_text, UNSET),
+            until=obj.get("until", strict.day, UNSET),
+        ))
+
+
 def _read_rule(raw: Any, path: str) -> Rule:
     names = strict.set_of(strict.name)
     none: frozenset[str] = frozenset()
@@ -574,11 +747,16 @@ def _read_rule(raw: Any, path: str) -> Rule:
             "labels": obj.get("labels", names, none),
             "amount_over": obj.get("amount_over", strict.amount, None),
             "risk_tier_at_least": obj.get("risk_tier_at_least", _read_tier, None),
+            "touches": obj.get("touches", strict.set_of(strict.enumeration(Touches)), none),
             "min_auth_strength": obj.get("min_auth_strength", _read_auth, None),
             "obligations": obj.get(
                 "obligations", strict.set_of(strict.enumeration(Obligation)), frozenset()
             ),
-            "facts": obj.get("facts", strict.list_of(_read_fact), ()),
+            # Let Rule give the same remedy for empty and omitted facts with unless.
+            "facts": obj.get(
+                "facts", strict.list_of(_read_fact, allow_empty=obj.has("unless")), ()
+            ),
+            "unless": obj.get("unless", _read_fact, None),
             "waivable_facts": obj.get("waivable_facts", names, none),
             "permitted_fields": obj.get(
                 "permitted_fields", strict.set_of(strict.name, allow_empty=True), None

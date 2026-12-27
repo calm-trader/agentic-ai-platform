@@ -51,7 +51,7 @@ class PolicyChange:
 
 _W, _T, _N = ChangeKind.WIDENING, ChangeKind.TIGHTENING, ChangeKind.NEUTRAL
 
-_CONDITION_SETS = ("capabilities", "principal_roles", "purposes", "domains", "labels")
+_CONDITION_SETS = ("capabilities", "principal_roles", "purposes", "domains", "labels", "touches")
 _CONDITIONS = (*_CONDITION_SETS, "amount_over", "risk_tier_at_least")
 _TEXT = ("reason_code", "description", "source")
 
@@ -64,7 +64,12 @@ def widens(changes: Collection[PolicyChange]) -> bool:
 
 
 def diff(old: PolicyPack, new: PolicyPack) -> tuple[PolicyChange, ...]:
-    """Every change from ``old`` to ``new``, widening ones first."""
+    """Every change from ``old`` to ``new``, widening ones first.
+
+    This assumes the old policy passes ``ungrounded`` for the capabilities in use.
+    Adding a required fact tightens a policy but can let a bare allow start for
+    the first time.
+    """
     found = [
         *_identity(old, new),
         *_postures(old, new),
@@ -80,6 +85,29 @@ def _identity(old: PolicyPack, new: PolicyPack) -> Changes:
         before, after = getattr(old, name), getattr(new, name)
         if before != after:
             yield PolicyChange(_N, name, before, after, "identifies the pack, decides nothing")
+    previous = {item.id: item for item in old.no_person}
+    current = {item.id: item for item in new.no_person}
+    for key in sorted(previous.keys() | current.keys()):
+        was, now = previous.get(key), current.get(key)
+        if was == now:
+            continue
+        if now is None:
+            kind, why = _T, "the waiver is gone"
+        elif was is None or was.capability != now.capability or was.until < now.until:
+            kind, why = _W, f"{now.capability} may run without a person through {now.until}"
+        elif was.until > now.until:
+            kind, why = _T, "the waiver ends sooner"
+        else:
+            kind, why = _N, "the owner or reason changed"
+        yield PolicyChange(
+            kind, f"no_person[{key}]", was and was.to_document(), now and now.to_document(), why
+        )
+    if old.parts != new.parts:
+        yield PolicyChange(
+            _N, "parts", [p.artifact_digest for p in old.parts],
+            [p.artifact_digest for p in new.parts],
+            "the source packs changed, their combined rules are compared separately",
+        )
     if old.kind is not new.kind:
         yield PolicyChange(
             _W, "kind", old.kind, new.kind, "packs of different kinds cannot be compared"
@@ -308,6 +336,16 @@ def _demands(old: Rule, new: Rule, path: str) -> Changes:
         added=(_W, "an emergency may now skip it"),
         removed=(_T, "an emergency may no longer skip it"),
     )
+    if old.unless != new.unless:
+        tighter = new.unless is None or (
+            old.unless is not None and old.unless.name == new.unless.name
+            and (new.unless.max_age or timedelta.max) < (old.unless.max_age or timedelta.max)
+        )
+        yield PolicyChange(
+            _T if tighter else _W, f"{path}.unless",
+            rule_document(old).get("unless"), rule_document(new).get("unless"),
+            "when the record lets this rule skip its facts",
+        )
     was = {condition.name: condition.max_age for condition in old.facts}
     now = {condition.name: condition.max_age for condition in new.facts}
     yield from _members(

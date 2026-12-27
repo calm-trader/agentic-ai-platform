@@ -21,6 +21,13 @@ network.
   construct `HostedSystemOne` yourself and give it a card in the catalogue.
 - **Production refuses it.** All three industry profiles stop at the start if the judge is the offline one.
 
+## What production checks in 0.3
+
+All four profiles refuse the offline judge in production. Give each active model a card
+with a current `Validation` and the provider names in `serves`. The gateway drops an answer
+from a name outside that set. The card records the report details. The team still has to
+check the report itself.
+
 ## Rejected
 
 - **Recorded answers of a real model.** Every better wording of a question breaks the recording. So nobody

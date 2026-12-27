@@ -1,0 +1,60 @@
+# Copy this file to changes/NAME.toml and fill it in BEFORE the code. AGENTS.md has the rules.
+# An answer is a test ("tests/test_x.py::test_y"), a nonempty list, or "does not apply: REASON".
+# Only that last form can replace a whole table. Always give an honest test and a guard.
+# Use paths relative to this checkout. Quote a unique piece of source and change it in without.
+
+never = "What can never happen again, in one sentence."
+harm = "Who is hurt if it does, in one sentence."
+strength = 3        # 1 cannot be written, 2 refused at the start, 3 refused when it runs, 4 only detected
+why_not_stronger = "What stands in the way of one step up."
+attacked = "not yet"  # or who looked, what they found, and where it is written down
+
+[honest]            # rule 7: normal work next to the rule that must still go through
+"a refund below the limit" = "tests/test_x.py::test_y"
+
+[ways_in]           # rule 2. For a change with no action: ways_in = "does not apply: REASON" (above [honest])
+act = ""            # run.act
+workflow = ""
+adapters = ""       # tool adapter and MCP server
+other_run = ""      # a helper, or a second run of the same person
+undo = ""
+person = ""         # the command line, a console, an operator
+
+[later]             # rule 3
+repeated = ""
+restarted = ""      # also: put back from a backup, beside what the old one left
+stopped_half_way = ""
+waits_for_a_person = ""
+two_releases = ""   # old and new side by side, a rename, a way back
+disposed = ""       # the text was deleted on time: here, and in every copy
+
+[silence]           # rule 4
+missing = ""
+unknown = ""        # no answer, a late answer, an answer that cannot be read
+part = ""           # some of it was done
+
+[same]              # rule 5: the question, and the one function that answers it
+"is this the same record" = "causeway.module:function"   # or: same = "does not apply: REASON" above [honest]
+
+[settings]          # rule 6
+left_out = ""
+cannot_work = ""
+
+[outside]           # rule 8
+real_form = ""      # the form comes from the other side
+odd_text = ""       # bytes, line breaks, alphabets
+fewer_rights = ""
+large = ""
+unsigned = ""       # what does it believe that nobody signed and no record says
+who_pays = ""       # a fault of one caller or one bad request: what does it cost the others
+
+# check looks up test definitions. prove runs red and green twice in the same private copy.
+# With the guard every case must pass. Without it each red test must fail in at least one case.
+# A failed assertion, pytest.fail or a Causeway refusal counts. A broken run or a skip stops proof.
+# All green cases must pass. Name one case with test_y[case] when only that case matters.
+[[guard]]
+file = "src/causeway/x.py"
+line = "if wrong:"
+without = "if False:"
+red = ["tests/test_x.py::test_y"]
+green = ["tests/test_x.py::test_z"]  # honest use of the same code: shows that "without" broke nothing else

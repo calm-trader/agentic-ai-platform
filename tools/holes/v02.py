@@ -10,7 +10,7 @@ from __future__ import annotations
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
@@ -18,12 +18,14 @@ from typing import Any, Final
 from causeway.contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt
 from causeway.contracts.delegation import Constraints
 from causeway.contracts.evidence import EventDomain
+from causeway.contracts.facts import Fact, FactCondition, FactRequest
 from causeway.contracts.human import ApprovalRequirement, DecisionOutcome
 from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
 from causeway.contracts.labels import LabelScheme
+from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.policy import DecisionTier, Effect, Obligation, PolicyDecision
 from causeway.contracts.purpose import Purpose
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.contracts.store import ActionStatus, EventDraft
 from causeway.errors import (
     ApprovalRequired,
@@ -33,7 +35,16 @@ from causeway.errors import (
     StoreUnavailable,
 )
 from causeway.evidence import events
-from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect, TierPosture, compose
+from causeway.gateway.facts import answer
+from causeway.policy.pack import (
+    NoPerson,
+    PackKind,
+    PolicyPack,
+    Rule,
+    RuleEffect,
+    TierPosture,
+    compose,
+)
 from causeway.profiles import load_profile
 from causeway.registry.capability import (
     ArgumentBindings,
@@ -72,6 +83,19 @@ def person(name: str, *roles: str) -> Principal:
     )
 
 
+class Accounts:
+    """These probes isolate the guard's limits from the bank's own ceiling."""
+
+    names = covers_amount = frozenset({"funds_available"})
+
+    def fetch(self, request: FactRequest) -> Fact:
+        available = (
+            request.subject == "A-1" and request.currency == "USD"
+            and request.amount is not None and 0 <= request.amount <= 2_000_000
+        )
+        return answer(request, holds=available, source="accounts", ref="ledger-1")
+
+
 class Bank:
     """One payment capability, the money it moved, and a platform around it."""
 
@@ -90,7 +114,9 @@ class Bank:
             self.paid.append(dict(intent.arguments))
             if self.lose_the_answer:
                 raise TimeoutError
-            return CapabilityResult({"holder": "Wilhelmina Ostrander"}, "ref-1")
+            return CapabilityResult(
+                {"holder": "Wilhelmina Ostrander"}, "ref-1", subject=intent.subject
+            )
 
         capability = Capability(
             id="pay",
@@ -99,13 +125,16 @@ class Bank:
             domain="payments",
             summary="Pay",
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
+            touches=Touches.MONEY,
+            limits=(Limit(LimitScope.RESOURCE, timedelta(days=365), Decimal(2_000_000)),),
             arguments=(
                 ArgumentSpec("amount", ArgumentType.DECIMAL, "Amount"),
-                ArgumentSpec("to", ArgumentType.STRING, "Payee", pattern=r"[a-z-]+"),
+                ArgumentSpec("to", ArgumentType.STRING, "Payee", pattern=r"[a-z-]{1,32}"),
                 ArgumentSpec("account", ArgumentType.STRING, "Account", pattern=r"A-[0-9]"),
             ),
             bindings=ArgumentBindings(
-                resource="account", amount="amount", destination="to", fixed_currency="USD"
+                subject="account", resource="account", amount="amount",
+                destination="to", fixed_currency="USD",
             ),
             handler=pay,
             outputs=(OutputSpec("holder", "personal"),),
@@ -114,7 +143,7 @@ class Bank:
             destinations=frozenset({"known-payee"}),
             verifier=lambda intent, result: True,
             reconciler=lambda intent, key: bool(self.paid),
-            compensation_capability="pay",
+            irreversible=True,
             approval=requirement,
         )
         profile = GENERAL
@@ -124,9 +153,19 @@ class Bank:
             profile = replace(
                 GENERAL, labels=LabelScheme(labels, detectors=GENERAL.labels.detectors)
             )
+        # Each probe tests a separate guard step, even with automatic payments.
+        waivers = ()
+        if any(rule.effect is RuleEffect.ALLOW for rule in rules):
+            waivers = (NoPerson(
+                "W-test", "pay", "Head of payments", "Exercise automatic payments in tests",
+                datetime.now(UTC).date() + timedelta(days=1),
+            ),)
         self.platform = Platform.build(
             AppSpec(
                 name="holes",
+                tenants=frozenset({"north"}),
+                fact_providers=(Accounts(),),
+                version="1",
                 profile=profile,
                 use_case=UseCase("U-1", "Pay", "Head of payments", "standard", date.max),
                 capabilities=(change(capability),),
@@ -136,6 +175,7 @@ class Bank:
                         "1",
                         PackKind.DOMAIN,
                         rules=rules,
+                        no_person=waivers,
                         owns_domains=frozenset({"payments"}),
                     ),
                 ),
@@ -150,7 +190,8 @@ class Bank:
 
     def run(self, purpose: str = "billing", **changes: Any) -> AgentRun:
         return self.platform.begin(
-            principal=person("payer", "clerk"), workload=AGENT, purpose=purpose, **changes
+            principal=person("payer", "clerk"), workload=AGENT, purpose=purpose,
+            capabilities=frozenset({"pay"}), subject="A-1", **changes
         )
 
     def pay(self, run: AgentRun | None = None, **changes: Any) -> ExecutionReceipt | None:
@@ -167,7 +208,10 @@ class Bank:
 
 
 def allow(**changes: Any) -> Rule:
-    return Rule("allow", RuleEffect.ALLOW, capabilities=frozenset({"pay"}), **changes)
+    return Rule(
+        "allow", RuleEffect.ALLOW, capabilities=frozenset({"pay"}),
+        facts=(FactCondition("funds_available"),), **changes,
+    )
 
 
 def demand(*obligations: Obligation) -> Rule:
@@ -369,7 +413,10 @@ def resource_not_given() -> Finding:
     # A capability that never says which argument is the resource, in a run held to one.
     silent = Bank(
         allow(),
-        change=lambda item: replace(item, bindings=replace(item.bindings, resource=None)),
+        change=lambda item: replace(
+            item, bindings=replace(item.bindings, resource=None),
+            limits=(replace(item.limits[0], scope=LimitScope.SUBJECT),),
+        ),
     )
     silent.pay(silent.run(constraints=held))
     elsewhere = Bank(allow())

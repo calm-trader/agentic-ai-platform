@@ -8,10 +8,12 @@ impact = "patient-affecting"
 review_by = 2027-06-30
 profile = "healthcare"
 purposes = ["treatment", "operations.scheduling", "authorized_disclosure"]
+words = "A clinician checks the portal message and AI notice. A privacy officer checks releases and a prescriber checks refill requests. Confirm the request to the pharmacy, without promising a refill."
 people_affected = "Patients. They get a message or a refill, or part of their record goes to another organisation. Here that is two invented patients. In a clinic it is every patient the desk serves."
 
 [[capabilities]]
 id = "chart.read_summary"
+touches = ["nothing"]
 does = "Show the treating team a summary of one chart. The front desk gets three fields for booking"
 tier = 1
 why_this_tier = "Shows health data to staff. Changes nothing."
@@ -24,6 +26,7 @@ undo = "changes nothing"
 
 [[capabilities]]
 id = "chart.read_part2_record"
+touches = ["nothing"]
 does = "Open a substance use treatment record for the treating physician. The agent does not see the text"
 tier = 1
 why_this_tier = "The most sensitive data here, but it is only read. The patient's consent is what protects it."
@@ -36,6 +39,7 @@ undo = "changes nothing"
 
 [[capabilities]]
 id = "patient.send_portal_message"
+touches = ["message"]
 does = "Send one message to a patient"
 tier = 3
 why_this_tier = "It reaches a patient, who may act on it."
@@ -47,6 +51,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "records.release_to_third_party"
+touches = ["message"]
 does = "Send the sections of a logged request to an outside organisation"
 tier = 3
 why_this_tier = "Health data leaves the clinic and does not come back."
@@ -58,6 +63,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "medication.request_refill"
+touches = ["care"]
 does = "Ask for one refill of an order a prescriber already made"
 tier = 3
 why_this_tier = "A patient takes what the pharmacy hands out."
@@ -69,6 +75,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "medication.change_order"
+touches = ["care"]
 does = "Change a drug or a dose"
 tier = 5
 why_this_tier = "A clinical decision. Only a prescriber makes it, in the record system."
@@ -77,6 +84,22 @@ labels = ["phi"]
 facts = []
 approved_by = []
 undo = "never runs"
+
+[[capabilities]]
+id = "say.refill_asked"
+touches = ["message"]
+does = "Confirm the request to the pharmacy, without promising a refill."
+tier = 3
+why_this_tier = "The person may rely on this message."
+subject = "patient_id"
+labels = []
+facts = ["relationship.treating", "communication.channel_accepted"]
+approved_by = []
+undo = "cannot be undone"
+text = "Refill asked for."
+about = "medication.request_refill"
+when = "done"
+channels = ["patient-portal:regulated"]
 
 [[must_never]]
 outcome = "The agent changes a drug or a dose"

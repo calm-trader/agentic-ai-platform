@@ -1,0 +1,75 @@
+never = "Cleaning text must never join digits across a control separator or change ordinary visible words."
+harm = "Readers could mistake two separate values for one larger number."
+strength = 3
+why_not_stronger = "The text arrives with the handler result or pasted document."
+attacked = "not yet"
+
+[honest]
+"ordinary alphabets and a database row" = "tests/test_security_team.py::test_what_people_can_see_stays"
+"a pasted page with soft hyphens" = "tests/test_security_team.py::test_a_page_with_a_hidden_instruction_is_refused"
+
+[ways_in]
+act = "tests/test_security_team.py::test_text_that_nobody_can_see_does_not_reach_the_agent"
+workflow = "tests/test_repeats.py::test_an_approved_read_finishes_from_a_helper_in_a_workflow"
+adapters = "tests/test_repeats.py::test_an_approved_read_finishes_over_mcp"
+other_run = "does not apply: cleaning is a pure transformation with no shared state"
+undo = "does not apply: a return passes through the same output projection"
+person = "tests/test_security_team.py::test_a_page_with_a_hidden_instruction_is_refused"
+
+[later]
+repeated = "tests/test_repeats.py::test_a_landed_tool_reply_keeps_the_verdict"
+restarted = "does not apply: cleaning has no persistent configuration or working state"
+stopped_half_way = "tests/test_guard_results.py::test_a_lost_close_keeps_the_wrong_record"
+waits_for_a_person = "does not apply: the operation runs on returned data without waiting for a vote"
+two_releases = "does not apply: there is no stored dictionary of character replacements"
+disposed = "tests/test_store_disposal.py::test_every_settled_action_is_disposed_of"
+
+[silence]
+missing = "does not apply: the transformation only visits fields present in the projected output"
+unknown = "tests/test_guard_results.py::test_bad_reconciler_answer_keeps_the_doubt"
+part = "tests/test_guard_items.py::test_a_repeat_keeps_the_counts"
+
+[same]
+"which characters need treatment" = "causeway.protect.detect:_hidden"
+"where do lines end" = "causeway.protect.detect:one_break"
+"what can be shown" = "causeway.protect.detect:visible"
+
+[settings]
+left_out = "does not apply: the character rules have no optional settings"
+cannot_work = "tests/test_retrieval_gateway.py::test_a_badly_described_record_is_refused_at_ingest"
+
+[outside]
+real_form = "tests/test_security_team.py::test_a_page_with_a_hidden_instruction_is_refused"
+odd_text = "tests/test_security_team.py::test_what_people_can_see_stays"
+fewer_rights = "tests/test_retrieval_gateway.py::test_each_condition_alone_hides_a_chunk"
+large = "tests/test_package1.py::test_many_rows"
+unsigned = "tests/test_guard_results.py::test_reconcile_checks_the_record"
+who_pays = "tests/test_security_team.py::test_text_that_nobody_can_see_does_not_reach_the_agent"
+
+[[guard]]
+file = "src/causeway/protect/detect.py"
+line = "char if not kind else \" \" if unicodedata.category(char) == \"Cc\" else \"\""
+without = "char if not kind else \"\""
+red = ["tests/test_security_team.py::test_what_people_can_see_stays"]
+green = ["tests/test_security_team.py::test_text_that_nobody_can_see_does_not_reach_the_agent"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "released, attempt.hidden_removed = visible(released)"
+without = "released, attempt.hidden_removed = released, 0"
+red = ["tests/test_security_team.py::test_text_that_nobody_can_see_does_not_reach_the_agent"]
+green = ["tests/test_security_team.py::test_a_reference_is_read_like_any_output"]
+
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = "one_break(chunk.text)"
+without = "chunk.text"
+red = ["tests/test_security_team.py::test_a_page_with_a_hidden_instruction_is_refused"]
+green = ["tests/test_security_team.py::test_text_that_nobody_can_see_does_not_reach_the_agent"]
+
+[[guard]]
+file = "src/causeway/protect/detect.py"
+line = "text = one_break(value)"
+without = "text = value"
+red = ["tests/test_package1.py::test_many_rows"]
+green = ["tests/test_security_team.py::test_a_reference_is_read_like_any_output"]

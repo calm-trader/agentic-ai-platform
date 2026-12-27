@@ -11,9 +11,12 @@ idempotency key it came with, so a later question "did this land?" has an answer
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+
+from causeway.errors import NotExecuted
 
 
 class Source(StrEnum):
@@ -96,6 +99,12 @@ class Prescription:
     controlled: bool = False
     refills_left: int = 2
 
+    def refillable(self, patient: str | None) -> bool:
+        return (
+            self.patient == patient and self.active
+            and not self.controlled and self.refills_left > 0
+        )
+
 
 @dataclass(slots=True)
 class ClinicRecords:
@@ -114,6 +123,26 @@ class ClinicRecords:
     refills: dict[str, str] = field(default_factory=dict)
     consent_registry_down: bool = False
     """Set to pretend the consent registry cannot be reached."""
+
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+
+    def patient(self, subject: str | None) -> Patient:
+        patient = self.patients.get(subject or "")
+        if patient is None:
+            raise NotExecuted("chart: unknown patient: check the patient id")
+        return patient
+
+    def contact_allowed(self, patient: str | None, channel: str | None) -> bool:
+        record = self.patients.get(patient or "")
+        return bool(record and record.id == patient and record.channel == channel)
+
+    def release_for(
+        self, resource: str | None, patient: str | None, recipient: str | None,
+    ) -> ReleaseRequest | None:
+        asked = self.release_requests.get(resource or "")
+        if asked and (asked.id, asked.patient, asked.recipient) == (resource, patient, recipient):
+            return asked
+        return None
 
     def revoke_authorization(self, ref: str, at: datetime) -> None:
         """The patient withdraws an authorization in writing."""

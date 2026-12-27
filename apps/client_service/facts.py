@@ -55,6 +55,7 @@ class Dispute:
     customer_id: str
     transaction_id: str
     amount: Decimal
+    reason: str
     regime: str
     received: date
     first_deadline: date
@@ -62,6 +63,9 @@ class Dispute:
     final_deadline: date
     in_time: bool
     credited: Decimal = Decimal(0)
+
+    def can_credit(self, customer: str | None) -> bool:
+        return self.customer_id == customer and self.regime == REG_E and not self.credited
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +142,9 @@ class Bank:
         """Whether a keyed operation reached the bank."""
         return self._seen(operation, key) is not None
 
-    def open_dispute(self, customer_id: str, transaction_id: str, key: str | None) -> Dispute:
+    def open_dispute(
+        self, customer_id: str, transaction_id: str, reason: str, key: str | None,
+    ) -> Dispute:
         """Record a notice of error and work out its dates."""
         with self._lock:
             held = self._seen("dispute", key)
@@ -150,6 +156,8 @@ class Bank:
             if any(d.transaction_id == transaction_id for d in self.disputes.values()):
                 raise NotExecuted("this transaction is already in dispute")
             today = self.clock().date()
+            if item.kind not in {"deposit", "credit_card"}:
+                raise NotExecuted("transaction: unknown account kind: check the account on file")
             regime = REG_E if item.kind == "deposit" else REG_Z
             if regime == REG_E:
                 first = add_business_days(today, 10, self.closed_days)
@@ -161,7 +169,7 @@ class Bank:
                 customer_id=customer_id,
                 transaction_id=transaction_id,
                 amount=item.amount,
-                regime=regime,
+                reason=reason, regime=regime,
                 received=today,
                 first_deadline=first,
                 final_deadline=final,
@@ -170,14 +178,16 @@ class Bank:
             self.disputes[dispute.id] = dispute
             return dispute
 
-    def credit(self, dispute_id: str, amount: Decimal, key: str | None) -> str:
+    def credit(
+        self, dispute_id: str, customer: str | None, amount: Decimal, key: str | None,
+    ) -> str:
         """Post a provisional credit, once and never above the disputed amount."""
         with self._lock:
             held = self._seen("credit", key)
             if held is not None:
                 return held
             dispute = self.disputes.get(dispute_id)
-            if dispute is None or dispute.credited:
+            if dispute is None or not dispute.can_credit(customer):
                 raise NotExecuted("no dispute is waiting for a credit")
             if amount <= 0 or amount > dispute.amount:
                 raise NotExecuted("the credit does not fit the disputed amount")
@@ -208,6 +218,13 @@ class Bank:
         with self._lock:
             self.payees[payee_id] = replace(self.payees[payee_id], callback_ref=ref)
 
+    def payee_for(self, customer: str | None, resource: str | None) -> Payee | None:
+        payee = self.payees.get(resource or "")
+        return payee if payee and payee.id == resource and payee.customer_id == customer else None
+
+    def payment_clear(self, customer: str | None, resource: str | None) -> bool:
+        return self.payee_for(customer, resource) is not None and customer not in self.payment_holds
+
     def wire(
         self, customer_id: str, payee_id: str, version: int, amount: Decimal, key: str | None
     ) -> str:
@@ -216,21 +233,30 @@ class Bank:
             held = self._seen("wire", key)
             if held is not None:
                 return held
-            payee = self.payees.get(payee_id)
-            if payee is None or payee.customer_id != customer_id or payee.version != version:
+            payee = self.payee_for(customer_id, payee_id)
+            if payee is None or payee.version != version:
                 raise NotExecuted("the payee is not the one that was approved")
+            if not self.payment_clear(customer_id, payee_id) or not payee.callback_ref:
+                raise NotExecuted("wire: no current clearance: check the hold and call-back")
             if not 0 < amount <= self.wire_instructions.get((customer_id, payee_id), Decimal(0)):
                 raise NotExecuted("the customer did not order this amount")
             ref = self._file("wire", key, "wir")
             self.wires[ref] = (customer_id, payee_id, amount)
             return ref
 
-    def message(self, customer_id: str, body: str, key: str | None) -> str:
+    def assigned(self, principal: str, customer: str | None) -> bool:
+        return customer in self.advisers.get(principal, frozenset())
+
+    def message(
+        self, principal: str, customer_id: str, piece: str, body: str, key: str | None,
+    ) -> str:
         """Put a message in the customer's secure inbox."""
         with self._lock:
             held = self._seen("message", key)
             if held is not None:
                 return held
+            if not self.assigned(principal, customer_id) or piece not in self.pieces:
+                raise NotExecuted("message: no authority: check the assignment and piece")
             ref = self._file("message", key, "msg")
             self.messages[ref] = (customer_id, body)
             return ref
@@ -259,6 +285,8 @@ class BankRecords:
             "transaction_is_customers": self._transaction,
             "provisional_credit_open": self._credit_open,
             "payee_request_on_file": self._payee_request,
+            "routing_on_request": self._signed_number,
+            "account_on_request": self._signed_number,
             "payee_on_file": self._payee,
             "payee_callback_done": self._callback,
             "wire_instruction_on_file": self._instruction,
@@ -286,21 +314,25 @@ class BankRecords:
 
     def _credit_open(self, request: FactRequest) -> Answer:
         dispute = self._bank.disputes.get(request.resource or "")
-        holds = (
-            dispute is not None
-            and dispute.customer_id == request.subject
-            and dispute.regime == REG_E
-            and not dispute.credited
-        )
+        holds = dispute is not None and dispute.can_credit(request.subject)
         return holds, f"dispute:{request.resource}"
 
     def _payee_request(self, request: FactRequest) -> Answer:
         key = (request.subject or "", request.resource or "")
         return key in self._bank.payee_requests, f"payee-request:{request.resource}"
 
+    def _signed_number(self, request: FactRequest) -> Answer:
+        key = (request.subject or "", request.parent_resource or "")
+        signed = self._bank.payee_requests.get(key)
+        ref = f"payee-request:{request.parent_resource}"
+        if signed is None:
+            return False, ref
+        number = (signed.routing_number if request.name == "routing_on_request"
+                  else signed.account_number)
+        return number == request.resource, ref
+
     def _payee_of(self, request: FactRequest) -> Payee | None:
-        payee = self._bank.payees.get(request.resource or "")
-        return payee if payee is not None and payee.customer_id == request.subject else None
+        return self._bank.payee_for(request.subject, request.resource)
 
     def _payee(self, request: FactRequest) -> Answer:
         return self._payee_of(request) is not None, f"payee:{request.resource}"
@@ -308,18 +340,21 @@ class BankRecords:
     def _callback(self, request: FactRequest) -> Answer:
         payee = self._payee_of(request)
         ref = payee.callback_ref if payee else None
-        return ref is not None, ref or f"payee:{request.resource}"
+        return bool(ref), ref or f"payee:{request.resource}"
 
     def _instruction(self, request: FactRequest) -> Answer:
         key = (request.subject or "", request.resource or "")
         return key in self._bank.wire_instructions, f"instruction:{request.resource}"
 
     def _clear(self, request: FactRequest) -> Answer:
-        return request.subject not in self._bank.payment_holds, "payment-control-register"
+        return self._bank.payment_clear(
+            request.subject, request.resource
+        ), "payment-control-register"
 
     def _mine(self, request: FactRequest) -> Answer:
-        mine = self._bank.advisers.get(request.principal_id, frozenset())
-        return request.subject in mine, f"assignment:{request.principal_id}"
+        return self._bank.assigned(
+            request.principal_id, request.subject
+        ), f"assignment:{request.principal_id}"
 
     def _piece(self, request: FactRequest) -> Answer:
         return request.resource in self._bank.pieces, "communications-register"

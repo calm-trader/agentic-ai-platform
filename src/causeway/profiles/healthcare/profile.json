@@ -3,7 +3,16 @@
   "title": "US healthcare: HIPAA covered entities and their business associates",
   "version": "2026.12.22",
   "effective_from": "2026-12-22",
+  "general_facts": [],
   "labels": [
+    {
+      "id": "credential",
+      "title": "Password, key or session token",
+      "min_class": "regulated",
+      "fallback": "withhold",
+      "storable": false,
+      "source": "hipaa.access-control"
+    },
     {
       "id": "phi",
       "title": "Protected health information",

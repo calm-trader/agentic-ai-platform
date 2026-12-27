@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import copy
 import json
-from datetime import timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -374,3 +375,139 @@ def test_compose_refuses_ambiguous_sets() -> None:
         compose(base, compose(base, clinic))
     with pytest.raises(ConfigurationError, match=r"\$\.kind"):
         load_pack(compose(base, clinic).to_document())
+
+
+def waiver_document() -> dict[str, str]:
+    return {
+        "id": "W-1", "capability": "read_chart", "owner": "Head of Care",
+        "reason": "Checked against the chart", "until": datetime.now(UTC).date().isoformat(),
+    }
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "hint"),
+    [
+        ("owner", " ", "name a role"),
+        ("owner", "care-team", "name a role"),
+        ("owner", "care@example.org", "name a role"),
+        ("reason", " ", "write why"),
+        ("capability", "another", "name a capability this pack allows"),
+        ("until", "9999-01-01", "at most 366 days"),
+        ("until", "wrong", "expected a date"),
+    ],
+)
+def test_no_person_rules(key: str, value: str, hint: str) -> None:
+    waiver = {**waiver_document(), key: value}
+    refuses({**DOMAIN, "no_person": [waiver]}, hint)
+
+
+def test_an_empty_waiver_list_means_none() -> None:
+    assert load_pack({**DOMAIN, "no_person": []}) == load_pack(DOMAIN)
+
+
+@pytest.mark.parametrize(
+    ("key", "hint"),
+    [
+        ("id", "invalid id: write a plain name"),
+        ("capability", "invalid capability: write a plain name"),
+        ("owner", "name a role such as Head of Care"),
+        ("reason", "write why this needs no person"),
+        ("until", "write until as a date at most 366 days from today"),
+    ],
+)
+def test_a_missing_waiver_word_says_what_to_write(key: str, hint: str) -> None:
+    waiver = waiver_document()
+    del waiver[key]
+    refuses({**DOMAIN, "no_person": [waiver]}, "$.no_person[0]", key, hint)
+
+
+def test_a_waiver_may_end_in_366_days() -> None:
+    latest = datetime.now(UTC).date() + timedelta(days=366)
+    waiver = {**waiver_document(), "until": latest.isoformat()}
+    assert load_pack({**DOMAIN, "no_person": [waiver]}).no_person[0].until == latest
+    waiver["until"] = (latest + timedelta(days=1)).isoformat()
+    refuses({**DOMAIN, "no_person": [waiver]}, "write until as a date at most 366 days")
+
+
+def test_two_waivers_cannot_name_one_capability() -> None:
+    one = waiver_document()
+    two = {**one, "id": "W-2"}
+    refuses({**DOMAIN, "no_person": [one, two]}, "repeated capability: use one waiver")
+
+
+def test_only_one_waiver_per_capability_and_id() -> None:
+    waiver = waiver_document()
+    refuses({**GUARDRAIL, "no_person": [waiver]}, "put no_person in the domain pack")
+    refuses({**DOMAIN, "no_person": [waiver, waiver]}, "use one waiver")
+    document = {**DOMAIN, "no_person": [waiver]}
+    pack = load_pack(document)
+    assert load_pack(pack.to_document()) == pack
+    assert pack.artifact_digest != load_pack(DOMAIN).artifact_digest
+    assert compose(load_pack(GUARDRAIL), pack).no_person == pack.no_person
+
+
+def test_system_text_never_takes_a_waiver() -> None:
+    from causeway.contracts.risk import Touches
+    from causeway.registry import INSIDE, ArgumentSpec, ArgumentType, CapabilityRegistry, Text
+    from policy_kit import capability
+
+    pack = load_pack({**DOMAIN, "no_person": [waiver_document()]})
+    def declare(kind: Text) -> Any:
+        return capability(
+            RiskTier.R3_CUSTOMER_IMPACT, id="read_chart", touches=Touches.SYSTEM,
+            destinations=INSIDE,
+            arguments=(ArgumentSpec("words", ArgumentType.STRING, "Terms", text=kind,
+                                    max_length=100),),
+        )
+
+    with pytest.raises(ConfigurationError, match=r"use Text\.FOR_A_PERSON"):
+        declare(Text.SEARCH_WORDS)
+    with pytest.raises(ConfigurationError, match="a person reads every call"):
+        pack.validate_against(CapabilityRegistry([declare(Text.FOR_A_PERSON)]))
+
+
+def test_a_waiver_must_say_every_word() -> None:
+    from causeway.policy.pack import NoPerson
+
+    with pytest.raises(ConfigurationError, match="write why"):
+        NoPerson("W-1", "read_chart", "Registrar")
+    with pytest.raises(ConfigurationError, match="write until"):
+        NoPerson("W-1", "read_chart", "Registrar", "Staff checked the record")
+
+
+def test_touch_conditions_are_typed_even_in_python() -> None:
+    with pytest.raises(ConfigurationError, match="write touches=frozenset"):
+        Rule("stop", RuleEffect.DENY, touches=frozenset({"right"}))  # type: ignore[arg-type]
+
+
+def test_a_waiver_for_another_domain_fails_even_without_registry_validation() -> None:
+    from causeway.contracts.risk import Touches
+    from causeway.policy.pack import NoPerson
+    from policy_kit import NOW, Case, allow, capability, domain, engine, guardrail
+
+    waiver = NoPerson("w1", "act", "Director", "Staff checked the record", NOW.date())
+    other = domain(allow(id="foreign"), name="other", owns_domains=frozenset({"lab"}),
+                   no_person=(waiver,))
+    built = engine(guardrail(), domain(allow()), other)
+
+    with pytest.raises(ConfigurationError, match="put no_person in the pack that owns clinic"):
+        Case(capability=capability(RiskTier(3), touches=Touches.RIGHT)).decide(built)
+
+
+@pytest.mark.parametrize("reason", ["OK", "Checked by staff", "ok . . ."])
+def test_waiver_words(reason: str) -> None:
+    waiver = {**waiver_document(), "reason": reason}
+    refuses({**DOMAIN, "no_person": [waiver]}, "write why", "at least four words")
+
+
+def test_local_reason() -> None:
+    from causeway.policy import NoPerson
+
+    reason = "システムは担当者が確認済みの受領証だけを発行します。"
+    waiver = NoPerson("W-7", "receipt.issue", "Head of Records", reason,
+                      datetime.now(UTC).date() + timedelta(days=30))
+    assert waiver.reason == reason
+    assert replace(waiver, reason="確認済みの受領証だけ")
+    for short in ("確認済みの受領証。", "Alreadyauthorized"):
+        with pytest.raises(ConfigurationError, match=r"four words.*10 letters"):
+            replace(waiver, reason=short)

@@ -24,7 +24,7 @@ The refusal gave no reason, but the fact that it came was the answer. A short co
 | a | Recognise only values that this run was shown in clear | **Taken** |
 | b | End the run after a match with a hidden value | Rejected |
 | c | Do nothing the agent can notice, and record it for a person | **Taken, together with a** |
-| d | Limit how often an agent may try | Only the budget that each run has anyway |
+| d | Limit how often an agent may try | Run and daily budgets, no separate guess limit |
 
 ## The decision
 
@@ -33,7 +33,7 @@ the second. A match with a value that was never shown changes nothing for the ag
 event. Those can be counted for one person and one subject, across runs.
 
 If a text was shown first and turns out later to hold a protected value, the label goes on the run. After
-that every send is judged alike, whether its text holds the value or not.
+that the mark restricts ordinary sends. Compiled statements carry their checked slots.
 
 ## Why this gives nothing away
 
@@ -58,7 +58,7 @@ and tells the agent that it was right.
 
 ## What it costs
 
-- If a user types a patient's diagnosis into the request, and the agent passes it on, the guard lets it. It
-  sees a value it did not show, writes that down, and does nothing.
+- A diagnosis supplied by a user can pass through. Matching a hidden
+  value alone does not stop it. Rules about the destination still apply.
 - Somebody has to read those records. Nobody is called when they appear.
 - Eight limits stay open. They are in the [threat model](../threat-model.md#guessing-a-hidden-value).

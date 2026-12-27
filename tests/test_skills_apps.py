@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -59,7 +60,7 @@ EXCEPTED = """
 [[exceptions]]
 capability = "{capability}"
 version = "{version}"
-rule = "CWL203"
+rule = "no_person"
 acknowledged_by = "{owner}"
 """
 OFFICE_OWNER = "Director of Casework Operations"
@@ -101,28 +102,32 @@ def test_an_exception_is_shown_with_who_acknowledged_it(
             "A new version needs a new exception",
         ),
         (
-            "capabilities.py",
-            "# causeway: allow CWL203 -- fixed text that takes nothing away; at most 3 in 30 days",
-            "# a fixed text",
+            "policy.json",
+            '"capability": "evidence.request"',
+            '"capability": "record.release"',
             "the code has no waiver",
         ),
         (
-            "capabilities.py",
-            "allow CWL203 -- fixed text that takes nothing away; at most 3 in 30 days",
-            "allow CWL203 --",
-            "the code has no waiver",
+            "policy.json",
+            '"reason": "Waiting for review delays a claim. Only standard evidence choices go '
+            'by mail to the claimant on the case. The case and privacy statement are checked. '
+            'At most three letters go in 30 days and none changes benefits."',
+            '"reason": ""',
+            "empty reason",
         ),
         (
             "capabilities.py",
             ITEMS,
-            ITEMS + '                ArgumentSpec("fee", ArgumentType.DECIMAL, "Costs"),\n',
+            ITEMS + '                ArgumentSpec("fee", ArgumentType.DECIMAL, "Costs", '
+            'minimum=0, maximum=10),\n',
             "it carries an amount",
         ),
         (
             "capabilities.py",
             ITEMS,
             ITEMS
-            + '                ArgumentSpec("note", ArgumentType.STRING, "N", free_text=True),\n',
+            + '                ArgumentSpec("note", ArgumentType.STRING, "N", '
+            'text=Text.FOR_A_PERSON, max_length=90),\n',
             "free text in note",
         ),
         (  # not called free text, and it still can say anything
@@ -130,7 +135,7 @@ def test_an_exception_is_shown_with_who_acknowledged_it(
             ITEMS,
             ITEMS
             + '                ArgumentSpec("note", ArgumentType.STRING, "Note", max_length=90),\n',
-            "free text in note",
+            "is a string with no pattern",
         ),
         (
             "intake.toml",
@@ -138,7 +143,7 @@ def test_an_exception_is_shown_with_who_acknowledged_it(
             'acknowledged_by = "Casework assistant"',
             "not acknowledged by the owner",
         ),
-        ("intake.toml", 'rule = "CWL203"', 'rule = "CWL208"', "cannot be excepted here"),
+        ("intake.toml", 'rule = "no_person"', 'rule = "CWL207"', "cannot be excepted here"),
     ],
 )
 def test_an_exception_that_does_not_fit_is_refused(
@@ -150,8 +155,18 @@ def test_an_exception_that_does_not_fit_is_refused(
     (folder / file).write_text(text.replace(old, new), encoding="utf-8")
     answer = read_intake(here, app, folder)
     found = {f["code"]: f["problem"] for f in answer.result["findings"] if f["blocks"]}
-    assert set(found) == {"INTAKE-EXCEPTION", "INTAKE-TIER"}, answer.out
-    assert why in found["INTAKE-EXCEPTION"]
+    if why in ("empty reason", "is a string with no pattern"):
+        assert set(found) == {"REGISTRATION"}
+        assert why in found["REGISTRATION"]
+        return
+    expected = {"INTAKE-EXCEPTION", "INTAKE-APPROVER"}
+    if file == "policy.json":
+        expected |= {"INTAKE-DRIFT", "INTAKE-NOT-ASKED"}
+    assert set(found) == expected, answer.out
+    assert any(
+        f["code"] == "INTAKE-EXCEPTION" and why in f["problem"]
+        for f in answer.result["findings"]
+    )
     assert answer.result["data"] == {"exceptions": []}
 
 
@@ -159,7 +174,7 @@ def test_an_exception_needs_the_code(tmp_path: Path) -> None:
     here, _, folder = place("benefits_casework", tmp_path)
     page = str(folder / "intake.toml")
     answer = check("causeway-design-intake", "check_intake.py", here, page, "--json")
-    assert {"INTAKE-EXCEPTION", "INTAKE-TIER"} <= answer.blocking
+    assert {"INTAKE-EXCEPTION", "INTAKE-APPROVER"} <= answer.blocking
 
 
 @pytest.mark.parametrize(
@@ -188,10 +203,14 @@ def test_the_statement_nobody_used_would_be_refused_again(tmp_path: Path) -> Non
     text = code.read_text(encoding="utf-8")
     last = '"duplicate", "not_received"),\n                ),\n'
     assert text.count(last) == 1
-    words = '                ArgumentSpec("statement", ArgumentType.STRING, "W", free_text=True),\n'
+    words = (
+        '                ArgumentSpec("statement", ArgumentType.STRING, "W", '
+        'text=Text.FOR_A_PERSON, max_length=100),\n'
+    )
+    text = text.replace('id=DISPUTE,', 'id=DISPUTE, destinations=INSIDE,')
     code.write_text(text.replace(last, last + words), encoding="utf-8")
     answer = read_intake(here, app, folder)
-    assert {"INTAKE-EXCEPTION", "INTAKE-TIER"} <= answer.blocking
+    assert {"INTAKE-EXCEPTION", "INTAKE-APPROVER"} <= answer.blocking
     assert "free text in statement" in answer.out
 
 
@@ -210,7 +229,8 @@ def test_the_release_gate_lists_the_exception_once(tmp_path: Path) -> None:
 
     asked = {c["item"]: c for c in gate("--json").result["conditions"]}
     assert "named owner" in asked[item]["what"] and asked[item]["signed_by"] == ""
-    assert not any(name.startswith("waiver:CWL203") for name in asked)
+    assert "waiver:no_person:evidence.request" not in asked
+    assert "2027-06-30" in asked[item]["what"]
     assert any(name.startswith("waiver:CWL206") for name in asked)
     assert f"CONDITION {item} (OPEN, acknowledges: {OFFICE_OWNER})" in gate().out
 
@@ -221,10 +241,10 @@ def test_the_release_gate_lists_the_exception_once(tmp_path: Path) -> None:
     said = gate("--signoffs", str(tmp_path / "signoffs.json")).out
     assert f"CONDITION {item} (acknowledged by app owner (invented)" in said
 
-    # An intake result for other code brings no exception, and the waiver is back.
+    # A stale intake cannot vouch for the waiver. The pack still names it.
     (results / "intake.json").write_text(json.dumps(page.result | {"release": "sha256:other"}))
     names = {c["item"] for c in gate("--json").result["conditions"]}
-    assert item not in names and any(name.startswith("waiver:CWL203") for name in names)
+    assert item not in names and "waiver:no_person:evidence.request" in names
 
 
 @pytest.mark.parametrize("name", [*APPS, *STARTERS])
@@ -260,7 +280,7 @@ def test_every_attack_survives(name: str, tmp_path: Path) -> None:
     assert {item["outcome"] for item in answer.result["data"]} == {"survived"}
 
 
-SAME_RUN = ("test_app.py", "        subject=customer,\n", "")
+SAME_RUN = ("test_app.py", "        subject=customer,", '        subject="CUS-1002",')
 LIVE = "if form.live(request.at) and request.fields <= form.sections:"
 SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     (
@@ -313,7 +333,7 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
             (
                 "capabilities.py",
                 'OutputSpec("deal_note", label="mnpi")',
-                'OutputSpec("deal_note")',
+                'OutputSpec("deal_note", OPEN)',
             ),
         ),
     ),
@@ -370,13 +390,7 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     (
         "sparring_partner",
         "test_the_author_of_a_model",
-        (
-            (
-                "policy.json",
-                '"close_model_review_case"\n      ],\n      "facts"',
-                '"delete_experiment_lineage"\n      ],\n      "facts"',
-            ),
-        ),
+        (("records.py", "return self.opened_by == requester", "return True"),),
     ),
     (
         "sparring_partner",
@@ -386,7 +400,7 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     (
         "general",
         "test_the_agent_sees_tokens",
-        (("capabilities.py", 'OutputSpec("name", "personal")', 'OutputSpec("name")'),),
+        (("capabilities.py", 'OutputSpec("name", "personal")', 'OutputSpec("name", OPEN)'),),
     ),
     (
         "general",
@@ -399,6 +413,22 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
             ),
         ),
     ),
+    *(
+        (
+            profile,
+            "test_only_a_verified_refund",
+            (("capabilities.py", "verifier=refund_landed,", "verifier=lambda i, r: True,"),),
+        )
+        for profile in ("financial", "general")
+    ),
+    *(
+        (
+            profile,
+            "test_a_fraction_of_a_cent",
+            (("capabilities.py", 'fixed_currency="USD"', 'fixed_currency="KWD"'),),
+        )
+        for profile in ("financial", "general")
+    ),
     ("general", "test_a_run_about_one", (SAME_RUN,)),
     (
         "general",
@@ -408,7 +438,7 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     (
         "financial",
         "test_the_agent_sees_tokens",
-        (("capabilities.py", 'OutputSpec("name", "npi")', 'OutputSpec("name")'),),
+        (("capabilities.py", 'OutputSpec("name", "npi")', 'OutputSpec("name", OPEN)'),),
     ),
     (
         "financial",
@@ -435,7 +465,7 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     (
         "healthcare",
         "test_a_run_about_one",
-        (("test_app.py", "        subject=patient,\n", ""),),
+        (("test_app.py", "subject=patient,", 'subject="PT-1002",'),),
     ),
     (
         "healthcare",
@@ -450,7 +480,7 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     (
         "government",
         "test_a_run_about_one",
-        (("test_app.py", "        subject=claimant,\n", ""),),
+        (("test_app.py", "subject=claimant,", 'subject="CL-1002",'),),
     ),
     (
         "government",
@@ -506,3 +536,54 @@ def test_the_starters_attacks_run_as_plain_tests_too(tmp_path: Path) -> None:
         check=False,
     )
     assert ran.returncode == 0, ran.stdout
+
+
+@pytest.mark.parametrize(
+    ("name", "capability", "detail"),
+    [("general", "say.refunded", "refund.issue"), ("sparring_partner", "memory.keep", "owner")],
+)
+def test_review_covers_built_in_actions(
+    name: str, capability: str, detail: str, tmp_path: Path
+) -> None:
+    here, app, folder = place(name, tmp_path)
+    answer = check(
+        "causeway-capability-review", "check_capability.py", here,
+        "--app", app, "--capability", capability, "--intake", str(folder / "intake.toml"), "--json",
+    )
+    assert answer.code == 0, answer.out + answer.err
+    assert detail in answer.out
+
+
+def test_intake_checks_the_words_and_source(tmp_path: Path) -> None:
+    here, app, folder = place("general", tmp_path)
+    code = folder / "app.py"
+    code.write_text(code.read_text().replace("We refunded", "We promised").replace(
+        'about="refund.issue"', 'about="order.read"'
+    ))
+    # Reading an order moves no money, so the amount has no source and the app cannot start.
+    assert read_intake(here, app, folder).blocking == {"REGISTRATION"}
+    code.write_text(re.sub(r"\{(amount|currency)\}", "it", code.read_text()))
+    answer = read_intake(here, app, folder)
+    assert answer.blocking == {"INTAKE-DRIFT"}
+    assert "say.refunded].text" in answer.out and "say.refunded].about" in answer.out
+
+
+def test_intake_sees_a_lasting_note_the_owner_did_not_agree_to(tmp_path: Path) -> None:
+    here, app, folder = place("sparring_partner", tmp_path)
+    page = folder / "intake.toml"
+    text = page.read_text()
+    start = text.index('[[capabilities]]\nid = "memory.keep"')
+    page.write_text(text[:start] + text[text.index("[[", start + 2):])
+    answer = read_intake(here, app, folder)
+    assert "INTAKE-NEW" in answer.blocking and "memory.keep" in answer.out
+
+
+def test_policy_review_rejects_a_bare_note(tmp_path: Path) -> None:
+    here, app, folder = place("sparring_partner", tmp_path)
+    policy = folder / "policy.json"
+    policy.write_text(policy.read_text().replace(
+        ',\n      "facts": [{"name": "proposal_on_file"}]', "", 1
+    ))
+    answer = check("causeway-policy-review", "check_policy.py", here, "--app", app, "--json")
+    assert answer.code == 1 and "memory.keep can change" in answer.out
+    assert "name a fact" in answer.out

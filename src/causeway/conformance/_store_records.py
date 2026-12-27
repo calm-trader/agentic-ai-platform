@@ -13,7 +13,7 @@ from typing import Any
 
 from ..authority.issuer import DelegationIssuer
 from ..authority.signer import HmacSigner
-from ..contracts.action import ActionIntent
+from ..contracts.action import ActionIntent, resource_key
 from ..contracts.delegation import Constraints
 from ..contracts.evidence import EventDomain
 from ..contracts.human import (
@@ -27,7 +27,15 @@ from ..contracts.identity import AuthStrength, Principal, PrincipalKind, Workloa
 from ..contracts.limits import Limit, LimitCheck, LimitScope
 from ..contracts.purpose import Purpose, PurposeRegistry
 from ..contracts.risk import RiskTier
-from ..contracts.store import ActionRecord, ActionStatus, EventDraft, StartConditions, Store
+from ..contracts.store import (
+    TOLD_BY,
+    ActionRecord,
+    ActionStatus,
+    EventDraft,
+    StartConditions,
+    Store,
+    recorded_undo,
+)
 from ..evidence import events
 from ..ids import new_action_id, new_approval_id
 
@@ -57,6 +65,7 @@ def action(**changes: Any) -> ActionRecord:
         "tenant": TENANT,
         "capability": CAPABILITY,
         "capability_version": "1.0.0",
+        "build": "test-build",
         "arguments": {"amount": Decimal("40.10"), "to": "account-9", "tags": ["a", "b"]},
         "purpose": "refund",
         "principal_id": PERSON,
@@ -98,6 +107,9 @@ def action(**changes: Any) -> ActionRecord:
         created,
         created,
         request_tag="request-tag",
+        resource_tag=(
+            SIGNER.tag("subject", resource_key(intent.resource)) if intent.resource else ""
+        ),
         written={"amount": Decimal("40.10"), "to": "[ACCOUNT:synthetic]", "tags": ["a", "b"]},
     )
 
@@ -120,6 +132,7 @@ def proposal(record: ActionRecord, *, subject_ref: str = SUBJECT) -> EventDraft:
     return event(
         events.ACTION_PROPOSED,
         run_id=record.intent.run_id,
+        tenant=record.intent.tenant,
         action_id=record.intent.action_id,
         subject_ref=subject_ref,
         payload={"capability": CAPABILITY},
@@ -131,6 +144,7 @@ def started(record: ActionRecord, **changes: Any) -> EventDraft:
     """The event that ``begin_action`` writes for ``record``."""
     values: dict[str, Any] = {
         "run_id": record.intent.run_id,
+        "tenant": record.intent.tenant,
         "action_id": record.intent.action_id,
         "subject_ref": SUBJECT,
         "payload": {"capability": record.intent.capability, "decision_id": "decision-1"},
@@ -198,11 +212,51 @@ def vote_cast(
     return event(
         events.VOTE_CAST,
         run_id=item.run_id,
+        tenant=item.tenant,
         domain=EventDomain.HUMAN,
         actor=approver,
         action_id=item.action_id,
         payload={"approval_id": item.approval_id, "outcome": outcome.value},
         protected={"rationale": "checked against the invoice"},
+    )
+
+
+def told(
+    record: ActionRecord,
+    was: ActionStatus,
+    to: ActionStatus,
+    item: ApprovalItem | None = None,
+    **changes: Any,
+) -> EventDraft:
+    """The one event that tells this move of ``record``."""
+    kind = TOLD_BY[was, to]
+    payload: dict[str, Any] = {}
+    if kind == events.ACTION_RECONCILED:
+        payload["landed"] = (
+            "part_done" if to is ActionStatus.PART_DONE else to is ActionStatus.SUCCEEDED
+        )
+        if to is ActionStatus.UNVERIFIED:
+            payload.update(landed=True, verified=False)
+    if item is not None:
+        payload["approval_id"] = item.approval_id
+    values: dict[str, Any] = {
+        "run_id": record.intent.run_id,
+        "tenant": record.intent.tenant,
+        "action_id": record.intent.action_id,
+        "payload": payload,
+        **changes,
+    }
+    return event(kind, **values)
+
+
+def review_opened(item: ApprovalItem) -> EventDraft:
+    """The event that opens a review after the fact."""
+    return event(
+        events.EMERGENCY_REVIEW_OPENED,
+        run_id=item.run_id,
+        tenant=item.tenant,
+        action_id=item.action_id,
+        payload={"approval_id": item.approval_id},
     )
 
 
@@ -229,16 +283,35 @@ def waiting(
     """A stored action that waits for its approval, with a yes of each of ``approvers``."""
     record = proposed(store, **changes)
     item = approval(record, quorum=quorum)
-    store.save_approval(item)
-    store.move_action(
-        record.intent.action_id,
-        expected=ActionStatus.PROPOSED,
-        to=ActionStatus.WAITING,
-        approval_id=item.approval_id,
-    )
+    move(store, record, ActionStatus.WAITING, item=item)
     for approver in approvers:
         cast(store, item, approver)
     return record, item
+
+
+def move(
+    store: Store,
+    record: ActionRecord,
+    to: ActionStatus,
+    *,
+    was: ActionStatus = ActionStatus.PROPOSED,
+    item: ApprovalItem | None = None,
+    **changes: Any,
+) -> ActionRecord:
+    """Move ``record`` with its event, and with the question it is to wait for."""
+    return store.move_action(
+        record.intent.action_id,
+        expected=was,
+        to=to,
+        events=[told(record, was, to, item)],
+        approval=item,
+        **changes,
+    )
+
+
+def review(store: Store, item: ApprovalItem) -> None:
+    """Open a review after the fact."""
+    store.save_review(item, review_opened(item))
 
 
 def start(
@@ -252,6 +325,11 @@ def start(
         "limits": (),
         "grant_expires_at": None,
         "facts_expire_at": None,
+        "build": record.intent.build,
+        "release": None,
+        "waiver_ends_at": None,
+        "undo_names": recorded_undo,
+        "address_undos": frozenset(),
     }
     for name in conditions.keys() & changes.keys():
         conditions[name] = changes.pop(name)
@@ -271,7 +349,7 @@ def start(
 
 def finish(store: Store, record: ActionRecord, to: ActionStatus, **changes: Any) -> None:
     """Say how a started action ended."""
-    store.move_action(record.intent.action_id, expected=ActionStatus.STARTED, to=to, **changes)
+    move(store, record, to, was=ActionStatus.STARTED, **changes)
 
 
 def limit(

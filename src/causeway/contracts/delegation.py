@@ -26,7 +26,7 @@ from typing import Final
 
 from ..canonical import digest
 from ..errors import AttenuationViolation, ContractViolation
-from .identity import Principal, WorkloadIdentity
+from .identity import Principal, WorkloadIdentity, same_subject
 from .purpose import PurposeRegistry
 from .risk import RiskTier
 
@@ -253,9 +253,11 @@ class Delegation:
 
         child_capabilities = self.capabilities if capabilities is None else capabilities
         if not child_capabilities <= self.capabilities:
+            missing = ", ".join(map(repr, sorted(child_capabilities - self.capabilities)))
             raise AttenuationViolation(
-                "child delegation requests capabilities the parent does not hold: "
-                f"{sorted(child_capabilities - self.capabilities)}"
+                f"delegation: the parent does not hold {missing} and no policy was asked: "
+                f"if needed, add {missing} to capabilities= in Platform.begin and each "
+                "parent run.spawn"
             )
 
         child_constraints = self.constraints if constraints is None else constraints
@@ -271,7 +273,7 @@ class Delegation:
             raise AttenuationViolation(
                 f"purpose {child_purpose!r} is not a narrowing of {self.purpose!r}"
             )
-        if subject is not None and subject != self.subject:
+        if subject is not None and not same_subject(self.subject, subject):
             raise AttenuationViolation("child delegation names a different subject")
 
         child_expiry = self.expires_at if expires_at is None else expires_at

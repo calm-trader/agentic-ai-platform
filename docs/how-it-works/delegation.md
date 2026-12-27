@@ -1,22 +1,26 @@
 # Level 4: delegation
 
-**Level 4 of 4.** One part of [one action](3-one-action.md), in full.
-[Up: all pages](../index.md)
-
 ![Four boxes inside each other: what a nurse may do, what this run may do, what a helper agent may do, and one action. Each is smaller than the one around it.](../charts/l4-delegation.svg)
+
+A **delegation** is a signed description of what a run may ask for. A helper can ask for less.
+It cannot use that delegation to give itself more.
 
 ## The envelope
 
-When a run starts, the platform writes and signs a **delegation**. It is an envelope that says: for this
-person, for this purpose, about this patient, with these capabilities, until this time. The agent holds it.
-The agent cannot change it, because the signature would no longer fit.
+In production, start with a principal from `platform.sign_in`. The platform checks the sign-in
+proof and whether the app serves the tenant. The app lists its tenants or chooses `MANY`.
 
-It lives for ten minutes unless you set another time with `delegation_lifetime`.
+Give `platform.begin` the workload, principal, purpose, set of capabilities and subject. The
+platform signs those limits into the run's envelope. Its default lifetime is ten minutes.
+Changing a field invalidates the signature.
+
+For a tool session, `session.json` also needs `capabilities` and `subject`. An explicit `null`
+there means `NOBODY`. Omitting the field is an error.
 
 ## It only shrinks
 
-For each action the platform makes a smaller envelope: this one capability, once. If a run starts a helper
-agent, the helper's envelope is made from the run's, and every part must be equal or smaller.
+For each proposal the platform makes a smaller envelope for one capability, once. In the sample
+clinic the helper can narrow the purpose. It cannot add the right to request medication.
 
 ```python run
 from apps.patient_access.app import PHYSICIAN, WORKLOAD, build
@@ -48,59 +52,80 @@ for wish in (
 
 ```text output
 helper works for: treatment.care_coordination
-refused: child delegation requests capabilities the parent does not hold: ['medication.request_refill']
+refused: delegation: the parent does not hold 'medication.request_refill' and no policy was asked: if needed, add 'medication.request_refill' to capabilities= in Platform.begin and each parent run.spawn
 refused: purpose 'marketing' is not a narrowing of 'treatment'
 ```
 
-A helper can be held to one case, one destination or one class of data, if the run names what it holds. A
-run that names none has none to hand on. Give `platform.begin` the constraints, then narrow them.
+Give `platform.begin` constraints for the resources, destinations and data classes the run
+needs. A helper cannot widen them. It shares the run's budget and [data marks](data.md).
 
 ## Purposes form a tree
 
-A purpose can narrow to one below it. `treatment` may become `treatment.referral`. It may not become
-`payment`, although a hospital does both. A new purpose needs a new run, started by a person.
+A purpose can narrow to one below it. Treatment may become care coordination. Switching to
+payment requires a new run. A narrower purpose still needs its own permission.
+[How allow and deny rules use the tree](../guides/write-a-policy-pack.md#a-purpose-reads-differently-for-yes-and-for-no)
 
-Narrowing changes the envelope and grants nothing. An `allow` rule for `treatment` does not cover
-`treatment.referral`. [Why, and what about a
-deny](../guides/write-a-policy-pack.md#a-purpose-reads-differently-for-yes-and-for-no).
-
-In a workflow, a step can name the capabilities it may use. A helper that the step starts gets no
-more than those. A wish for more is refused, and the refusal is in the record as
-`delegation.rejected`.
+A workflow step can also name the capabilities it may use. A helper it starts gets at most those.
+A refused delegation is recorded as `delegation.rejected`.
 
 ## One run, one person
 
-`subject` ties a run to one patient, customer or claimant. An action about someone else is refused with
-`subject_mismatch`. A write that names nobody is refused with `subject_missing`. Only a plain read
-that has no protected output may leave the person out. It does not help to leave that output out of
-`fields`, because a count of the hits already says something about people.
+The **principal** is the person doing the work. The **subject** is the patient, customer or
+claimant it concerns. A tool that binds a subject cannot act for another patient in this run.
+
+In a run about a patient, an ordinary write or protected read must identify that patient.
+Leaving the protected field out of a request does not remove the check. A count alone can
+reveal something. Compiled messages without a subject argument and built-in memory actions
+take the run's subject.
+
+Choose `NOBODY` for work about no particular person. Such a run cannot call a tool that binds
+a subject. It does not get to choose any patient.
 
 ## The wait is longer than the envelope
 
-An approval can take hours, and the envelope lives for minutes. So the envelope must have been good **when
-the action was proposed**. After that, the approval carries the authority for this one action. Votes,
-facts, switches and the end of the run are read again in the transaction that starts it, so a no that comes
-late still counts. In 0.1 an
-approved action could not finish after ten minutes, because its envelope had run out.
+The envelope must have been valid when the action was proposed. A later vote can carry that
+one proposal forward. The guard checks the [build](../decisions/0022-approval-for-one-build.md),
+votes, preview, facts and policy again. The store checks expiry, switches and whether the run
+is still open as it records the start.
 
-Two clocks run on an approval:
-
-| | How long | When it is over |
+| Clock | Default lifetime | When it runs out |
 |---|---|---|
-| The question | 4 hours from the moment it is asked | The action is closed. Ask again, and people decide again |
-| One yes | 30 minutes, and never longer than the question | It no longer counts. The same person may renew it |
+| Approval request | Four hours | Propose again for a new decision |
+| One yes | Thirty minutes, at most until the request ends | The vote stops counting. The person may renew it while the request is open |
 
-To renew a yes, the person opens the packet again and votes again. Both votes stay on record, and the
-person counts once. So two people who decide 31 minutes apart can still release an action: the first one
-renews. Whoever has second thoughts can turn their yes into a no until the action runs.
-A no is final. A [review after an emergency](decision.md#emergencies) is answered once, by one no or by as
-many yes as it needs. After that nobody can add to it.
+To renew, open the packet and vote again. Both votes stay on record. The person counts once.
+A yes may become a no before the action starts. A [no is final for that request](states.md#after-a-person-says-no). A separate
+[emergency review](decision.md#emergencies) closes on one no or enough yes votes.
 
-To continue a longer piece of work, the same person signs in again and `platform.rejoin` makes a new
-envelope with the old limits. What the run has used of its budget is kept, and the caller can only lower
-what is left. An emergency is not carried over.
+For a run without a workflow, save its state if you will need to rejoin.
+Call `run.keep_budget()` immediately after `begin`. Keep the run id.
+After a restart, use the same durable store and signing keys.
+The original principal signs in again.
 
-## What this gives you
+```python
+run = platform.begin(principal=person, workload=work, purpose="treatment",
+                     subject="PT-1001", capabilities=frozenset({"chart.read_summary"}))
+run.keep_budget()
+run_id = run.run_id
 
-If a helper is taken over, it can do what its envelope allows, and nothing more, as long as it cannot reach
-the signing key. See the [threat model](../threat-model.md).
+# Later, with the original person's fresh sign-in.
+run = platform.rejoin(run_id, principal=signed_in_again, workload=work)
+run.keep_budget()
+```
+
+Saving is optional because each saved run needs to end before disposal.
+Call `run.end()` when finished. Without saved state, check waiting and
+open actions before starting again. The evidence of earlier calls still exists.
+
+`platform.rejoin` restores the
+purpose, subject, capabilities and constraints from the store. The store keeps the lowest ceilings and the usage
+for steps, tools, subagents, retrieved chunks, model calls, tokens and active time.
+Opening the same run in another process draws on the same allowance.
+The caller can lower the budget. An emergency does not carry over.
+
+Active time counts time inside a run call or tool adapter, including MCP.
+The workflow runner counts time while it runs steps. Waiting between calls
+for a reviewer or a client costs no active time. Approval and session lifetimes
+still run.
+
+[Back to one action](3-one-action.md) · [Where Python permissions end](../threat-model.md)

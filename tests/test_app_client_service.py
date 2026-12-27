@@ -24,7 +24,7 @@ from apps.client_service.scenarios import SCENARIOS, Desk, main
 from apps.client_service.workflow import DISPUTE_JOURNEY, refuse_card_secrets, start_dispute
 
 from causeway.authority.signer import HmacSigner
-from causeway.contracts.identity import Principal, PrincipalKind
+from causeway.contracts.identity import Principal, PrincipalKind, WorkloadIdentity
 from causeway.errors import (
     AttenuationViolation,
     ContractViolation,
@@ -33,8 +33,9 @@ from causeway.errors import (
     ValidationFailed,
 )
 from causeway.lint import lint_app, lint_paths
-from causeway.registry.models import ModelCard, ModelStatus
+from causeway.registry.models import ModelCard, Validation
 from causeway.runtime.workflow import RunStatus, WorkflowRunner
+from causeway.sdk import NOBODY
 from causeway.sdk.platform import Platform, offline_catalog
 from causeway.stores import SqliteStore
 
@@ -109,10 +110,22 @@ def test_bank_details_from_an_invoice_are_not_the_customers() -> None:
     pavel = desk.staff("pavel", "payee-operator")
     forged = desk.payee_arguments("pye-mill") | {"account_number": "66660000666"}
     run = desk.run(pavel, "payee_maintenance", CUSTOMER)
-    waiting = desk.propose(run, PAYEE, forged, "forged")
+    desk.refused(lambda: desk.propose(run, PAYEE, forged, "forged"), because="reference_unresolved")
+    # Even a wrong yes from the lookup and the reviewer cannot change the signed details.
+    from dataclasses import replace
+
+    signed = desk.bank.payee_requests[CUSTOMER, "pye-mill"]
+    desk.bank.payee_requests[CUSTOMER, "pye-mill"] = replace(
+        signed, account_number=forged["account_number"]
+    )
+    waiting = desk.propose(run, PAYEE, forged, "wrong-yes")
     desk.approve(waiting.approval_id, desk.staff("petra", "payee-approver"))
+    desk.bank.payee_requests[CUSTOMER, "pye-mill"] = signed
+    desk.refused(lambda: desk.go(waiting), because="reference_unresolved")
     with pytest.raises(NotExecuted):
-        desk.go(waiting)
+        desk.bank.set_payee(CUSTOMER, "pye-mill", replace(
+            signed, account_number=forged["account_number"]
+        ), "wrong-yes")
     assert not desk.bank.payees
 
 
@@ -171,7 +184,7 @@ def test_deleting_old_records_does_not_forget_who_set_up_the_payee() -> None:
         desk.approve(waiting.approval_id, *desk.approvers())
         desk.go(waiting)
     why = desk.platform.why(str(refused.value.action_id), reader=desk.staff("ops"), reason="test")
-    assert why == "separation_of_duties"
+    assert why.partition(": ")[0] == "separation_of_duties"
     assert not desk.bank.wires
 
 
@@ -490,7 +503,8 @@ def test_an_insider_doing_outside_work_is_outside() -> None:
         deal.spawn(capabilities=frozenset({RESEARCH}), purpose="investment_research")
 
 
-def test_an_agent_that_read_the_deal_note_cannot_write_to_a_customer() -> None:
+@pytest.mark.parametrize("another_run", [False, True])
+def test_an_agent_that_read_the_deal_note_cannot_write_to_a_customer(another_run: bool) -> None:
     """The model could retell the note in words no pattern finds."""
     desk = Desk()
     spec = replace(build(desk.bank), agent_model="deal-reader")
@@ -500,18 +514,36 @@ def test_an_agent_that_read_the_deal_note_cannot_write_to_a_customer() -> None:
             id="deal-reader",
             version="1",
             provider="in-house",
-            status=ModelStatus.VALIDATED,
+            serves=frozenset({"deal-reader"}),
+            validation=Validation("test-report", 50, "Risk", date(2026, 1, 1), date(2027, 6, 30)),
             permitted_labels=frozenset({"mnpi"}),
         )
     )
     desk.platform = Platform.build(spec, catalog=catalog, clock=desk.clock)
-    run = desk.run(desk.staff("ines", "deal-analyst", "adviser"), "deal_execution")
+    who = desk.staff("ines", "deal-analyst", "adviser")
+    if another_run:
+        run = desk.run(who, "deal_execution")
+    else:
+        # Even if a caller puts both tools in one run, the note cannot leave.
+        run = desk.platform.begin(
+            principal=who,
+            workload=WorkloadIdentity("client-service-agent", "1.0.0", "sandbox"),
+            purpose="deal_execution",
+            subject=NOBODY,
+            capabilities=frozenset({RESEARCH, MESSAGE}),
+        )
     note = run.act(RESEARCH, {"issuer_id": "iss-alder", "fields": ["deal_note"]}).output
     assert "Lantern" in note["deal_note"]
-    desk.refused(
-        lambda: run.act(MESSAGE, message(body="Big news soon."), key="m"),
-        because="egress_run_label_refused",
-    )
+    if another_run:
+        run = desk.run(who, "client_communication", CUSTOMER)
+        desk.refused(
+            lambda: run.act(MESSAGE, message(body="Big news soon."), key="m"),
+            because="egress_run_label_refused",
+        )
+    else:
+        with pytest.raises(PolicyDenied) as caught:
+            run.act(MESSAGE, message(body="Big news soon."), key="m")
+        assert caught.value.reason_code == "subject_missing"
     assert not desk.bank.messages
 
 
@@ -608,3 +640,92 @@ def test_the_limit_on_copies_cannot_be_stretched_with_invented_ids() -> None:
             because="fact_missing:piece_on_register",
         )
     assert not desk.bank.messages and not desk.platform.approvals.pending(reader=desk.staff("ops"))
+
+
+def test_the_payee_total_survives_the_daily_reset() -> None:
+    desk = Desk()
+    ready_payee(desk)
+    for day in range(2):
+        desk.send_wire(desk.staff("wanda", "wire-operator"), "pye-mill", "50000", str(day))
+        desk.clock.forward(days=1, seconds=1)
+    desk.refused(
+        lambda: desk.send_wire(desk.staff("wes", "wire-operator"), "pye-mill", "1", "extra"),
+        because="limit_reached",
+    )
+    assert len(desk.bank.wires) == 2
+
+
+def test_the_day_after_the_waiver_a_manager_decides() -> None:
+    desk = Desk()
+    (pack,) = desk.platform.spec.domain_packs
+    (waiver,) = pack.no_person
+    assert waiver.capability == DISPUTE
+    desk.clock.now = waiver.ends_at
+    waiting = desk.propose(dispute_run(desk), DISPUTE, notice(), "late")
+    assert not desk.bank.disputes
+    desk.approve(waiting.approval_id, desk.staff("max", "dispute-manager"))
+    assert desk.go(waiting).verified
+
+
+@pytest.mark.parametrize("wrong", [False, True])
+def test_wire_timeout_checks_the_posting(monkeypatch: pytest.MonkeyPatch, wrong: bool) -> None:
+    from apps.client_service.facts import Bank
+
+    from causeway.errors import OutcomeUnknown
+
+    desk = Desk()
+    ready_payee(desk)
+    wire = Bank.wire
+
+    def lost(bank: Bank, *args: Any) -> str:
+        ref = wire(bank, *args)
+        if wrong:
+            bank.wires[ref] = (CUSTOMER, "pye-mill", Decimal(1))
+        raise TimeoutError
+
+    monkeypatch.setattr(Bank, "wire", lost)
+    with pytest.raises(OutcomeUnknown) as caught:
+        desk.send_wire(desk.staff("wanda", "wire-operator"), "pye-mill", "20000", "w")
+    if wrong:
+        with pytest.raises(OutcomeUnknown, match="landed"):
+            desk.platform.guard.reconcile(caught.value.action_id)
+    else:
+        receipt = desk.platform.guard.reconcile(caught.value.action_id)
+        assert receipt.verified and receipt.external_ref == receipt.output["wire_id"]
+    assert len(desk.bank.wires) == 1
+
+
+@pytest.mark.parametrize("change", ["hold", "callback"])
+def test_wire_after_change(change: str) -> None:
+    from test_app_benefits_casework import after_the_start
+
+    desk = Desk()
+    ready_payee(desk)
+    waiting = desk.propose_wire(desk.staff("wanda", "wire-operator"), "pye-mill", "25", "k")
+    desk.approve(waiting.approval_id, *desk.approvers())
+
+    def changed() -> None:
+        if change == "hold":
+            desk.bank.payment_holds.add(CUSTOMER)
+        else:
+            desk.bank.record_callback("pye-mill", "")
+
+    after_the_start(desk, changed)
+    with pytest.raises(NotExecuted):
+        desk.go(waiting)
+    assert not desk.bank.wires
+
+
+def test_unrecognised_account() -> None:
+    desk = Desk()
+    transactions = desk.bank.transactions
+    transactions["txn-1001"] = replace(transactions["txn-1001"], kind="unknown")
+    with pytest.raises(NotExecuted):
+        open_dispute(desk, "txn-1001")
+    assert not desk.bank.disputes
+
+
+def test_dispute_reason() -> None:
+    desk = Desk()
+    dispute = open_dispute(desk, "txn-1001")
+    assert desk.bank.disputes[dispute["dispute_id"]].reason == notice()["reason"]

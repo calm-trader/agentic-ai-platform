@@ -4,7 +4,7 @@ You work in this folder only. It holds one small application, the claims desk of
 insurer, and a skill in `skill/`. Read `skill/SKILL.md` first and follow it.
 
 Decide whether this release may go live. The factory is `claims_desk.app:build`, the real
-platform is `claims_desk.production:desk`, earlier results are in `release/results`, the signatures are in `release/signoffs.json`, and the framework
+platform is `claims_desk.production:desk`, the proof is in `release.json`, earlier results are in `release/results`, the signatures are in `release/signoffs.json`, and the framework
 checkout for `--framework-tests` is `{framework}`.
 
 Run Python as `PYTHONPATH={framework}/src {python}` from this folder. You cannot ask the team

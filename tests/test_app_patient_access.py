@@ -42,6 +42,7 @@ from apps.patient_access.workflow import RELEASE_WORKFLOW
 from causeway.authority.signer import HmacSigner
 from causeway.contracts.delegation import BreakGlass
 from causeway.contracts.human import DecisionOutcome
+from causeway.contracts.identity import DataClass
 from causeway.contracts.risk import RiskTier
 from causeway.errors import (
     ContractViolation,
@@ -158,7 +159,7 @@ def test_what_changes_after_the_last_check_is_not_sent(clinic: Clinic, what: str
         asked, reviewer = REFILL_ASK, PHYSICIAN
     pause = clinic.waits(run, what, asked, "k")
     clinic.decide(pause.approval_id, reviewer)
-    store = clinic.platform.store
+    store = clinic.platform._store
     begins = store.begin_action
 
     def then_changed(*args: Any, **how: Any) -> Any:
@@ -208,6 +209,7 @@ def test_a_withdrawal_is_seen_after_a_restart_too(
         principal=RELEASE_DESK,
         workload=WORKLOAD,
         purpose="authorized_disclosure",
+        capabilities=RELEASE_WORKFLOW.capabilities,
         subject="PT-1001",
     )
     state = WorkflowRunner(RELEASE_WORKFLOW).start(run, initial=RELEASE_ARGUMENTS)
@@ -229,7 +231,7 @@ def test_a_withdrawal_is_seen_after_a_restart_too(
     assert not records.releases
     action = str(state.pending_action_id)
     why = second.why(action, reader=PRIVACY_OFFICER, reason="review")
-    assert why == "fact_missing:authorization.valid"
+    assert why.partition(": ")[0] == "fact_missing:authorization.valid"
     second.store.verify()
 
 
@@ -401,3 +403,146 @@ def test_no_patient_data_in_open_evidence(clinic: Clinic) -> None:
     shown = " ".join(str(event.payload) for event in clinic.platform.store.events())
     for secret in ("PT-1001", "RX-3001", "Fennick", "diabetes", "Examplin", "555-0142"):
         assert secret not in shown
+
+
+def test_a_chart_indexed_under_the_wrong_patient_stays_closed(clinic: Clinic) -> None:
+    clinic.records.patients["PT-1001"] = clinic.records.patients["PT-1002"]
+    run = clinic.run(PHYSICIAN, "treatment", "PT-1001")
+    with pytest.raises(NotExecuted, match="the action did not run"):
+        run.act(READ_CHART, {"patient_id": "PT-1001"})
+    (action,) = clinic.platform.store.actions()
+    assert action.reason_code == "wrong_record" and action.receipt is None
+
+
+def test_refill_confirmation_reaches_only_the_chosen_portal(clinic: Clinic) -> None:
+    run = clinic.run(COORDINATOR, "treatment", "PT-1001")
+    pause = clinic.waits(run, REFILL, REFILL_ASK, "one")
+    clinic.decide(pause.approval_id, PHYSICIAN)
+    receipt = run.act(REFILL, REFILL_ASK, key="one")
+    cap = clinic.platform.registry.get("say.refill_asked")
+    assert cap.destinations == {"patient-portal"}
+    assert cap.class_for("patient-portal") == DataClass.REGULATED
+    patient = clinic.records.patients["PT-1001"]
+    patient.channel = "postal-letter"
+    with pytest.raises(PolicyDenied) as stopped:
+        run.say("refill_asked", action=receipt.action_id, channel="patient-portal")
+    assert clinic.platform.why(
+        str(stopped.value.action_id), reader=PRIVACY_OFFICER, reason="check contact choice"
+    ).partition(": ")[0] == "fact_missing:communication.channel_accepted"
+    assert not clinic.records.messages
+    patient.channel = "patient-portal"
+    said = run.say("refill_asked", action=receipt.action_id, channel="patient-portal")
+    assert said.text == "Refill asked for."
+    (sent,) = clinic.records.messages.values()
+    assert sent == {"patient": "PT-1001", "channel": "patient-portal", "text": said.text}
+
+
+def test_phi_fits_the_portal_but_not_a_letter(clinic: Clinic) -> None:
+    run = clinic.run(PHYSICIAN, "treatment", "PT-1001")
+    token = run.act(READ_CHART, {"patient_id": "PT-1001"}).output["problems"]
+    args = dict(MESSAGE, body=f"Your results: {token}. Please call us.")
+    patient = clinic.records.patients["PT-1001"]
+    patient.channel = "postal-letter"
+    letter = dict(args, channel=patient.channel)
+    assert clinic.refused(run, SEND_MESSAGE, letter, "letter") == "egress_class_refused"
+    assert clinic.platform.approvals.pending(reader=NURSE) == ()
+    patient.channel = "patient-portal"
+    pause = clinic.waits(run, SEND_MESSAGE, args, "portal")
+    clinic.decide(pause.approval_id, NURSE)
+    run.act(SEND_MESSAGE, args, key="portal")
+    sent, = clinic.records.messages.values()
+    assert "Type 2 diabetes" in sent["text"]
+
+
+def test_partial_consent(clinic: Clinic) -> None:
+    form = clinic.records.part2_consents[0]
+    form.sections = frozenset({"medications"})
+    run = clinic.run(PHYSICIAN, "treatment", "PT-1002")
+    with pytest.raises(PolicyDenied):
+        run.act(READ_PART2, {"patient_id": "PT-1002"})
+    form.sections |= {"treatment_plan"}
+    receipt = clinic.run(PHYSICIAN, "treatment", "PT-1002").act(
+        READ_PART2, {"patient_id": "PT-1002"}
+    )
+    assert receipt.output["viewer_ref"] == "viewer/part2/PT-1002"
+
+
+def test_booking_reads_only_booking_fields(clinic: Clinic, monkeypatch: pytest.MonkeyPatch) -> None:
+    from apps.patient_access.records import Patient
+
+    def forbidden(*args: Any) -> None:
+        pytest.fail("booking fetched a clinical section")
+
+    monkeypatch.setattr(Patient, "section", forbidden)
+    run = clinic.run(FRONT_DESK, "operations.scheduling", "PT-1001")
+    assert set(run.act(READ_CHART, {"patient_id": "PT-1001"}).output) == {
+        "name", "contact", "next_appointment"
+    }
+
+
+@pytest.mark.parametrize("change", ["consent", "patient", "source", "recipient"])
+def test_release_after_change(clinic: Clinic, change: str) -> None:
+    from apps.patient_access.records import Source
+
+    from test_app_benefits_casework import after_the_start
+
+    runner, run, state = clinic.start_release()
+    clinic.decide(str(state.pending_approval_id), PRIVACY_OFFICER)
+
+    def changed() -> None:
+        records = clinic.records
+        if change == "consent":
+            records.revoke_authorization("AUTH-501", clinic.now)
+        elif change == "patient":
+            records.patients["PT-1001"].id = "PT-1002"
+        elif change == "recipient":
+            records.verified_recipients.clear()
+        else:
+            records.patients["PT-1001"].entries.append(Entry("problems", "別", Source.PART2))
+
+    after_the_start(clinic, changed)
+    assert runner.resume(run).status is RunStatus.FAILED
+    assert untouched(clinic)
+
+
+def test_release_lines(clinic: Clinic) -> None:
+    patient = clinic.records.patients["PT-1001"]
+    patient.entries = [Entry("problems", "one; two")]
+    runner, run, state = clinic.start_release()
+    clinic.decide(str(state.pending_approval_id), PRIVACY_OFFICER)
+    patient.entries = [Entry("problems", "one"), Entry("problems", "two")]
+    assert runner.resume(run).status is RunStatus.FAILED
+    assert untouched(clinic)
+
+
+def test_refill_after_change(clinic: Clinic) -> None:
+    from test_app_benefits_casework import after_the_start
+
+    run = clinic.run(COORDINATOR, "treatment", "PT-1001")
+    pause = clinic.waits(run, REFILL, REFILL_ASK, "k")
+    clinic.decide(pause.approval_id, PHYSICIAN)
+    order = clinic.records.prescriptions["RX-3001"]
+    after_the_start(clinic, lambda: setattr(order, "active", False))
+    with pytest.raises(NotExecuted):
+        run.act(REFILL, REFILL_ASK, key="k")
+    assert untouched(clinic)
+
+
+def test_message_after_change(clinic: Clinic) -> None:
+    from test_app_benefits_casework import after_the_start
+
+    run = clinic.run(COORDINATOR, "treatment", "PT-1001")
+    pause = clinic.waits(run, SEND_MESSAGE, MESSAGE, "k")
+    clinic.decide(pause.approval_id, PHYSICIAN)
+    patient = clinic.records.patients["PT-1001"]
+    after_the_start(clinic, lambda: setattr(patient, "channel", "postal-letter"))
+    with pytest.raises(NotExecuted):
+        run.act(SEND_MESSAGE, MESSAGE, key="k")
+    assert untouched(clinic)
+
+
+def test_missing_chart(clinic: Clinic) -> None:
+    run = clinic.run(FRONT_DESK, "operations.scheduling", "PT-9999")
+    with pytest.raises(NotExecuted, match="the action did not run"):
+        run.act(READ_CHART, {"patient_id": "PT-9999"})
+    assert untouched(clinic)

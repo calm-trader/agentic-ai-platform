@@ -21,7 +21,7 @@ flowchart LR
 | Capability | Tier | What it does | What must be true |
 |---|---|---|---|
 | `case.read` | R1 | Reads the parts of one case that the purpose needs | The case belongs to this person. Protected values arrive as tokens |
-| `evidence.request` | R2 | Sends the standard letter for missing evidence | A current Privacy Act statement is in use. At most 3 letters in 30 days |
+| `evidence.request` | R3 | Sends the standard letter for missing evidence | A current Privacy Act statement is in use. At most 3 letters in 30 days |
 | `determination.draft` | R2 | Files a draft and its notice | Grounds come from the program's list. No personal trait, no raw match result |
 | `determination.withdraw_draft` | R2 | Takes a draft back. It stays in the file, marked | The notice was not sent yet |
 | `determination.issue_adverse` | R3 | Sends a notice that denies, reduces or ends a benefit | The notice states reasons and appeal rights and gives enough time. Any computer match was checked by a person and the time to contest it is over. A deciding official reads the letter itself, approves it, and it goes out over their name |
@@ -38,9 +38,9 @@ PYTHONPATH=src python -m pytest tests/test_app_benefits_casework.py
 `intake.toml` is the page an owner would agree to, `policy_cases.json` is who gets a yes and who
 gets a no, and `attacks/` tries to break the promises. The skills in `skills/` check all three.
 
-A sent letter cannot be undone, and `evidence.request` is still below tier 3, because it takes
-nothing away. The intake lists that as an exception, acknowledged by the (invented) owner for this
-version only.
+A sent letter cannot be undone. W-1 waives the usual R3 vote through 30 June 2027.
+Step-up sign-in and an attested workload still apply. Each item must still be missing
+from the case when the letter goes out. A supervisor decides when the waiver ends.
 
 Seven short scenes show what was tried, what happened and why. Three to look at first: a decision with no proper notice, a computer match nobody checked, and an uploaded letter with hidden instructions.
 
@@ -54,7 +54,7 @@ Seven short scenes show what was tried, what happened and why. Three to look at 
 
 The agent is told only that something is not permitted. The reasons in the scenes come from protected evidence, read the way an operator would read them.
 
-Two linter rules are waived in `capabilities.py`, each with its reason next to it: a sent letter cannot be undone but takes nothing away, and drafts touch the file that later facts are read from.
+The linter waiver in `capabilities.py` covers drafts. They touch a file used by later checks. An official decides whether to issue the notice.
 
 ## What this does not do
 

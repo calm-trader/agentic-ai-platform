@@ -29,6 +29,7 @@ that something is unknown or broken, 2 that nothing was read.
 - `OUTCOME-UNKNOWN`: the effect may have landed. It counts as "yes" for the person affected until
   somebody shows it did not.
 - `may_have_...` lines: say "may have", not "did" and not "did not".
+- A disclosure keeps its earliest time. Its `protected_ref` leads to the confirmed fields.
 
 ## Read protected detail only with a reason
 
@@ -46,8 +47,30 @@ permitted and still be the wrong one, so "policy allowed it" does not end the se
 
 ## Settle what is unknown
 
-`--reconcile` with `--platform` asks the other system and closes the action for good. Do it only
-when the person in charge agrees. If the other system cannot tell, a person has to look there.
+Use `--reconcile` with `--platform` only when the person in charge agrees.
+It asks the other system whether the call landed. If the answer is uncertain,
+leave the action open. Never retry under a fresh key to find out.
+
+Check the receipt notes and the reconciliation event. A person can confirm
+delivery. With `verified=None`, reconcile before disposal when the verifier is available.
+After disposal, check the original system. The settlement and verification result remain.
+With `verified=False`, a failed check stands. Investigate the actual record.
+A landed payment counts until it ages out or a verified return reduces the total.
+A return never frees a call. Before saying nothing was paid, check for later attempts.
+
+For a list, report `items_done` of `items` from the last reconciliation or receipt.
+A person settles only the item in doubt. Read `items_done` as the
+verified count. The person may have confirmed one more delivery. Check
+`verified` before reporting partial success. Never resend that item on a no
+or a missing answer. Later items were never sent.
+
+The tool code `denied` means a person said no. Do not ask again under another key.
+Check the votes before reporting a refusal. A waiting or lapsed request is not a no.
+A stale queue entry needs a new request. Confirm nothing started before asking again.
+Compare both subject and resource. A packet can show a no after its reason was disposed of.
+Include former capability ids when tracing payments, approvals and returns across releases.
+Check both the recorded undo and the current declaration. A key conflict after disposal
+means the request or subject changed, even if the old arguments are gone.
 
 ## What blocks
 
@@ -65,6 +88,7 @@ rule, fact or handler. If a prompt is the only thing that would stop it, it is n
 
 Throwing or lifting a switch, reconciling, telling the people affected or a regulator, and how
 long to keep the evidence (`set_hold` stops disposal). Ask early: some reports have a deadline.
+A run hold keeps every item in every list. In a drill give store and platform one `clock=`.
 
 ## Report
 

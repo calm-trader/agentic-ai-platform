@@ -1,0 +1,66 @@
+never = "The hourly cap must never allow an extra yes or prevent a no."
+harm = "A queue could keep an unwanted request open or stop another reviewer doing normal work."
+strength = 3
+why_not_stronger = "The count changes whenever another vote lands in this tenant."
+attacked = "not yet"
+
+[honest]
+"a refusal and another reviewer still work" = "tests/test_security_team.py::test_a_person_says_yes_only_so_often"
+"the oldest vote expires on the hour" = "tests/test_package1.py::test_hour_boundary_after_restart"
+
+[ways_in]
+act = "tests/test_security_team.py::test_a_person_says_yes_only_so_often"
+workflow = "does not apply: workflow waits do not themselves cast a vote"
+adapters = "tests/test_adapters_mcp.py::test_the_client_cannot_vote_or_reach_the_guard"
+other_run = "tests/test_package1.py::test_hour_boundary_after_restart"
+undo = "does not apply: an undo has no separate voting mechanism"
+person = "tests/test_security_team.py::test_a_person_says_yes_only_so_often"
+
+[later]
+repeated = "tests/test_security_team.py::test_a_person_says_yes_only_so_often"
+restarted = "tests/test_package1.py::test_hour_boundary_after_restart"
+stopped_half_way = "does not apply: the count and vote share the same store transaction and have no second write"
+waits_for_a_person = "tests/test_security_team.py::test_a_person_says_yes_only_so_often"
+two_releases = "does not apply: all workers count the same stored votes against the packet requirement"
+disposed = "tests/test_store_disposal.py::test_a_disposed_item_can_no_longer_be_decided"
+
+[silence]
+missing = "tests/test_security_team.py::test_a_person_says_yes_only_so_often"
+unknown = "tests/test_people.py::test_unanswered_requests_are_not_noes"
+part = "tests/test_people.py::test_two_leads_half_an_hour_apart_can_release_an_action"
+
+[same]
+"which prior approvals count" = "causeway.stores._sql:add_vote"
+
+[settings]
+left_out = "tests/test_package1.py::test_default_pace"
+cannot_work = "tests/test_security_team.py::test_a_person_says_yes_only_so_often"
+
+[outside]
+real_form = "tests/test_security_team.py::test_a_person_says_yes_only_so_often"
+odd_text = "does not apply: this card covers elapsed time for a fixed reviewer id, spelling is covered by decision-identity"
+fewer_rights = "tests/test_guard_obligations.py::test_who_may_not_approve"
+large = "tests/test_security_team.py::test_a_person_says_yes_only_so_often"
+unsigned = "tests/test_adapters_mcp.py::test_the_client_cannot_vote_or_reach_the_guard"
+who_pays = "tests/test_security_team.py::test_a_person_says_yes_only_so_often"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if said >= item.requirement.max_per_hour:"
+without = "if said > item.requirement.max_per_hour:"
+red = ["tests/test_security_team.py::test_a_person_says_yes_only_so_often"]
+green = ["tests/test_package1.py::test_hour_boundary_after_restart"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "f\" AND {_DECIDED_AT} > ?\""
+without = "f\" AND {_DECIDED_AT} >= ?\""
+red = ["tests/test_package1.py::test_hour_boundary_after_restart"]
+green = ["tests/test_security_team.py::test_a_person_says_yes_only_so_often"]
+
+[[guard]]
+file = "src/causeway/contracts/human.py"
+line = "max_per_hour: int = 60"
+without = "max_per_hour: int = 6"
+red = ["tests/test_package1.py::test_default_pace"]
+green = ["tests/test_package1.py::test_hour_boundary_after_restart"]

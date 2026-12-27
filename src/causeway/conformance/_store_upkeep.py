@@ -79,36 +79,45 @@ def _ended(place: Place) -> str:
 def _open_items(place: Place) -> str:
     store, other = place.store, place.second()
     item = make.action()
+    unknown = make.approval(item, after_the_fact=True)
     refused(
         store,
-        "an approval of an action that is not stored",
-        lambda: store.save_approval(make.approval(item)),
+        "a review of an action that is not stored",
+        lambda: make.review(store, unknown),
         ContractViolation,
     )
-    store.create_action(item, [])
+    store.create_action(item, [make.proposal(item)])
+    wrong = make.approval(item, action_digest="sha256:0")
     refused(
         store,
         "an approval with the digest of another action",
-        lambda: store.save_approval(make.approval(item, action_digest="sha256:0")),
+        lambda: make.move(store, item, ActionStatus.WAITING, item=wrong),
         DigestMismatch,
         about=[item],
     )
-    first = make.approval(item)
-    second = make.approval(make.proposed(store))
+    first, later = make.approval(item), make.proposed(store)
+    second = make.approval(later)
     second = replace(second, requirement=replace(second.requirement, queue="privacy"))
-    for approval in (first, second):
-        store.save_approval(approval)
+    make.move(store, item, ActionStatus.WAITING, item=first)
+    taken = replace(second, approval_id=first.approval_id)
     refused(
         store,
         "a second approval with an id that is taken",
-        lambda: store.save_approval(first),
+        lambda: make.move(store, later, ActionStatus.WAITING, item=taken),
         ContractViolation,
+        about=[later],
+    )
+    make.move(store, later, ActionStatus.WAITING, item=second)
+    refused(
+        store,
+        "an approval that was opened without its action waiting for it",
+        lambda: store.save_review(make.approval(item), make.review_opened(first)),
+        ContractViolation,
+        about=[item],
     )
     if other.approvals() != (first, second) or other.approvals(queue="privacy") != (second,):
         fail("approvals() does not list the open items, oldest first and by queue")
-    store.move_action(
-        item.intent.action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.DENIED
-    )
+    make.move(store, item, ActionStatus.DENIED, was=ActionStatus.WAITING)
     begun, spent = make.waiting(store, "supervisor-1")
     make.start(store, begun, spent)
     if other.approvals() != (second,):
@@ -124,14 +133,14 @@ def _open_items(place: Place) -> str:
         )
     refused(
         store,
-        "a new approval for an action that is over",
-        lambda: store.save_approval(make.approval(item)),
+        "a review of an action that was called off",
+        lambda: make.review(store, make.approval(item, after_the_fact=True)),
         ContractViolation,
         about=[item],
     )
     make.finish(store, begun, ActionStatus.SUCCEEDED)
     review = make.approval(begun, after_the_fact=True)
-    store.save_approval(review)
+    make.review(store, review)
     if other.approvals() != (second, review):
         fail("a review after the fact is not open, and it is about something that is over")
     make.cast(other, review, "supervisor-2")
@@ -139,10 +148,8 @@ def _open_items(place: Place) -> str:
     # Opened just before a start that then failed. Nothing ran, so nobody has to review it.
     called_off = make.proposed(store)
     nothing = make.approval(called_off, after_the_fact=True)
-    store.save_approval(nothing)
-    store.move_action(
-        called_off.intent.action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.DENIED
-    )
+    make.review(store, nothing)
+    make.move(store, called_off, ActionStatus.DENIED)
     if nothing in other.approvals():
         fail("a review is still open, and its action was called off before it started")
     refused(
@@ -235,9 +242,9 @@ def _disposal(place: Place) -> str:
         )
         store.create_action(record, [make.proposal(record, subject_ref=about)])
         approval = make.approval(record)
-        store.save_approval(approval)
+        make.move(store, record, ActionStatus.WAITING, item=approval)
         make.cast(store, approval, "supervisor-1", rationale=CANARY)
-        make.start(store, record, approval, expected=ActionStatus.PROPOSED)
+        make.start(store, record, approval)
         make.finish(store, record, ActionStatus.SUCCEEDED, **last)
         store.save_run(run_id, {"status": "completed", "to": CANARY})
         return record
@@ -250,7 +257,7 @@ def _disposal(place: Place) -> str:
         "an emergency nobody reviewed": done("run-emergency"),
         "not settled": make.proposed(store, run_id="run-open", resource=CANARY),
     }
-    store.save_approval(make.approval(kept["an emergency nobody reviewed"], after_the_fact=True))
+    make.review(store, make.approval(kept["an emergency nobody reviewed"], after_the_fact=True))
     hold = partial(store.set_hold, authority="counsel")
     hold(hold_id="hold-1", active=True, run_id="run-held")
     hold(hold_id="hold-2", active=True, run_id="run-held")
@@ -263,9 +270,7 @@ def _disposal(place: Place) -> str:
         fail("an action that no rule gave a class does not have the default one")
     turned_down = replace(make.action(run_id="run-refused"), retention_class="long")
     store.create_action(turned_down, [make.proposal(turned_down)])
-    store.move_action(
-        turned_down.intent.action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.DENIED
-    )
+    make.move(store, turned_down, ActionStatus.DENIED)
     if store.action(turned_down.intent.action_id).retention_class != "long":
         fail("a refused action lost the class that it was stored with")
 
@@ -280,8 +285,8 @@ def _disposal(place: Place) -> str:
 
     if store.action(due.intent.action_id).written:
         fail("a disposed action still has the arguments as the agent wrote them")
-    if store.action(due.intent.action_id).request_tag:
-        fail("a disposed action still has the tag of what the agent wrote")
+    if store.action(due.intent.action_id).request_tag != due.request_tag:
+        fail("a disposed action lost the tag of what the agent wrote: keep it with the key")
     text = repr(_content(place, due))
     if CANARY in text:
         fail("the content of an action, its approval, its evidence or its run is still there")
@@ -303,15 +308,16 @@ def _disposal(place: Place) -> str:
         fail("a second disposal removed something again")
 
     # What disposal must not make possible.
+    repeat = make.action(**_same_key(due))
     refused(
         store,
         "a repeat of a key whose action was disposed of",
-        lambda: store.create_action(replace(make.action(**_same_key(due)), agent_note=""), []),
+        lambda: store.create_action(repeat, [make.proposal(repeat)]),
         ContractViolation,
         about=[due],
     )
     payment = replace(make.action(resource=CANARY), resource_tag="resource-tag")
-    store.create_action(payment, [])
+    store.create_action(payment, [make.proposal(payment)])
     behind = store.people_behind(payment.intent.action_id, frozenset({"add_payee"}))
     if behind != {"clerk-9", "supervisor-1"}:
         fail("whoever set up a payee is forgotten once that was disposed of")
@@ -324,10 +330,11 @@ def _disposal(place: Place) -> str:
     limited = make.proposed(store, principal_id="clerk-limit")
     day = make.limit(limited, max_amount=Decimal(100), window=timedelta(days=1))
     make.start(store, limited, limits=(day,))
+    make.finish(store, limited, ActionStatus.SUCCEEDED)
     refused(
         store,
         "a disposal inside the longest limit window, which would make room under the limit,",
-        lambda: dispose(before=make.now() - timedelta(hours=1)),
+        lambda: dispose(before=later),
         ContractViolation,
         about=[limited],
     )
@@ -379,7 +386,7 @@ def _lists(place: Place) -> str:
     )
     items = [make.action(**change) for change in changes]
     for item in items:
-        store.create_action(item, [])
+        store.create_action(item, [make.proposal(item)])
     begun = make.start(store, items[3])
     asked: tuple[tuple[dict[str, Any], list[ActionRecord]], ...] = (
         ({}, [*items[:3], begun]),
@@ -539,7 +546,7 @@ def _renewed(place: Place) -> str:
         lambda: make.start(store, action, item, at=lapses),
     )
 
-    regretted, asked = make.waiting(store)
+    regretted, asked = make.waiting(store, resource="account-7")
     make.cast(store, asked, who, expires_at=lapses)
     allowed(
         "a no that takes back a yes while it stands",
@@ -555,14 +562,14 @@ def _renewed(place: Place) -> str:
     not_again("a yes after the yes was taken back", asked, **before)
 
     late = {"decided_at": lapses + hour, "expires_at": lapses + 2 * hour}
-    _, denied = make.waiting(store)
+    _, denied = make.waiting(store, resource="account-8")
     make.cast(other, denied, who, outcome=DecisionOutcome.DENIED, expires_at=lapses)
     not_again("a yes after a no", denied, **late)
     done = make.proposed(store)
     make.start(store, done)
     make.finish(store, done, ActionStatus.SUCCEEDED)
     review = make.approval(done, after_the_fact=True)
-    store.save_approval(review)
+    make.review(store, review)
     make.cast(other, review, who, expires_at=lapses)
     not_again("a second answer to a review after the fact", review, **late)
 
@@ -587,7 +594,9 @@ def _renewed(place: Place) -> str:
     refused(
         store,
         "a vote of a person who voted since the caller looked",
-        lambda: store.add_vote(newer, make.vote_cast(item, who), cast_before=0),
+        lambda: store.add_vote(
+            newer, make.vote_cast(item, who, DecisionOutcome.DENIED), cast_before=0
+        ),
         ReplayDetected,
     )
     return "a yes was renewed from the moment it lapsed, and one person stayed one person"

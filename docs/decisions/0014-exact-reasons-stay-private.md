@@ -11,8 +11,12 @@ exact reason to the caller, and so to the model, and so into the conversation.
 
 ## The decision
 
-The caller gets one of seven short codes. The exact reason goes to the protected part of the evidence.
-`platform.why(...)` reads it for a person who gives a name and a reason, and that read is recorded.
+The guard gives the caller a [short code](../how-it-works/3-one-action.md#what-the-agent-is-told).
+The tool adapter can also say when to read a record again for a fresh token.
+The exact reason for a refusal goes in protected evidence. A person who gives
+a reason for looking can read it with `platform.why(...)`. That read is recorded.
+For a person's no this gives `approval_denied`. The reviewer's own words are
+in the protected vote and can appear in a [later packet](../how-it-works/states.md#after-a-person-says-no).
 
 A rule may set `disclose_reason` when the reason is harmless and helps, such as "sign in again".
 

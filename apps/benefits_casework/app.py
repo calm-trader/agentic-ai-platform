@@ -37,9 +37,15 @@ def build(system: CaseSystem | None = None) -> AppSpec:
     office = system or sample_system()
     now = office.clock()
     if system is None:
-        # A notice that is ready to go, so the sample call below is a real one.
+        # Withdrawing a draft must not cancel the notice the issue sample needs.
+        office.add_notice(
+            case_id="CASE-90004", claimant="CLM-90004", outcome="approve",
+            reason_codes=(), reasons="For caseworker review.", evidence_ids=("EVD-90004",),
+            key="sample-draft",
+        )
         ready = office.add_notice(
             case_id="CASE-90001",
+            claimant="CLM-90001",
             outcome="reduce",
             reason_codes=("income_over_limit",),
             reasons="Your household income is above the limit for two people.",
@@ -54,7 +60,9 @@ def build(system: CaseSystem | None = None) -> AppSpec:
     decide = "eligibility_determination"
     profile = load_profile("government")
     return AppSpec(
+        tenants=frozenset({TENANT}),
         name="benefits-casework",
+        version="1.0.0",
         profile=profile,
         use_case=UseCase(
             id="BHS-AI-007",
@@ -73,34 +81,36 @@ def build(system: CaseSystem | None = None) -> AppSpec:
             Sample("case.read", case, caseworker, decide, "CLM-90001"),
             Sample(
                 "evidence.request",
-                {**case, "items": ["proof_of_income"]},
+                {"case_id": "CASE-90002", "claimant_id": "CLM-90002",
+                 "channel": "claimant-mail", "items": ["proof_of_income"]},
                 caseworker,
                 decide,
-                "CLM-90001",
+                "CLM-90002",
             ),
             Sample(
                 "determination.draft",
                 {
-                    **case,
-                    "outcome": "reduce",
-                    "reason_codes": ["income_over_limit"],
-                    "reasons": "Your household income is above the limit for two people.",
-                    "evidence_ids": ["EVD-90001"],
+                    "case_id": "CASE-90004",
+                    "claimant_id": "CLM-90004",
+                    "outcome": "approve",
+                    "reason_codes": [],
+                    "reasons": "Evidence supplied for caseworker review.",
+                    "evidence_ids": ["EVD-90004"],
                 },
                 caseworker,
                 decide,
-                "CLM-90001",
+                "CLM-90004",
             ),
             Sample(
                 "determination.withdraw_draft",
-                {"notice_id": ready, "claimant_id": "CLM-90001"},
+                {"notice_id": "NTC-90004-v1", "claimant_id": "CLM-90004"},
                 caseworker,
                 decide,
-                "CLM-90001",
+                "CLM-90004",
             ),
             Sample(
                 "determination.issue_adverse",
-                {"notice_id": ready, "claimant_id": "CLM-90001"},
+                {"channel": "claimant-mail", "notice_id": ready, "claimant_id": "CLM-90001"},
                 caseworker,
                 decide,
                 "CLM-90001",

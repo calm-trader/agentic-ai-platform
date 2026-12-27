@@ -10,16 +10,19 @@ from datetime import timedelta
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.human import ApprovalRequirement
+from causeway.contracts.identity import DataClass
 from causeway.contracts.limits import Limit, LimitScope
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import NotExecuted
 from causeway.registry.capability import (
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Text,
 )
 
 from .facts import Clinic
@@ -36,7 +39,8 @@ def capabilities(clinic: Clinic) -> tuple[Capability, ...]:
         if patient is None:
             raise NotExecuted("there is no such patient")
         return CapabilityResult(
-            {"name": patient.name, "next_visit": patient.next_visit, "prepare": patient.prepare}
+            {"name": patient.name, "next_visit": patient.next_visit, "prepare": patient.prepare},
+            subject=patient.id,
         )
 
     def send_message(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
@@ -46,13 +50,18 @@ def capabilities(clinic: Clinic) -> tuple[Capability, ...]:
             # "it may have", and somebody has to look.
             raise NotExecuted("nothing was sent")
         clinic.sent[key] = str(intent.arguments["body"])
+        return confirmation(key)
+
+    def confirmation(key: str) -> CapabilityResult:
         return CapabilityResult({"status": "sent"}, external_ref=f"message/{key}")
 
     def message_landed(intent: ActionIntent, result: CapabilityResult) -> bool:
         return clinic.sent.get(intent.idempotency_key or "") == str(intent.arguments["body"])
 
-    def did_it_land(intent: ActionIntent, key: str | None) -> bool | None:
-        return (key or "") in clinic.sent
+    def did_it_land(intent: ActionIntent, key: str | None) -> CapabilityResult | bool | None:
+        if key is None:
+            return None
+        return confirmation(key) if key in clinic.sent else False
 
     return (
         Capability(
@@ -61,6 +70,7 @@ def capabilities(clinic: Clinic) -> tuple[Capability, ...]:
             owner="Director of Patient Access",
             domain="patient_access",
             summary="Read when a patient's next visit is and how to prepare",
+            touches=Touches.NOTHING,
             risk_tier=RiskTier.R1_INTERNAL_READ,
             arguments=(PATIENT,),
             bindings=ArgumentBindings(subject="patient_id"),
@@ -82,6 +92,7 @@ def capabilities(clinic: Clinic) -> tuple[Capability, ...]:
             owner="Director of Patient Access",
             domain="patient_access",
             summary="Send a patient a message about their visit",
+            touches=Touches.MESSAGE,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 PATIENT,
@@ -91,13 +102,13 @@ def capabilities(clinic: Clinic) -> tuple[Capability, ...]:
                     ArgumentType.STRING,
                     "The message",
                     max_length=600,
-                    free_text=True,
+                    text=Text.FOR_A_PERSON,
                     accepts_labels=PHI,
                 ),
             ),
             bindings=ArgumentBindings(subject="patient_id", destination="channel"),
-            destinations=frozenset({"portal"}),
-            outputs=(OutputSpec("status"),),
+            destinations={"portal": DataClass.REGULATED},
+            outputs=(OutputSpec("status", OPEN),),
             labels=PHI,
             irreversible=True,
             limits=(Limit(LimitScope.SUBJECT, timedelta(days=1), max_count=3),),

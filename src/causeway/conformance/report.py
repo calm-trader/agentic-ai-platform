@@ -34,6 +34,8 @@ class CheckResult:
     status: Status
     detail: str
     """What was tried, or what went wrong. Never a protected value."""
+    facts: frozenset[str] | None = None
+    """Only those asked for by this sample. None for a check without a sample."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +54,8 @@ class ConformanceReport:
     @property
     def ok(self) -> bool:
         """Whether something was checked and nothing failed, the given store included."""
-        return bool(self.results) and not self.failures and (self.store is None or self.store.ok)
+        tried = any(result.status == "pass" for result in self.results)
+        return tried and not self.failures and (self.store is None or self.store.ok)
 
     @property
     def failures(self) -> tuple[CheckResult, ...]:
@@ -112,6 +115,14 @@ class ConformanceReport:
 
     # -- for a person ---------------------------------------------------------
 
+    def substitutions(self) -> Iterable[str]:
+        """Make changes to the declarations visible even when the attack passed."""
+        yield ("The bench used stand-ins for handlers, verifiers, previews, reconcilers, "
+               "fact providers, the judge and the broker.")
+        for name in ("CW-POL-01", "CW-POL-08", "CW-ID-07", "CW-RUN-05"):
+            for detail, where in _grouped(r for r in self._of(name) if r.status == "pass"):
+                yield f"{name} {', '.join(where)}: {detail}"
+
     def as_text(self) -> str:
         """The report as plain text: the verdict, what failed, then every control."""
         counts = self.counts()
@@ -124,8 +135,9 @@ class ConformanceReport:
             f"{'capability' if len(capabilities) == 1 else 'capabilities'}: "
             f"{counts['pass']} hold, {counts['fail']} failed.",
             f"{counts['not_applicable']} more were not attacked, because they do not apply here.",
-            "Handlers and fact sources were replaced by stand-ins. No real system was touched.",
         ]
+        for change in self.substitutions():
+            lines.extend(_wrap(change, "", hang="  "))
         if any(self._reach(check) for check in self.checked()):
             lines.append("[1 of 3] after a control means: it applies to one capability of three.")
         if counts["fail"]:

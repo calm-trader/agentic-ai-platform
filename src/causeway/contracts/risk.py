@@ -13,7 +13,9 @@ posture attached to a tier in a policy pack rather than renumbering the tiers.
 
 from __future__ import annotations
 
-from enum import IntEnum
+from collections.abc import Mapping
+from enum import IntEnum, StrEnum
+from types import MappingProxyType
 
 
 class RiskTier(IntEnum):
@@ -46,3 +48,26 @@ class RiskTier(IntEnum):
     def label(self) -> str:
         """Short human label for dashboards, CLI output and evidence."""
         return self.name.split("_", 1)[0]
+
+
+class Touches(StrEnum):
+    """What changes when a capability runs. A read touches NOTHING."""
+
+    NOTHING = "nothing"
+    RECORD = "record"
+    MESSAGE = "message"
+    MONEY = "money"
+    RIGHT = "right"
+    CARE = "care"
+    SYSTEM = "system"
+
+
+FLOOR: Mapping[Touches, RiskTier] = MappingProxyType({
+    Touches.NOTHING: RiskTier.R1_INTERNAL_READ,
+    Touches.RECORD: RiskTier.R2_REVERSIBLE_WRITE,
+    Touches.MESSAGE: RiskTier.R3_CUSTOMER_IMPACT,
+    Touches.MONEY: RiskTier.R3_CUSTOMER_IMPACT,
+    Touches.RIGHT: RiskTier.R3_CUSTOMER_IMPACT,
+    Touches.CARE: RiskTier.R3_CUSTOMER_IMPACT,
+    Touches.SYSTEM: RiskTier.R3_CUSTOMER_IMPACT,
+})

@@ -15,21 +15,24 @@ from typing import Any
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.facts import Fact, FactCondition, FactRequest
 from causeway.contracts.human import ApprovalRequirement
-from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind
+from causeway.contracts.identity import AuthStrength, DataClass, Principal, PrincipalKind
 from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.policy import Obligation
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect
 from causeway.profiles import load_profile
 from causeway.registry.capability import (
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Text,
 )
 from causeway.sdk.app import AppSpec, Sample, UseCase
+from causeway.sdk.speech import Statement
 
 TENANT = "tern-island"
 DOMAIN = "club"
@@ -57,7 +60,7 @@ def handler(name: str) -> Callable[[ActionIntent, CredentialGrant], CapabilityRe
 class ClubFacts:
     """The club's own systems of record."""
 
-    names = frozenset({"consent.on_file", "refund.due"})
+    names = frozenset({"consent.on_file", "refund.due", "account.confirmed"})
 
     def fetch(self, request: FactRequest) -> Fact | None:
         """Never called by the suite."""
@@ -77,6 +80,7 @@ def read_member() -> Capability:
     parts = ("berth", "phone", "contact")
     return Capability(
         id="member.read",
+        touches=Touches.NOTHING,
         version="1",
         owner="club secretary",
         domain=DOMAIN,
@@ -88,7 +92,7 @@ def read_member() -> Capability:
         ),
         bindings=ArgumentBindings(subject="member", fields="parts"),
         outputs=(
-            OutputSpec("berth"),
+            OutputSpec("berth", OPEN),
             OutputSpec("phone", "personal"),
             OutputSpec("contact", "personal"),
         ),
@@ -100,6 +104,7 @@ def change_account() -> Capability:
     """Labelled arguments, and one half of a separation of duties."""
     return Capability(
         id="account.change",
+        touches=Touches.RECORD,
         version="1",
         owner="club treasurer",
         domain=DOMAIN,
@@ -112,7 +117,7 @@ def change_account() -> Capability:
                 "number",
                 ArgumentType.STRING,
                 "Account number",
-                pattern=r"\d{8}",
+                pattern=r"\d{8}", resolves="account.confirmed",
                 accepts_labels=frozenset({"bank_account"}),
             ),
         ),
@@ -129,6 +134,7 @@ def pay_refund() -> Capability:
     """Money: a bound, a currency, limits, a preview and a conflicting step."""
     return Capability(
         id="refund.pay",
+        touches=Touches.MONEY, reconciler=lambda *_: None,
         version="1",
         owner="club treasurer",
         domain=DOMAIN,
@@ -143,11 +149,11 @@ def pay_refund() -> Capability:
         bindings=ArgumentBindings(
             subject="member", resource="account_ref", amount="amount", currency="currency"
         ),
-        outputs=(OutputSpec("payment_ref"),),
+        outputs=(OutputSpec("payment_ref", OPEN),),
         max_amount=Decimal(300),
         currencies=frozenset({"EUR"}),
         limits=(
-            Limit(LimitScope.SUBJECT, timedelta(days=30), max_amount=Decimal(500)),
+            Limit(LimitScope.RESOURCE, timedelta(days=30), max_amount=Decimal(500)),
             Limit(LimitScope.PRINCIPAL, timedelta(days=1), max_count=10),
         ),
         conflicts_with=frozenset({"account.change"}),
@@ -163,27 +169,29 @@ def share_contact() -> Capability:
     """Data going outside: a destination, a consent, a disclosure and an emergency."""
     return Capability(
         id="contact.share",
+        touches=Touches.MESSAGE,
         version="1",
         owner="club secretary",
         domain=DOMAIN,
         summary="Send a member's emergency contact to a rescue service",
-        risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
+        risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
         arguments=(
             MEMBER,
-            ArgumentSpec("to", ArgumentType.STRING, "Who receives it", pattern=r"svc-[a-z]+"),
+            ArgumentSpec("to", ArgumentType.STRING, "Who receives it", pattern=r"svc-[a-z]{1,32}"),
             ArgumentSpec(
                 "message",
                 ArgumentType.STRING,
                 "What to say",
                 max_length=400,
-                free_text=True,
+                text=Text.FOR_A_PERSON,
                 accepts_labels=frozenset({"personal"}),
             ),
         ),
         bindings=ArgumentBindings(subject="member", destination="to"),
-        outputs=(OutputSpec("sent_ref"),),
+        outputs=(OutputSpec("sent_ref", OPEN),),
         labels=frozenset({"personal"}),
-        destinations=frozenset({"svc-coastguard", "svc-lifeboat"}),
+        destinations={"svc-coastguard": DataClass.RESTRICTED,
+                      "svc-lifeboat": DataClass.RESTRICTED},
         irreversible=True,
         handler=handler("contact.share"),
         verifier=touch("verifier"),
@@ -195,6 +203,7 @@ def purge_member() -> Capability:
     """Something no agent may do."""
     return Capability(
         id="member.purge",
+        touches=Touches.RECORD,
         version="1",
         owner="club secretary",
         domain=DOMAIN,
@@ -218,7 +227,19 @@ def allow(capability: str, role: str, **demands: Any) -> Rule:
     )
 
 
+def retire() -> Capability:
+    return replace(
+        change_account(), id="berths.retire", summary="Retire the listed berths",
+        arguments=(MEMBER, ArgumentSpec("berths", ArgumentType.STRING_LIST, "Berths",
+                                       pattern=r"B-[0-9]{3}")),
+        bindings=ArgumentBindings(subject="member", items="berths"),
+        max_items=3, reconciler=touch("reconciler"),
+    )
+
+
 RULES = (
+    allow("berths.retire", "steward"),
+    allow("say.paid", "treasurer"),
     allow("member.read", "steward"),
     allow("account.change", "treasurer"),
     allow(
@@ -260,6 +281,8 @@ SAMPLES = (
         SERVICE,
         "TI-0042",
     ),
+    Sample("berths.retire", {"member": "TI-0042", "berths": ["B-123", "B-456"]},
+           STEWARD, SERVICE),
     Sample(
         "account.change",
         {"member": "TI-0042", "account_ref": "acc-007", "number": "55512345"},
@@ -292,6 +315,8 @@ def build(**changes: Any) -> AppSpec:
     """The club's application, with ``changes``."""
     spec = AppSpec(
         name="sailing-club",
+        tenants=frozenset({TENANT}),
+        version="1.0.0",
         profile=load_profile("general"),
         use_case=UseCase(
             id="club-desk",
@@ -306,6 +331,11 @@ def build(**changes: Any) -> AppSpec:
             pay_refund(),
             share_contact(),
             purge_member(),
+            retire(),
+        ),
+        statements=(
+            Statement("paid", "1", "Club treasurer", "Confirm the refund", DOMAIN,
+                      "We paid {amount} {currency}.", about="refund.pay", deliver=touch("send")),
         ),
         domain_packs=(
             PolicyPack(

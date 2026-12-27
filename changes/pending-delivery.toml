@@ -1,0 +1,63 @@
+# A missing id and an unusable id need different treatment after a lookup.
+never = "A lookup must not lose an earlier part of the reply or make a no final because the guard dropped an id."
+harm = "A clerk can mistake a payment that landed for one that failed."
+strength = 3
+why_not_stronger = "Only the handler and the later lookup know the reply."
+attacked = "An independent reviewer who did not write the change found that a failed close followed by a negative lookup skipped verification. The saved reason now keeps the check pending. The last look found nothing serious. A later write by another worker remains outside this repair."
+
+[honest]
+"a check by key alone" = "tests/test_delivery.py::test_long_id"
+"a no with a usable id" = "tests/test_delivery.py::test_recovered_no"
+"a complete reply" = "tests/test_party_delivery.py::test_complete"
+"a genuinely absent id" = "tests/test_limit_key.py::test_a_no_with_the_whole_reply_is_final"
+
+[ways_in]
+act = "tests/test_delivery.py::test_late_id"
+workflow = "tests/test_guard_run.py::test_verification_in_a_resumed_step"
+adapters = "tests/test_delivery.py::test_display"
+other_run = ["tests/test_delivery.py::test_overlap", "tests/test_delivery.py::test_finished_during_lookup"]
+undo = "tests/test_delivery.py::test_booking"
+person = "tests/test_delivery.py::test_settled_lookup"
+
+[later]
+repeated = "tests/test_delivery.py::test_bad_lookup_id"
+restarted = "tests/test_delivery.py::test_late_id"
+stopped_half_way = "tests/test_delivery.py::test_interrupted_id"
+waits_for_a_person = "tests/test_delivery.py::test_settled_lookup"
+two_releases = "does not apply: older replies have no reason to recover and the mapping still reads"
+disposed = "tests/test_package1.py::test_receipt_disposal"
+
+[silence]
+missing = "tests/test_delivery.py::test_late_id"
+unknown = "tests/test_delivery.py::test_bad_lookup_id"
+part = "tests/test_delivery.py::test_overlap"
+
+[same]
+"which id can the verifier use" = "causeway.gateway.transaction_guard:_reply"
+"which fields belong to this check" = "causeway.gateway.transaction_guard:_verify_again"
+
+[settings]
+left_out = "does not apply: no setting chooses how to keep an id"
+cannot_work = "does not apply: the conversion limit belongs to the interpreter"
+
+[outside]
+real_form = "tests/test_delivery.py::test_bad_lookup_id"
+odd_text = "tests/test_delivery.py::test_missing_id"
+fewer_rights = "does not apply: the existing store reads the same action"
+large = "tests/test_delivery.py::test_long_id"
+unsigned = "tests/test_guard_results.py::test_reconcile_checks_the_record"
+who_pays = "does not apply: only the pending delivery needs another read"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "attempt.lost_ref = self._reference_problem(ref) if ref is not None else lost_ref"
+without = "attempt.lost_ref = None"
+red = ["tests/test_delivery.py::test_late_id", "tests/test_delivery.py::test_bad_lookup_id", "tests/test_delivery.py::test_long_id", "tests/test_delivery.py::test_interrupted_id", "tests/test_delivery.py::test_recovered_no"]
+green = ["tests/test_delivery.py::test_lookup", "tests/test_limit_key.py::test_a_no_with_the_whole_reply_is_final"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "latest = self._store.action(intent.action_id)"
+without = "latest = record"
+red = ["tests/test_delivery.py::test_overlap", "tests/test_delivery.py::test_finished_during_lookup"]
+green = ["tests/test_party_delivery.py::test_complete"]

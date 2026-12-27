@@ -20,6 +20,10 @@ class MemoryStore(SqlStore):
         """Always ``False``: a restart forgets everything, including spent nonces."""
         return False
 
+    def alone(self) -> bool:
+        """Always ``True``: nobody else can open it. Other users of this object share it."""
+        return True
+
     def _open(self) -> sqlite3.Connection:
         db = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
         db.execute("PRAGMA foreign_keys = ON")

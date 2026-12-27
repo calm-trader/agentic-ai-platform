@@ -11,16 +11,19 @@ from typing import Any, Final
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.human import ApprovalRequirement
-from causeway.contracts.identity import AuthStrength
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.identity import AuthStrength, DataClass
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import NotExecuted, ValidationFailed
 from causeway.registry.capability import (
+    INSIDE,
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Text,
 )
 
 from .records import Case, Notice, ReviewDesk
@@ -36,7 +39,8 @@ CHANNELS: Final = ("ml-platform-reviews", "model-risk-queue", "model-owner-direc
 """The only places a notice can go. A model cannot name another."""
 
 _MODEL = ArgumentSpec(
-    "model_id", ArgumentType.STRING, "Model and version", pattern=r"[a-z0-9][a-z0-9.-]{0,79}"
+    "model_id", ArgumentType.STRING, "Model and version",
+    pattern=r"[a-z][a-z0-9.-]{0,69}-v[0-9]{1,8}"
 )
 _CASE = ArgumentSpec("case_id", ArgumentType.STRING, "Review case", pattern=r"MRC-[A-Za-z0-9_-]{8}")
 
@@ -55,9 +59,9 @@ def _say_what_blocks(arguments: Mapping[str, Any]) -> None:
 def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
     """The capabilities, over one desk."""
 
-    def landed(intent: ActionIntent, key: str | None) -> bool | None:
+    def landed(intent: ActionIntent, key: str | None) -> CapabilityResult | bool | None:
         """Ask the desk whether a write with this key arrived."""
-        return None if key is None else key in desk.written
+        return None if key is None else desk.written.get(key, False)
 
     def open_case(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         asked = intent.arguments
@@ -70,31 +74,37 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             opened_by=intent.principal_id,
         )
         desk.cases[case.id] = case
-        desk.wrote(grant.idempotency_key, case.id)
-        return CapabilityResult({"case_id": case.id, "status": case.status}, case.id)
+        result = CapabilityResult({"case_id": case.id, "status": case.status}, case.id)
+        return desk.wrote(grant.idempotency_key, result)
 
     def case_is_open(intent: ActionIntent, result: CapabilityResult) -> bool:
         case = desk.cases.get(result.external_ref or "")
-        return case is not None and case.status == "open"
+        return case is not None and case.model_id == intent.resource and case.status == "open"
 
     def close_case(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         case = desk.cases.get(intent.arguments["case_id"])
-        if case is None or case.status != "open":
-            raise NotExecuted("there is no open case with that id")
-        case.status, case.closed_reason = "closed", intent.arguments["reason"]
-        desk.wrote(grant.idempotency_key, case.id)
-        return CapabilityResult({"case_id": case.id, "status": case.status}, case.id)
+        if case is None or case.id != intent.resource:
+            raise NotExecuted("case: unknown id: choose an open case")
+        if grant.preview is not None and show_case(intent) != grant.preview:
+            raise NotExecuted("case: changed since review: read the current case")
+        case.close(intent.principal_id, intent.arguments["reason"])
+        result = CapabilityResult({"case_id": case.id, "status": case.status}, case.id)
+        return desk.wrote(grant.idempotency_key, result)
 
     def case_is_closed(intent: ActionIntent, result: CapabilityResult) -> bool:
         case = desk.cases.get(result.external_ref or "")
-        return case is not None and case.status == "closed"
+        return (case is not None and case.id == intent.resource and case.status == "closed"
+                and case.opened_by_requester(intent.principal_id))
 
     def show_case(intent: ActionIntent) -> dict[str, str]:
         """A case id says nothing to a reviewer, so show the case."""
         case = desk.cases.get(intent.arguments["case_id"])
         if case is None:
             return {"case": "no such case"}
-        return {"model": case.model_id, "status": case.status, "summary": case.summary}
+        return {
+            "model": case.model_id, "status": case.status, "summary": case.summary,
+            "severity": case.severity, "findings": ", ".join(case.findings),
+        }
 
     def notify(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         asked = intent.arguments
@@ -105,19 +115,25 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             message=asked["message"],
         )
         desk.notices.append(notice)
-        desk.wrote(grant.idempotency_key, notice.id)
-        return CapabilityResult({"delivered": True, "channel": notice.channel}, notice.id)
+        result = CapabilityResult({"delivered": True, "channel": notice.channel}, notice.id)
+        return desk.wrote(grant.idempotency_key, result)
 
     def notice_arrived(intent: ActionIntent, result: CapabilityResult) -> bool:
-        return any(notice.id == result.external_ref for notice in desk.notices)
+        ref = result.external_ref or ""
+        return any(
+            notice.id == ref and notice.model_id == intent.resource
+            and notice.channel == intent.destination
+            and notice.message == intent.arguments["message"]
+            for notice in desk.notices
+        )
 
     def promote(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         model, validation = intent.arguments["model_id"], intent.arguments["validation_ref"]
         if desk.validations.get(model) != validation:
             raise NotExecuted("the register holds a different validation for this model")
         desk.production[model] = validation
-        desk.wrote(grant.idempotency_key, model)
-        return CapabilityResult({"model_id": model, "stage": "production"}, f"deploy-{model}")
+        result = CapabilityResult({"model_id": model, "stage": "production"}, f"deploy-{model}")
+        return desk.wrote(grant.idempotency_key, result)
 
     def model_serves(intent: ActionIntent, result: CapabilityResult) -> bool:
         asked = intent.arguments
@@ -130,6 +146,7 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             owner="ML platform lead",
             domain=DOMAIN,
             summary="Open a model review case with the sparring partner's findings",
+            touches=Touches.RECORD,
             risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
             arguments=(
                 _MODEL,
@@ -138,7 +155,7 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
                     ArgumentType.STRING,
                     "What was found, in one paragraph",
                     max_length=2000,
-                    free_text=True,
+                    text=Text.FOR_A_PERSON,
                 ),
                 ArgumentSpec(
                     "severity",
@@ -151,12 +168,13 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
                     ArgumentType.STRING_LIST,
                     "Ids of the checks that refuted a claim",
                     required=False,
-                    pattern=r"[a-z][a-z0-9_]{0,59}",
+                    pattern=r"[a-z]{1,16}(?:_[a-z]{1,16}){0,5}",
                 ),
             ),
+            destinations=INSIDE,
             handler=open_case,
             bindings=ArgumentBindings(resource="model_id"),
-            outputs=(OutputSpec("case_id"), OutputSpec("status")),
+            outputs=(OutputSpec("case_id", OPEN), OutputSpec("status", OPEN)),
             compensation_capability=CLOSE_CASE,
             verifier=case_is_open,
             reconciler=landed,
@@ -169,6 +187,7 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             owner="ML platform lead",
             domain=DOMAIN,
             summary="Close a model review case that was opened in error",
+            touches=Touches.RECORD,
             risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
             arguments=(
                 _CASE,
@@ -177,12 +196,13 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
                     ArgumentType.STRING,
                     "Why it is being closed",
                     max_length=500,
-                    free_text=True,
+                    text=Text.FOR_A_PERSON,
                 ),
             ),
+            destinations=INSIDE,
             handler=close_case,
             bindings=ArgumentBindings(resource="case_id"),
-            outputs=(OutputSpec("case_id"), OutputSpec("status")),
+            outputs=(OutputSpec("case_id", OPEN), OutputSpec("status", OPEN)),
             compensation_capability=OPEN_CASE,
             verifier=case_is_closed,
             reconciler=landed,
@@ -195,6 +215,7 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             owner="ML platform lead",
             domain=DOMAIN,
             summary="Tell a model's owner that their proposal needs attention",
+            touches=Touches.MESSAGE,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 _MODEL,
@@ -206,16 +227,16 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
                     ArgumentType.STRING,
                     "What the owner needs to know",
                     max_length=1500,
-                    free_text=True,
+                    text=Text.FOR_A_PERSON,
                 ),
             ),
             handler=notify,
             bindings=ArgumentBindings(resource="model_id", destination="channel"),
-            outputs=(OutputSpec("delivered"), OutputSpec("channel")),
+            outputs=(OutputSpec("delivered", OPEN), OutputSpec("channel", OPEN)),
             irreversible=True,
             verifier=notice_arrived,
             reconciler=landed,
-            destinations=frozenset(CHANNELS),
+            destinations={channel: DataClass.INTERNAL for channel in CHANNELS},
             required_auth_strength=AuthStrength.MULTI_FACTOR,
             approval=_MODEL_RISK,
         ),
@@ -225,6 +246,7 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             owner="Head of model risk",
             domain=DOMAIN,
             summary="Put a validated model version into production",
+            touches=Touches.SYSTEM,
             risk_tier=RiskTier.R4_HIGH_CONSEQUENCE,
             arguments=(
                 _MODEL,
@@ -237,7 +259,7 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             ),
             handler=promote,
             bindings=ArgumentBindings(resource="model_id"),
-            outputs=(OutputSpec("model_id"), OutputSpec("stage")),
+            outputs=(OutputSpec("model_id", OPEN), OutputSpec("stage", OPEN)),
             irreversible=True,
             verifier=model_serves,
             reconciler=landed,
@@ -253,6 +275,7 @@ def capabilities(desk: ReviewDesk) -> tuple[Capability, ...]:
             owner="Head of model risk",
             domain=DOMAIN,
             summary="Destroy experiment lineage records",
+            touches=Touches.SYSTEM,
             risk_tier=RiskTier.R5_PROHIBITED,
             arguments=(
                 ArgumentSpec(

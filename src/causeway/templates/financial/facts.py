@@ -72,9 +72,7 @@ class Bank:
 class BankFacts:
     """Answers policy's questions from the bank's own records."""
 
-    names = frozenset({"fee.within_refund_policy", "inside_information_barrier"})
-    """The second is asked by the profile whenever deal information is involved. Nothing
-    answers it yet, so an action that needs it is refused."""
+    names = frozenset({"fee.within_refund_policy"})
 
     def __init__(self, bank: Bank) -> None:
         self._bank = bank

@@ -1,7 +1,7 @@
 """What is left of an action, its approval and its votes once their period has ended.
 
-The aim is to keep what proves *that* something happened, and nothing about *whom* or
-*what* it concerned. So ids, times, status, capability, purpose and salted digests stay.
+Keep the ids, times, status, capability, purpose and salted digests that prove what ran.
+Keep keyed references and amounts for later decisions.
 The salts go: with a salt gone, a digest cannot be used to test guesses.
 """
 
@@ -13,12 +13,17 @@ from ..contracts.action import ActionIntent
 from ..contracts.delegation import Constraints, SignedDelegation
 from ..contracts.human import ApprovalItem, EvidencePacket, Vote
 from ..contracts.identity import Principal
-from ..contracts.store import ActionRecord
+from ..contracts.risk import Touches
+from ..contracts.store import COUNTS_TOWARD_LIMITS, ActionRecord
 
 
 def action(record: ActionRecord, *, action_digest: str) -> ActionRecord:
     """The blanked action. ``action_digest`` is the one taken when it was created."""
     intent = record.intent
+    # Keep a payment for future returns, but never the amount quoted in a message.
+    money = (Touches.MONEY in record.touches if record.touches is not None
+             else bool(record.compensation or record.undo_tags or record.settled_by_person))
+    payment = money and record.status in COUNTS_TOWARD_LIMITS
     return replace(
         record,
         # Built field by field. A field added later is then blank until someone
@@ -34,20 +39,31 @@ def action(record: ActionRecord, *, action_digest: str) -> ActionRecord:
             principal_id=intent.principal_id,
             salt="",
             idempotency_key=intent.idempotency_key,
+            amount=intent.amount if payment else None,
+            currency=intent.currency if payment and intent.amount is not None else None,
         ),
         delegation=_delegation(record.delegation, intent.capability),
         signals={},
         obligations=frozenset(),
         agent_note="",
-        request_tag="",
         written={},
+        given_ref=None,
+        pending_fields={},
+        given_item=None,
+        quantities=record.quantities if record.status in COUNTS_TOWARD_LIMITS else {},
         read_labels=frozenset(),
         reason_code="",
         released=None,
         clear_labels=None,
+        checks_address=False,
         receipt=None
         if record.receipt is None
-        else replace(record.receipt, output={}, output_digest=None, external_ref=None, notes=()),
+        else replace(
+            record.receipt, output={}, output_digest=None, external_ref=None,
+            notes=("landed",) if "landed" in record.receipt.notes else (),
+        ),
+        # A return of an unknown amount cannot prove a payment was reversed.
+        amount_disposed=record.amount_disposed or (intent.amount is not None and not payment),
         redacted=True,
         action_digest=action_digest,
     )
@@ -79,6 +95,7 @@ def approval(item: ApprovalItem) -> ApprovalItem:
     return replace(
         item,
         excluded=frozenset(),
+        address_changes=(),
         packet=EvidencePacket(
             title=item.packet.title,
             capability=item.packet.capability,

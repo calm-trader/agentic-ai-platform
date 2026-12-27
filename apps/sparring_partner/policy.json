@@ -3,13 +3,23 @@
   "version": "2026.12.23",
   "kind": "domain",
   "owns_domains": [
-    "ml-platform"
+    "ml-platform",
+    "memory"
   ],
   "description": "What the ML platform domain permits. The profile's guardrail pack adds the controls of each risk tier.",
   "hard_deny_capabilities": [
     "delete_experiment_lineage"
   ],
   "rules": [
+    {
+      "id": "keep-proposal-note",
+      "effect": "allow",
+      "description": "Keep the review summary with a proposal on file.",
+      "capabilities": ["memory.keep"],
+      "principal_roles": ["ml-engineer"],
+      "purposes": ["model_review"],
+      "facts": [{"name": "proposal_on_file"}]
+    },
     {
       "id": "ml-engineer-review-cases",
       "effect": "allow",
@@ -25,6 +35,13 @@
       "purposes": [
         "model_review"
       ]
+    },
+    {
+      "id": "review-a-proposal-on-file",
+      "effect": "require",
+      "description": "Review a proposal the register knows, even before validation",
+      "capabilities": ["open_model_review_case"],
+      "facts": [{"name": "proposal_on_file"}]
     },
     {
       "id": "only-your-own-case",

@@ -1,8 +1,17 @@
 """Run budgets.
 
-An agent without a budget has no worst case: steps, spend, tool calls and subagents
-can all run on. A budget turns a runaway run into a bounded incident. Running out
-raises. It never warns and carries on.
+An agent without a budget has no worst case: steps, model calls, tool calls and
+subagents can all run on. A budget turns a runaway run into a bounded incident. Running
+out raises. It never warns and carries on.
+
+Everything here is something the platform counts itself. There is no ceiling in money: a
+price is not a fact about a run. It changes, and the platform would have to be told each
+time, so a run would stop too early or too late. Tokens are what a price is asked for, so
+``max_model_tokens`` bounds the money as well. Work out the amount outside, from the
+tokens in the evidence and the price list of that day.
+
+Model calls and tokens are counted in the store by ``gateway.model_budget``, because the
+guard asks a model too and knows nothing of this object. Only their ceilings are here.
 
 Only time spent working is counted. A run that waits a day for a reviewer has not
 used a day of its budget.
@@ -11,19 +20,36 @@ used a day of its budget.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, fields
+import threading
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
-from typing import Any, Final
+from functools import wraps
+from typing import TYPE_CHECKING, Any, Final, ParamSpec, TypeVar, cast
 
-from ..errors import BudgetExhausted
+from ..contracts.store import Store
+from ..errors import BudgetExhausted, PolicyDenied, PublicCode, StoreUnavailable
 
-_COUNTS: Final = ("steps", "tool_calls", "judgment_calls", "subagents", "retrieved_chunks")
+if TYPE_CHECKING:
+    from ..sdk.run import AgentRun
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 
-def _spend(snapshot: Mapping[str, Any]) -> Decimal:
-    return Decimal(str(snapshot["spend"]))
+def _timed(call: Callable[_P, _R]) -> Callable[_P, _R]:
+    """One clock for a call, including any other run methods it uses."""
+    @wraps(call)
+    def measured(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        run = cast("AgentRun", args[0] if args else kwargs["run"])
+        with run.budget._working():
+            return call(*args, **kwargs)
+
+    return measured
+
+
+_COUNTS: Final = ("steps", "tool_calls", "subagents", "retrieved_chunks")
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,10 +58,13 @@ class RunBudget:
 
     max_steps: int = 40
     max_tool_calls: int = 20
-    max_judgment_calls: int = 60
+    max_model_calls: int = 100
+    """Every call to any model: yours, the ones to the judge, and the guard's own."""
+    max_model_tokens: int = 1_000_000
+    """Read and written together. A call that nobody measured counts as the most it could
+    have used. See ``ModelCard.max_call_tokens``."""
     max_subagents: int = 4
     max_active_time: timedelta = timedelta(minutes=10)
-    max_spend: Decimal = Decimal("1.00")
     max_retrieved_chunks: int = 100
 
     def meet(self, other: RunBudget) -> RunBudget:
@@ -50,16 +79,17 @@ class RunBudget:
         plain = {f.name: getattr(self, f.name) for f in fields(self)}
         return {
             **plain,
-            "max_active_time": int(self.max_active_time.total_seconds()),
-            "max_spend": str(self.max_spend),
+            "max_active_time": self.max_active_time // timedelta(seconds=1),
+            "extra_microseconds": self.max_active_time.microseconds,
         }
 
     @staticmethod
     def from_json(raw: Mapping[str, Any]) -> RunBudget:
         """Read back what ``as_json`` wrote. A missing ceiling is an error, not a default."""
         stored: dict[str, Any] = {f.name: raw[f.name] for f in fields(RunBudget)}
-        stored["max_active_time"] = timedelta(seconds=raw["max_active_time"])
-        stored["max_spend"] = Decimal(raw["max_spend"])
+        stored["max_active_time"] = timedelta(
+            seconds=raw["max_active_time"], microseconds=raw.get("extra_microseconds", 0)
+        )
         return RunBudget(**stored)
 
 
@@ -70,128 +100,185 @@ class BudgetLedger:
     budget: RunBudget
     steps: int = 0
     tool_calls: int = 0
-    judgment_calls: int = 0
     subagents: int = 0
     retrieved_chunks: int = 0
-    spend: Decimal = Decimal("0")
     active: timedelta = timedelta(0)
-    working_since: datetime | None = field(default_factory=lambda: datetime.now(UTC))
+    working_since: datetime | None = None
+    """The workflow runner owns this clock. Independent calls time themselves."""
+    _call: threading.local = field(default_factory=threading.local, init=False, repr=False)
+    _unpaid: timedelta = field(default=timedelta(0), init=False, repr=False)
+    _unsure: tuple[dict[str, Any], timedelta] | None = field(default=None, init=False, repr=False)
     keep: Callable[[], None] | None = field(default=None, repr=False)
     """Stores the usage. Every charge calls it before the work it pays for, so a process
     that dies during the work has still paid."""
 
-    def _spent(self) -> None:
+    _place: tuple[Store, str] | None = field(default=None, init=False, repr=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+
+    def _bind(self, store: Store, run_id: str) -> None:
+        """Leave the checkpoint to the workflow. All handles share a separate account."""
+        self._place = store, f"{run_id}/tools"
+
+    def _sync(
+        self, count: str = "", amount: int = 0, *, elapsed: timedelta = timedelta(0),
+    ) -> int:
+        """Save the change. Returns the count as this change left it."""
+        with self._lock:
+            self._unpaid += elapsed
+            if self._place is None:
+                self._change(count, amount, self._unpaid)
+                self._unpaid = timedelta(0)
+                return getattr(self, count) if count else 0
+            store, key = self._place
+            while True:
+                was = store.load_run(key)
+                if self._unsure is not None:
+                    expected, paid = self._unsure
+                    if was == expected:  # The write landed and only its answer was lost.
+                        self._unpaid -= paid
+                    self._unsure = None
+                # Do not apply a charge to this handle until its write wins.
+                next_use = replace(self)
+                if was is not None:
+                    next_use._read(was)
+                next_use._change(count, amount, self._unpaid)
+                state = next_use._state()
+                try:
+                    saved = was == state or store.swap_run(key, state, was=was)
+                except StoreUnavailable:
+                    self._unsure = state, self._unpaid
+                    raise
+                if saved:
+                    self._unpaid = timedelta(0)
+                    self._read(state)
+                    return state[count] if count else 0
+
+    def _state(self) -> dict[str, Any]:
+        return {
+            "ceilings": self.budget.as_json(),
+            **{name: getattr(self, name) for name in _COUNTS},
+            "active_us": self.active // timedelta(microseconds=1),
+            "since": None,  # Older ledgers shared a start across processes, even while idle.
+        }
+
+    def _read(self, state: Mapping[str, Any]) -> None:
+        if "ceilings" not in state:  # Earlier stores kept just the tool counter here.
+            limit = min(self.budget.max_tool_calls, state["max_tool_calls"])
+            self.budget = replace(self.budget, max_tool_calls=limit)
+            self.tool_calls = state["tool_calls"]
+            return
+        self.budget = self.budget.meet(RunBudget.from_json(state["ceilings"]))
+        for name in _COUNTS:
+            setattr(self, name, state[name])
+        self.active = timedelta(microseconds=state["active_us"])
+
+    def _change(self, count: str, amount: int, elapsed: timedelta) -> None:
+        if count:
+            setattr(self, count, getattr(self, count) + amount)
+        self.active += elapsed
+
+    @contextmanager
+    def _working(self) -> Iterator[None]:
+        if self.working_since is not None or getattr(self._call, "start", None) is not None:
+            yield
+            return
+        self._call.start = datetime.now(UTC)
+        try:
+            yield
+        finally:
+            start = self._call.start
+            del self._call.start
+            # Do not replace an outcome with a failed write. The next sync pays it.
+            with suppress(StoreUnavailable):
+                self._sync(elapsed=self._duration(start))
+
+    @staticmethod
+    def _duration(start: datetime, now: datetime | None = None) -> timedelta:
+        return max(timedelta(0), (now or datetime.now(UTC)) - start)
+
+    def _charge(self, count: str = "", amount: int = 1) -> None:
+        used = self._sync(count, amount)
         if self.keep is not None:
             self.keep()
+        self.check_time()
+        if count:
+            # Not the count of now: another handle may have charged since, and then the call
+            # that took the last place would be refused as well.
+            limit = getattr(self.budget, f"max_{count}")
+            label = "workflow steps" if count == "steps" else count.replace("_", " ")
+            self._check(used, limit, label)
 
     def charge_step(self) -> None:
         """Count one workflow step."""
-        self.steps += 1
-        self._spent()
-        self._check(self.steps, self.budget.max_steps, "workflow steps")
+        self._charge("steps")
 
     def charge_tool_call(self) -> None:
         """Count one proposed action, whether or not it is allowed."""
-        self.tool_calls += 1
-        self._spent()
-        self._check(self.tool_calls, self.budget.max_tool_calls, "tool calls")
+        try:
+            self._charge("tool_calls")
+        except StoreUnavailable:
+            refusal = PolicyDenied(PublicCode.UNAVAILABLE.value, reason_code="store_unavailable")
+            refusal.public_code = PublicCode.UNAVAILABLE
+            refusal.retryable = True
+            raise refusal from None
 
-    def charge_judgment(self, *, calls: int = 1, cost: Decimal = Decimal("0")) -> None:
-        """Count judgment calls and their cost.
-
-        A call is counted once however many questions it carries, because asking
-        twenty falsifiers in one call is what we want people to do.
-        """
-        self.judgment_calls += calls
-        self.spend += cost
-        self._spent()
-        self._check(self.judgment_calls, self.budget.max_judgment_calls, "judgment calls")
-        if self.spend > self.budget.max_spend:
-            raise BudgetExhausted(f"run spend {self.spend} is over {self.budget.max_spend}")
+    def check_in(self) -> None:
+        """Checkpoint before a call charged by the model gateway."""
+        self._charge()
 
     def charge_subagent(self) -> None:
         """Count one spawned subagent."""
-        self.subagents += 1
-        self._spent()
-        self._check(self.subagents, self.budget.max_subagents, "subagents")
+        self._charge("subagents")
 
     def charge_retrieval(self, chunks: int) -> None:
         """Count retrieved chunks."""
-        self.retrieved_chunks += chunks
-        self._spent()
-        self._check(self.retrieved_chunks, self.budget.max_retrieved_chunks, "retrieved chunks")
+        self._charge("retrieved_chunks", chunks)
 
     def pause(self, *, now: datetime | None = None) -> None:
         """Stop the clock while the run waits for someone."""
-        if self.working_since is not None:
-            self.active += (now or datetime.now(UTC)) - self.working_since
-            self.working_since = None
+        start, self.working_since = self.working_since, None
+        if start is not None:
+            self._sync(elapsed=self._duration(start, now))
 
     def resume(self, *, now: datetime | None = None) -> None:
         """Start the clock again."""
         if self.working_since is None:
             self.working_since = now or datetime.now(UTC)
 
+    def _elapsed(self, now: datetime | None = None) -> timedelta:
+        start = self.working_since or getattr(self._call, "start", None)
+        return self.active + self._duration(start, now) if start else self.active
+
     def check_time(self, *, now: datetime | None = None) -> None:
         """Raise if the run has worked for longer than its budget allows."""
-        total = self.active
-        if self.working_since is not None:
-            total += (now or datetime.now(UTC)) - self.working_since
-        if total > self.budget.max_active_time:
-            raise BudgetExhausted(f"run worked longer than {self.budget.max_active_time}")
+        if self._elapsed(now) > self.budget.max_active_time:
+            raise BudgetExhausted(
+                f"run worked longer than {self.budget.max_active_time}: stop this run"
+            )
 
     def snapshot(self) -> dict[str, Any]:
         """Usage so far and the ceilings, as plain values."""
-        working = datetime.now(UTC) - self.working_since if self.working_since else timedelta(0)
+        self._sync()
         return {
             "ceilings": self.budget.as_json(),
-            "steps": self.steps,
-            "tool_calls": self.tool_calls,
-            "judgment_calls": self.judgment_calls,
-            "subagents": self.subagents,
-            "retrieved_chunks": self.retrieved_chunks,
-            "spend": str(self.spend),
-            # Up, so that no number of restarts gives time back.
-            "active_seconds": math.ceil((self.active + working).total_seconds()),
+            **{name: getattr(self, name) for name in _COUNTS},
+            "active_seconds": math.ceil(self._elapsed().total_seconds()),
         }
-
-    @staticmethod
-    def shared(
-        stored: Mapping[str, Any], mine: Mapping[str, Any], since: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        """``stored``, plus what this ledger used between ``since`` and ``mine``. All three
-        are snapshots.
-
-        The lower of the ceilings holds. Working time is the longer of the two: it is
-        stored in whole seconds, and adding those up would round it up at every call.
-        """
-        lower = RunBudget.from_json(stored["ceilings"]).meet(RunBudget.from_json(mine["ceilings"]))
-        return {
-            **{name: stored[name] + mine[name] - since[name] for name in _COUNTS},
-            "ceilings": lower.as_json(),
-            "spend": str(_spend(stored) + _spend(mine) - _spend(since)),
-            "active_seconds": max(stored["active_seconds"], mine["active_seconds"]),
-        }
-
-    def catch_up(self, total: Mapping[str, Any], mine: Mapping[str, Any]) -> None:
-        """Add what others used, once ``total`` is on file and this ledger stood at
-        ``mine``. It adds, so a charge another thread made meanwhile is not lost."""
-        self.budget = self.budget.meet(RunBudget.from_json(total["ceilings"]))
-        for name in _COUNTS:
-            setattr(self, name, getattr(self, name) + total[name] - mine[name])
-        self.spend += _spend(total) - _spend(mine)
 
     def restore(self, snapshot: Mapping[str, Any]) -> None:
-        """Pick up the usage and the ceilings of an earlier process, so a restart is
-        neither a refill nor a raise."""
+        """A workflow checkpoint can lag behind charges from other handles."""
         self.budget = self.budget.meet(RunBudget.from_json(snapshot["ceilings"]))
         for name in _COUNTS:
-            setattr(self, name, int(snapshot[name]))
-        self.spend = _spend(snapshot)
+            setattr(self, name, max(getattr(self, name), int(snapshot[name])))
         self.active = timedelta(seconds=int(snapshot["active_seconds"]))
         self.working_since = None
+        self._sync()
 
     @staticmethod
     def _check(used: int, limit: int, label: str) -> None:
         if used > limit:
-            raise BudgetExhausted(f"run went over its budget of {limit} {label}")
+            if limit == 1:
+                label = label.removesuffix("s")
+            raise BudgetExhausted(
+                f"run: went over its budget of {limit} {label}: stop this run"
+            )

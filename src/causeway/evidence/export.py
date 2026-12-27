@@ -23,6 +23,7 @@ from ..errors import ContractViolation, EvidenceChainBroken, SignatureInvalid
 from . import events as names
 from .anchor import Anchor, check_contains
 from .chain import EMPTY, check_link, event_from_json
+from .view import whole
 
 FORMAT: Final = "causeway-evidence/1"
 _HEADER: Final = {"format", "events", "head"}
@@ -40,6 +41,7 @@ def export_jsonl(
     With ``reader`` and ``reason``, taking the copy is itself recorded, and the copy
     includes that record.
     """
+    store = whole(store)
     store.verify()
     if bool(reader.strip()) != bool(reason.strip()):
         raise ContractViolation("recording an export needs both a reader and a reason")

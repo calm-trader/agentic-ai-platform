@@ -39,19 +39,27 @@ from typing import Any, Final
 
 DIGEST_ALGORITHM: Final = "sha256"
 _DIGEST_PREFIX: Final = f"{DIGEST_ALGORITHM}:"
+PLAIN_TYPES: Final = frozenset({str, int, bool, type(None)})
+"""Exactly these types, not their subclasses: an enum that is also a string is not plain."""
 
 
 class CanonicalEncodingError(TypeError):
     """A value cannot be canonically encoded, so it must not be signed."""
 
 
+def _record_fields(value: Any) -> dict[str, Any]:
+    # A new optional mapping can keep older records byte for byte when it is empty.
+    return {
+        item.name: getattr(value, item.name) for item in dataclasses.fields(value)
+        if not item.metadata.get("omit_empty_map") or getattr(value, item.name) not in ({}, ())
+    }
+
+
 def _normalise(value: Any) -> Any:
     """Reduce ``value`` to the JSON subset the canonical encoder accepts."""
-    if value is None or isinstance(value, bool):
+    if type(value) in PLAIN_TYPES:  # nearly every value, so it is asked first
         return value
-    if isinstance(value, str):
-        return value
-    if isinstance(value, int):
+    if isinstance(value, str | int):
         return value
     if isinstance(value, float):
         if not math.isfinite(value):
@@ -70,14 +78,14 @@ def _normalise(value: Any) -> Any:
     if isinstance(value, bytes):
         return value.hex()
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return _normalise(dataclasses.asdict(value))
+        return _normalise(_record_fields(value))
     if isinstance(value, Mapping):
         out: dict[str, Any] = {}
         for key, item in value.items():
             if not isinstance(key, str):
                 raise CanonicalEncodingError(f"object keys must be strings, got {type(key)!r}")
-            out[key] = _normalise(item)
-        return dict(sorted(out.items()))
+            out[key] = item if type(item) in PLAIN_TYPES else _normalise(item)
+        return out  # both writers below sort the keys
     if isinstance(value, Set):
         # Sets have no inherent order, so sort their canonical renderings.
         return sorted((_normalise(item) for item in value), key=_sort_key)

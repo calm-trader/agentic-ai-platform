@@ -15,7 +15,9 @@ credentials?" is one it can answer, and one a human can check.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Final
 
+from ..canonical import digest
 from ..contracts.judgment import Choice, JudgmentResult, Noul, Question, Score, SystemOne
 from ..contracts.risk import RiskTier
 
@@ -132,6 +134,18 @@ def risk_tier_question() -> dict[str, Question]:
             criteria=RISK_TIER_RUBRIC,
         )
     }
+
+
+def _version() -> str:
+    asked = injection_questions() | risk_tier_question()
+    asked |= egress_questions(destination="", permitted_class="")
+    return digest({key: question.to_wire() for key, question in asked.items()})
+
+
+GUARDRAIL_QUESTIONS_VERSION: Final = _version()
+"""The digest of the wording the guard uses, on every event of a run. Another wording gets
+other answers from the same judge, so rates from before and after do not compare. Taken from
+the text itself, so nobody can change a question and forget to raise a number."""
 
 
 def groundedness_questions(claims: dict[str, str]) -> dict[str, Question]:

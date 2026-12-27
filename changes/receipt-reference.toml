@@ -1,0 +1,118 @@
+never = "A delivery must never lose, replace or lend its typed reply id to another item."
+# A failed progress or final write must retain the original id.
+# Ignore a conflicting lookup id. Only the original reply identifies this delivery.
+# Still check subject and tenant. Fill an absent id from a recovered reply.
+# Both types use the default decimal conversion ceiling of 4300 characters.
+# A lower interpreter limit can also refuse a number. Leave the outcome open for lookup.
+harm = "An operator could leave completed work unverified or repeat a manual lookup."
+strength = 3
+why_not_stronger = "Only the downstream reply supplies the reference and a verdict may come later."
+attacked = "An independent reviewer who did not write the change checked the settled lookup after repairs for lost or replaced reply ids. The last look found nothing serious on that path."
+
+# A checked lookup belongs to its delivery even if a person settled it.
+# A timeout leaves the settled count and verdict alone.
+[honest]
+"a person confirms a delivery before lookup" = "tests/test_delivery.py::test_settled_lookup"
+"a later item can learn its own id" = "tests/test_delivery.py::test_lookup_supplies_second_id"
+"lookup supplies a missing id" = "tests/test_delivery.py::test_missing_id"
+"the next item starts fresh" = "tests/test_delivery.py::test_next_item"
+"the store protects a known reply" = "tests/test_delivery.py::test_fixed_reference"
+"open lists keep both labels and omit nested records" = "tests/test_package1.py::test_row_labels"
+"decimal repeats after waiting for a person" = "tests/test_package1.py::test_late_decimal_after_restart"
+"zero and text with leading zeros stay distinct" = "tests/test_package1.py::test_typed_reference"
+"a verifier recovers after a timeout" = "tests/test_security_team.py::test_a_verifier_that_asks_later_gets_the_real_reference"
+"a normal readable prefix survives" = "tests/test_security_team.py::test_a_reference_is_read_like_any_output"
+
+[ways_in]
+act = "tests/test_security_team.py::test_a_reference_is_read_like_any_output"
+workflow = "tests/test_guard_run.py::test_verification_in_a_resumed_step"
+adapters = "tests/test_delivery.py::test_display"
+other_run = "tests/test_package1.py::test_reference_after_restart"
+undo = "tests/test_delivery.py::test_booking"
+person = ["tests/test_security_team.py::test_a_verifier_that_asks_later_gets_the_real_reference", "tests/test_delivery.py::test_settled_lookup"]
+
+[later]
+repeated = "tests/test_guard_results.py::test_verifier_recovery"
+restarted = "tests/test_delivery.py::test_lookup"
+stopped_half_way = ["tests/test_delivery.py::test_interrupted", "tests/test_delivery.py::test_settled_lookup"]
+waits_for_a_person = ["tests/test_guard_results.py::test_verifier_recovery", "tests/test_delivery.py::test_settled_lookup"]
+two_releases = "tests/test_guard_stuck.py::test_another_version_cannot_say_what_became_of_it"
+disposed = "tests/test_package1.py::test_receipt_disposal"
+
+[silence]
+missing = "tests/test_guard_results.py::test_retry_after_a_lost_reply"
+unknown = ["tests/test_security_team.py::test_a_verifier_that_asks_later_gets_the_real_reference", "tests/test_delivery.py::test_settled_lookup"]
+part = ["tests/test_guard_items.py::test_item_reference", "tests/test_delivery.py::test_settled_lookup"]
+
+[same]
+"which delivery owns the checked id" = "causeway.stores._sql:SqlStore._delivery"
+"which reference did the system supply" = "causeway.gateway.transaction_guard:_reply"
+"what does the receipt show" = "causeway.gateway.transaction_guard:_shown_ref"
+
+[settings]
+left_out = "does not apply: references are optional result values without a separate declaration"
+cannot_work = "does not apply: no setting selects the treatment of a reference"
+
+[outside]
+real_form = "tests/test_security_team.py::test_a_verifier_that_asks_later_gets_the_real_reference"
+odd_text = "tests/test_security_team.py::test_a_reference_is_read_like_any_output"
+fewer_rights = "tests/test_guard_results.py::test_reconcile_respects_the_grant_and_masks_output"
+large = "tests/test_delivery.py::test_long_id"
+unsigned = "tests/test_guard_results.py::test_reconcile_checks_the_record"
+who_pays = "tests/test_guard_transitions.py::test_an_effect_that_was_later_confirmed_keeps_its_reference"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "known if known is not None else result.external_ref"
+without = "result.external_ref"
+red = ["tests/test_delivery.py::test_lookup"]
+green = ["tests/test_delivery.py::test_missing_id"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "**attempt.reply,  # Keep the reply on a failed close."
+without = "**{},"
+red = ["tests/test_delivery.py::test_interrupted"]
+green = ["tests/test_guard_items.py::test_item_reference"]
+
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = "if record.given_ref is not None and ref != record.given_ref:"
+without = "if False:"
+red = ["tests/test_delivery.py::test_fixed_reference"]
+green = ["tests/test_delivery.py::test_missing_id"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if type(ref) not in (int, str):"
+without = "if False:"
+red = ["tests/test_package1.py::test_boolean_is_no_reference"]
+green = ["tests/test_package1.py::test_typed_reference"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "return str(shown.data[name])"
+without = "return ref"
+red = ["tests/test_security_team.py::test_a_reference_is_read_like_any_output"]
+green = ["tests/test_guard_transitions.py::test_a_repeat_is_not_one_more_possible_side_effect"]
+
+[[guard]]
+file = "src/causeway/stores/_redact.py"
+line = "given_ref=None,"
+without = "given_ref=record.given_ref,"
+red = ["tests/test_package1.py::test_receipt_disposal", "tests/test_package1.py::test_number_disposal"]
+green = ["tests/test_security_team.py::test_a_verifier_that_asks_later_gets_the_real_reference"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if ref is not None or attempt.act.item_index is not None:"
+without = "if ref is not None:"
+red = ["tests/test_delivery.py::test_lookup_supplies_second_id"]
+green = ["tests/test_guard_items.py::test_item_reference"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._save_action(db, current)  # Keep the partial reply."
+without = "pass"
+red = ["tests/test_delivery.py::test_settled_lookup"]
+green = ["tests/test_delivery.py::test_lookup_supplies_second_id"]

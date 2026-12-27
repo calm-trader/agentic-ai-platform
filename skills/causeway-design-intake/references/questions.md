@@ -5,16 +5,36 @@
 - Who answers for it if it goes wrong? A role held by one person, not a team or a mailbox.
 - Who feels the result? Count them. Include people who never use the system.
 - Which impact class of the profile fits? The profile lists them in `impact_classes`.
+- What are people told? Record the words, the channel, who reviews them, and the evidence
+  for any promise or claim of success. If nobody receives a message, say so.
 - When will the owner look at it again?
 
 ## Each capability
 - What changes in the world when this runs? If nothing changes, it is a read.
 - Whose data or money is it? Which argument says so? That argument is the `subject`.
-- Which protected data goes in or comes out? Use the profile's label names.
+- Who may read each output? Name its profile label. Ask why each `OPEN` value can be shown.
+- Which strings are ids? Which hold words for a person or a search? How long can each text be?
+- Where does text go, even on a search? Check any claim that it stays inside.
+- Which numbers change a record? Ask for their units and inclusive bounds.
+- For a list, which fact checks each item against the subject and parent record?
+  Without that check a person must review the list in order.
+- For payments, which record ties repeat requests together? Check the total for each currency
+  over at least 30 days. A cap on one payment cannot bound the sum.
 - What has to be true first, and which system knows it? That is a fact. "The user said so" is not.
+- Which fact can lift a rule's other facts? Include the `unless` fact and the usual facts.
 - Who may say yes? Not the role that asks for it. Always, or only sometimes? If only sometimes, write
   the moment in `asked_when`, so that the owner sees that it usually happens without a person.
 - How is it undone, by whom, and does the person get back what they lost?
+
+## Words and notes
+- For `say.<id>`, who owns the text? Which single action supplies each slot? Write
+  `about`, `when`, `text` and every channel with its data class. For fixed words, write
+  `about = "fixed"` and `when = "done"`. The signed run identifies the recipient.
+- Record who is actually asked. An action may need approval while its confirmation needs
+  none. For quotations ask when the public source was reviewed and when that review ends.
+- Does the note end with the task? A preference or case note uses `memory.keep`. Who owns
+  the case, who else can read it, how long is it kept and who may use `memory.forget`?
+  Ask which labels the value accepts and which fact or person permits the change.
 
 ## Choosing a tier
 
@@ -23,26 +43,24 @@
 | 0 | Public or harmless text | |
 | 1 | Reads internal or protected data | |
 | 2 | Writes something that can really be undone | a verifier and an idempotency key |
-| 3 | Reaches a customer or citizen, or moves money | a named approver |
+| 3 | Reaches a customer or citizen, or moves money | a person for free text and payments unless waived |
 | 4 | Large money, access rights, filings | two people, and a fresh sign-in |
 | 5 | No agent may do this | always refused |
 
-If it cannot be undone, it is at least 3, unless the owner acknowledges an exception. In doubt take the higher one: a tier is easy to lower
-later with evidence, and hard to raise after an incident.
+Write `touches` as a list. A read takes `nothing` alone. Use `record` for a change to a
+file. Include every effect. A notice ending a benefit takes both `message` and `right`.
+Money, messages, rights, care, system changes and anything irreversible start at tier 3.
+
+The registry accepts a prohibited read at tier 5 with `nothing` and no
+handler. The intake script flags that combination as `INTAKE-TIER`.
+Report the mismatch. Keep the effect truthful.
 
 ### An exception
 
-The tier measures how much harm a write can do. Whether it can be undone is a second question. A
-standard letter that takes nothing away cannot be unsent, and still does little harm. For such a
-write the owner can acknowledge an exception in `[[exceptions]]`. The script accepts it only if:
-
-- the code has the waiver `# causeway: allow CWL203 -- reason` at that capability;
-- it names the version in the code, so that a new version needs a new exception;
-- the owner of the use case acknowledges it;
-- the capability carries no amount and no free text.
-
-It stays visible as "look at" here, and as a condition in the release gate. Never write one for the
-owner. Nobody signs it with a key, so call it acknowledged and not signed.
+Only the domain pack can waive review of each call. Read its `no_person` entry with the owner.
+Record the capability and version in `[[exceptions]]`. The use case owner must acknowledge it.
+Ask who decides after it ends, why waiting would cause harm and which record grounds the action.
+Escalate waivers for money or free text to a person. Never write an acknowledgement yourself.
 
 ## What must never happen
 - What would be in the newspaper?
@@ -55,7 +73,7 @@ For each answer write what stops it, as `kind:name`:
 |---|---|---|
 | `prohibited` | a capability at tier 5 | the agent may never do it |
 | `limit` | a capability | a cap or a total in its declaration |
-| `fact` | a fact | a rule demands it |
+| `fact` | a fact | a rule asks for it, including as an `unless` condition |
 | `rule` | a rule id | a deny or require rule |
 | `approval` | a capability | a person always decides |
 | `people` | in words | software does not stop it. The owner has to accept that. |

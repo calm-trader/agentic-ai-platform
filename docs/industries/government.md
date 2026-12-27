@@ -1,8 +1,32 @@
 # Government
 
-**For:** a United States federal civilian agency, or a state or local one that adapts it.
-[Up: all pages](../index.md) · The app: [benefits casework](../../apps/benefits_casework/README.md) ·
-The profile: [`profiles/government`](../../src/causeway/profiles/government)
+| At the benefits desk | Capability | Touches | Who decides on the ordinary path |
+|---|---|---|---|
+| Check a case | `case.read` | NOTHING | No vote. Purpose limits fields |
+| Ask for documents | `evidence.request` | MESSAGE | No routine vote under W-1. Otherwise a casework supervisor |
+| File a proposed notice | `determination.draft` | RECORD | A caseworker can draft without a vote |
+| Withdraw an unsent draft | `determination.withdraw_draft` | RECORD | No vote if the record confirms it is unsent |
+| Issue an adverse decision | `determination.issue_adverse` | MESSAGE and RIGHT | A deciding official reads the exact notice |
+| Disclose a record | `record.release` | MESSAGE | A privacy officer reviews the release |
+| Terminate a benefit | `benefit.terminate` | RIGHT | Prohibited |
+
+## A day in benefits casework
+
+A contact agent takes a call. Claimant service shows status and missing
+evidence. A caseworker reviewing eligibility has a different purpose
+and can read more of the file.
+
+One claimant needs a letter asking for evidence. The Director of Casework
+Operations waived the usual review through 30 June 2027 to avoid delaying
+claims. Only standard choices go by mail to the claimant on file.
+Check the case owner and current privacy statement. Ask only for items still missing. At most three
+letters may go to one claimant in 30 days.
+
+In another case the worker files a draft. It stays in the record even
+when withdrawn. Issuing an adverse notice requires a separate decision.
+
+[Example app](../../apps/benefits_casework/README.md) · [Domain rules](../../apps/benefits_casework/policy.json) ·
+[Profile](../../src/causeway/profiles/government) · [All pages](../index.md)
 
 ![The agent asks to issue a notice that reduces a benefit. The case system says nobody checked the computer match, so it is refused. After a person checked it, a deciding official reads the notice and decides.](../charts/journey-government.svg)
 
@@ -16,6 +40,8 @@ The agent tried once more and left the match out of the letter. That did not hel
 system about the case, and does not read what the agent says about it.
 
 ## Run it
+
+From the repository root with the development extras installed, run the scenarios.
 
 ```console run
 $ python -m apps.benefits_casework.scenarios
@@ -83,20 +109,62 @@ flowchart TD
 
 <!-- /fact -->
 
-## Choices you may want to argue with
+## What the profile demands
 
-- **A person who reviews does not make it low-impact.** OMB M-25-21 says so. The file for the use case is a
-  fact here. If it runs out, every action that changes something stops.
-- **"Routine use" is a term of law.** In the Privacy Act it means a published disclosure to someone outside
-  the agency. Here it is a purpose of its own, and casework cannot turn into it.
-- **The official approves the letter and not its number.** They are shown the text. If the text changes
-  before it goes out, the approval no longer counts.
-- **Stopping a benefit is never an agent's action.** The app registers it so that every attempt is refused
-  and on record.
-- **Personal traits stay out of a decision.** There is a label for them and it is refused in every step. A
-  word filter helps and misses proxies, such as a postcode.
-- **No default time to delete a case file.** Your agency's schedule decides. Until someone sets it, nothing
-  is deleted.
+The US federal profile requires a current AI use authorisation for
+changes. That general fact cannot establish who owns a case. R3
+requires step-up sign-in and an attested workload, including for a
+standard evidence letter under the waiver.
+
+The government starter's MCP session claims neither. Its example simulation
+of `claimant.send_letter` with `--all-facts` refuses an unattested workload.
+Add `--attested` to the simulation to see the review step. Set it on a real
+session only when you can vouch for the deployment.
+
+For a change to a right, the profile requires reasons and appeal rights
+under `eligibility_determination`, `continuing_review`, `appeal_review`,
+`computer_matching` and `program_integrity`. The app also checks that
+the notice is current and gives advance time before an adverse decision.
+
+A separate rule asks for independent verification of the match and a
+closed contest period. Only a fresh yes to `no_match_used` from the
+case record lifts those checks. Missing evidence of a match does not
+show there was none. A standard evidence request touches MESSAGE alone.
+
+An outside release needs a valid disclosure condition, an address
+on file, a vote and a disclosure record. Routine use and consent
+have separate field lists. A casework purpose grants neither.
+
+## Compare the reported failures
+
+- **KF-12.** A lawsuit alleged an unfair tenant score and was settled
+  without admission. Here a deciding official must be able to refuse
+  an adverse notice. A vote cannot establish that a score was fair.
+- **KF-13.** A police document cited a match that never happened.
+  This app checks evidence ids against the file when saving a draft.
+  The generic reference check reports no matching capability here.
+  It cannot verify every sentence in a draft.
+- **KF-25.** The reported cross-organisation exposure was possible.
+  There was no sign anyone viewed the data. A wrong-person result
+  from `case.read` returned nothing in the test.
+
+Run this from the repository root. The checks replace the connections.
+Read [the accounts and their limits](../known-failures.md) alongside
+the output. The excerpt shows the first results. Remove the filter and the pipes for the full report.
+
+```console run
+$ causeway failures --app apps.benefits_casework.app:build --only KF-12 | sed -n 1,2p | cut -d '|' -f1,2
+benefits-casework replaced handlers, verifiers, reconcilers, previews, validators, facts, judge and broker
+KF-12  Alleged unfair tenant score that nobody could overrule  KC-06 determination.issue_adverse S3 waits for a person (roles: caseworker) | OUT. That a person decides: S3
+```
+
+## What your organisation still does
+
+If you use a match, verify it and give the claimant a real chance to
+respond. Provide hearings and appeals. Check for proxies for prohibited factors.
+Set the records schedule. The example program's time limits do not
+establish yours. Supply the required signing service and authorisation
+to operate. Keep classified material out.
 
 ## Data this profile knows
 
@@ -104,6 +172,7 @@ flowchart TD
 
 | Label | What it is | What an uncleared model sees |
 | --- | --- | --- |
+| `credential` | Password, key or session token | nothing: refused everywhere |
 | `cui_basic` | Controlled unclassified information, basic | a token |
 | `privacy_act_record` | Record retrieved by a person's name or number, 5 USC 552a | a token |
 | `ssn` | Social security number | a token |
@@ -155,8 +224,4 @@ must do, with a link to the source.
 
 <!-- /fact -->
 
-## What it does not do
-
-It holds no hearing and decides no appeal. The hashing and signing here is not a FIPS 140-3 validated
-module, so your agency has to supply one through the `Signer`. The time limits in the example belong to an
-invented program. It is not an authorization to operate, and classified information does not belong in it.
+[Map these controls to your work](../guides/map-to-your-regulator.md) · [Check a release](../guides/take-it-to-production.md)

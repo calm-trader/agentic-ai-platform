@@ -206,10 +206,15 @@ def settled(platform: Platform, run_: RunReconstruction, action: str | None) -> 
         if action not in (None, action_id):
             continue
         try:
-            platform.guard.reconcile(action_id)
+            receipt = platform.guard.reconcile(action_id)
             answer = "it did land"
+            if receipt.items is not None:
+                answer = f"{receipt.items_done} of {receipt.items} landed"
         except NotExecuted:
             answer = "it did not land"
+            tags = platform.store.action(action_id).item_tags
+            if tags:
+                answer = f"0 of {len(tags)} landed"
         except OutcomeUnknown:
             answer = "the other system cannot tell"
         yield Finding("RECONCILED", action_id, answer, "Tell the people affected.", blocks=False)

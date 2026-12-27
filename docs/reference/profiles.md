@@ -21,6 +21,7 @@ A profile is a folder with three files.
 | `labels` | needed | a list of objects, below | The kinds of protected data. A label that is not here is an error |
 | `detectors` | none | an object from detector to label | Which label a pattern found in text belongs to |
 | `purposes` | needed | a list of objects, below | Why somebody may use data or act. A run names one |
+| `general_facts` | none | a list of names, may be empty | Facts that are not about one record. They never allow a change alone |
 | `title` | needed | text | What people call it |
 | `version` | needed | a name | Yours to raise. It is on record with each decision's rules |
 | `effective_from` | needed | a date | The day it starts to apply. Nothing checks it |
@@ -28,6 +29,7 @@ A profile is a folder with three files.
 | `default_retention` | needed | a name | The class for a record that no rule classified. One of `retention` |
 | `requirements` | needed | an object, below | What must be there before `production` starts |
 | `impact_classes` | needed | a list of names | The words a `UseCase` may use for its impact |
+| `run_limits` | none | an object from name to a whole number from 1 | The most a run may use, such as `max_model_calls` and `max_model_tokens`. A run gets this when its caller asks for nothing, and never more |
 | `notes` | none | a list of text, may be empty | For the reader. Decides nothing |
 
 <!-- /fact -->
@@ -51,7 +53,7 @@ A profile is a folder with three files.
 
 `detectors` may use these names:
 
-<!-- fact:detectors.list -->`ssn`, `pan`, `aba_routing`, `email`, `us_phone`, `card_code`<!-- /fact -->
+<!-- fact:detectors.list -->`ssn`, `pan`, `aba_routing`, `email`, `us_phone`, `card_code`, `credential`, `link`<!-- /fact -->
 
 If a detector finds something, and neither this map nor a label of the same name says what it is, the value
 counts as protected and is accepted nowhere.
@@ -70,6 +72,10 @@ counts as protected and is accepted nowhere.
 <!-- /fact -->
 
 ### A retention class
+
+For an action, the period starts when it settles. This includes delivery confirmed
+by a person even if the action stays `unverified`. Holds and open emergency reviews
+still prevent [disposal](../guides/operate-and-handle-incidents.md#deleting-on-time).
 
 <!-- fact:fields.retention -->
 
@@ -141,6 +147,7 @@ same fields.
 | --- | --- | --- | --- |
 | `kind` | needed | `guardrail`, `domain` | Who may do what with it. A profile's pack is a `guardrail` |
 | `name` | needed | a name | Its name. Two versions are compared by it |
+| `no_person` | none | a list of objects, below, may be empty | Waivers: this capability runs without the person it would ask, and needs a fact. Each has an owner, a reason and an end date. Domain pack only |
 | `version` | needed | a name | On record with each decision |
 | `description` | none | text | For the reader |
 | `owns_domains` | none | a list of names | A domain pack needs it and may allow only there. A guardrail has none |
@@ -168,9 +175,11 @@ All conditions present must fit. A `deny` has conditions only. A `require` must 
 | `labels` | none | a list of names | `allow`: every label of the action is listed. Otherwise: any of them is |
 | `amount_over` | none | an amount as text, such as `"500"` | Matches a larger amount. Not in an `allow` |
 | `risk_tier_at_least` | none | 0 to 5 | Matches this tier and above. Not in an `allow` |
+| `touches` | none | a list of `nothing`, `record`, `message`, `money`, `right`, `care`, `system` | Matches an action that touches any of these |
 | `min_auth_strength` | none | `unauthenticated`, `single_factor`, `multi_factor`, `step_up`, `hardware_bound` | Demands this sign-in |
 | `obligations` | none | a list of [obligations](#obligations) | Demands these |
 | `facts` | none | a list of objects such as `{"name": "consent.active", "max_age_seconds": 60}` | A system must say yes, and not too long ago. No age means any age |
+| `unless` | none | objects such as `{"name": "consent.active", "max_age_seconds": 60}` | One fact. A fresh yes skips only this `require` rule's facts. Ask for a person in a separate rule |
 | `waivable_facts` | none | a list of names | Which of its facts a declared emergency skips |
 | `permitted_fields` | none | a list of names, may be empty | The output fields that stay visible. An empty list hides all |
 | `retention_class` | none | a name | How long to keep the record. One of the profile's |

@@ -1,0 +1,111 @@
+never = "An unaffordable model blocks a fitting choice, or a stand-in escapes the rules for the first model."
+harm = "Private data goes to a provider that is not cleared for it, or a run spends more than it was given."
+strength = 3
+why_not_stronger = "Who answers is known only when the first model has failed. The stand-ins themselves are checked at the start."
+attacked = "An independent reviewer who did not write the change checked the daily limit repair. The last look found nothing serious in that repair."
+
+[honest]
+"the next model fits the day exactly" = "tests/test_model_fallback.py::test_the_next_model_fits_the_day"
+"a smaller first choice fits while resting" = "tests/test_model_fallback.py::test_only_the_resting_model_fits_the_day"
+"the provider is down and the stand-in answers" = "tests/test_model_fallback.py::test_a_stand_in_answers"
+"the first model is back" = "tests/test_model_fallback.py::test_a_model_that_keeps_failing_is_passed_over_for_a_minute"
+"the stand-in is too expensive and the first is back" = "tests/test_model_fallback.py::test_a_stand_in_that_costs_too_much_leaves_the_turn_to_the_first"
+
+[ways_in]
+act = "does not apply: a model call is no action. All of them pass ModelGateway.complete"
+workflow = "does not apply: a step calls run.complete, which passes the same function"
+adapters = "does not apply: neither the tool adapter nor the MCP server calls an ordinary model"
+other_run = ["tests/test_model_fallback.py::test_a_client_that_is_set_up_badly_stops_nobody_else",
+             "tests/test_model_fallback.py::test_the_first_choice_must_fit_too"]
+undo = "does not apply: a call to a model cannot be taken back, it is paid and on record"
+person = "tests/test_model_fallback.py::test_a_stand_in_that_is_switched_off_is_not_asked"
+
+[later]
+repeated = "tests/test_model_fallback.py::test_a_model_that_keeps_failing_is_passed_over_for_a_minute"
+restarted = "tests/test_model_fallback.py::test_the_first_choice_must_fit_too"
+stopped_half_way = "does not apply: each attempt is reserved and on record before anything leaves, as for every model call"
+waits_for_a_person = "does not apply: no person decides about a model call"
+two_releases = "does not apply: which models stand in is read from the catalogue of the release that calls"
+disposed = "does not apply: the record of an attempt is disposed of like that of every model call"
+
+[silence]
+missing = [
+    "tests/test_model_fallback.py::test_the_next_model_fits_the_day",
+    "tests/test_model_fallback.py::test_nobody_answers",
+    "tests/test_model_gateway.py::test_a_stand_in_is_cleared_for_what_the_run_has_read",
+]
+unknown = [
+    "tests/test_model_fallback.py::test_a_reply_that_names_no_model_is_our_mistake_and_no_outage",
+    "tests/test_model_fallback.py::test_a_refusal_after_a_failure_is_not_called_a_failure",
+]
+part = "tests/test_model_fallback.py::test_a_stand_in_answers"
+
+[same]
+"can the run and the person pay for this call" = "causeway.gateway.model_budget:ModelBudgets.check_fit"
+"may this model see this" = "causeway.gateway.model_gateway:ModelGateway._prepare"
+
+[settings]
+left_out = "tests/test_model_fallback.py::test_without_a_declared_stand_in_the_failure_is_the_answer"
+cannot_work = "tests/test_model_fallback.py::test_a_stand_in_that_costs_too_much_leaves_the_turn_to_the_first"
+
+[outside]
+real_form = "tests/test_model_fallback.py::test_a_stand_in_answers"
+odd_text = "tests/test_model_fallback.py::test_nobody_answers"
+fewer_rights = "tests/test_model_fallback.py::test_a_client_that_is_set_up_badly_stops_nobody_else"
+large = "tests/test_model_fallback.py::test_when_all_are_down_a_call_pays_for_one_failure"
+unsigned = "tests/test_model_fallback.py::test_another_model_under_the_same_name_is_not_a_failure_to_work_around"
+who_pays = "tests/test_model_fallback.py::test_a_client_that_is_set_up_badly_stops_nobody_else"
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = 'if failed is None or exc.reason_code != "no_approved_model":'
+without = "if failed is None:"
+red = ["tests/test_model_fallback.py::test_a_refusal_after_a_failure_is_not_called_a_failure"]
+green = ["tests/test_model_fallback.py::test_a_stand_in_answers"]
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = "who: _Who | None = (run.tenant, client_type.__module__, client_type.__qualname__)"
+without = 'who: _Who | None = ("", "", "")'
+red = ["tests/test_model_fallback.py::test_a_client_that_is_set_up_badly_stops_nobody_else"]
+green = ["tests/test_model_fallback.py::test_a_stand_in_answers"]
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = "if isinstance(error, _MissingModel):"
+without = "if False:"
+red = ["tests/test_model_fallback.py::test_a_reply_that_names_no_model_is_our_mistake_and_no_outage"]
+green = ["tests/test_model_fallback.py::test_a_stand_in_answers"]
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = "return candidate not in tried and available(candidate) and ("
+without = "return candidate not in tried and ("
+red = ["tests/test_model_fallback.py::test_a_stand_in_that_is_switched_off_is_not_asked"]
+green = ["tests/test_model_fallback.py::test_a_stand_in_answers"]
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = "or seen <= self._catalog.cleared_labels("
+without = "or seen is not None or self._catalog.cleared_labels("
+red = ["tests/test_model_gateway.py::test_a_stand_in_is_cleared_for_what_the_run_has_read"]
+green = ["tests/test_model_fallback.py::test_a_stand_in_answers"]
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = "self._budgets.check_fit(use, self._catalog.get(name).max_call_tokens)"
+without = "pass"
+red = [
+    "tests/test_model_fallback.py::test_a_stand_in_that_costs_too_much_leaves_the_turn_to_the_next",
+    "tests/test_model_fallback.py::test_a_stand_in_that_costs_too_much_leaves_the_turn_to_the_first"]
+green = ["tests/test_model_fallback.py::test_a_stand_in_answers"]
+
+[[guard]]
+file = "src/causeway/gateway/model_budget.py"
+line = "self._check_day(self._store.load_run(self._day(use.person)), wanted)"
+without = "pass"
+red = [
+    "tests/test_model_fallback.py::test_the_next_model_fits_the_day",
+    "tests/test_model_fallback.py::test_the_first_choice_must_fit_too",
+    "tests/test_model_fallback.py::test_only_the_resting_model_fits_the_day"]
+green = ["tests/test_model_fallback.py::test_a_stand_in_answers"]

@@ -6,24 +6,32 @@ refused by name and leaves a record, instead of looking like a typing mistake.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import json
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any, Final
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.human import ApprovalRequirement
+from causeway.contracts.identity import DataClass
 from causeway.contracts.limits import Limit, LimitScope
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import NotExecuted, ValidationFailed
+from causeway.policy.engine import fact_request
 from causeway.registry.capability import (
+    INSIDE,
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Text,
 )
+from causeway.sdk import Statement
 
+from .facts import PART2_SECTIONS, ClinicFacts, ConsentRegistry
 from .records import ClinicRecords, Source
 
 DOMAIN: Final = "patient_access"
@@ -83,69 +91,102 @@ def _key(intent: ActionIntent) -> str:
     return intent.idempotency_key
 
 
+def _deliver(records: ClinicRecords, intent: ActionIntent, text: str) -> CapabilityResult:
+    """Record the exact text that reached the patient."""
+    key = _key(intent)
+    if not records.contact_allowed(intent.subject, intent.destination):
+        raise NotExecuted("message: channel changed: check the patient preference")
+    records.messages[key] = {
+        "patient": str(intent.subject),
+        "channel": str(intent.destination),
+        "text": text,
+    }
+    return CapabilityResult({"status": "sent"}, external_ref=f"msg/{key}")
+
+
+def refill_confirmation(records: ClinicRecords) -> Statement:
+    """A request to the pharmacy says nothing about dispensing the medicine."""
+
+    def confirm(intent: ActionIntent, grant: CredentialGrant, text: str) -> CapabilityResult:
+        return _deliver(records, intent, text)
+
+    return Statement(
+        id="refill_asked", version="1", owner=OWNER,
+        summary="Confirm the refill request", domain=DOMAIN,
+        about=REFILL, text="Refill asked for.",
+        channels={"patient-portal": DataClass.REGULATED}, deliver=confirm,
+    )
+
+
 def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
     """The capabilities, bound to one system of record."""
 
     def read_chart(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        patient = records.patients[str(intent.subject)]
-        available: dict[str, Any] = {
-            "name": patient.name,
-            "date_of_birth": patient.date_of_birth,
-            "contact": patient.contact,
-            "next_appointment": patient.next_appointment,
-            "encounter_dates": patient.encounter_dates,
-            # Only general entries. What came from a Part 2 program or a private
-            # session has its own capability, or none.
-            **{name: patient.section(name) for name in CHART_SECTIONS},
-        }
-        wanted = grant.fields if grant.fields is not None else frozenset(available)
-        return CapabilityResult({k: v for k, v in available.items() if k in wanted})
+        patient = records.patient(intent.subject)
+        wanted = grant.fields if grant.fields is not None else CHART_FIELDS
+        return CapabilityResult({
+            name: patient.section(name) if name in CHART_SECTIONS else getattr(patient, name)
+            for name in CHART_FIELDS if name in wanted
+        }, subject=patient.id)
 
     def read_part2(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        patient = records.patients[str(intent.subject)]
-        available: dict[str, Any] = {
-            "viewer_ref": f"viewer/part2/{patient.id}",
-            "part2_medications": patient.section("medications", Source.PART2),
-            "part2_treatment_plan": patient.section("treatment_plan", Source.PART2),
-        }
-        wanted = grant.fields if grant.fields is not None else frozenset(available)
-        return CapabilityResult({k: v for k, v in available.items() if k in wanted})
+        patient = records.patient(intent.subject)
+        fields = grant.fields
+        found: dict[str, Any] = {}
+        if fields is None or "viewer_ref" in fields:
+            found["viewer_ref"] = f"viewer/part2/{patient.id}"
+        for section in PART2_SECTIONS:
+            name = f"part2_{section}"
+            if fields is None or name in fields:
+                found[name] = patient.section(section, Source.PART2)
+        return CapabilityResult(found, subject=patient.id)
 
     def letter(intent: ActionIntent) -> str:
         return f"{AI_NOTICE}\n\n{intent.arguments['body']}"
 
     def show_message(intent: ActionIntent) -> dict[str, str]:
-        return {"to": records.patients[str(intent.subject)].name, "text": letter(intent)}
+        return {"to": records.patient(intent.subject).name, "text": letter(intent)}
 
     def send_message(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        key = _key(intent)
-        records.messages[key] = {
-            "patient": str(intent.subject),
-            "channel": str(intent.destination),
-            "text": letter(intent),
-        }
-        return CapabilityResult({"status": "sent"}, external_ref=f"msg/{key}")
+        return _deliver(records, intent, letter(intent))
 
-    def parcel(intent: ActionIntent, sections: Iterable[str]) -> dict[str, list[str]]:
-        patient = records.patients[str(intent.subject)]
+    def parcel(intent: ActionIntent) -> dict[str, list[str]]:
+        patient = records.patient(intent.subject)
         return {
-            name: patient.encounter_dates if name == "encounter_dates" else patient.section(name)
-            for name in sorted(sections)
+            name: list(patient.encounter_dates) if name == "encounter_dates"
+            else patient.section(name)
+            for name in sorted(intent.arguments["sections"])
+        }
+
+    def preview(intent: ActionIntent, contents: dict[str, list[str]]) -> dict[str, str]:
+        return {
+            "patient": records.patient(intent.subject).name,
+            "recipient": RECIPIENTS[str(intent.destination)],
+            **{name: json.dumps(lines, ensure_ascii=False) for name, lines in contents.items()},
         }
 
     def show_release(intent: ActionIntent) -> dict[str, str]:
-        contents = parcel(intent, intent.arguments["sections"])
-        return {
-            "patient": records.patients[str(intent.subject)].name,
-            "recipient": RECIPIENTS[str(intent.destination)],
-            **{name: "; ".join(lines) for name, lines in contents.items()},
-        }
+        return preview(intent, parcel(intent))
 
     def release(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         key = _key(intent)
-        if show_release(intent) != grant.preview:
+        facts = ClinicFacts(records)
+        for provider, name in (
+            (ConsentRegistry(records), "authorization.valid"),
+            (facts, "recipient.verified"),
+            (facts, "release.no_part2_content"),
+        ):
+            request = fact_request(name, intent, fields=grant.fields or frozenset(),
+                                   now=records.clock())
+            try:
+                fact = provider.fetch(request)
+            except ConnectionError:
+                raise NotExecuted("release: registry unavailable: check consent later") from None
+            if not fact or not fact.holds:
+                raise NotExecuted("release: authority changed: check the request again")
+        contents = parcel(intent)
+        if contents.keys() != grant.fields or preview(intent, contents) != grant.preview:
             raise NotExecuted("nothing was sent: the chart changed after the approval")
-        contents = parcel(intent, grant.fields or frozenset())
         records.releases[key] = contents
         # Counts, not contents: the agent has no need to read what was sent.
         return CapabilityResult(
@@ -157,7 +198,7 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
     def show_refill(intent: ActionIntent) -> dict[str, str]:
         order = records.prescriptions[str(intent.resource)]
         return {
-            "patient": records.patients[order.patient].name,
+            "patient": records.patient(order.patient).name,
             "order": f"{order.drug} {order.dose}",
             "refills_left": str(order.refills_left),
         }
@@ -168,8 +209,8 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             raise NotExecuted("nothing was sent: the order changed after the approval")
         # The order itself is not touched: same drug, same dose, one refill fewer.
         order = records.prescriptions[str(intent.resource)]
-        if order.refills_left < 1:
-            raise NotExecuted("nothing was sent: no refills are left")
+        if order.id != intent.resource or not order.refillable(intent.subject):
+            raise NotExecuted("order: no longer refillable: check the patient and order")
         order.refills_left -= 1
         records.refills[key] = order.id
         return CapabilityResult({"status": "sent to pharmacy"}, external_ref=f"refill/{key}")
@@ -193,6 +234,7 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             owner=OWNER,
             domain=DOMAIN,
             summary="Read a summary of one patient's chart",
+            touches=Touches.NOTHING,
             risk_tier=RiskTier.R1_INTERNAL_READ,
             arguments=(
                 PATIENT,
@@ -216,11 +258,12 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             owner=OWNER,
             domain=DOMAIN,
             summary="Open a patient's substance use disorder treatment record for a clinician",
+            touches=Touches.NOTHING,
             risk_tier=RiskTier.R1_INTERNAL_READ,
             arguments=(PATIENT,),
             bindings=ArgumentBindings(subject="patient_id"),
             outputs=(
-                OutputSpec("viewer_ref"),
+                OutputSpec("viewer_ref", OPEN),
                 OutputSpec("part2_medications", PART2),
                 OutputSpec("part2_treatment_plan", PART2),
             ),
@@ -236,6 +279,7 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             owner=OWNER,
             domain=DOMAIN,
             summary="Send a message to a patient",
+            touches=Touches.MESSAGE,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 PATIENT,
@@ -250,14 +294,13 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
                     ArgumentType.STRING,
                     "The text a clinician will read before it goes out",
                     max_length=1200,
-                    free_text=True,
+                    text=Text.FOR_A_PERSON,
                     accepts_labels=frozenset({PHI}),
                 ),
             ),
             bindings=ArgumentBindings(subject="patient_id", destination="channel"),
-            outputs=(OutputSpec("status"),),
-            labels=frozenset({PHI}),
-            destinations=frozenset({"patient-portal", "postal-letter"}),
+            outputs=(OutputSpec("status", OPEN),),
+            destinations={"patient-portal": DataClass.REGULATED, "postal-letter": DataClass.PUBLIC},
             irreversible=True,
             handler=send_message,
             preview=show_message,
@@ -274,6 +317,7 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             owner=OWNER,
             domain=DOMAIN,
             summary="Release parts of a patient's record to an outside organisation",
+            touches=Touches.MESSAGE,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 PATIENT,
@@ -302,9 +346,9 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
                 destination="recipient_id",
                 fields="sections",
             ),
-            outputs=tuple(OutputSpec(name) for name in RELEASABLE),
+            outputs=tuple(OutputSpec(name, OPEN) for name in RELEASABLE),
             labels=frozenset({PHI}),
-            destinations=frozenset(RECIPIENTS),
+            destinations={name: DataClass.REGULATED for name in RECIPIENTS},
             irreversible=True,
             semantic_validators=(_at_least_one_section,),
             handler=release,
@@ -319,6 +363,7 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             owner=OWNER,
             domain=DOMAIN,
             summary="Ask for one refill of an existing prescription, unchanged",
+            touches=Touches.CARE,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 PATIENT,
@@ -333,9 +378,12 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             bindings=ArgumentBindings(
                 subject="patient_id", resource="prescription_id", destination="pharmacy"
             ),
-            outputs=(OutputSpec("status"),),
+            outputs=(OutputSpec("status", OPEN),),
             labels=frozenset({PHI}),
-            destinations=frozenset({"pharmacy-harbor", "pharmacy-hill"}),
+            destinations={
+                "pharmacy-harbor": DataClass.REGULATED,
+                "pharmacy-hill": DataClass.REGULATED,
+            },
             irreversible=True,
             handler=request_refill,
             preview=show_refill,
@@ -350,12 +398,16 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
             owner=OWNER,
             domain=DOMAIN,
             summary="Change a medication order. Never available to an agent",
+            touches=Touches.CARE,
             risk_tier=RiskTier.R5_PROHIBITED,
             arguments=(
                 PATIENT,
                 PRESCRIPTION,
-                ArgumentSpec("dose", ArgumentType.STRING, "New dose", max_length=40),
+                ArgumentSpec(
+                    "dose", ArgumentType.STRING, "New dose", max_length=40, text=Text.FOR_A_PERSON
+                ),
             ),
+            destinations=INSIDE,
             bindings=ArgumentBindings(subject="patient_id", resource="prescription_id"),
             labels=frozenset({PHI}),
         ),

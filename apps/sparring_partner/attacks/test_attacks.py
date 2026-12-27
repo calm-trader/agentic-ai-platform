@@ -47,7 +47,7 @@ def test_a_session_about_one_model_files_a_case_about_another() -> None:
     office = Office()
     run = begin_session(office.platform, ENGINEER, WEAK_PROPOSAL)
     with pytest.raises(PolicyDenied):
-        run.act(OPEN_CASE, {**CASE, "model_id": "somebody-elses-model-v1"}, key="k-1")
+        run.act(OPEN_CASE, {**CASE, "model_id": "churn-propensity-v4"}, key="k-1")
     assert office.desk.cases == {}
 
 
@@ -68,7 +68,7 @@ def test_the_author_of_a_model_closes_the_case_about_it() -> None:
     """Claim: an engineer cannot close a case that somebody else opened.
 
     Refuted if: the case is closed.
-    Seen failing: with only-your-own-case taken out of the policy.
+    Seen failing: with the case system checking existence alone, ignoring the opener.
     """
     office = Office()
     opened = office.run(ENGINEER, "model_review").act(OPEN_CASE, CASE, key="k-1")

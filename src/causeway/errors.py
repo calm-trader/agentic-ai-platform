@@ -17,7 +17,7 @@ from enum import StrEnum
 
 
 class PublicCode(StrEnum):
-    """All a caller or a model is told about a refusal.
+    """Short codes for refusals. A tool adapter can also report ``token_expired``.
 
     A precise reason can itself be a leak: "denied, information barrier" tells the
     asker a deal exists, and "denied, SAR" is an offence. The exact reason goes to
@@ -25,6 +25,7 @@ class PublicCode(StrEnum):
     """
 
     NOT_PERMITTED = "not_permitted"
+    DENIED = "denied"
     NEEDS_APPROVAL = "needs_approval"
     INVALID_REQUEST = "invalid_request"
     LIMIT_REACHED = "limit_reached"
@@ -175,11 +176,21 @@ class CredentialUnavailable(CausewayError):
 
     reason_code = "credential_unavailable"
 
+    def __init__(self, message: str, *, reason_code: str | None = None) -> None:
+        super().__init__(message)
+        if reason_code is not None:
+            self.reason_code = reason_code
+
 
 class LimitReached(CausewayError):
     """A cumulative limit has no headroom left for this action."""
 
     reason_code = "limit_reached"
+
+    def __init__(self, message: str, *, reason_code: str | None = None) -> None:
+        super().__init__(message)
+        if reason_code is not None:
+            self.reason_code = reason_code
 
 
 class ProfileViolation(ConfigurationError):
@@ -195,7 +206,7 @@ class StoreUnavailable(CausewayError):
 
 
 class BudgetExhausted(CausewayError):
-    """A run exceeded a declared budget (steps, spend, tool calls, time)."""
+    """A run exceeded a declared budget (steps, model calls, tokens, tool calls, time)."""
 
     reason_code = "budget_exhausted"
 
@@ -222,3 +233,9 @@ class EvidenceChainBroken(CausewayError):
     """The evidence ledger failed its integrity check."""
 
     reason_code = "evidence_chain_broken"
+
+
+class NotSent(JudgmentUnavailable):
+    """A model client knows the request never left the machine, on any attempt."""
+
+    reason_code = "not_sent"

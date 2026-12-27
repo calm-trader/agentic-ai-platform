@@ -8,5 +8,6 @@
   },
   "workload": {"service": "starter-app", "version": "1", "environment": "laptop"},
   "purpose": "treatment.care_coordination",
+  "capabilities": ["visit.read", "patient.send_message", "say.reminder"],
   "subject": "PT-1001"
 }

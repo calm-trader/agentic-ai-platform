@@ -10,12 +10,14 @@ travel inside a signed envelope.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
-from typing import Final
+from typing import Final, Protocol
 
+from ..canonical import one_spelling
 from ..errors import ContractViolation
 
 
@@ -81,6 +83,7 @@ class Principal:
     authenticated_at: datetime | None = None
     """When the session last proved who it is. Step-up means *recently, for this*;
     a strong credential used this morning is not a step-up this afternoon."""
+    proof: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.session_risk <= 1.0:
@@ -121,9 +124,51 @@ def check_id(what: str, value: str) -> None:
         )
 
 
+def same_subject(held: str | None, requested: str | None) -> bool:
+    """Only the exact subject may use a grant or receive an answer."""
+    return held == requested
+
+
+def party_key(value: str) -> str:
+    """Group totals, warnings, conflicts and returns. Never use this to grant access."""
+    def simple(letter: str) -> str:
+        folded = letter.casefold()
+        return folded if len(folded) == 1 else letter.lower()
+
+    text = one_spelling("".join(map(simple, one_spelling(value))))
+    return re.sub(r"[0-9]+", lambda m: m[0].lstrip("0") or "0", text)
+
+
+def subject_key(subject: str | None) -> str | None:
+    return party_key(subject) if subject is not None else None
+
+
+def person_key(person: str) -> str:
+    """Maybe the same person? Only ever a reason to refuse or to count together.
+
+    Wider than ``party_key`` for letters: a directory in capitals turns ß into SS.
+    Leading zeros stay, because an id from the sign-in is not typed by hand.
+    """
+    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", person).casefold())
+
+
+def _mixes_alphabets(value: str) -> bool:
+    """Within one word. A name in Cyrillic before a domain in Latin is an ordinary address."""
+    for word in re.findall(r"[^\W\d_]+", value):
+        names = {unicodedata.name(char, "").partition(" ")[0] for char in word}
+        if len(names & {"LATIN", "CYRILLIC", "GREEK"}) > 1:
+            return True
+    return False
+
+
 def check_principal(principal: Principal) -> None:
     """``check_id`` for the person, the tenant and every role. Asked wherever one comes in."""
     check_id("the id of a person or service", principal.id)
+    if _mixes_alphabets(principal.id):
+        raise ContractViolation(
+            "the id of a person or service mixes alphabets, so two people could look the same; "
+            "pass the permanent id from your identity provider"
+        )
     check_id("a tenant", principal.tenant)
     for role in principal.roles | principal.entitlements:
         check_id("a role or entitlement", role)
@@ -151,3 +196,23 @@ class WorkloadIdentity:
     environment: str  # e.g. "dev", "staging", "prod"
     image_digest: str | None = None
     attested: bool = False
+
+
+class SignInVerifier(Protocol):
+    """The site's sign-in service, which vouches for a person."""
+
+    def verify(self, token: str, *, now: datetime) -> Principal:
+        """Check the token at the given time and return the proven principal."""
+        ...
+
+
+class UnknownTenant(ContractViolation):
+    """The app was not set up for this tenant."""
+
+    reason_code = "unknown_tenant"
+
+
+class UnprovenPerson(ContractViolation):
+    """The person did not come from this platform's sign-in."""
+
+    reason_code = "unproven_person"

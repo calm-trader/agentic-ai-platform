@@ -5,7 +5,7 @@
       +-> refuse                                +---------------------+
 
 The open-ended thinking happens inside ``spar`` and ``deliberate``. The model never
-chooses what comes next, and only two steps can do anything.
+chooses what comes next, and only three steps can act.
 
 ``record`` and ``escalate`` may both wait for a person. Neither has code for that. The
 run stops, its state is stored, and it continues in the same step later.
@@ -160,8 +160,7 @@ def _record(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
     return StepOutcome.go(
         "report" if rating == "advisory" else "escalate",
         severity=rating,
-        # After a timeout and a reconcile we know that the case exists, and not its number.
-        case_id=receipt.output.get("case_id", receipt.evidence_ref),
+        case_id=receipt.output["case_id"],
     )
 
 
@@ -221,7 +220,10 @@ SPARRING_WORKFLOW: Final = Workflow(
     steps=(
         Step("intake", _intake, "Sweep untrusted input", frozenset({"ground", "refuse"})),
         Step("ground", _ground, "Look up the standards", frozenset({"spar"})),
-        Step("spar", _spar, "Try to refute the claims", frozenset({"deliberate"})),
+        Step(
+            "spar", _spar, "Try to refute the claims and keep the case note",
+            frozenset({"deliberate"}), frozenset({"memory.keep"}),
+        ),
         Step("deliberate", _deliberate, "Ask the board", frozenset({"record"})),
         Step(
             "record",

@@ -7,29 +7,40 @@ impact = "TBD"                # one of the profile's impact classes
 review_by = 2000-01-01        # when the owner looks again
 profile = "general"           # general, healthcare, financial or government
 purposes = []                 # why the data is used, by purpose id
+words = "TBD"                # what people hear and who checks it before it goes out
 people_affected = "TBD"       # who feels the result, and how many
 
 [[capabilities]]
 id = "TBD"                    # one business action, such as "claim.pay"
 does = "TBD"
+touches = []                 # nothing, record, message, money, right, care, system
 tier = 0
 why_this_tier = "TBD"
 subject = "TBD"               # the argument that says whose data it is, or "nobody"
 labels = []                   # protected data that goes in or comes out
 facts = []                    # what a system of record must confirm first
 approved_by = []              # roles that may say yes. Empty when nobody is asked.
-# asked_when = "TBD"         # only below tier 3, when they are asked sometimes and not always
+# asked_when = "TBD"         # when approval is conditional, including under no_person
 undo = "TBD"                  # "changes nothing", "cannot be undone", "never runs",
                               # or the id of the capability that reverses it
+
+# For a Statement use id = "say.refunded", touches = ["message"], tier = 3.
+# Add the following fields to that capability. Use about = "fixed" for fixed words.
+# text = "We refunded {amount} {currency}."
+# about = "refund.issue"
+# when = "done"
+# channels = ["reply:public"]
+# For a lasting note use id = "memory.keep", touches = ["record"], tier = 2,
+# undo = "memory.forget". Name the record check in facts or the approving role.
 
 [[must_never]]
 outcome = "TBD"
 stopped_by = "TBD"            # kind:name, see questions.md
 
-# Only for a write that nobody can undo and that does too little harm for tier 3.
+# Only for a no_person waiver in the domain pack.
 # See "An exception" in questions.md.
 # [[exceptions]]
 # capability = "TBD"
 # version = "TBD"             # of the capability. A new version needs a new exception.
-# rule = "CWL203"
+# rule = "no_person"
 # acknowledged_by = "TBD"     # the owner above

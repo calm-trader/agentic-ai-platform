@@ -6,7 +6,7 @@ moment when a mistake is cheapest to repair.
 | Stage | Skill | Question it answers | What blocks |
 |---|---|---|---|
 | Design | [`causeway-design-intake`](causeway-design-intake/SKILL.md) | Does a named person agree to exactly what this agent may do? | an open question, a forbidden outcome nothing stops, a difference between page and code |
-| Build | [`causeway-capability-review`](causeway-capability-review/SKILL.md) | How much can this one capability do, and will we know? | a lint error, a value policy cannot see, a verifier that asks nobody |
+| Build | [`causeway-capability-review`](causeway-capability-review/SKILL.md) | How much can this one capability do, and will we know? | a lint error, a likely missing binding, a verifier that asks nobody |
 | Policy | [`causeway-policy-review`](causeway-policy-review/SKILL.md) | Who can do something tomorrow that they could not do today? | a widening nobody accepted, a rule that never matches, a failed or missing case |
 | Test | [`causeway-falsify`](causeway-falsify/SKILL.md) | Which of our promises can I break? | a refuted claim, a failed conformance check, a skipped attack |
 | Release | [`causeway-release-gate`](causeway-release-gate/SKILL.md) | What do we know about this exact version, and who takes the rest? | a stage or enforced control without evidence, a signature for another version |
@@ -31,11 +31,14 @@ other.
 
 ## Examples to copy
 
-The four apps in `apps/` and every starter from `causeway init` come with an `intake.toml`, a
-`policy_cases.json` and attacks. Two of them have a write that nobody can undo and that is below
-tier 3 on purpose, `benefits_casework` and `client_service`. In each the owner acknowledges it as an
-exception for one version. No example has sign-offs, so the best the release gate can say about one
-is "go with conditions".
+The three industry apps and the sparring partner include `intake.toml`,
+`policy_cases.json` and attacks. Each starter has an intake, policy cases
+and tests. The deliberately faulty app is for practising refusals.
+
+In `benefits_casework` the evidence request has a dated exception to
+review. In `client_service` opening a dispute has one. Both actions
+are irreversible and both are R3. Read each `no_person` entry with
+the owner. It leaves the tier and the record checks in place.
 
 ## Install
 

@@ -303,3 +303,31 @@ def test_tests_named_by_the_general_profile_exist() -> None:
             file, _, name = check.partition("::")
             tree = ast.parse((ROOT / file).read_text(encoding="utf-8"))
             assert name in {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}, check
+
+
+@pytest.mark.parametrize("name", available_profiles())
+def test_a_profile_fact_does_not_ground_a_bare_rule(name: str) -> None:
+    from causeway.policy import ungrounded
+    from policy_kit import allow, capability, domain
+
+    profile = load_profile(name)
+    general = {"ai_use_authorized"} if name == "government" else set()
+    assert profile.general_facts == general
+    raw = json.loads((PACKAGE / name / "profile.json").read_text())
+    assert set(raw["general_facts"]) == general
+    packs = (profile.guardrails, domain(allow(facts=())))
+    assert ungrounded([capability()], packs, profile.labels, general=profile.general_facts)
+
+
+@pytest.mark.parametrize("name", available_profiles())
+def test_a_credential_is_never_stored_or_allowed(name: str) -> None:
+    from causeway.policy import RuleEffect
+
+    profile = load_profile(name)
+    label = profile.labels.get("credential")
+    assert not label.storable and label.fallback is Fallback.WITHHOLD
+    assert any(
+        rule.effect is RuleEffect.DENY and "credential" in rule.labels
+        and not rule.purposes and not rule.capabilities and not rule.touches
+        for rule in profile.guardrails.rules
+    )

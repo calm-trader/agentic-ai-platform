@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import select
+import signal
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -15,11 +17,15 @@ from typing import Any
 
 import pytest
 
-from causeway.adapters.mcp import MAX_MESSAGE, McpServer
+from causeway import adapters
+from causeway.adapters.mcp import MAX_MESSAGE, McpServer, _tool_result
 from causeway.adapters.session import Session, load_session
+from causeway.adapters.tools import dispatch
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.risk import RiskTier
-from causeway.errors import ConfigurationError
+from causeway.contracts.store import ActionStatus
+from causeway.errors import BudgetExhausted, ConfigurationError, PolicyDenied, PublicCode
+from causeway.runtime.budgets import RunBudget
 from causeway.sdk.platform import Platform
 from causeway.templates.general.app import build, staff
 
@@ -31,6 +37,7 @@ ORDER = {"order_id": "ORD-1001", "customer_id": "CUS-1001"}
 REFUND = ORDER | {"amount": "25"}
 SESSION: dict[str, Any] = {
     "id": "conversation-1",
+    "capabilities": ["order.read", "refund.issue"],
     "principal": {
         "id": "agent-1",
         "tenant": "example-shop",
@@ -51,22 +58,30 @@ class Client:
         self.process = process
         self.count = 0
 
-    def raw(self, line: bytes) -> None:
+    def write(self, data: bytes) -> None:
         assert self.process.stdin is not None
-        self.process.stdin.write(line + b"\n")
+        self.process.stdin.write(data)
         self.process.stdin.flush()
+
+    def raw(self, line: bytes) -> None:
+        self.write(line + b"\n")
 
     def read(self) -> dict[str, Any]:
         assert self.process.stdout is not None
-        found: dict[str, Any] = json.loads(self.process.stdout.readline())
+        line = self.process.stdout.readline()
+        assert line, "the server stopped"
+        found: dict[str, Any] = json.loads(line)
         assert found["jsonrpc"] == "2.0"
         return found
 
-    def ask(self, method: str, params: Any = None, **meta: Any) -> dict[str, Any]:
+    def request(self, method: str, params: Any = None, **meta: Any) -> bytes:
         self.count += 1
         body = {**(params or {}), "_meta": META | meta}
         message = {"jsonrpc": "2.0", "id": self.count, "method": method, "params": body}
-        self.raw(json.dumps(message).encode())
+        return json.dumps(message).encode()
+
+    def ask(self, method: str, params: Any = None, **meta: Any) -> dict[str, Any]:
+        self.raw(self.request(method, params, **meta))
         answer = self.read()
         assert answer["id"] == self.count
         return answer
@@ -75,7 +90,7 @@ class Client:
         result = self.ask("tools/call", {"name": name, "arguments": arguments}, **meta)["result"]
         assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
         content: dict[str, Any] = result["structuredContent"]
-        assert result["isError"] is (content["status"] == "refused")
+        assert result["isError"] is (content["status"] in {"refused", "unknown"})
         return content
 
 
@@ -90,10 +105,16 @@ def client(folder: Path) -> Iterator[Client]:
     yield from serve(folder, SESSION)
 
 
-def serve(folder: Path, session: dict[str, Any]) -> Iterator[Client]:
+def serve(
+    folder: Path, session: dict[str, Any], *, barrier: tuple[int, ...] = (), exit_code: int = 0
+) -> Iterator[Client]:
     file = folder / "session.json"
     file.write_text(json.dumps(session))
-    environment = os.environ | {"PYTHONPATH": f"{ROOT / 'src'}{os.pathsep}{ROOT / 'tests'}"}
+    # Also launch the copy under test during tools.change prove.
+    src = Path(adapters.__file__).parents[2]
+    environment = os.environ | {"PYTHONPATH": f"{src}{os.pathsep}{ROOT / 'tests'}"}
+    if barrier:
+        environment["REFUND_BARRIER"] = " ".join(map(str, barrier))
     command = [sys.executable, "-m", "causeway.cli", "serve-mcp"]
     with (
         (folder / "server.log").open("wb") as log,
@@ -103,14 +124,16 @@ def serve(folder: Path, session: dict[str, Any]) -> Iterator[Client]:
             stdout=subprocess.PIPE,
             stderr=log,
             env=environment,
+            pass_fds=barrier,
         ) as process,
     ):
         client = Client(process)
         yield client
         assert process.stdin is not None and process.stdout is not None
         process.stdin.close()
-        assert process.wait(timeout=20) == 0  # it leaves when the pipe closes
-        assert process.stdout.read() == b""
+        assert process.wait(timeout=20) == exit_code, (folder / "server.log").read_text()
+        if not process.stdout.closed:
+            assert process.stdout.read() == b""
 
 
 _OPENED: list[Platform] = []
@@ -220,8 +243,8 @@ def test_a_client_that_opens_with_initialize(client: Client, asked: str, given: 
         client.raw(json.dumps(message).encode())
         return client.read()
 
-    assert send(1, "ping", {})["result"] == {}
-    opening = {"protocolVersion": asked, "capabilities": {}, "clientInfo": {"name": "t"}}
+    opening = {"protocolVersion": asked, "capabilities": {},
+               "clientInfo": {"name": "test", "version": "1"}}
     opened = send(2, "initialize", opening)["result"]
     assert opened["protocolVersion"] == given and opened["capabilities"] == {"tools": {}}
     client.raw(b'{"jsonrpc":"2.0","method":"notifications/initialized"}')
@@ -288,6 +311,19 @@ def test_an_unknown_tool_name_never_runs_anything(client: Client, folder: Path) 
     assert refunds(folder) == ["25"]
 
 
+def test_unknown_outcome_is_an_error(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    file = folder / "session.json"
+    file.write_text(json.dumps(SESSION))
+    server = McpServer(reviewer(folder), load_session(file))
+    reply = {"status": "unknown", "code": "outcome_unknown", "next": "Do not call again."}
+    monkeypatch.setattr("causeway.adapters.mcp.dispatch", lambda *args: reply)
+    params = {"name": "refund_issue", "arguments": REFUND, "_meta": META}
+    line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+    answer = server.answer(line.encode())
+    assert answer is not None and answer["result"]["isError"] is True
+    assert answer["result"]["structuredContent"] == reply
+
+
 def test_an_unknown_tool_name_costs_budget_and_is_on_record(folder: Path) -> None:
     file = folder / "session.json"
     file.write_text(json.dumps({**SESSION, "max_tool_calls": 2}))
@@ -312,7 +348,10 @@ def test_a_call_to_a_prohibited_tool_is_unknown_and_on_record_by_its_reason() ->
     reader, refunder = app.capabilities
     never = replace(refunder, risk_tier=RiskTier.R5_PROHIBITED, handler=None)
     platform = Platform.build(replace(app, capabilities=(reader, never)))
-    session = Session(staff("agent-1", "care_agent"), load_workload(), "customer_service")
+    session = Session(
+        staff("agent-1", "care_agent"), load_workload(), "customer_service",
+        capabilities=frozenset({"refund.issue"}), subject="CUS-1001",
+    )
     server = McpServer(platform, session)
     params = {"name": "refund_issue", "arguments": REFUND, "_meta": META}
     line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
@@ -321,12 +360,11 @@ def test_a_call_to_a_prohibited_tool_is_unknown_and_on_record_by_its_reason() ->
     (refused,) = [e for e in platform.store.events() if e.event_type == "policy.denied"]
     assert refused.action_id is not None
     why = platform.why(refused.action_id, reader=staff("operator", "operator"), reason="test")
-    assert why == "prohibited_autonomy"
+    assert why.partition(": ")[0] == "prohibited_autonomy"
 
 
-@pytest.mark.parametrize(
-    ("line", "code"),
-    [
+def test_malformed_input_is_answered_and_the_next_message_still_works(client: Client) -> None:
+    for line, code in [
         (b"not json", -32700),
         (b"\xff\xfe{}", -32700),
         (b'{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}', -32700),
@@ -346,23 +384,22 @@ def test_a_call_to_a_prohibited_tool_is_unknown_and_on_record_by_its_reason() ->
         (b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":3}}', -32602),
         (b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}', -32602),
         (b"x" * (MAX_MESSAGE * 3), -32600),
-    ],
-)
-def test_malformed_input_is_answered_and_the_next_message_still_works(
-    client: Client, line: bytes, code: int
-) -> None:
-    client.raw(line)
-    assert client.read()["error"]["code"] == code
-    assert client.ask("tools/list")["result"]["tools"]
+    ]:
+        client.raw(line)
+        assert client.read()["error"]["code"] == code, line[:80]
+        assert client.ask("tools/list")["result"]["tools"]
 
 
-def test_notifications_replies_and_blank_lines_get_no_answer(client: Client) -> None:
+def test_notifications_replies_and_blank_lines_get_no_answer(client: Client, folder: Path) -> None:
     client.raw(b"")
     client.raw(b"   ")
     client.raw(b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}')
-    client.raw(b'{"jsonrpc":"2.0","method":"tools/call","params":{"name":"refund_issue"}}')
+    call = json.loads(client.request("tools/call", {"name": "refund_issue", "arguments": REFUND}))
+    del call["id"]
+    client.raw(json.dumps(call).encode())
     client.raw(b'{"jsonrpc":"2.0","id":9,"result":{}}')
-    assert client.ask("tools/list")["id"] == 1
+    assert client.ask("tools/list")["result"]["tools"]
+    assert not reviewer(folder).store.actions()
 
 
 def test_a_result_that_is_too_long_still_says_it_was_done(
@@ -460,6 +497,7 @@ def test_authority_is_renewed_for_the_same_run_until_the_session_ends() -> None:
         workload=load_workload(),
         purpose="customer_service",
         subject="CUS-1001",
+        capabilities=frozenset({"order.read"}),
         max_tool_calls=3,
     )
     server = McpServer(platform, session)
@@ -468,7 +506,7 @@ def test_authority_is_renewed_for_the_same_run_until_the_session_ends() -> None:
         params = {"name": "order_read", "arguments": ORDER, "_meta": META}
         line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
         out = io.BytesIO()
-        server.serve(io.BytesIO(line.encode()), out)
+        server.serve(io.BytesIO(line.encode() + b"\n"), out)
         found: dict[str, Any] = json.loads(out.getvalue())["result"]["structuredContent"]
         return found
 
@@ -494,6 +532,7 @@ def test_a_session_for_something_the_app_lacks_does_not_start() -> None:
         load_workload(),
         "customer_service",
         capabilities=frozenset({"order.read", "wire.release"}),
+        subject="CUS-1001",
     )
     with pytest.raises(ConfigurationError, match=r"wire\.release"):
         McpServer(Platform.build(build()), session)
@@ -525,7 +564,8 @@ OTHERS: dict[str, dict[str, Any]] = {
     "another id": {"id": "conversation-2"},
     "another person": {"principal": {**SESSION["principal"], "id": "agent-2"}},
     "another purpose": {"purpose": "model_governance"},
-    "about nobody": {"subject": "CUS-1002"},
+    "another subject": {"subject": "CUS-1002"},
+    "about nobody": {"subject": None},
 }
 
 
@@ -587,7 +627,7 @@ def test_a_session_ends_an_hour_after_the_sign_in_whenever_the_server_starts(
         file.write_text(json.dumps({**SESSION, "principal": principal}))
         built = reviewer(folder)
         platform = Platform.build(
-            built.spec, store=built.store, signer=built.signer, clock=lambda: now
+            built.spec, store=built._store, signer=built.signer, clock=lambda: now
         )
         server = McpServer(platform, load_session(file))
         params = {"name": "order_read", "arguments": ORDER, "_meta": META}
@@ -627,3 +667,221 @@ def test_an_unreadable_call_key_is_a_plain_refusal_on_record(folder: Path) -> No
     assert answer is not None
     assert answer["result"]["structuredContent"]["code"] == "invalid_request"
     assert [e for e in platform.store.events() if e.event_type == "delegation.rejected"]
+
+
+def test_session_names_capabilities(tmp_path: Path) -> None:
+    from causeway.sdk import NOBODY
+
+    file = tmp_path / "session.json"
+    valid = SESSION | {"capabilities": ["order.read"], "subject": None, "resources": ["ORD-1"]}
+    for key in ("capabilities", "subject"):
+        file.write_text(json.dumps({k: v for k, v in valid.items() if k != key}))
+        with pytest.raises(ConfigurationError, match=key):
+            load_session(file)
+    file.write_text(json.dumps(valid))
+    session = load_session(file)
+    assert session.subject is NOBODY and session.capabilities == {"order.read"}
+    assert session.resources == {"ORD-1"}
+    with pytest.raises(ConfigurationError, match="capabilities=frozenset"):
+        Session(session.principal, session.workload, session.purpose)
+
+
+def test_resources_and_destinations_survive_renewal() -> None:
+    from causeway.adapters.session import SessionRun
+    from store_helpers import NOW, PERSON
+    from test_begin_required import READ, WORK, small_app
+
+    clock = [NOW]
+    platform = Platform.build(small_app(), clock=lambda: clock[0])
+    session = Session(
+        PERSON, WORK, "customer_service", capabilities=READ, subject="C-1",
+        resources=frozenset({"ORD-1"}), destinations=frozenset({"portal"}),
+    )
+    held = SessionRun(platform, session)
+    for minutes in (0, 6):
+        clock[0] += timedelta(minutes=minutes)
+        bounds = held.current().delegation.body.constraints
+        assert bounds.resources == {"ORD-1"} and bounds.destinations == {"portal"}
+
+
+@pytest.mark.parametrize("key", ["capabilities", "subject"])
+@pytest.mark.parametrize("missing", [True, False])
+def test_session_json_hints(tmp_path: Path, key: str, missing: bool) -> None:
+    from causeway.sdk import NOBODY
+
+    file = tmp_path / "session.json"
+    given = SESSION.copy()
+    if missing:
+        del given[key]
+    else:
+        given[key] = 1
+    file.write_text(json.dumps(given))
+    with pytest.raises(ConfigurationError) as refused:
+        load_session(file)
+    message = str(refused.value)
+    assert "frozenset" not in message and "NOBODY" not in message
+    hints = ['"capabilities": ["order.read"]'] if key == "capabilities" else [
+        '"subject": "CUS-1001"', '"subject": null'
+    ]
+    for hint in hints:
+        assert hint in message
+        file.write_text(json.dumps(given | json.loads("{" + hint + "}")))
+        session = load_session(file)
+        if key == "capabilities":
+            assert session.capabilities == {"order.read"}
+        else:
+            assert session.subject == (NOBODY if hint.endswith("null") else "CUS-1001")
+            with pytest.raises(ConfigurationError, match="subject=NOBODY"):
+                Session(session.principal, session.workload, session.purpose,
+                        capabilities=session.capabilities)
+
+
+def test_two_refunds_wait_independently(client: Client, folder: Path) -> None:
+    one = client.call("refund_issue", REFUND)
+    two = client.call("refund_issue", REFUND | {"amount": "5"})
+    assert one["status"] == two["status"] == "needs_approval"
+    assert one["action_id"] != two["action_id"]
+    assert len(reviewer(folder).approvals.pending(reader=staff("ops", "operator"))) == 2
+
+
+def test_client_keys_cannot_repeat_a_confirmation(folder: Path) -> None:
+    session = SESSION | {"capabilities": ["refund.issue", "say.refunded"]}
+    for client in serve(folder, session):
+        assert client.call("refund_issue", REFUND)["status"] == "needs_approval"
+        approve(reviewer(folder))
+        action = client.call("refund_issue", REFUND)["action_id"]
+        args = {"customer_id": "CUS-1001", "channel": "reply", "action": action}
+        first = client.call("say_refunded", args)
+        assert first["status"] == "done"
+        assert client.call("say_refunded", args, **KEYED)["action_id"] == first["action_id"]
+
+
+def test_split_and_joined(client: Client) -> None:
+    # Split inside a UTF-8 character. End one message and send another in one write.
+    client.write(b'{"jsonrpc":"2.0","id":"\xe7')
+    client.write(b'\x8c\xab","method":"ping"}\n' + client.request("tools/list") + b"\n")
+    assert client.read() == {"jsonrpc": "2.0", "id": "猫", "result": {}}
+    second = client.read()
+    assert second["id"] == 1 and second["result"]["tools"]
+
+
+def test_bad_exponent(folder: Path) -> None:
+    for client in serve(folder, SESSION):
+        client.raw(b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"n":1e99999999999999999999}}')
+        assert client.read()["error"]["code"] == -32700
+        assert client.ask("tools/list")["result"]["tools"]
+
+
+def test_null_key(client: Client, folder: Path) -> None:
+    params = {"name": "refund_issue", "arguments": REFUND}
+    reply = client.ask("tools/call", params, **{"causeway/call-key": None})
+    assert reply.get("error") == {
+        "code": -32602, "message": "causeway/call-key must be a string of 1 to 200 characters"
+    }
+    assert not reviewer(folder).store.actions()
+    assert client.call("refund_issue", REFUND)["status"] == "needs_approval"
+
+
+def test_long_advice() -> None:
+    advice = "Only part was done. Report the counts and do not repeat the call."
+    result = {"status": "part_done", "items": 5, "items_done": 2, "next": advice,
+              "output": {"x": "x" * MAX_MESSAGE}}
+    sent = _tool_result(result)
+    assert sent["structuredContent"]["next"].startswith(advice)
+    assert (sent["structuredContent"]["items_done"], sent["structuredContent"]["items"]) == (2, 5)
+    assert json.loads(sent["content"][0]["text"]) == sent["structuredContent"]
+    assert sent["structuredContent"]["output"] == {}
+
+
+def test_public_refusals(folder: Path) -> None:
+    platform = reviewer(folder)
+
+    def begin():
+        return platform.begin(
+            principal=staff("agent-1", "care_agent"), workload=load_workload(),
+            purpose="customer_service", capabilities=frozenset({"order.read"}),
+            subject="CUS-1001", budget=RunBudget(max_tool_calls=1),
+        )
+
+    direct, tools = begin(), begin()
+    other = {"order_id": "ORD-1002", "customer_id": "CUS-1002"}
+    with pytest.raises(PolicyDenied) as refused:
+        direct.act("order.read", other)
+    with pytest.raises(BudgetExhausted):
+        direct.act("order.read", ORDER)
+    with_limit = SESSION | {"capabilities": ["order.read"], "max_tool_calls": 1}
+    for client in serve(folder, with_limit):
+        for args, code in [(other, refused.value.public_code), (ORDER, PublicCode.LIMIT_REACHED)]:
+            local = dispatch(tools, "order_read", args, "read")
+            remote = client.call("order_read", args)
+            assert remote["code"] == local["code"] == code.value
+            assert remote["status"] == "refused"
+            if code is PublicCode.NOT_PERMITTED:
+                why = platform.why(remote["action_id"], reader=staff("ops", "operator"),
+                                   reason="compare the public answer")
+                assert why.partition(":")[0] not in json.dumps(remote)
+            assert "CUS-1002" not in json.dumps(remote)
+            remote.pop("action_id", None)
+            local.pop("action_id", None)
+            assert remote == local
+
+
+def test_eof_before_delivery(folder: Path) -> None:
+    for client in serve(folder, SESSION):
+        action = client.call("refund_issue", REFUND)["action_id"]
+        platform = reviewer(folder)
+        approve(platform)
+        # The JSON is complete but the client left before the message delimiter.
+        client.write(client.request("tools/call", {"name": "refund_issue", "arguments": REFUND}))
+        client.process.stdout.close()
+    assert refunds(folder) == []
+    assert platform.store.action(action).status is ActionStatus.WAITING
+    for client in serve(folder, SESSION):
+        assert client.call("refund_issue", REFUND)["action_id"] == action
+    assert refunds(folder) == ["25"]
+    assert platform.store.action(action).status is ActionStatus.SUCCEEDED
+
+
+@pytest.mark.skipif(os.name != "posix", reason="pass_fds and SIGTERM need POSIX")
+@pytest.mark.parametrize("terminate", [False, True], ids=["disconnect", "sigterm"])
+def test_interrupted_delivery(folder: Path, terminate: bool) -> None:
+    ready, notify = os.pipe()
+    wait, resume = os.pipe()
+    code = -signal.SIGTERM if terminate else 0
+    try:
+        for client in serve(folder, SESSION, barrier=(notify, wait), exit_code=code):
+            action = client.call("refund_issue", REFUND)["action_id"]
+            platform = reviewer(folder)
+            approve(platform)
+            client.raw(client.request("tools/call", {"name": "refund_issue", "arguments": REFUND}))
+            try:
+                assert select.select([ready], [], [], 10)[0] and os.read(ready, 1) == b"!"
+                assert platform.store.action(action).status is ActionStatus.STARTED
+                if terminate:
+                    client.process.terminate()
+                    assert client.process.wait(timeout=10) == code
+                else:
+                    client.process.stdout.close()
+                    client.process.stdin.close()
+            finally:
+                os.write(resume, b"!")
+    finally:
+        for fd in (ready, notify, wait, resume):
+            os.close(fd)
+    for client in serve(folder, SESSION):
+        again = client.call("refund_issue", REFUND)
+        assert again["action_id"] == action
+        assert again["code"] == ("outcome_unknown" if terminate else "duplicate")
+        assert again["status"] == ("unknown" if terminate else "done")
+    assert refunds(folder) == ["25"]
+    expected = ActionStatus.STARTED if terminate else ActionStatus.SUCCEEDED
+    assert platform.store.action(action).status is expected
+    platform.store.verify()
+
+
+def test_private_version(client: Client) -> None:
+    reply = client.ask("tools/list", **{VERSION: "private@example.test"})
+    assert "private@example.test" not in json.dumps(reply)
+    assert reply["error"] == {
+        "code": -32602, "message": "protocolVersion: invalid version: write YYYY-MM-DD"
+    }

@@ -7,6 +7,8 @@ sent, and the tests search that text.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
+from datetime import date
 from typing import Any
 
 import pytest
@@ -39,12 +41,22 @@ from causeway.gateway.model_gateway import (
 )
 from causeway.judgment.offline import OfflineSystemOne
 from causeway.judgment.questions import groundedness_questions, read_guardrails
-from causeway.registry.models import ModelCard, ModelCatalog, ModelRefused, ModelStatus
+from causeway.registry.models import ModelCard, ModelCatalog, ModelRefused, ModelStatus, Validation
+from causeway.runtime.budgets import RunBudget
 
 SSN = "219-09-9999"
 NAME = "Dana Whitfield"
 MRN = "MRN-7741"
 ASK: dict[str, Question] = {"q": Noul("Is it odd?")}
+
+
+class LiveStore(FakeStore):
+    """This fixture has only live runs. The end race uses the real run state."""
+
+    def swap_run(self, *args: Any, alive: str | None = None, **kwargs: Any) -> bool:
+        if alive is not None:
+            assert alive in ("run_1", "run_2")
+        return super().swap_run(*args, **kwargs)
 
 
 class SpyJudge:
@@ -66,19 +78,24 @@ class SpyClient:
         self.sent: list[tuple[str, str]] = []
         self.error = error
 
-    def complete(self, model_id: str, messages: Sequence[Mapping[str, Any]]) -> ModelReply:
+    def complete(
+        self, model_id: str, messages: Sequence[Mapping[str, Any]], *, max_tokens: int
+    ) -> ModelReply:
         self.sent.append((model_id, canonical_json(list(messages))))
         if self.error:
             raise self.error
-        return ModelReply("done", 3, 1)
+        return ModelReply("done", 3, 1, served_by=model_id)
 
 
 def card(card_id: str = "judge", **changes: Any) -> ModelCard:
+    report = Validation("check", 2, "lab", date.min, date.max)
     settings: dict[str, Any] = {
         "id": card_id,
         "version": "1",
         "provider": "sandbox",
-        "status": ModelStatus.VALIDATED,
+        "validation": report,
+        "serves": frozenset({OfflineSystemOne().model_id if card_id == "judge" else card_id}),
+        "max_call_tokens": 1000,
     }
     return ModelCard(**{**settings, **changes})
 
@@ -90,7 +107,7 @@ def run(tier: RiskTier = RiskTier.R3_CUSTOMER_IMPACT, run_id: str = "run_1") -> 
 def gateway(
     *cards: ModelCard, judge: SpyJudge | None = None
 ) -> tuple[ModelGateway, FakeStore, SpyJudge]:
-    store, spy = FakeStore(), judge or SpyJudge()
+    store, spy = LiveStore(), judge or SpyJudge()
     catalog = ModelCatalog(cards or [card()])
     built = ModelGateway(
         catalog,
@@ -100,6 +117,8 @@ def gateway(
         judge=spy,
         judge_model_id="judge",
     )
+    for run_id in ("run_1", "run_2"):
+        built.open_budget(run_id, tenant="north", budget=RunBudget())
     return built, store, spy
 
 
@@ -200,9 +219,10 @@ def test_after_a_run_read_a_label_an_uncleared_model_gets_nothing() -> None:
 @pytest.mark.parametrize(
     ("changes", "tier"),
     [
-        ({"status": ModelStatus.UNVALIDATED}, RiskTier.R2_REVERSIBLE_WRITE),
-        ({"status": ModelStatus.IN_VALIDATION}, RiskTier.R2_REVERSIBLE_WRITE),
-        ({"status": ModelStatus.RETIRED}, RiskTier.R0_INFORMATIONAL),
+        ({"validation": None}, RiskTier.R2_REVERSIBLE_WRITE),
+        ({"validation": Validation("pending", 1, "lab", date.max, date.max)},
+         RiskTier.R2_REVERSIBLE_WRITE),
+        ({"retired": True}, RiskTier.R0_INFORMATIONAL),
         ({"max_risk_tier": RiskTier.R1_INTERNAL_READ}, RiskTier.R2_REVERSIBLE_WRITE),
         ({"allowed_data_classes": frozenset({DataClass.PUBLIC})}, RiskTier.R1_INTERNAL_READ),
         ({"id": "other"}, RiskTier.R1_INTERNAL_READ),
@@ -220,7 +240,7 @@ def test_an_unfit_model_is_refused_and_sent_nothing(
 
 
 def test_an_unvalidated_model_may_still_help_with_a_read() -> None:
-    models, _, judge = gateway(card(status=ModelStatus.UNVALIDATED))
+    models, _, judge = gateway(card(validation=None))
     models.judge_for(run(RiskTier.R1_INTERNAL_READ), vault(), {}).ask("x", ASK)
     assert len(judge.sent) == 1
 
@@ -256,7 +276,9 @@ def test_a_switch_stops_the_next_question(scope: str) -> None:
         asker.ask("x", ASK)
     assert refusal.value.reason_code == "kill_switch"
     assert len(judge.sent) == 1
-    assert asker.calls == 2  # the refused one counts against the budget too
+    use = models.use("run_1")
+    assert use is not None
+    assert (use.calls, use.refused_calls) == (1, 1)  # the refused one counts too
 
 
 # -- order, evidence and failure ----------------------------------------------
@@ -315,7 +337,7 @@ def test_complete_masks_messages_and_records_both_ends() -> None:
     [
         {"agreements": frozenset()},
         {"residency": "elsewhere"},
-        {"status": ModelStatus.UNVALIDATED},
+        {"validation": None},
         {"trains_on_data": True},
     ],
 )
@@ -329,6 +351,19 @@ def test_a_weaker_fallback_is_not_used(change: dict[str, Any]) -> None:
     with pytest.raises(ModelRefused):
         models.complete(run(RiskTier.R1_INTERNAL_READ), vault(), "a", client, [], {})
     assert client.sent == []
+
+
+def test_a_stand_in_is_cleared_for_what_the_run_has_read() -> None:
+    cleared = {"permitted_labels": frozenset({"phi"})}
+    for others, asked in (("b", "c"), ["c"]), (("b",), []):
+        models, store, _ = gateway(
+            card("a", fallbacks=others), card("b"), card("c", **cleared))
+        store.off.add("model:a")
+        store.add_run_labels("run_1", frozenset({"phi"}))
+        client = SpyClient()
+        with suppress(ModelRefused):
+            models.complete(run(), vault(), "a", client, [{"content": "x"}], {})
+        assert [sent[0] for sent in client.sent] == asked
 
 
 def test_an_equal_fallback_is_used_and_named_in_evidence() -> None:
@@ -347,3 +382,107 @@ def test_a_failed_model_call_does_not_repeat_the_request() -> None:
         models.complete(run(), vault(), "writer", client, [{"content": "private words"}], {})
     assert "private" not in str(failure.value)
     assert store.types() == ["model.called", "model.refused"]
+
+
+def test_validation_has_dates_and_an_owner() -> None:
+    from dataclasses import replace
+
+    start, end = date(2025, 1, 1), date(2025, 1, 31)
+    proof = Validation("digest", 2, "reviewers", start, end)
+    checked = ModelCard("test", "1", "local", validation=proof)
+    for day in start, end:
+        assert checked.status_on(day) is ModelStatus.VALIDATED
+    for day in date(2024, 12, 31), date(2025, 2, 1):
+        assert checked.status_on(day) is ModelStatus.UNVALIDATED
+    assert replace(checked, retired=True).status_on(end) is ModelStatus.RETIRED
+    for change in [{"by": ""}, {"sample_size": 0}, {"until": date.min}, {"report_digest": ""}]:
+        with pytest.raises(ConfigurationError, match="give a report digest"):
+            replace(proof, **change)
+    with pytest.raises(ConfigurationError, match="serves=frozenset"):
+        replace(checked, serves="alias")
+
+
+@pytest.mark.parametrize("judge", [True, False])
+def test_model_changed(judge: bool) -> None:
+    name = "judge" if judge else "writer"
+    models, store, _ = gateway(card(name, serves=frozenset({"other"})))
+    with pytest.raises(ModelRefused) as error:
+        if judge:
+            models.judge_for(run(), vault(), {}).ask("x", ASK)
+        else:
+            models.complete(run(), vault(), name, SpyClient(), [], {})
+    assert error.value.reason_code == "model_changed"
+    assert "serves" in error.value.detail
+    assert store.types() == ["model.called", "model.refused"]
+    assert "done" not in store.all_text()
+    assert store.drafts[-1].protected["reason_code"] == "model_changed"
+
+
+def test_ceiling_reaches_the_client() -> None:
+    class Client:
+        def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
+            assert max_tokens == 17
+            return ModelReply("ok", served_by="known")
+
+    models, _, _ = gateway(card("writer", max_call_tokens=17, serves=frozenset({"known"})))
+    assert models.complete(run(), vault(), "writer", Client(), [], {}).text == "ok"
+
+
+def test_offline_report() -> None:
+    from tests.lint_cases.declared import CLEAN
+
+    from causeway.sdk.platform import offline_catalog
+
+    card, = offline_catalog(CLEAN()).all()
+    assert card.validation and card.validation.report_digest.startswith("sha256:")
+    assert OfflineSystemOne().model_id in card.serves
+    assert card.status is ModelStatus.VALIDATED
+
+
+def test_reply_advice_is_private() -> None:
+    class Unnamed(SpyClient):
+        def complete(
+            self, model_id: str, messages: Sequence[Mapping[str, Any]], *, max_tokens: int
+        ) -> ModelReply:
+            return ModelReply("private words")
+
+    models, store, _ = gateway(card("writer"))
+    with pytest.raises(ModelUnavailable) as caught:
+        models.complete(run(), vault(), "writer", Unnamed(), [{"content": "x"}], {})
+    advice = "model reply: say which model answered: served_by='...'"
+    assert store.drafts[-1].protected["detail"] == advice
+    assert caught.value.detail == advice
+    assert "served_by" not in str(caught.value)
+    assert "served_by" not in str(store.drafts[-1].payload)
+    assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("error", [ConfigurationError, ValueError])
+def test_client_errors_keep_only_the_type(error: type[Exception]) -> None:
+    models, store, _ = gateway(card("writer"))
+    client = SpyClient(error("private words"))
+    with pytest.raises(ModelUnavailable) as caught:
+        models.complete(run(), vault(), "writer", client, [{"content": "x"}], {})
+    assert store.drafts[-1].protected["detail"] == error.__name__
+    assert caught.value.detail == error.__name__
+    assert "private" not in str(caught.value)
+    assert caught.value.__context__ is None
+
+
+def test_recent_reads_limit_the_next_runs_model(desk: Any) -> None:
+    from guard_kit import OTHER_CLERK
+
+    first = desk.run()
+    desk.store.raise_run_class(first.run_id, DataClass.CONFIDENTIAL)
+    desk.platform.models._catalog = ModelCatalog([
+        card("low", allowed_data_classes=frozenset({DataClass.INTERNAL})),
+        card("high", allowed_data_classes=frozenset(DataClass)),
+    ])
+    client = SpyClient()
+    second = desk.run().spawn(capabilities=frozenset({"read_member"}))
+    messages = [{"role": "user", "content": "Summarise the minutes"}]
+    with pytest.raises(ModelRefused) as refused:
+        second.complete("low", client, messages)
+    assert refused.value.reason_code == "no_approved_model" and not client.sent
+    assert second.complete("high", client, messages).text == "done"
+    assert desk.run(OTHER_CLERK).complete("low", client, messages).text == "done"

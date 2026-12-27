@@ -186,3 +186,28 @@ def test_a_spent_budget_stops_the_call_before_it_is_made() -> None:
     with pytest.raises(BudgetExhausted):
         judge.ask("x", QUESTIONS)
     assert inner.calls == 0 and judge.calls == 0
+
+
+def test_only_an_explicit_promise_means_not_sent() -> None:
+    from socket import gaierror
+
+    from causeway.errors import NotSent
+
+    with pytest.raises(NotSent, match="check the endpoint") as error:
+        HostedSystemOne(client=Client(error=NotSent("private"))).ask("x", QUESTIONS)
+    assert "private" not in str(error.value) and error.value.__context__ is None
+    for failure in (ConnectionRefusedError("private"), gaierror("private"), TimeoutError(),
+                    ConnectionResetError(), ConnectionError("refused")):
+        with pytest.raises(JudgmentUnavailable) as refused:
+            HostedSystemOne(client=Client(error=failure)).ask("x", QUESTIONS)
+        assert not isinstance(refused.value, NotSent)
+
+
+def test_refusal_after_a_timeout_is_still_uncertain() -> None:
+    from causeway.errors import NotSent
+
+    failure = ConnectionRefusedError()
+    failure.__cause__ = TimeoutError()
+    with pytest.raises(JudgmentUnavailable) as error:
+        HostedSystemOne(client=Client(error=failure)).ask("x", QUESTIONS)
+    assert not isinstance(error.value, NotSent)

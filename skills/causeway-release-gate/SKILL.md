@@ -26,7 +26,7 @@ It needs `check_intake.py` (with `--app`), `check_policy.py`, `run_attacks.py`, 
 
     python <this skill>/scripts/check_release.py --app my_team.app:build \
         --results release/results --signoffs release/signoffs.json \
-        --production my_team.app:production --framework-tests ../causeway
+        --proof release.json --production my_team.app:production --framework-tests ../causeway
 
 `--production` names a function that builds the real platform. That is what checks the store,
 the keys and the models against the profile. The attacks compare it with the shipped parts too, so another
@@ -46,13 +46,17 @@ same version: some controls are proven by its own tests.
 or not everything, to try on in this app. A person confirms that the rest does not apply. A signature does not replace a check that can run.
 Never describe a missing result as "probably fine", and never round exit 3 up to a go.
 
+Compare the gate's `formerly` and `retired` entries with earlier `platform.started`
+events for this app. Check every old id, including statements. Only retire an id
+if nothing continues its work.
+
 ## Read the signatures
 
 The script checks that a sign-off is there, for this release, dated and not a promise. It cannot
 tell whether it means anything. Open each one: could somebody who was not there find the
 evidence and see that `you_must` was done? "We discussed it" is not evidence. If one is hollow,
-say so and treat its item as open. An `exception:` item is a write that nobody can undo and that
-the owner acknowledged below tier 3. Write "acknowledged by a named owner", because no key signs it.
+say so and treat its item as open. An `exception:` item records a `no_person` waiver and its end date.
+Check that the named owner still accepts the reason. Write "acknowledged by a named owner", because no key signs it.
 
 ## Only a person can decide
 
@@ -63,13 +67,20 @@ hand it over. `release/signoffs.json` looks like this, with the id from `--print
       {"item": "control:ASI01", "by": "name", "role": "Director of Claims",
        "on": "2026-12-21", "evidence": "where to look it up"}]}
 
-A changed line of code or policy, a changed bound or profile, and another version of Causeway make a
-new release id, and they sign again. The id does not cover other modules your files import, data files,
-or the systems behind the handlers. Say so when one of them changed.
+Changes to covered source, policy, bounds, profile or Causeway version require
+a new release id and new signatures. The digest follows local source imports.
+Check that `code_roots` covers modules chosen at run time. Review each text file the gate lists.
+List prompts and templates in `AppSpec.prompts` so a byte change requires new signatures.
+The id does not cover settings or the state of the systems behind the handlers. Say so when one of them changed.
 
 ## Report
 
-Verdict in the first line. Then what stops it, then the conditions with who signs, then the
+Read the gate proof for the exact build. Report "handlers not run" unless the proof records
+a passing adapter run on the test system. Conformance alone substitutes handlers.
+Check for different store and platform clocks before a deletion drill.
+An inconclusive amount check needs a payable sample. For a subject-only lookup,
+check the returned subject and access rules. There is no separate record to swap.
+
+Verdict and scope in the first line. Then what stops it, then the conditions with who signs, then the
 control table. Keep `yours to do` rows visible: software does not do them. Write "supports" or
-"enforces". Never write that the app is compliant with a law: that is a judgement about the
-organisation.
+"enforces". Whether the organisation meets a law is a separate judgement.

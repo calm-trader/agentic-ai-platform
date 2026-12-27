@@ -1,7 +1,18 @@
 # All pages
 
-Causeway lets AI agents act in regulated work through a gate that people control. Pick a level or a
-task. Each page says who it is for and links up and down.
+| Start here | What to look for |
+|---|---|
+| [Try the clinic](../README.md#try-a-refusal) | A physician asks to change a dose and gets a refusal |
+| [Start a project](guides/quickstart.md) | Pick a sector and follow an approval |
+| [Check the boundaries](how-it-works/what-cannot-go-wrong.md) | What the interface rules out, what the guard refuses and what can still happen |
+| [Read the cases](known-failures.md) | Which failures a guard could have stopped |
+| [Review the design](decisions/README.md) | Why the guard owns the facts and why a timeout stays open |
+| [Read the attacks](what-the-security-team-found.md) | What reviewers broke and which assumptions remain |
+
+Causeway is a Python framework for teams giving agents access to records,
+payments and communication channels. It controls requests that pass through
+the guard. It cannot isolate hostile Python code or decide whether a
+permitted action is wise.
 
 ## By level, from the idea to the detail
 
@@ -24,9 +35,11 @@ task. Each page says who it is for and links up and down.
 |---|---|
 | Run it | [Quickstart](guides/quickstart.md) |
 | Add an action | [Build your first capability](guides/build-a-capability.md) |
-| Let small amounts through, ask for large ones, forbid one action | [A threshold, an undo and a never](guides/a-threshold-an-undo-and-a-never.md) |
+| Reply with fixed words, a receipt, a quotation or reviewed prose | [Say something to a customer](guides/say-something-to-a-customer.md) |
+| Set a dated exception, keep a threshold and forbid one action | [A threshold, an undo and a never](guides/a-threshold-an-undo-and-a-never.md) |
 | Say who may do what | [Write a policy pack](guides/write-a-policy-pack.md) |
 | Connect a database, keys, a model or an agent | [Connect your systems](guides/connect-your-systems.md) |
+| Know what the framework does not do | [What stays your job](guides/what-stays-your-job.md) |
 | Go live | [Take it to production](guides/take-it-to-production.md) |
 | Answer my regulator | [Map to your regulator](guides/map-to-your-regulator.md) |
 | Give an auditor evidence they can check alone | [Hand evidence to an auditor](guides/hand-evidence-to-an-auditor.md) |
@@ -45,7 +58,12 @@ it.
 
 ## To judge it
 
-[Threat model](threat-model.md) · [What the first version got
+[Why the mistakes happened, and the rules that follow](why-the-mistakes-happened.md)
+
+[What the self-improvement loop found in rounds 1 and 2](what-the-self-improvement-loop-found.md)
+
+[Threat model](threat-model.md) · [Reported failures, and where Causeway stops
+them](known-failures.md) · [What the first version got
 wrong](what-the-first-version-got-wrong.md) · [What the second attack
 found](what-the-second-attack-found.md) · [What the security team
 found](what-the-security-team-found.md) · [Decisions, and what they
@@ -67,6 +85,5 @@ code disagree about the steps or the states.
 
 ## How these pages stay true
 
-[`docs/tools/facts.py`](tools/facts.py) fills in the counts and runs the examples. Run
-`python docs/tools/facts.py` after a change. [`tests/test_docs.py`](../tests/test_docs.py) fails if a
+[`docs/tools/facts.py`](tools/facts.py) fills in the counts and runs the examples. [`tests/test_docs.py`](../tests/test_docs.py) fails if a
 page is out of date, a link is dead, or a page names something that does not exist.

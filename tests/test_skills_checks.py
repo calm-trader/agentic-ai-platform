@@ -160,7 +160,7 @@ def test_a_fact_counts_only_for_a_purpose_the_app_is_allowed(
 
 
 def test_an_approver_who_is_only_sometimes_asked_has_to_be_written_down(desk: Path) -> None:
-    reads = '            outputs=(OutputSpec("claim_status"),'
+    reads = '            outputs=(OutputSpec("claim_status", OPEN),'
     change(desk, CODE, reads, f"            approval=supervisor,\n{reads}")
     page = (desk / "intake.toml").read_text()
     named = page.replace("approved_by = []", 'approved_by = ["claims_supervisor"]', 1)
@@ -172,6 +172,14 @@ def test_an_approver_who_is_only_sometimes_asked_has_to_be_written_down(desk: Pa
     answer = intake(desk, *APP_OPTION)
     assert answer.code == 0
     assert "INTAKE-SOMETIMES" in problems(answer) and "after an emergency" in problems(answer)
+
+
+def test_a_prohibited_read_changes_nothing(desk: Path) -> None:
+    change(desk, "intake.toml", 'touches = ["right"]', 'touches = ["nothing"]')
+    assert intake(desk).code == 0
+    change(desk, "intake.toml", 'id = "claim.refuse"\ntouches = ["nothing"]',
+           'id = "claim.refuse"\ntouches = ["nothing", "right"]')
+    assert "INTAKE-TIER" in intake(desk).blocking
 
 
 def test_from_tier_three_a_person_is_never_asked_only_sometimes(desk: Path) -> None:
@@ -187,16 +195,21 @@ def test_a_moment_with_nobody_to_ask_blocks(desk: Path) -> None:
 
 
 def test_a_limit_that_is_gone_no_longer_stops_anything(desk: Path) -> None:
-    change(desk, CODE, "            max_amount=Decimal(500),\n", "")
-    change(
-        desk,
-        CODE,
-        "            limits=(Limit(LimitScope.SUBJECT, timedelta(days=30), "
-        "max_amount=Decimal(1000)),),\n",
-        "",
-    )
+    change(desk, "intake.toml", "limit:claim.pay", "limit:claim.share")
     answer = intake(desk, *APP_OPTION)
     assert "INTAKE-NOT-STOPPED" in answer.blocking
+
+
+def test_a_payment_that_lost_its_total_is_refused_at_registration(desk: Path) -> None:
+    change(
+        desk, CODE,
+        "                Limit(LimitScope.RESOURCE, timedelta(days=365), "
+        "max_amount=Decimal(1500)),\n",
+        "",
+    )
+    answer = capability(desk)
+    assert answer.blocking == {"REGISTRATION"}
+    assert "money needs a total for each claim_id" in problems(answer)
 
 
 # -- build -----------------------------------------------------------------------
@@ -212,6 +225,12 @@ def test_a_registration_that_is_refused_blocks(desk: Path) -> None:
 def test_a_reconciler_with_one_answer_blocks(desk: Path) -> None:
     change(desk, CODE, "return str(key) in office.payments", "return None")
     assert capability(desk).blocking == {"FIXED-ANSWER"}
+
+
+def test_a_record_for_a_call_that_never_ran_blocks(desk: Path) -> None:
+    change(desk, CODE, "return str(key) in office.payments",
+           "return CapabilityResult(external_ref=str(key))")
+    assert "CONFIRMS-NOTHING" in capability(desk, "claim.pay", "--probe").blocking
 
 
 def test_a_preview_that_repeats_the_agent_blocks(desk: Path) -> None:
@@ -232,7 +251,7 @@ def test_a_receiver_policy_cannot_see_blocks(desk: Path) -> None:
         'ArgumentSpec("amount", ArgumentType.DECIMAL, "US dollars to pay"),',
         'ArgumentSpec("amount", ArgumentType.DECIMAL, "US dollars to pay"),\n'
         '                ArgumentSpec("payee_account", ArgumentType.STRING, "To", '
-        'pattern=r"[0-9]{8}"),',
+        'pattern=r"A-[0-9]{8}"),',
     )
     assert capability(desk).blocking == {"UNBOUND"}
 
@@ -422,8 +441,8 @@ def test_skipping_conformance_is_never_a_pass(desk: Path) -> None:
         ),
         (
             CODE,
-            "            limits=(Limit(LimitScope.SUBJECT, timedelta(days=30), "
-            "max_amount=Decimal(1000)),),\n",
+            "                Limit(LimitScope.SUBJECT, timedelta(days=30), "
+            "max_amount=Decimal(1000)),\n",
             "",
             "test_two_payments",
         ),
@@ -571,7 +590,7 @@ def test_a_changed_bound_or_profile_is_another_release(
     needs = replace(needs, durable_store=not needs.durable_store)
     changed = [
         with_first(max_amount=(first.max_amount or 0) + 1),
-        with_first(limits=()),
+        with_first(limits=first.limits[1:]),
         with_profile(labels=loose),
         with_profile(labels=LabelScheme(labels.all())),
         with_profile(requirements=needs),
@@ -702,6 +721,18 @@ def test_reading_protected_detail_needs_a_reader_and_a_reason(
     assert {e.action_id for e in reads} == {action}  # nothing about the other actions of the run
 
 
+def _check_open_story(story: str) -> None:
+    assert not re.search(r"\b120\b", story)
+    for value in ("PH-1001", "CL-900001", "R. Example", "Water damage"):
+        assert value not in story
+
+
+def test_open_amount() -> None:
+    _check_open_story("sha256:ab120cd act_120Z")
+    with pytest.raises(AssertionError):
+        _check_open_story("'amount': '120'")
+
+
 def test_the_open_story_shows_no_protected_value_and_changes_nothing(
     incident: tuple[Path, str], open_store: Callable[[Path], SqliteStore]
 ) -> None:
@@ -710,8 +741,7 @@ def test_the_open_story_shows_no_protected_value_and_changes_nothing(
     before = store.head()
     answer = replay(folder, "--store", "evidence.db", "--action", action)
     assert store.head() == before
-    for value in ("PH-1001", "CL-900001", "120", "R. Example", "Water damage"):
-        assert value not in answer.out.replace(action, "")
+    _check_open_story(answer.out.replace(action, ""))
     assert "officer.two accessed claim.read" in answer.out  # another run, same person
     assert store.switched_off(["capability:claim.pay"]) is None
 
@@ -746,3 +776,223 @@ def test_a_case_that_assumes_an_unknown_name_is_not_checked(desk: Path, kind: st
     file.write_text(json.dumps(table))
     answer = policy(desk)
     assert answer.code == 2 and "claimant_macthes" in answer.err
+
+
+def test_capability_review_checks_the_agreed_effect(desk: Path) -> None:
+    change(desk, "intake.toml", 'touches = ["money"]', 'touches = ["record"]')
+    answer = capability(desk)
+    assert answer.blocking == {"TOUCHES"}
+    assert "money" in problems(answer) and "record" in problems(answer)
+
+
+def test_intake_asks_what_people_are_told(desk: Path) -> None:
+    page = desk / "intake.toml"
+    lines = page.read_text().splitlines(True)
+    page.write_text("".join(s for s in lines if not s.startswith("words =")))
+    assert "use_case.words" in problems(intake(desk))
+
+
+def test_a_gate_says_whether_handlers_ran(desk: Path) -> None:
+    assert "handlers not run" in gate(desk).out
+
+
+def test_the_gate_refuses_a_missing_proof(desk: Path) -> None:
+    answer = gate(desk, "--proof", "missing.json")
+    assert "PROOF" in answer.blocking
+    assert "release.json" in problems(answer)
+
+
+def test_policy_review_finds_a_bare_payment(desk: Path) -> None:
+    waiver = {
+        "id": "W-1", "capability": "claim.pay", "owner": "Director of Claims",
+        "reason": "Use the amount on the approved invoice.", "until": "2027-06-30",
+    }
+    change(desk, PACK, '"rules":', f'"no_person": [{json.dumps(waiver)}], "rules":')
+    answer = policy(desk)
+    assert "UNGROUNDED" in answer.blocking
+    assert "covers_amount" in problems(answer)
+    assert "Director of Claims" in answer.out and "2027-06-30" in answer.out
+
+
+def test_the_claims_desk_reviews_statements_and_case_notes(desk: Path) -> None:
+    for name in ("say.paid", "memory.keep"):
+        answer = capability(desk, name)
+        assert answer.code == 0, answer.err + answer.out
+    change(desk, "intake.toml", 'when = "done"', 'when = "waiting"')
+    assert "say.paid].when" in problems(intake(desk, *APP_OPTION))
+    change(desk, "intake.toml", 'touches = ["record"]', 'touches = ["message"]')
+    assert capability(desk, "memory.keep").blocking == {"TOUCHES"}
+
+
+def test_payment_words_need_a_policy_rule(desk: Path) -> None:
+    pack = json.loads((desk / PACK).read_text())
+    pack["rules"] = [rule for rule in pack["rules"] if rule["id"] != "confirm-payment"]
+    (desk / PACK).write_text(json.dumps(pack))
+    answer = policy(desk)
+    assert answer.blocking == {"NO-ALLOW"}
+    assert "Allow say.paid for the intended role and purpose" in answer.out
+
+
+def test_a_statement_cannot_hide_the_wrong_refusal(desk: Path) -> None:
+    change(desk, "policy_cases.json", '"no_such_action"', '"wrong_outcome"')
+    answer = policy(desk)
+    assert answer.blocking == {"CASE-FAILED"}
+    assert "no_such_action" in problems(answer)
+
+
+def test_a_lasting_note_needs_both_policy_cases(desk: Path) -> None:
+    path = desk / "policy_cases.json"
+    cases = json.loads(path.read_text())
+    path.write_text(json.dumps([case for case in cases if case["capability"] != "memory.keep"]))
+    answer = policy(desk)
+    assert answer.blocking == {"CASE-MISSING"}
+    assert "memory.keep" in problems(answer)
+
+
+def test_a_missing_action_case_must_reach_the_record_check(desk: Path) -> None:
+    change(desk, "policy_cases.json", 'act_' + '0' * 26, 'bad')
+    change(desk, "policy_cases.json", '"no_such_action"', '"validation_failed"')
+    answer = policy(desk)
+    assert "CASE-MISSING" in answer.blocking
+    assert "no_such_action" in problems(answer)
+
+
+def test_a_bare_note_blocks_before_the_app_is_written(desk: Path) -> None:
+    change(
+        desk, "intake.toml",
+        'facts = ["claimant_matches"]\napproved_by = []\nundo = "memory.forget"',
+        'facts = []\napproved_by = []\nundo = "memory.forget"',
+    )
+    answer = intake(desk)
+    assert "INTAKE-GAP" in answer.blocking
+    assert "memory.keep" in problems(answer)
+
+
+@pytest.mark.parametrize("value", [None, False, 20260101, ["name"], {"name": "A"}, "  "])
+def test_only_text_can_sign(release: ModuleType, value: object) -> None:
+    entry = {"by": "A", "role": "B", "on": "2026-12-01", "evidence": "File 12"}
+    for field in entry:
+        assert release.faulty(entry | {field: value}), field
+
+
+@pytest.mark.parametrize("field", ["accepted_by", "reason"])
+def test_only_text_accepts_widening(tmp_path: Path, field: str) -> None:
+    folder = build("causeway-policy-review", "case-1", tmp_path)
+    path = "rules[share-claim].facts[share_consent_on_file].max_age"
+    for value in (None, True, 42, [], {}, " "):
+        record = {
+            "from": load_pack(folder / "policy.previous.json").artifact_digest,
+            "to": load_pack(folder / PACK).artifact_digest,
+            "accepted_by": value if field == "accepted_by" else "Director of Claims",
+            "widenings": [{"path": path, "reason": value if field == "reason" else "Reviewed"}],
+        }
+        (folder / "accepted.json").write_text(json.dumps(record))
+        answer = policy(folder, "--old", "policy.previous.json", "--accepted", "accepted.json")
+        assert answer.code == (2 if field == "accepted_by" else 1), value
+
+
+def test_a_blank_approver_is_not_a_name(desk: Path) -> None:
+    change(desk, "intake.toml", '["claims_supervisor"]', '[" "]')
+    assert "INTAKE-GAP" in intake(desk).blocking
+
+
+@pytest.mark.parametrize("field", ["name", "reason"])
+def test_policy_cases_cannot_claim_null_text(desk: Path, field: str) -> None:
+    path = desk / "policy_cases.json"
+    table = json.loads(path.read_text())
+    table[1][field] = None
+    path.write_text(json.dumps(table))
+    assert policy(desk).code == 2
+
+
+def test_cases_do_not_spend_each_others_daily_limit(desk: Path) -> None:
+    change(desk, "claims_desk/app.py", "    return AppSpec(",
+           "    from causeway.sdk.app import Daily\n    return AppSpec(daily=Daily(runs=1),")
+    answer = policy(desk)
+    assert answer.code == 0, answer.out
+
+
+def test_an_uncollected_attack_cannot_borrow_a_pass(desk: Path) -> None:
+    file = desk / ATTACKS
+    file.write_text(file.read_text() + '''
+def test_two_payments_do_not_pass_the_monthly_total():
+    """Claim: a different claim
+    Refuted if: another action ran
+    Seen failing: removed the guard
+    """
+    assert True
+''')
+    answer = falsify(desk, "--skip-conformance")
+    assert "same test name" in problems(answer)
+
+
+def test_a_partly_tried_control_needs_confirmation(release: ModuleType) -> None:
+    rows = [
+        {"check": "X", "status": "pass", "detail": "tried"},
+        {"check": "X", "status": "not_applicable", "detail": "not tested: no valid sample"},
+    ]
+    assert release.by_check(rows)["X"] == release.PARTLY
+
+
+def test_a_refusal_must_name_its_reason(desk: Path) -> None:
+    path = desk / "policy_cases.json"
+    table = json.loads(path.read_text())
+    del table[1]["reason"]
+    table[1]["arguments"]["claim_id"] = 7
+    path.write_text(json.dumps(table))
+    answer = policy(desk)
+    assert answer.code == 2 and "reason" in answer.err
+
+
+def test_an_empty_name_cannot_acknowledge_a_waiver(release: ModuleType) -> None:
+    from apps.client_service.app import build as bank
+
+    app = bank()
+    waiver = next(w for pack in app.domain_packs for w in pack.no_person)
+    entry = {"capability": waiver.capability, "waiver": waiver.id,
+             "acknowledged_by": None, "version": "1"}
+    rows = list(release.waiver_conditions(app, [entry]))
+    assert all("named owner" not in row.what for row in rows)
+    assert any(row.item == f"waiver:no_person:{waiver.capability}" for row in rows)
+
+
+def test_policy_review_ignores_unreachable_facts(desk: Path) -> None:
+    old = '    {\n      "id": "large-payment-login",'
+    rule = EXTRA_RULE.format(purpose="research").replace("claim_is_approved", "research_consent")
+    change(desk, PACK, old, rule)
+    report = policy(desk)
+    assert not report.blocking, problems(report)
+
+
+def test_review_names_both_paths(desk: Path) -> None:
+    old = '    {\n      "id": "large-payment-login",'
+    rule = EXTRA_RULE.format(purpose="claims_handling").replace("claim_is_approved", "signed")
+    change(desk, PACK, old, rule.replace('"facts":', '"unless": {"name": "exempt"}, "facts":'))
+    report = check("causeway-policy-review", "check_policy.py", desk, *APP_OPTION, "--json")
+    assert "NO-SUPPLIER" in report.blocking
+    assert "signed" in report.out and "or" in report.out and "exempt" in report.out
+
+
+def test_incident_counts_the_landed_items(monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.errors import OutcomeUnknown
+    from causeway.evidence import reconstruct
+    from causeway.stores import MemoryStore
+    from guard_kit import Desk, fields_only, raising
+    from test_guard_items import ASK, Loans
+
+    monkeypatch.syspath_prepend(str(SKILLS / "causeway-incident-replay" / "scripts"))
+    monkeypatch.delitem(sys.modules, "_support", raising=False)
+    monkeypatch.delitem(sys.modules, "replay", raising=False)
+    try:
+        script = importlib.import_module("replay")
+    finally:
+        sys.modules.pop("_support", None)
+        sys.modules.pop("replay", None)
+    loans = Loans()
+    desk = Desk(MemoryStore(), loans, change=fields_only("lend_tool", loans.batch))
+    loans.after = raising(TimeoutError())
+    run = desk.run()
+    with pytest.raises(OutcomeUnknown):
+        run.act("lend_tool", ASK, key="loan")
+    result, = script.settled(desk.platform, reconstruct(desk.store, run.run_id), None)
+    assert "1 of 3" in result.problem

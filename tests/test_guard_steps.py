@@ -19,16 +19,28 @@ import pytest
 
 from causeway.contracts.action import ResultClass
 from causeway.contracts.delegation import BreakGlass
+from causeway.contracts.facts import Fact, FactRequest
 from causeway.contracts.human import DecisionOutcome, Vote
+from causeway.contracts.identity import DataClass
+from causeway.contracts.policy import Obligation
 from causeway.contracts.store import ActionStatus
-from causeway.errors import ApprovalRequired, CausewayError, ContractViolation, PolicyDenied
+from causeway.errors import (
+    ApprovalRequired,
+    CausewayError,
+    ConfigurationError,
+    ContractViolation,
+    PolicyDenied,
+)
 from causeway.evidence import events
 from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS
 from causeway.policy.pack import Rule, RuleEffect
-from causeway.sdk import AgentRun
+from causeway.protect import check_egress
+from causeway.registry.capability import ArgumentSpec, ArgumentType, Capability, CapabilityResult
+from causeway.sdk import AgentRun, Platform
 from causeway.stores import codec
 from guard_kit import (
     AUDITOR,
+    CLERK,
     LEAD,
     LEND,
     MOVE,
@@ -38,7 +50,10 @@ from guard_kit import (
     REFUND,
     SECOND_LEAD,
     SELL,
+    WORKLOAD,
     Desk,
+    ToolLibrary,
+    fields_only,
     raising,
 )
 
@@ -208,6 +223,19 @@ def a_reader_gets_the_permitted_answer(desk: Desk) -> bool:
     return output.get("tools_out") == 2 and str(output.get("name", "")).startswith("[PERSONAL:")
 
 
+def no_statement_without_a_resolver(desk: Desk) -> bool:
+    object.__setattr__(desk.guard._registry.get("send_notice"), "compiled", True)
+    error_of(lambda: desk.run().act("send_notice", NOTICE, key="k"))
+    return not desk.store.actions()
+
+
+def a_wrong_record_is_not_released(desk: Desk) -> bool:
+    cap = desk.guard._registry.get("read_member")
+    wrong = CapabilityResult({"tools_out": 2}, subject="M-2002", tenant="brook-street")
+    object.__setattr__(cap, "handler", lambda i, g: wrong)
+    return error_of(lambda: desk.run().act("read_member", READ)) is not None
+
+
 PROBES: dict[str, Probe] = {
     "verify_delegation": forged_envelope_touches_nothing,
     "find_capability": lends,
@@ -216,6 +244,7 @@ PROBES: dict[str, Probe] = {
     "normalise_arguments": invented_argument_is_refused,
     "derive_intent": lends,
     "match_subject": other_members_name_is_never_filed,
+    "resolve_statement": no_statement_without_a_resolver,
     "check_labels": phone_number_in_a_remark_is_refused,
     "require_key": no_key_stops_before_the_members_system,
     "answer_repeat": retry_gets_the_first_receipt,
@@ -235,6 +264,7 @@ PROBES: dict[str, Probe] = {
     "open_emergency_review": an_emergency_is_reviewed,
     "commit_start": the_start_is_on_record_first,
     "run_handler": lends,
+    "check_result": a_wrong_record_is_not_released,
     "verify_effect": unconfirmed_is_not_success,
     "release_output": a_reader_gets_the_permitted_answer,
     "record_outcome": lends,
@@ -328,7 +358,7 @@ def test_tokens_from_another_run_mean_nothing(desk: Desk) -> None:
     name = desk.run().act("read_member", READ).output["name"]
     move = {**MOVE, "address": f"care of {name}"}
     assert desk.refused(lambda: desk.run().act("change_address", move, key="k")) == (
-        "validation_failed"
+        "token_expired"
     )
 
 
@@ -363,7 +393,7 @@ def test_a_rule_can_narrow_the_fields(store: Any) -> None:
 
 
 def test_what_a_model_read_in_clear_cannot_leave(store: Any) -> None:
-    """The offline judge's card permits the label, so this agent sees names in clear."""
+    """The label still requires redaction when the card permits it."""
     desk = Desk(store, agent_model="offline-judge")
     rule_free = desk.run()
     # The label itself asks for redaction, so even a cleared agent gets a token...
@@ -423,11 +453,11 @@ def reviews(desk: Desk) -> list[str]:
 
 
 @pytest.mark.parametrize("how", ["fail_before", "fail_after"])
-@pytest.mark.parametrize("turn", [1, 2, 3])
+@pytest.mark.parametrize("turn", [1, 2])
 def test_one_emergency_has_one_review_however_often_it_is_tried(
     desk: Desk, how: str, turn: int
 ) -> None:
-    """The review, its event and the start are three writes, and each may fail first."""
+    """The review with its event is one write and the start is another. Each may fail."""
     _, pause = emergency(desk)
     setattr(desk.store, how, desk.store.writes + turn)
     with pytest.raises(PolicyDenied):
@@ -510,3 +540,427 @@ def test_a_late_vote_on_an_ordinary_action_is_refused(desk: Desk) -> None:
     desk.wait(hours=5)
     with pytest.raises(ContractViolation, match="closed"):
         desk.vote(pause.approval_id)
+
+
+class Words:
+    def __init__(self) -> None:
+        self.text = "Your tool is ready."
+        self.calls = 0
+
+    def resolve(self, intent: Any, *, now: Any) -> str:
+        self.calls += 1
+        return self.text
+
+
+def statement(store: Any) -> tuple[Desk, Words]:
+    # The compiler supplies the flag and resolver. A separate rule asks for review.
+    ask = Rule(
+        "read-it", RuleEffect.REQUIRE, capabilities=frozenset({"send_notice"}),
+        obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL}),
+    )
+    from causeway.registry.capability import OPEN, OutputSpec
+
+    def reply(cap: Capability) -> Capability:
+        return replace(cap, outputs=(OutputSpec("text", OPEN),))
+
+    desk = Desk(store, rules=(ask,), change=fields_only("send_notice", reply))
+    cap = desk.guard._registry.get("send_notice")
+    object.__setattr__(cap, "compiled", True)
+    words = Words()
+    desk.guard._statements = words
+    return desk, words
+
+
+def test_the_statement_is_the_preview(store: Any) -> None:
+    desk, words = statement(store)
+    _, pause = desk.approved("send_notice", NOTICE)
+    item, _, _ = desk.store.approval(pause.approval_id)
+    assert item.packet.preview == {"text": words.text}
+    desk.resume(pause)
+    assert desk.library.grants[0].preview == item.packet.preview
+    assert words.calls == 2 and desk.judge.calls == 0
+
+
+def test_the_statement_is_resolved_again(store: Any) -> None:
+    desk, words = statement(store)
+    _, pause = desk.approved("send_notice", NOTICE)
+    words.text = "Your tool is no longer available."
+    assert desk.refused(lambda: desk.resume(pause)) == "stale_preview"
+    assert desk.status(pause.action_id) is ActionStatus.STALE
+
+
+def references(cap: Capability) -> Capability:
+    refs = ArgumentSpec(
+        "refs", ArgumentType.STRING_LIST, "Sources", pattern=r"S-[0-9]", resolves="source.exists"
+    )
+    return replace(cap, arguments=(*cap.arguments, refs))
+
+
+class Sources(ToolLibrary):
+    def __init__(self) -> None:
+        super().__init__()
+        self.facts["source.exists"] = True
+        self.looked_up: list[str | None] = []
+        self.missing: str | None = None
+
+    def fetch(self, request: FactRequest) -> Fact | None:
+        if request.name == "source.exists":
+            self.looked_up.append(request.resource)
+            if request.resource == self.missing:
+                return None
+        return super().fetch(request)
+
+
+def test_reference_unresolved(store: Any) -> None:
+    library = Sources()
+    library.missing = "S-2"
+    desk = Desk(store, library, change=fields_only("lend_tool", references))
+    args = {**LEND, "refs": ["S-1", "S-2"]}
+    assert desk.refused(lambda: desk.run().act("lend_tool", args, key="k")) == (
+        "reference_unresolved"
+    )
+    assert library.looked_up == ["S-1", "S-2"]
+    assert desk.judge.calls == desk.broker.minted == 0
+
+
+def test_reference_checked_after_a_wait(store: Any) -> None:
+    library = Sources()
+    desk = Desk(store, library, change=fields_only("send_notice", references))
+    _, pause = desk.approved("send_notice", {**NOTICE, "refs": ["S-1"]})
+    library.missing = "S-1"
+    assert desk.refused(lambda: desk.resume(pause)) == "reference_unresolved"
+    assert library.looked_up == ["S-1", "S-1"]
+
+
+def test_reference_needs_a_provider(store: Any) -> None:
+    with pytest.raises(ConfigurationError, match=r"source\.exists.*register a fact provider"):
+        Desk(store, change=fields_only("lend_tool", references))
+
+
+def test_another_apps_key_cannot_suppress_an_action(desk: Desk) -> None:
+    first = desk.run().act("lend_tool", LEND, key="loan")
+    other = Platform.build(
+        replace(desk.platform.spec, name="other_library"),
+        shares_store_with=frozenset({desk.platform.spec.name}),
+        signer=desk.platform.signer, store=desk.store, clock=lambda: desk.now,
+    )
+    run = other.begin(
+        principal=CLERK, workload=WORKLOAD, purpose="lending", subject="M-1001",
+        capabilities=frozenset({"lend_tool"}),
+    )
+    second = run.act("lend_tool", LEND, key="loan")
+    assert second.idempotency_key != first.idempotency_key
+    assert desk.library.did("lend_tool") == 2
+
+
+def test_marks_are_read_when_the_arguments_are_fixed(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from causeway.gateway import transaction_guard
+
+    seen = []
+    marks = []
+    monkeypatch.setattr(desk.store, "_clock", lambda: desk.now)
+    run = desk.run()
+    prior = desk.run()
+    desk.store.add_run_labels(prior.run_id, frozenset({"personal"}))
+    desk.store.raise_run_class(prior.run_id, DataClass.REGULATED)
+    prior.end()
+    desk.wait(seconds=5)
+    desk.store.raise_run_class(run.run_id, DataClass.INTERNAL)
+
+    lookup = desk.store.marks_since
+
+    def earlier(*args: Any) -> Any:
+        marks.append(args)
+        return lookup(*args)
+
+    def observe(*args: Any) -> None:
+        seen.append(args[-2:])
+        check_egress(*args)
+
+    monkeypatch.setattr(desk.store, "marks_since", earlier)
+    monkeypatch.setattr(transaction_guard, "check_egress", observe)
+    assert desk.refused(lambda: run.act("send_notice", NOTICE, key="k")) == (
+        "egress_run_label_refused"
+    )
+    subject = events.subject_ref(desk.platform.signer, tenant=CLERK.tenant, subject="M-1001")
+    assert marks == [(CLERK.tenant, CLERK.id, subject, desk.now - timedelta(hours=24))]
+    assert seen == [(frozenset({"personal"}), DataClass.REGULATED)]
+    assert not desk.store.add_run_labels(run.run_id, frozenset())
+
+
+def test_an_agent_note_may_hold_no_link(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.gateway import transaction_guard
+    from causeway.protect import Detection, Detector
+
+    # WP4 supplies the detector.
+    def detect(text: str) -> tuple[Detection, ...]:
+        return (Detection(Detector.LINK, 0, len(text)),)
+
+    monkeypatch.setattr(transaction_guard, "detect", detect, raising=False)
+    assert desk.refused(lambda: desk.run().act(
+        "send_notice", NOTICE, key="k", note="https://outside.invalid"
+    )) == "link_not_allowed"
+    assert not desk.store.approvals()
+
+
+def test_a_read_marks_the_run_before_it_returns(store: Any) -> None:
+    from test_guard_obligations import plain_profile
+
+    desk = Desk(store, profile=plain_profile(), agent_model="offline-judge")
+    run = desk.run()
+    original = store.move_action
+    marks = []
+
+    def move(*args: Any, **how: Any) -> Any:
+        if how["to"] is ActionStatus.SUCCEEDED:
+            marks.append(store.add_run_labels(run.run_id, frozenset()))
+        return original(*args, **how)
+
+    store.move_action = move
+    answer = run.act("read_member", READ)
+    assert answer.output["email"] == "wil@example.org"
+    assert marks == [frozenset({"personal"})]
+
+
+@pytest.mark.parametrize("fault", ["wrong_question", "expired", "no"])
+def test_a_reference_must_still_hold_at_start(store: Any, fault: str) -> None:
+    class Changed(Sources):
+        def fetch(self, request: FactRequest) -> Fact | None:
+            fact = super().fetch(request)
+            if request.name != "source.exists" or fact is None:
+                return fact
+            if fault == "wrong_question":
+                return replace(fact, request_digest=replace(request, resource="S-2").digest)
+            if fault == "no":
+                return replace(fact, holds=False)
+            return replace(fact, expires_at=request.at + timedelta(seconds=1))
+
+    desk = Desk(store, Changed(), change=fields_only("lend_tool", references))
+    desk.broker.when_asked = lambda: desk.wait(seconds=1)
+    args = {**LEND, "refs": ["S-1"]}
+    reason = desk.refused(lambda: desk.run().act("lend_tool", args, key="k"))
+    assert reason == ("fact_unavailable" if fault == "expired" else "reference_unresolved")
+    assert not desk.events(events.ACTION_STARTED)
+
+
+def test_search_marks(store: Any) -> None:
+    from causeway.registry import Text
+
+    def search(cap: Capability) -> Capability:
+        query = ArgumentSpec("q", ArgumentType.STRING, "Query",
+                             text=Text.SEARCH_WORDS, max_length=200)
+        return replace(cap, arguments=(*cap.arguments, query), destinations={"search"})
+
+    desk = Desk(store, change=fields_only("read_member", search))
+    run = desk.run()
+    store.raise_run_class(run.run_id, DataClass.CONFIDENTIAL)
+    assert desk.refused(lambda: run.act("read_member", {**READ, "q": "words"})) == (
+        "egress_class_refused"
+    )
+    assert not desk.library.grants
+
+
+def test_key_in_id(store: Any) -> None:
+    def tagged(cap: Capability) -> Capability:
+        tag = ArgumentSpec("tag", ArgumentType.STRING_LIST, "Tag", pattern=r"X-[\w-]{1,40}")
+        return replace(cap, arguments=(*cap.arguments, tag))
+
+    desk = Desk(store, change=fields_only("lend_tool", tagged))
+    run = desk.run()
+    args = dict(LEND, tag=["X-sk-abcdefghijklmnop1234"])
+    assert desk.refused(lambda: run.act("lend_tool", args, key="tag")) == "label_not_storable"
+    assert run.act("lend_tool", dict(LEND, tag=["X-4111111111111111"]), key="card").verified
+
+
+@pytest.mark.parametrize("review", [False, True])
+def test_a_reversible_record_needs_a_rule_to_review_prose(store: Any, review: bool) -> None:
+    args = dict(LEND, remark="The manager promised a full refund.")
+    ask = Rule("review", RuleEffect.REQUIRE, capabilities=frozenset({"lend_tool"}),
+               obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL}))
+    desk = Desk(store, rules=(ask,) if review else ())
+    if review:
+        _, pause = desk.waiting("lend_tool", args)
+        assert store.approval(pause.approval_id)[0].packet.arguments["remark"] == args["remark"]
+        assert not desk.library.landed
+    else:
+        assert desk.run().act("lend_tool", args, key="ordinary").verified
+        assert not desk.queue()
+
+
+def test_a_bound_amount_can_have_a_floor(store: Any) -> None:
+    def floor(cap: Capability) -> Capability:
+        member, amount = cap.arguments
+        return replace(cap, arguments=(member, replace(amount, minimum=5, maximum=60)))
+
+    desk = Desk(store, change=fields_only("refund_deposit", floor))
+    run = desk.run()
+    below = dict(REFUND, amount="0.01")
+    assert desk.refused(lambda: run.act("refund_deposit", below, key="low")) == "validation_failed"
+    assert not desk.queue()
+    _, pause = desk.waiting(run=run, arguments=dict(REFUND, amount="5"))
+    packet = store.approval(pause.approval_id)[0].packet
+    assert packet.bounds["amount"] == "minimum=5 maximum=60"
+
+
+def test_packet_bounds(store: Any) -> None:
+    ask = Rule("review", RuleEffect.REQUIRE, capabilities=frozenset({"lend_tool"}),
+               obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL}))
+    desk = Desk(store, rules=(ask,))
+    _, pause = desk.waiting("lend_tool", LEND)
+    packet = store.approval(pause.approval_id)[0].packet
+    assert packet.preview == {}
+    assert packet.bounds["days"] == "minimum=1 maximum=365"
+
+
+def test_binding_a_message_resource_still_requires_review(store: Any) -> None:
+    def retractable(cap: Capability) -> Capability:
+        return replace(cap, bindings=replace(cap.bindings, resource="letter_id"),
+                       irreversible=False, compensation_capability="take_back")
+
+    desk = Desk(store, change=fields_only("send_notice", retractable))
+    _, pause = desk.waiting("send_notice", NOTICE)
+    assert not desk.library.landed
+    packet = store.approval(pause.approval_id)[0].packet
+    assert packet.arguments["letter_id"] == NOTICE["letter_id"]
+
+
+def test_message_with_retraction(store: Any) -> None:
+    def retractable(cap: Capability) -> Capability:
+        account = ArgumentSpec("account", ArgumentType.STRING, "Where to pay",
+                               pattern=r"[A-Z]{2}\d{2}[A-Z0-9]{10,30}")
+        return replace(cap, arguments=(*cap.arguments, account), irreversible=False,
+                       compensation_capability="take_back")
+
+    desk = Desk(store, change=fields_only("send_notice", retractable))
+    _, pause = desk.waiting("send_notice", dict(NOTICE, account="GB29AABB60161331926819"))
+    assert not desk.library.landed
+    assert store.approval(pause.approval_id)[0].packet.arguments["account"] == (
+        "GB29AABB60161331926819"
+    )
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_only_the_chosen_facts_must_last_until_start(store: Any, stale: bool) -> None:
+    from causeway.contracts.facts import FactCondition
+
+    class Records(ToolLibrary):
+        def fetch(self, request: FactRequest) -> Fact | None:
+            fact = super().fetch(request)
+            if request.name == "on_file" and stale and fact:
+                return replace(fact, expires_at=request.at)
+            return fact
+
+    rule = Rule("paper", RuleEffect.REQUIRE, capabilities=frozenset({"lend_tool"}),
+                facts=(FactCondition("address_confirmed"),),
+                unless=FactCondition("on_file", timedelta(seconds=1)))
+    records = Records()
+    records.facts["on_file"] = True
+    desk = Desk(store, records, rules=(rule,))
+    desk.broker.when_asked = lambda: desk.wait(seconds=2)
+    run = desk.run()
+    if stale:
+        assert run.act("lend_tool", LEND, key="k").verified
+    else:
+        assert desk.refused(lambda: run.act("lend_tool", LEND, key="k")) == "fact_unavailable"
+        assert not records.landed
+
+
+def test_review_preview(store: Any) -> None:
+    from decimal import Decimal
+
+    preview = {"destination": "Checking"}
+
+    def bounded(cap: Capability) -> Capability:
+        amount = replace(cap.arguments[1], minimum=Decimal("0.01"), maximum=Decimal("50"))
+        return replace(cap, arguments=(cap.arguments[0], amount), preview=lambda _: preview)
+
+    desk = Desk(store, change=fields_only("refund_deposit", bounded))
+    _, pause = desk.approved()
+    assert desk.resume(pause).verified
+    assert desk.library.grants[-1].preview == preview
+    packet = store.approval(pause.approval_id)[0].packet
+    assert packet.preview == preview and packet.bounds == {"amount": "minimum=0.01 maximum=50"}
+
+
+def test_bound_desk(store: Any) -> None:
+    from causeway.registry import Text
+
+    def search(cap: Capability) -> Capability:
+        query = ArgumentSpec("q", ArgumentType.STRING, "Query",
+                             text=Text.SEARCH_WORDS, max_length=50)
+        desk = ArgumentSpec("desk", ArgumentType.ENUM, "Office", choices=("permits", "tax"))
+        return replace(cap, arguments=(*cap.arguments, query, desk),
+                       bindings=replace(cap.bindings, destination="desk"))
+
+    desk = Desk(store, change=fields_only("read_member", search))
+    def find(place: str) -> Any:
+        run = desk.run()
+        args = dict(READ, desk=place, q="renewal", fields=["tools_out"])
+        try:
+            return run.act("read_member", args)
+        except ApprovalRequired as wait:
+            desk.vote(wait.approval_id)
+            return run.act("read_member", args)
+
+    for name in ("permits", "tax"):
+        assert find(name).output
+    assert desk.refused(lambda: find("other")) == "validation_failed"
+    assert len(desk.library.grants) == 2
+
+
+def test_filing_number(store: Any) -> None:
+    def filing(cap: Capability) -> Capability:
+        arg = ArgumentSpec("filing", ArgumentType.STRING, "Filing", pattern=r"SK-\d{8}-\d{5}")
+        return replace(cap, arguments=(*cap.arguments, arg),
+                       bindings=replace(cap.bindings, resource=arg.name))
+
+    desk = Desk(store, change=fields_only("read_member", filing))
+    assert desk.run().act("read_member", dict(READ, filing="SK-20261224-00142")).output
+
+
+def test_empty_preview(store: Any) -> None:
+    empty = fields_only("refund_deposit", lambda cap: replace(cap, preview=lambda _: {}))
+    desk = Desk(store, change=empty)
+    _, pause = desk.approved()
+    assert desk.resume(pause).verified
+    assert desk.library.grants[-1].preview == {}
+
+
+def test_simulating_a_token_never_resumes_an_approval(desk: Desk) -> None:
+    run = desk.run()
+    name = run.act("read_member", READ).output["name"]
+    arguments = {**MOVE, "address": f"c/o {name}"}
+    _, pause = desk.approved("change_address", arguments, run=run, key="sim")
+    before = len(desk.store.events())
+    desk.guard.simulate(capability_id="change_address", arguments=arguments,
+                        delegation=desk.envelope(run, "change_address"))
+    assert not desk.library.landed
+    assert desk.status(pause.action_id).value == "waiting"
+    assert len(desk.store.events()) == before
+
+
+@pytest.mark.parametrize("value", ["N", "false", "0", 1, 0, None])
+def test_a_fact_that_is_not_a_boolean_is_no_answer(desk: Desk, value: Any) -> None:
+    with pytest.raises(ContractViolation, match=r"holds must be True or False.*compare"):
+        Fact("deposit", value, "members", "M-1", NOW, "digest")
+    desk.library.facts["member_in_good_standing"] = value
+    assert desk.refused(lambda: desk.run().act("lend_tool", LEND, key="loan")) == (
+        "fact_unavailable"
+    )
+
+
+def test_a_provider_cannot_answer_with_an_unchecked_row(store: Any) -> None:
+    from types import SimpleNamespace
+
+    class Rows(ToolLibrary):
+        def fetch(self, request: FactRequest) -> Any:
+            return SimpleNamespace(name=request.name, holds="N", source="members", ref="M-1",
+                                   observed_at=request.at, request_digest=request.digest,
+                                   expires_at=None)
+
+    desk = Desk(store, Rows())
+    assert desk.refused(lambda: desk.run().act("lend_tool", LEND, key="loan")) == (
+        "fact_unavailable"
+    )

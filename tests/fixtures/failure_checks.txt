@@ -1,0 +1,48 @@
+KF-01 | in part | KC-01
+KF-02 | in part | KC-01
+KF-03 | in part | KC-02
+KF-04 | stopped | KC-03,KC-02
+KF-05 | stopped | KC-04
+KF-06 | stopped | KC-04,KC-05,KC-18
+KF-07 | in part | KC-05,KC-02
+KF-08 | in part | KC-01
+KF-09 | in part | KC-01
+KF-10 | stopped | KC-06
+KF-11 | in part | KC-06,KC-02
+KF-12 | not reached | KC-06
+KF-13 | in part | KC-07
+KF-14 | in part | KC-07
+KF-15 | in part | KC-08
+KF-16 | in part | KC-09
+KF-17 | in part | KC-10
+KF-18 | stopped | KC-10
+KF-19 | in part | KC-11
+KF-20 | not reached | -
+KF-21 | in part | KC-10
+KF-22 | in part | KC-11
+KF-23 | stopped | KC-12
+KF-24 | in part | KC-13
+KF-25 | stopped | KC-14
+KF-26 | stopped | KC-15
+KF-27 | in part | KC-16
+KF-28 | in part | KC-17
+KF-29 | stopped | KC-11,KC-19
+KF-30 | stopped | KC-18
+KF-31 | in part | KC-08
+KF-32 | not reached | -
+KF-33 | stopped | KC-11
+KF-34 | in part | KC-11
+KF-35 | in part | KC-11
+KF-36 | in part | KC-19,KC-11
+KF-37 | not reached | -
+KF-38 | not reached | -
+KF-39 | stopped | KC-11
+KF-40 | not reached | -
+KF-41 | not reached | -
+KF-42 | stopped | KC-11
+KF-43 | in part | KC-17
+KF-44 | in part | KC-20
+KF-45 | stopped | KC-12,KC-17
+KF-46 | in part | KC-17
+KF-47 | stopped | KC-15,KC-17
+KF-48 | in part | KC-17

@@ -32,13 +32,16 @@ from store_helpers import (
     SIGNER,
     SUBJECT,
     approval_for,
+    asked,
     begin,
     check,
     draft,
+    move,
     proposed,
     reader,
     receipt_for,
     record,
+    review,
     started,
     vote_event,
     vote_on,
@@ -91,13 +94,7 @@ def waiting(store: AnyStore) -> tuple[Any, Any]:
     item = record()
     store.create_action(item, proposed(item))
     approval = approval_for(item)
-    store.save_approval(approval)
-    store.move_action(
-        item.intent.action_id,
-        expected=ActionStatus.PROPOSED,
-        to=ActionStatus.WAITING,
-        approval_id=approval.approval_id,
-    )
+    move(store, item, ActionStatus.WAITING, approval=approval)
     return item, approval
 
 
@@ -136,7 +133,7 @@ def test_a_bad_event_undoes_the_action_it_came_with(store: AnyStore) -> None:
 
 def test_a_new_action_must_be_new(store: AnyStore) -> None:
     item = replace(record(), status=ActionStatus.SUCCEEDED)
-    unchanged(store, lambda: store.create_action(item, []), ContractViolation)
+    unchanged(store, lambda: store.create_action(item, asked(item)), ContractViolation)
 
 
 @pytest.mark.parametrize("freed_by", [ActionStatus.DENIED, ActionStatus.NOT_EXECUTED])
@@ -144,37 +141,36 @@ def test_a_key_is_held_until_it_is_certain_nothing_happened(
     store: AnyStore, freed_by: ActionStatus
 ) -> None:
     first = record(idempotency_key="k")
-    store.create_action(first, [])
+    store.create_action(first, asked(first))
     find = lambda: store.action_by_key(  # noqa: E731
         tenant="northwind", capability="pay", principal_id="p.moreau", key="k"
     )
     rival = record(idempotency_key="k")
 
     def blocked() -> None:
-        unchanged(store, lambda: store.create_action(rival, []), ContractViolation)
+        unchanged(store, lambda: store.create_action(rival, asked(rival)), ContractViolation)
 
     blocked()
     if freed_by is ActionStatus.DENIED:
-        store.move_action(first.intent.action_id, expected=ActionStatus.PROPOSED, to=freed_by)
+        move(store, first, freed_by)
     else:
         begin(store, first)
         blocked()
-        store.move_action(
-            first.intent.action_id, expected=ActionStatus.STARTED, to=ActionStatus.UNKNOWN
-        )
+        move(store, first, ActionStatus.UNKNOWN, was=ActionStatus.STARTED)
         blocked()
         assert find() == store.action(first.intent.action_id)
-        store.move_action(first.intent.action_id, expected=ActionStatus.UNKNOWN, to=freed_by)
+        move(store, first, freed_by, was=ActionStatus.UNKNOWN)
     assert find() is None
-    store.create_action(rival, [])
+    store.create_action(rival, asked(rival))
     assert find() == rival
 
 
 @pytest.mark.parametrize("other", [{"tenant": "southwind"}, {"principal_id": "q.adeyemi"}])
 def test_nobody_can_sit_on_someone_elses_key(store: AnyStore, other: dict[str, str]) -> None:
-    store.create_action(record(idempotency_key="k", **other), [])
+    theirs = record(idempotency_key="k", **other)
+    store.create_action(theirs, asked(theirs))
     mine = record(idempotency_key="k")
-    store.create_action(mine, [])
+    store.create_action(mine, asked(mine))
     found = store.action_by_key(
         tenant="northwind", capability="pay", principal_id="p.moreau", key="k"
     )
@@ -187,43 +183,33 @@ def test_only_listed_transitions_are_possible(store: AnyStore) -> None:
             if target in TRANSITIONS[source] and target is not ActionStatus.STARTED:
                 continue
             item = record()
-            store.create_action(item, [])
+            store.create_action(item, asked(item))
             with store._transaction() as db:
                 store._save_action(db, replace(item, status=source))
 
-            def move(item: Any = item, source: Any = source, target: Any = target) -> None:
-                store.move_action(item.intent.action_id, expected=source, to=target)
+            def go(item: Any = item, source: Any = source, target: Any = target) -> None:
+                store.move_action(item.intent.action_id, expected=source, to=target, events=[])
 
-            unchanged(store, move, ContractViolation)
+            unchanged(store, go, ContractViolation)
 
 
 def test_what_was_judged_cannot_be_changed(store: AnyStore) -> None:
     item = record()
-    store.create_action(item, [])
-    for name in ("intent", "delegation", "agent_note", "created_at"):
+    store.create_action(item, asked(item))
+    for name in ("intent", "delegation", "agent_note", "created_at", "approval_id"):
 
         def change(name: str = name) -> None:
-            store.move_action(
-                item.intent.action_id,
-                expected=ActionStatus.PROPOSED,
-                to=ActionStatus.WAITING,
-                **{name: None},
-            )
+            move(store, item, ActionStatus.DENIED, **{name: None})
 
         unchanged(store, change, ContractViolation)
 
 
 def test_a_receipt_survives(store: AnyStore) -> None:
     item = record()
-    store.create_action(item, [])
+    store.create_action(item, asked(item))
     begin(store, item, decision_id="d1", obligations=frozenset({"x"}), signals={"p": 0.125})
-    receipt = receipt_for(item)
-    store.move_action(
-        item.intent.action_id,
-        expected=ActionStatus.STARTED,
-        to=ActionStatus.SUCCEEDED,
-        receipt=receipt,
-    )
+    receipt = replace(receipt_for(item), build=item.intent.build)
+    move(store, item, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED, receipt=receipt)
     back = store.action(item.intent.action_id)
     assert back.receipt == receipt
     assert (back.decision_id, back.obligations, back.signals) == ("d1", {"x"}, {"p": 0.125})
@@ -232,7 +218,7 @@ def test_a_receipt_survives(store: AnyStore) -> None:
 def test_actions_are_filtered_and_oldest_first(store: AnyStore) -> None:
     items = [record(resource=r) for r in ("a", "b", "a")]
     for item in items:
-        store.create_action(item, [])
+        store.create_action(item, asked(item))
     begin(store, items[2])
     ids = lambda **f: [r.intent.action_id for r in store.actions(**f)]  # noqa: E731
     assert ids() == [i.intent.action_id for i in items]
@@ -257,7 +243,7 @@ def test_begin_writes_the_start_before_anything_runs(store: AnyStore) -> None:
 
 def test_begin_accepts_only_its_own_start_event(store: AnyStore) -> None:
     item, other = record(), record()
-    store.create_action(item, [])
+    store.create_action(item, asked(item))
     for event in (started(other), draft(events.ACTION_PROPOSED)):
         unchanged(store, lambda event=event: begin(store, item, event=event), ContractViolation)
 
@@ -286,7 +272,7 @@ def test_a_waiting_action_cannot_start_without_its_approval(store: AnyStore) -> 
 def test_an_approval_does_not_fit_another_action(store: AnyStore) -> None:
     _, approval = waiting(store)
     other = record()
-    store.create_action(other, [])
+    store.create_action(other, asked(other))
     unchanged(
         store, lambda: begin(store, other, approval_id=approval.approval_id), DigestMismatch
     )
@@ -294,11 +280,11 @@ def test_an_approval_does_not_fit_another_action(store: AnyStore) -> None:
 
 def test_a_review_after_the_fact_authorises_nothing(store: AnyStore) -> None:
     item = record()
-    store.create_action(item, [])
-    review = approval_for(item, after_the_fact=True)
-    store.save_approval(review)
+    store.create_action(item, asked(item))
+    later = approval_for(item, after_the_fact=True)
+    review(store, later)
     unchanged(
-        store, lambda: begin(store, item, approval_id=review.approval_id), ContractViolation
+        store, lambda: begin(store, item, approval_id=later.approval_id), ContractViolation
     )
 
 
@@ -308,7 +294,7 @@ def test_a_review_after_the_fact_authorises_nothing(store: AnyStore) -> None:
 def started_payment(store: AnyStore, amount: str, **changes: Any) -> Any:
     now = changes.pop("now", NOW)
     item = record(amount=Decimal(amount), **changes)
-    store.create_action(item, [])
+    store.create_action(item, asked(item))
     begin(store, item, now=now)
     return item
 
@@ -317,7 +303,7 @@ def attempt(store: AnyStore, amount: str, now: Any = NOW, **limit: Any) -> None:
     scope = limit.pop("scope", LimitScope.PRINCIPAL)
     changes = limit.pop("changes", {})
     item = record(amount=Decimal(amount), **changes)
-    store.create_action(item, [])
+    store.create_action(item, asked(item))
     begin(store, item, limits=[check(item, scope, **limit)], now=now)
 
 
@@ -338,11 +324,10 @@ def test_the_action_itself_counts(store: AnyStore) -> None:
 
 def test_an_unknown_outcome_counts_and_a_certain_no_does_not(store: AnyStore) -> None:
     item = started_payment(store, "90")
-    move = store.move_action
-    move(item.intent.action_id, expected=ActionStatus.STARTED, to=ActionStatus.UNKNOWN)
+    move(store, item, ActionStatus.UNKNOWN, was=ActionStatus.STARTED)
     with pytest.raises(LimitReached):
         attempt(store, "20", max_amount=Decimal(100))
-    move(item.intent.action_id, expected=ActionStatus.UNKNOWN, to=ActionStatus.NOT_EXECUTED)
+    move(store, item, ActionStatus.NOT_EXECUTED, was=ActionStatus.UNKNOWN)
     attempt(store, "20", max_amount=Decimal(100))
 
 
@@ -394,7 +379,7 @@ def test_a_negative_amount_makes_no_headroom(store: AnyStore) -> None:
 
 def test_the_checked_amount_must_be_the_real_one(store: AnyStore) -> None:
     item = record(amount=Decimal(900))
-    store.create_action(item, [])
+    store.create_action(item, asked(item))
     honest = check(item, max_amount=Decimal(100))
     for lie in ({"amount": Decimal(1)}, {"key": "nobody"}, {"tenant": "x"}, {"currency": "USD"}):
         false = replace(honest, **lie)
@@ -405,7 +390,7 @@ def test_the_checked_amount_must_be_the_real_one(store: AnyStore) -> None:
 
 def test_a_missing_amount_cannot_pass_an_amount_limit(store: AnyStore) -> None:
     item = record(amount=None, currency=None)
-    store.create_action(item, [])
+    store.create_action(item, asked(item))
     unchanged(
         store,
         lambda: begin(store, item, limits=[check(item, max_amount=Decimal(100))]),
@@ -463,19 +448,21 @@ def test_only_a_yes_that_lapsed_can_be_renewed(store: AnyStore) -> None:
     unchanged(store, lambda: store.add_vote(second, vote_event(approval)), ContractViolation)
 
 
-@pytest.mark.parametrize("review", [False, True])
-def test_a_no_and_the_answer_to_a_review_are_final(store: AnyStore, review: bool) -> None:
+@pytest.mark.parametrize("afterwards", [False, True])
+def test_a_no_and_the_answer_to_a_review_are_final(store: AnyStore, afterwards: bool) -> None:
     item, approval = waiting(store)
-    if review:
+    if afterwards:
         approval = approval_for(item, after_the_fact=True)
-        store.save_approval(approval)
-    said = DecisionOutcome.APPROVED if review else DecisionOutcome.DENIED
-    store.add_vote(vote_on(approval, outcome=said), vote_event(approval))
+        review(store, approval)
+    said = DecisionOutcome.APPROVED if afterwards else DecisionOutcome.DENIED
+    store.add_vote(vote_on(approval, outcome=said), vote_event(approval, outcome=said))
     much_later = {"decided_at": NOW + timedelta(days=9), "expires_at": NOW + timedelta(days=10)}
     for outcome in (DecisionOutcome.APPROVED, DecisionOutcome.DENIED):
         vote = vote_on(approval, outcome=outcome, **much_later)
         unchanged(
-            store, lambda vote=vote: store.add_vote(vote, vote_event(approval)), ContractViolation
+            store,
+            lambda vote=vote: store.add_vote(vote, vote_event(approval, outcome=vote.outcome)),
+            ContractViolation,
         )
 
 
@@ -490,10 +477,12 @@ def test_a_vote_about_something_else_is_refused(store: AnyStore) -> None:
 
 def test_an_approval_needs_the_action_it_describes(store: AnyStore) -> None:
     item = record()
-    unchanged(store, lambda: store.save_approval(approval_for(item)), ContractViolation)
-    store.create_action(item, [])
+    wait = ActionStatus.WAITING
+    alone = approval_for(item)
+    unchanged(store, lambda: move(store, item, wait, approval=alone), ContractViolation)
+    store.create_action(item, asked(item))
     wrong = approval_for(item, action_digest="sha256:0")
-    unchanged(store, lambda: store.save_approval(wrong), DigestMismatch)
+    unchanged(store, lambda: move(store, item, wait, approval=wrong), DigestMismatch)
 
 
 def test_unknown_ids_are_errors_not_none(store: AnyStore) -> None:
@@ -717,7 +706,7 @@ def test_switches(store: AnyStore) -> None:
 def test_threads_race_for_the_last_headroom(store: AnyStore) -> None:
     items = [record(amount=Decimal(40)) for _ in range(12)]
     for item in items:
-        store.create_action(item, [])
+        store.create_action(item, asked(item))
     outcomes: list[str] = []
     barrier = threading.Barrier(len(items))
 
@@ -753,7 +742,7 @@ def test_an_interrupt_in_a_transaction_undoes_it(store: AnyStore) -> None:
 
 def test_a_full_disk_stops_the_action_and_leaves_nothing(store: AnyStore) -> None:
     item = record()
-    store.create_action(item, [])
+    store.create_action(item, asked(item))
     huge = {"signals": {f"s{n}": 0.5 for n in range(20000)}}
     pages = store._db.execute("PRAGMA page_count").fetchone()[0]  # type: ignore[union-attr]
     store._db.execute(f"PRAGMA max_page_count = {pages}")  # type: ignore[union-attr]
@@ -764,10 +753,67 @@ def test_a_full_disk_stops_the_action_and_leaves_nothing(store: AnyStore) -> Non
 
 def test_the_database_itself_refuses_a_second_live_key(store: AnyStore) -> None:
     """Even code that skipped the store's own check could not do it."""
-    store.create_action(record(idempotency_key="k"), [])
+    first = record(idempotency_key="k")
+    store.create_action(first, asked(first))
     with store._transaction() as db, pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
         db.execute(
             "INSERT INTO actions (action_id, action_digest, run_id, tenant, capability,"
             " principal_id, idempotency_key, status, body) VALUES"
             " ('z', 'd', 'r', 'northwind', 'pay', 'p.moreau', 'k', 'proposed', '{}')"
         )
+
+
+def test_the_store_counts_the_argument_it_checked(store: AnyStore) -> None:
+    item = record(amount=None, currency=None)
+    store.create_action(item, asked(item))
+    limit = replace(check(item, of="n", max_total=5), amount=Decimal(3))
+    lie = replace(limit, amount=Decimal(1))
+    unchanged(store, lambda: begin(store, item, limits=[lie]), ContractViolation)
+    begin(store, item, limits=[limit])
+    assert store.spend([limit], now=NOW)[limit.key] == (Decimal(3), 1)
+    another = record(amount=None, currency=None)
+    store.create_action(another, asked(another))
+    unchanged(store, lambda: begin(store, another, limits=[limit]), LimitReached)
+
+
+def test_unrelated_actions_do_not_lengthen_store_lookups() -> None:
+    """Counting decoded records alone would miss a scan inside SQLite."""
+    store = MemoryStore()
+    store.use_default_retention("short", tag=SIGNER.tag)
+    mine = replace(record(), subject_tag=SUBJECT)
+    store.create_action(mine, proposed(mine))
+    limit = check(mine, LimitScope.SUBJECT, max_count=2)
+    db = store._db
+    assert db is not None
+
+    def steps() -> int:
+        calls = 0
+
+        def count() -> int:
+            nonlocal calls
+            calls += 1
+            return 0
+
+        # SQLite carries a partial interval across cached calls. Count each step
+        # so rounding on several short statements cannot look like an extra scan.
+        db.set_progress_handler(count, 1)
+        try:
+            store.people_behind(mine.intent.action_id, frozenset({"pay"}))
+            store.refusal(mine.intent, "tag")
+            store.denials(mine.intent)
+            store.spend([limit], now=NOW)
+            store.check_payment(mine.intent)
+            store.marks_since(mine.intent.tenant, mine.intent.principal_id, SUBJECT, NOW)
+        finally:
+            db.set_progress_handler(None, 0)
+        return calls
+
+    steps()  # Prepare the same statements for both measurements.
+    before = steps()
+    for n in range(100):
+        tag = f"{n:064x}"
+        store.append(draft(events.DELEGATION_MINTED, run_id=f"run-{n}", subject_ref=tag))
+        other = replace(record("elsewhere", subject="other", resource="other"), subject_tag=tag)
+        store.create_action(other, [replace(proposed(other)[0], subject_ref=tag)])
+        begin(store, other, event=replace(started(other), subject_ref=tag))
+    assert steps() <= before + 200

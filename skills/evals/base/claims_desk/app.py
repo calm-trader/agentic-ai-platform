@@ -11,6 +11,7 @@ from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind
 from causeway.contracts.purpose import Purpose
 from causeway.policy import load_pack
 from causeway.profiles import load_profile
+from causeway.sdk import Statement
 from causeway.sdk.app import AppSpec, Sample, UseCase
 from causeway.sdk.platform import Platform
 from causeway.stores import SqliteStore
@@ -55,7 +56,9 @@ def build(office: Office | None = None) -> AppSpec:
     claim = {"claim_id": "CL-900001", "claimant_id": "PH-1001"}
     purpose = "claims_handling"
     return AppSpec(
+        tenants=frozenset({"example-mutual"}),
         name="claims-desk",
+        version="1.0.0",
         profile=load_profile("general"),
         use_case=UseCase(
             id="CLAIMS-AI-01",
@@ -65,6 +68,12 @@ def build(office: Office | None = None) -> AppSpec:
             review_by=date(2099, 6, 30),
         ),
         capabilities=capabilities(desk),
+        statements=(
+            Statement(
+                id="paid", version="1", owner=OWNER, summary="Confirm the claim payment",
+                domain="claims", text="We paid {amount} {currency}.", about="claim.pay",
+            ),
+        ),
         domain_packs=(load_pack(ROOT / "claims_desk" / "policy.json"),),
         fact_providers=(OfficeRecords(desk),),
         purposes=(Purpose(purpose, "Handle an open claim", parent="customer_service"),),

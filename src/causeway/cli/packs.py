@@ -97,7 +97,7 @@ def _changes(then: PolicyPack | None, now: PolicyPack | None) -> tuple[PolicyCha
     if then is None:
         if now.kind is PackKind.GUARDRAIL:
             return ()  # it can only refuse and demand
-        then = replace(now, rules=(), hard_deny_capabilities=frozenset())
+        then = replace(now, rules=(), no_person=(), hard_deny_capabilities=frozenset())
     return diff(then, now)
 
 

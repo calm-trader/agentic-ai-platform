@@ -20,8 +20,8 @@ may think as freely as it likes inside a step.
 
 - A step can only call what it declared.
 - A run that waits for a person is stored. It continues in the same step, by the id of the action and
-  with the same key, also in another process. If the step asks for something different the second time,
-  it is stopped.
+  with the same key, also in another process. While it waits it may read or return a compiled reply.
+  Another effect cannot start or join the queue in that run.
 - An unknown outcome blocks the run until the action is settled.
 
 ## Rejected

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.policy.pack import RuleEffect, RuleQuery
 from causeway.profiles import Profile, load_profile
 
@@ -25,7 +25,7 @@ def refused_for_all_data(profile: Profile) -> set[str]:
     }
 
 
-def open_purposes(profile: Profile, label: str, tier: RiskTier) -> set[str]:
+def open_purposes(profile: Profile, label: str, tier: RiskTier, touches: Touches) -> set[str]:
     """The purposes for which no rule refuses data with this label."""
     purposes = [purpose.id for purpose in profile.purposes.all()]
     found = set()
@@ -40,6 +40,7 @@ def open_purposes(profile: Profile, label: str, tier: RiskTier) -> set[str]:
             labels=frozenset({label}),
             amount=None,
             risk_tier=tier,
+            touches=frozenset({touches}),
         )
         denied = any(
             rule.effect is RuleEffect.DENY and rule.matches(query)
@@ -88,6 +89,7 @@ CASEWORK = DECISIONS | {"benefits_administration", "claimant_service"}
 EVERYTHING = NOT_CASEWORK | CHECKS | CASEWORK
 
 GOVERNMENT = {
+    "credential": set(),
     "cui_basic": EVERYTHING,
     "privacy_act_record": EVERYTHING,
     "ssn": EVERYTHING,
@@ -102,17 +104,17 @@ GOVERNMENT = {
 
 @pytest.mark.parametrize("label", [item.id for item in load_profile("financial").labels.all()])
 def test_banking_data_goes_only_with_the_purposes_listed(label: str) -> None:
-    assert open_purposes(load_profile("financial"), label, RiskTier.R1_INTERNAL_READ) == (
-        FINANCIAL[label]
-    )
+    profile = load_profile("financial")
+    allowed = open_purposes(profile, label, RiskTier.R1_INTERNAL_READ, Touches.NOTHING)
+    assert allowed == FINANCIAL[label]
 
 
 @pytest.mark.parametrize("label", [item.id for item in load_profile("government").labels.all()])
 def test_agency_data_goes_only_with_the_purposes_listed(label: str) -> None:
     """For a write. An unverified match may be read as a lead."""
-    assert open_purposes(load_profile("government"), label, RiskTier.R2_REVERSIBLE_WRITE) == (
-        GOVERNMENT[label]
-    )
+    profile = load_profile("government")
+    allowed = open_purposes(profile, label, RiskTier.R2_REVERSIBLE_WRITE, Touches.RECORD)
+    assert allowed == GOVERNMENT[label]
 
 
 @pytest.mark.parametrize("label", [item.id for item in load_profile("healthcare").labels.all()])
@@ -120,6 +122,7 @@ def test_patient_data_goes_only_with_the_purposes_listed(label: str) -> None:
     profile = load_profile("healthcare")
     usable = {purpose.id for purpose in profile.purposes.all()} - refused_for_all_data(profile)
     closed = {
+        "credential": usable,
         "phi.part2": {"legal_process"},
         "phi.part2.counseling_notes": {"legal_process"},
         "phi.self_pay_restricted": {
@@ -128,9 +131,19 @@ def test_patient_data_goes_only_with_the_purposes_listed(label: str) -> None:
         "phi": set(),
         "phi.psychotherapy_notes": set(),
     }
-    assert open_purposes(profile, label, RiskTier.R1_INTERNAL_READ) == usable - closed[label]
+    allowed = open_purposes(profile, label, RiskTier.R1_INTERNAL_READ, Touches.NOTHING)
+    assert allowed == usable - closed[label]
 
 
 def test_healthcare_refuses_three_purposes_for_all_data() -> None:
     profile = load_profile("healthcare")
     assert refused_for_all_data(profile) == {"marketing", "sale_of_phi", "model_training"}
+
+
+def test_unknown_purpose_lists_the_choices() -> None:
+    from causeway.errors import ConfigurationError
+
+    registry = load_profile("financial").purposes
+    with pytest.raises(ConfigurationError, match="unknown purpose 'service': choose") as error:
+        registry.require("service")
+    assert all(p.id in str(error.value) for p in registry.all())

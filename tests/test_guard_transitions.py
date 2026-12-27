@@ -1,12 +1,9 @@
-"""Every legal move of an action, made by the guard and not by the test.
-
-``TRANSITIONS`` lists 14 moves. Each has a row here with the story that causes it, what
-the caller is told, and whether anything happened in the world.
-"""
+"""Each guard transition has a story, a reply and a count of effects."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -17,12 +14,14 @@ from causeway.contracts.store import TRANSITIONS, ActionStatus
 from causeway.errors import (
     ApprovalRequired,
     CausewayError,
+    ContractViolation,
     NotExecuted,
     OutcomeUnknown,
     PolicyDenied,
 )
 from causeway.evidence import events, forensic_package, history_for, reconstruct
 from causeway.runtime.workflow import RunState, RunStatus
+from causeway.stores import MemoryStore
 from guard_kit import (
     AUDITOR,
     LEAD,
@@ -32,9 +31,12 @@ from guard_kit import (
     SELL,
     Desk,
     assert_says_little,
+    fields_only,
     nothing_ran,
     raising,
 )
+from store_helpers import asked, begin, move, receipt_for, record, told
+from test_guard_items import ASK, Loans
 
 S = ActionStatus
 Told = type[CausewayError] | None
@@ -112,6 +114,11 @@ def settle(first: Callable[[Desk], Told], landed: bool) -> Callable[[Desk], Told
         first(desk)
         (record,) = desk.store.actions()
         desk.library.remembers = lambda there: landed
+        if landed and not desk.library.confirms:
+            with pytest.raises(OutcomeUnknown, match="landed"):
+                desk.guard.reconcile(record.intent.action_id)
+            assert desk.status(record.intent.action_id) is S.UNVERIFIED
+            return OutcomeUnknown
         if landed:
             receipt = desk.guard.reconcile(record.intent.action_id)
             assert receipt.result_class is ResultClass.SUCCESS and receipt.verified is True
@@ -123,7 +130,66 @@ def settle(first: Callable[[Desk], Told], landed: bool) -> Callable[[Desk], Told
     return story
 
 
+def person_finds_no_loan(desk: Desk) -> Told:
+    nobody_confirms(desk)
+    (record,) = desk.store.actions()
+    desk.platform.approvals.settle(
+        action_id=record.intent.action_id, person=LEAD, happened=False,
+        reason="The ledger shows no loan", now=desk.now,
+    )
+    assert desk.status(record.intent.action_id) is S.NOT_EXECUTED
+    return None
+
+
+def verify_again(desk: Desk) -> Told:
+    desk.library.confirms = None
+    with pytest.raises(OutcomeUnknown, match="not checked yet") as lost:
+        lend(desk)
+    desk.library.confirms = True
+    assert desk.guard.reconcile(lost.value.action_id).verified
+    return None
+
+
+def timeout_then_no(desk: Desk) -> Told:
+    desk.library.confirms = False
+    return times_out(desk)
+
+
+def partial(source: S) -> Callable[[Desk], Told]:
+    def story(desk: Desk) -> Told:
+        loans = desk.library
+        assert isinstance(loans, Loans)
+
+        def stop() -> None:
+            if source is S.STARTED:
+                loans.before = raising(nothing_ran())
+            elif len(loans.calls) == 2:
+                if source is S.UNKNOWN:
+                    raise TimeoutError()
+                loans.confirms = None
+
+        loans.after = stop
+        run = desk.run()
+        if source is S.STARTED:
+            done = run.act("lend_tool", ASK, key="k")
+        else:
+            with pytest.raises(OutcomeUnknown) as lost:
+                run.act("lend_tool", ASK, key="k")
+            if source is S.UNVERIFIED:
+                # The verifier comes back before the third item runs.
+                loans.confirms = True
+            done = desk.guard.reconcile(lost.value.action_id)
+        assert done.result_class is ResultClass.PART_DONE
+        assert done.items_done == len(loans.landed)
+        return None
+
+    return story
+
+
 MOVES: dict[tuple[S, S], tuple[Callable[[Desk], Told], Told, int]] = {
+    (S.STARTED, S.PART_DONE): (partial(S.STARTED), None, 1),
+    (S.UNKNOWN, S.PART_DONE): (partial(S.UNKNOWN), None, 2),
+    (S.UNVERIFIED, S.PART_DONE): (partial(S.UNVERIFIED), None, 2),
     (S.PROPOSED, S.WAITING): (propose_and_wait, ApprovalRequired, 0),
     (S.PROPOSED, S.STARTED): (run_at_once, None, 1),
     (S.PROPOSED, S.DENIED): (refuse_at_once, PolicyDenied, 0),
@@ -134,8 +200,10 @@ MOVES: dict[tuple[S, S], tuple[Callable[[Desk], Told], Told, int]] = {
     (S.STARTED, S.UNVERIFIED): (nobody_confirms, OutcomeUnknown, 1),
     (S.STARTED, S.UNKNOWN): (times_out, OutcomeUnknown, 1),
     (S.STARTED, S.NOT_EXECUTED): (handler_promises_nothing_ran, NotExecuted, 0),
-    (S.UNVERIFIED, S.SUCCEEDED): (settle(nobody_confirms, True), None, 1),
-    (S.UNVERIFIED, S.NOT_EXECUTED): (settle(nobody_confirms, False), NotExecuted, 1),
+    (S.UNVERIFIED, S.SUCCEEDED): (verify_again, None, 1),
+    (S.UNVERIFIED, S.UNVERIFIED): (settle(nobody_confirms, True), OutcomeUnknown, 1),
+    (S.UNKNOWN, S.UNVERIFIED): (settle(timeout_then_no, True), OutcomeUnknown, 1),
+    (S.UNVERIFIED, S.NOT_EXECUTED): (person_finds_no_loan, None, 1),
     (S.UNKNOWN, S.SUCCEEDED): (settle(times_out, True), None, 1),
     (S.UNKNOWN, S.NOT_EXECUTED): (settle(times_out, False), NotExecuted, 1),
 }
@@ -156,11 +224,48 @@ def watch(store: Any) -> list[tuple[S, S]]:
 
 
 def test_every_legal_move_has_a_story() -> None:
-    assert set(MOVES) == {(start, end) for start, ends in TRANSITIONS.items() for end in ends}
+    assert set(MOVES) == {
+        (start, end) for start, ends in TRANSITIONS.items() for end in ends
+    }
+    for source, target in MOVES:
+        if target is not S.PART_DONE:
+            continue
+        with MemoryStore() as store:
+            desk = Desk(store)
+            item = record(idempotency_key="k", build=desk.platform.code_digest.all)
+            store.create_action(item, asked(item))
+            begin(store, item)
+            if source is not S.STARTED:
+                reason = "not_checked" if source is S.UNVERIFIED else "handler_error"
+                move(store, item, source, was=S.STARTED, reason_code=reason)
+                for answer in (True, False):
+                    wrong = told(item, source, target, payload={"landed": answer})
+                    with pytest.raises(ContractViolation, match="does not say"):
+                        store.move_action(
+                            item.intent.action_id, expected=source, to=target, events=[wrong]
+                        )
+            receipt = replace(
+                receipt_for(item), result_class=ResultClass.PART_DONE, items=2, items_done=1,
+                output={}, verified=None,
+            )
+            moved = move(store, item, target, was=source, receipt=receipt)
+            assert moved.status is target
+            replay = reconstruct(store, item.intent.run_id)
+            assert replay.actions[item.intent.action_id]["status"] == "part_done"
+            assert replay.possible_side_effects == (item.intent.action_id,)
+            assert replay.to_reconcile == ()
+            assert store.action(item.intent.action_id).receipt == receipt
+            assert desk.guard.resume(item.intent.action_id, run_id=item.intent.run_id) == receipt
+            assert not desk.library.landed
 
 
 @pytest.mark.parametrize("move", MOVES, ids=lambda move: f"{move[0]}-to-{move[1]}")
-def test_the_guard_makes_this_move(desk: Desk, move: tuple[S, S]) -> None:
+def test_the_guard_makes_this_move(store: Any, move: tuple[S, S]) -> None:
+    if move[1] is S.PART_DONE:
+        loans = Loans()
+        desk = Desk(store, loans, change=fields_only("lend_tool", loans.batch))
+    else:
+        desk = Desk(store)
     story, told, effects = MOVES[move]
     moves = watch(desk.store)
     assert story(desk) is told
@@ -235,7 +340,10 @@ def test_a_system_that_is_down_during_reconcile_leaves_it_unknown(desk: Desk) ->
 def test_an_effect_that_was_later_confirmed_keeps_its_reference(desk: Desk) -> None:
     nobody_confirms(desk)
     (record,) = desk.store.actions()
-    receipt = desk.guard.reconcile(record.intent.action_id)
+    with pytest.raises(OutcomeUnknown, match="landed"):
+        desk.guard.reconcile(record.intent.action_id)
+    receipt = desk.store.action(record.intent.action_id).receipt
+    assert receipt.verified is False
     assert (receipt.external_ref, receipt.output) == ("REF-1", {"reference": "REF-1"})
 
 
@@ -425,7 +533,7 @@ def test_a_repeat_is_not_one_more_possible_side_effect(desk: Desk) -> None:
 
 def test_a_cancelled_run_is_told_as_cancelled(desk: Desk) -> None:
     run = desk.run()
-    run.record(events.RUN_STARTED, {}, by_principal=True)
+    run._record(events.RUN_STARTED, by_principal=True)
     going = RunState(run.run_id, "w", "1", RunStatus.RUNNING, "s", run.identity())
     desk.store.save_run(run.run_id, going.as_json())
     run.end()

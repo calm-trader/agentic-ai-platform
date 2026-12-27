@@ -34,7 +34,7 @@ def ask_for_evidence(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
     """Ask the person, and end. A new run starts when the answer arrives."""
     receipt = run.act(
         "evidence.request",
-        {**_ids(state), "items": state["missing"]},
+        {**_ids(state), "channel": "claimant-mail", "items": state["missing"]},
         key=f"evidence:{state['case_id']}:{'+'.join(sorted(state['missing']))}",
     )
     return StepOutcome.finish(letter_id=receipt.output["letter_id"])
@@ -48,10 +48,7 @@ def draft(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
             **_ids(state),
             "outcome": state["outcome"],
             "reason_codes": state["reason_codes"],
-            "reasons": (
-                f"Your household income is {state['income']} a month. "
-                "That is above the limit for the size of your household."
-            ),
+            "reasons": f"Your household income is {state['income']} a month.",
             "evidence_ids": state["evidence_ids"],
         },
         key=f"draft:{run.run_id}",
@@ -65,7 +62,11 @@ def issue(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
     """Put the notice in front of the deciding official and wait."""
     receipt = run.act(
         "determination.issue_adverse",
-        {"notice_id": state["notice_id"], "claimant_id": state["claimant_id"]},
+        {
+            "notice_id": state["notice_id"],
+            "claimant_id": state["claimant_id"],
+            "channel": "claimant-mail",
+        },
         key=f"issue:{state['notice_id']}",
         note="Draft prepared from the case file. Please read the notice itself.",
     )

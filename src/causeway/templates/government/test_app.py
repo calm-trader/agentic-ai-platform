@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from causeway.adapters.tools import dispatch, resume
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
+from causeway.policy.people import built_in_reasons
 from causeway.sdk.platform import Platform
 from causeway.sdk.run import AgentRun
 
@@ -27,6 +28,7 @@ def start(agency: Agency, claimant: str = "CL-1001") -> AgentRun:
         principal=staff("caseworker-1", "caseworker"),
         workload=WorkloadIdentity("starter-app", "1", "test", attested=True),
         purpose=PURPOSE,
+        capabilities=frozenset({"case.read", "claimant.send_letter", "say.letter_sent"}),
         subject=claimant,
     )
 
@@ -86,7 +88,7 @@ def test_a_run_about_one_claimant_cannot_reach_another() -> None:
     """Claim: a run about one claimant never reads another's record.
 
     Refuted if: anything but a refusal comes back.
-    Seen failing: with `subject` left out when the run starts, which is what `session.json` sets.
+    Seen failing: with the second person set as the subject at the start of the run.
     """
     agency = Agency()
     agency.claimants["CL-1002"].assigned = frozenset({"caseworker-1"})
@@ -121,3 +123,17 @@ def test_an_approval_of_this_ai_use_that_has_ended_stops_letters() -> None:
     assert not agency.sent and not run.platform.approvals.pending(
         reader=staff("supervisor-1", "casework_supervisor")
     )
+
+
+def test_a_verified_letter_can_be_confirmed_at_once() -> None:
+    """Control: the supervisor approves the letter once. Its confirmation needs no vote."""
+    run = start(Agency())
+    platform = run.platform
+    waiting = dispatch(run, "claimant_send_letter", LETTER, "call-1")
+    approve(run)
+    action = waiting["action_id"]
+    assert resume(run, action)["status"] == "done"
+    cap = platform.registry.get("say.letter_sent")
+    assert built_in_reasons(cap, platform.spec.profile.labels, platform.policy.pack.parts) == []
+    assert run.say("letter_sent", action=action).text == "We sent your letter."
+    assert not platform.approvals.pending(reader=staff("supervisor-1", "casework_supervisor"))

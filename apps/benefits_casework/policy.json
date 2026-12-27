@@ -5,6 +5,15 @@
   "description": "What the casework assistant of a fictional benefits bureau may do.",
   "owns_domains": ["benefits"],
   "hard_deny_capabilities": ["benefit.terminate"],
+  "no_person": [
+    {
+      "id": "W-1",
+      "capability": "evidence.request",
+      "owner": "Director of Casework Operations",
+      "reason": "Waiting for review delays a claim. Only standard evidence choices go by mail to the claimant on the case. The case and privacy statement are checked. At most three letters go in 30 days and none changes benefits.",
+      "until": "2027-06-30"
+    }
+  ],
   "rules": [
     {
       "id": "read-case-to-decide",

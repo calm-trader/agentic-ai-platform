@@ -10,6 +10,14 @@
   ],
   "rules": [
     {
+      "id": "no-credentials",
+      "effect": "deny",
+      "labels": ["credential"],
+      "reason_code": "credential_in_action",
+      "description": "An agent never handles passwords, keys or session tokens as data.",
+      "source": "hipaa.access-control"
+    },
+    {
       "id": "hc-never-purposes",
       "effect": "deny",
       "purposes": [

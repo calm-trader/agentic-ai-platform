@@ -10,7 +10,7 @@ import json
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -21,19 +21,22 @@ from causeway.adapters.mcp import CALL_KEY, CURRENT, McpServer
 from causeway.adapters.session import Session
 from causeway.contracts.action import ActionIntent, CredentialGrant, ResultClass
 from causeway.contracts.delegation import Constraints
+from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.policy import Obligation
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.contracts.store import ActionStatus
-from causeway.errors import ApprovalRequired, ContractViolation, PolicyDenied
+from causeway.errors import ApprovalRequired, BudgetExhausted, ContractViolation, PolicyDenied
 from causeway.evidence import hidden_values_written
 from causeway.policy.pack import Rule, RuleEffect
 from causeway.registry.capability import (
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Text,
 )
 from causeway.runtime.budgets import RunBudget
 from causeway.runtime.workflow import RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
@@ -46,6 +49,7 @@ from guard_kit import (
     MEMBER,
     READ,
     REFUND,
+    SECOND_LEAD,
     TOOL,
     WORKLOAD,
     Desk,
@@ -70,6 +74,7 @@ class Client:
             "purpose": "lending",
             "subject": "M-1001",
             "id": "s1",
+            "capabilities": desk.platform.registry.ids(),
             **session,
         }
         self.server = McpServer(desk.platform, Session(**about))
@@ -127,9 +132,9 @@ def test_a_repeat_with_a_token_is_a_duplicate_however_it_is_spelled() -> None:
     run = desk.run()
     token = run.act("read_member", READ).output["name"]
     done = run.act("lend_tool", {**LEND, "remark": f"for {token}"}, key="k")
-    again = run.act(
-        "lend_tool", {**LEND, "remark": f" for {token} ", "tool_id": " T-042"}, key="k"
-    )
+    padded = {**LEND, "remark": f" for {token} ", "tool_id": " T-042"}
+    assert desk.refused(lambda: run.act("lend_tool", padded, key="k")) == "validation_failed"
+    again = run.act("lend_tool", {**LEND, "remark": f" for {token} "}, key="k")
     assert again == replace(done, result_class=ResultClass.DUPLICATE)
     other = {**LEND, "remark": f"to {token}"}
     assert desk.refused(lambda: run.act("lend_tool", other, key="k")) == "idempotency_key_conflict"
@@ -199,7 +204,7 @@ def test_disposal_takes_the_agents_words_too() -> None:
     record = desk.store.action(receipt.action_id)
     assert record.written["remark"] == "for my aunt" and record.request_tag
     blank = _redact.action(record, action_digest=record.intent.digest)
-    assert not blank.written and not blank.request_tag
+    assert not blank.written and blank.request_tag == record.request_tag
 
 
 # -- 1b. a handler that repeats the agent's words ---------------------------------
@@ -211,7 +216,9 @@ def echoing(say: Callable[[Mapping[str, Any]], Any]) -> Callable[[Capability], C
 
     return fields_only(
         "lend_tool",
-        lambda item: replace(takes_labels(item), handler=handler, outputs=(OutputSpec("said"),)),
+        lambda item: replace(
+            takes_labels(item), handler=handler, outputs=(OutputSpec("said", OPEN),)
+        ),
     )
 
 
@@ -281,13 +288,17 @@ def payments(item: Capability) -> Capability:
             ArgumentSpec(
                 "email",
                 ArgumentType.STRING,
-                "Receipt to",
-                pattern=r"[^@\s]+@[^@\s]+",
+                "Address on file",
+                holds_address=True,
+                pattern=r"[\w.-]{1,50}@[\w.-]{1,50}",
                 accepts_labels=PERSONAL,
             ),
         ),
-        bindings=ArgumentBindings(subject="member_id", amount="amount", fixed_currency="EUR"),
-        limits=(),
+        touches=Touches.MONEY,
+        risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
+        bindings=ArgumentBindings(subject="member_id", resource="member_id",
+                                  amount="amount", fixed_currency="EUR"),
+        limits=(Limit(LimitScope.RESOURCE, timedelta(days=365), max_amount=Decimal(100)),),
     )
 
 
@@ -295,16 +306,27 @@ def test_an_amount_next_to_a_token_is_one_payment_in_every_spelling() -> None:
     desk = Desk(MemoryStore(), change=fields_only("lend_tool", payments))
     client = Client(desk)
     token = client.call("read_member", READ)["output"]["email"]
-    codes = [
-        client.call("lend_tool", {**READ, "amount": amount, "email": token}).get("code")
-        for amount in ("40", "40.00", "40.0", "41")
-    ]
+    codes = []
+    for amount in ("40", "40.00", "40.0", "41"):
+        args = {**READ, "amount": amount, "email": token}
+        reply = client.call("lend_tool", args)
+        if amount in {"40", "41"}:
+            assert reply["status"] == "needs_approval"
+            if amount == "40":
+                approve_all(desk)
+            else:
+                # The first approval also covered an address write.
+                desk.vote(desk.queue()[0].approval_id, SECOND_LEAD)
+            reply = client.call("lend_tool", args)
+        codes.append(reply.get("code"))
     assert codes == [None, "duplicate", "duplicate", None]
     assert desk.library.did("lend_tool") == 2
 
 
 def test_a_validator_is_not_asked_about_a_token() -> None:
-    when = ArgumentSpec("when", ArgumentType.STRING, "Day", accepts_labels=PERSONAL)
+    when = ArgumentSpec(
+        "when", ArgumentType.STRING, "Day", pattern=r"\d{4}-\d{2}-\d{2}", accepts_labels=PERSONAL
+    )
     asked = []
 
     def is_a_day(arguments: Mapping[str, Any]) -> None:
@@ -313,7 +335,12 @@ def test_a_validator_is_not_asked_about_a_token() -> None:
 
     def change(item: Capability) -> Capability:
         if item.id == "read_member":
-            return replace(item, handler=lambda i, g: CapabilityResult({"name": "2026-05-06"}))
+            def read(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+                return CapabilityResult(
+                    {"name": "2026-05-06"}, subject="M-1001", tenant=CLERK.tenant
+                )
+
+            return replace(item, handler=read)
         if item.id == "lend_tool":
             return replace(item, arguments=(MEMBER, TOOL, when), semantic_validators=(is_a_day,))
         return item
@@ -416,25 +443,33 @@ def test_another_read_does_not_use_up_the_approval(reading: Desk) -> None:
 
 
 def test_a_waiting_read_does_not_confirm_a_guess() -> None:
-    find = ArgumentSpec("who", ArgumentType.STRING, "Name", accepts_labels=PERSONAL)
+    find = ArgumentSpec(
+        "who", ArgumentType.STRING, "Name", accepts_labels=PERSONAL,
+        text=Text.SEARCH_WORDS, max_length=100,
+    )
 
     def change(item: Capability) -> Capability:
-        if item.id != "take_back":
+        if item.id != "change_address":
             return item
         return replace(
             item,
             risk_tier=RiskTier.R1_INTERNAL_READ,
+            touches=Touches.NOTHING, irreversible=False, writes_facts=frozenset(),
+            handler=lambda i, g: CapabilityResult(subject="M-1001", tenant=CLERK.tenant),
             arguments=(MEMBER, find),
             bindings=ArgumentBindings(subject="member_id"),
             compensation_capability=None,
         )
 
-    rule = replace(READS_WAIT, capabilities=frozenset({"take_back"}))
+    rule = replace(READS_WAIT, capabilities=frozenset({"change_address"}))
     desk = Desk(MemoryStore(), rules=(rule,), change=change)
     client = Client(desk)
     token = client.call("read_member", READ)["output"]["name"]
-    first = client.call("take_back", {**READ, "who": token})
-    ids = [client.call("take_back", {**READ, "who": who})["action_id"] for who in ("Jo Doe", NAME)]
+    first = client.call("change_address", {**READ, "who": token})
+    ids = [
+        client.call("change_address", {**READ, "who": who})["action_id"]
+        for who in ("Jo Doe", NAME)
+    ]
     assert len({first["action_id"], *ids}) == 3
 
 
@@ -450,18 +485,21 @@ def test_a_new_version_still_recognises_what_was_asked_before(
     waiting = client.call("refund_deposit", REFUND, "b")
     approve_all(desk)
     desk.library.after = raising(TimeoutError())
-    assert client.call("take_back", BACK, "c")["code"] == "outcome_unknown"
+    returns = Client(desk, id="returns")
+    assert returns.call("take_back", BACK, "c")["code"] == "outcome_unknown"
     desk.library.after = lambda: None
 
-    newer = Desk(
-        open_store(tmp_path / "s.db"),
-        library=desk.library,
-        change=lambda item: replace(item, version="2"),
-    )
+    with pytest.warns(RuntimeWarning, match="take_back@1"):
+        newer = Desk(
+            open_store(tmp_path / "s.db"),
+            library=desk.library,
+            change=lambda item: replace(item, version="2"),
+        )
     client = Client(newer)
     again = client.call("lend_tool", LEND, "a")
     assert (again["code"], again["action_id"]) == ("duplicate", done["action_id"])
-    assert client.call("take_back", BACK, "c")["code"] == "outcome_unknown"
+    returns = Client(newer, id="returns")
+    assert returns.call("take_back", BACK, "c")["code"] == "outcome_unknown"
     # What waited was approved for the old version. It goes stale, and can be asked anew.
     assert client.call("refund_deposit", REFUND, "b")["code"] == "not_permitted"
     assert newer.status(waiting["action_id"]) is ActionStatus.STALE
@@ -518,6 +556,26 @@ def test_two_servers_share_one_budget(
     assert sum(done) == 6
 
 
+def test_the_last_call_is_not_refused_for_a_later_one(desk: Desk) -> None:
+    """Another server charges between the charge of this one and its answer."""
+    one = desk.run(budget=RunBudget(max_tool_calls=1))
+    one.keep_budget()
+    raw = desk.store.load_run(f"{one.run_id}/tools")
+
+    def charged_by_another() -> None:
+        saved = desk.store.load_run(f"{one.run_id}/tools")
+        assert saved is not None and saved["tool_calls"] == 1
+        assert desk.store.swap_run(f"{one.run_id}/tools", {**saved, "tool_calls": 2}, was=saved)
+        one.budget.snapshot()
+
+    one.budget.keep = charged_by_another
+    one.budget.charge_tool_call()
+    assert raw is None or raw["tool_calls"] == 0
+    one.budget.keep = None
+    with pytest.raises(BudgetExhausted):
+        one.budget.charge_tool_call()
+
+
 def test_threads_of_one_run_do_not_lose_a_charge(desk: Desk) -> None:
     run = desk.run(budget=RunBudget(max_tool_calls=1000))
     run.keep_budget()
@@ -561,3 +619,229 @@ def test_a_charge_to_an_ended_run_says_that_it_ended(desk: Desk) -> None:
     with pytest.raises(PolicyDenied) as refusal:
         run.act("lend_tool", LEND, key="k")
     assert refusal.value.reason_code == "run_ended"
+
+
+def test_the_lower_ceiling_holds_before_the_first_call(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
+    path = tmp_path / "s.db"
+    higher = Client(Desk(open_store(path)), max_tool_calls=3)
+    assert higher.call("read_member", READ)["status"] == "done"
+    lower = Client(Desk(open_store(path)), max_tool_calls=2)
+    assert higher.call("read_member", READ)["status"] == "done"
+    assert higher.call("read_member", READ)["code"] == "limit_reached"
+    assert lower.call("read_member", READ)["code"] == "limit_reached"
+
+
+def test_a_repeat_after_restart_needs_no_live_token(
+    tmp_path: Path, open_store: Callable[[Path], SqliteStore]
+) -> None:
+    path = tmp_path / "session.db"
+    desk = Desk(open_store(path))
+    client = Client(desk)
+    name = client.call("read_member", READ)["output"]["name"]
+    args = {**READ, "address": f"c/o {name}, 4 Mill Lane"}
+    first = client.call("change_address", args, "move")
+    assert first["status"] == "needs_approval"
+    second = Desk(open_store(path))
+    approve_all(second)
+    fresh = Client(second)
+    changed = fresh.call("change_address", {**args, "address": "elsewhere"}, "move")
+    assert changed["status"] == "refused"
+    assert second.status(first["action_id"]) is ActionStatus.WAITING
+    done = fresh.call("change_address", args, "move")
+    assert done["status"] == "done" and done["action_id"] == first["action_id"]
+    again = Client(Desk(open_store(path))).call("change_address", args, "move")
+    assert again["code"] == "duplicate" and again["action_id"] == done["action_id"]
+    assert second.library.did("change_address") == 1
+
+
+def test_a_new_call_with_an_old_token_says_how_to_continue(desk: Desk) -> None:
+    token = Client(desk).call("read_member", READ)["output"]["name"]
+    fresh = Client(Desk(desk.store))
+    refused = fresh.call("change_address", {**READ, "address": f"c/o {token}"})
+    assert refused["code"] == "token_expired"
+    assert "read the record again, then make the same call" in refused["next"].lower()
+    assert desk.why(refused["action_id"]) == "token_expired"
+
+
+def test_an_approval_outlives_the_session(desk: Desk) -> None:
+    """Whoever approves may need longer than a sign-in lasts."""
+    client = Client(desk)
+    waiting = client.call("refund_deposit", REFUND)
+    desk.wait(hours=2)
+    assert "session has ended" in client.call("read_member", READ)["next"]
+    assert desk.status(waiting["action_id"]) is ActionStatus.WAITING
+    approve_all(desk)
+    again = Client(desk, principal=replace(CLERK, authenticated_at=desk.now))
+    assert again.call("refund_deposit", REFUND)["status"] == "done"
+    desk.wait(hours=2)
+    assert "session has ended" in again.call("read_member", READ)["next"]
+    assert desk.store.load_run(again.server.run_id)["status"] == "completed"
+
+
+def test_server_close_ends_the_session_once(desk: Desk) -> None:
+    client = Client(desk)
+    client.server.close()
+    client.server.close()
+    assert desk.store.load_run(client.server.run_id)["status"] == "completed"
+    assert len(desk.events("run.finished")) == 1
+    assert client.call("read_member", READ)["status"] == "refused"
+
+
+def test_a_server_can_open_even_when_working_time_is_spent(desk: Desk) -> None:
+    client = Client(desk)
+    run = desk.run(run_id=client.server.run_id)
+    run.budget.resume(now=desk.now)
+    run.budget.pause(now=desk.now + timedelta(hours=1))
+    restarted = Client(desk)
+    assert restarted.call("read_member", READ)["code"] == "limit_reached"
+
+
+def test_the_first_request_after_expiry_ends_the_session(desk: Desk) -> None:
+    client = Client(desk)
+    desk.wait(hours=1)
+    client.server.answer(b'{"jsonrpc":"2.0","id":1,"method":"ping"}')
+    assert desk.store.load_run(client.server.run_id)["status"] == "completed"
+
+
+def test_a_landed_tool_reply_keeps_the_verdict(desk: Desk) -> None:
+    from guard_kit import LEAD
+
+    client = Client(desk)
+    desk.library.after = raising(TimeoutError())
+    first = client.call("lend_tool", LEND)
+    assert first["code"] == "outcome_unknown"
+    action = first["action_id"]
+    desk.platform.approvals.settle(action_id=action, person=LEAD, happened=True, now=desk.now,
+                                   reason="Checked the signed loan register")
+    again = client.call("lend_tool", LEND)
+    assert again["status"] == "done" and again["action_id"] == action
+    assert again["verified"] is desk.store.action(action).receipt.verified
+    assert "do not repeat" in again["next"].lower()
+    assert desk.library.did("lend_tool") == 1
+
+
+def rename(desk: Desk, **names: str) -> Any:
+    from causeway.sdk import Platform
+
+    def renamed(ids: frozenset[str]) -> frozenset[str]:
+        return frozenset(names.get(n, n) for n in ids)
+
+    spec = desk.platform.spec
+    pack, = spec.domain_packs
+    rules = tuple(replace(r, capabilities=renamed(r.capabilities)) for r in pack.rules)
+    caps = []
+    for cap in spec.capabilities:
+        undo = cap.compensation_capability
+        caps.append(replace(
+            cap, id=names.get(cap.id, cap.id), formerly=(cap.id,) if cap.id in names else (),
+            conflicts_with=renamed(cap.conflicts_with),
+            compensation_capability=names.get(undo, undo) if undo else None,
+        ))
+    words = tuple(replace(w, about=names.get(w.about, w.about)) if w.about else w
+                  for w in spec.statements)
+    updated = replace(spec, capabilities=tuple(caps), statements=words,
+                      domain_packs=(replace(pack, version=pack.version + ".1", rules=rules),))
+    desk.platform = Platform.build(updated, store=desk.store, signer=desk.platform.signer,
+                                   clock=lambda: desk.now)
+    return desk.run(capabilities=desk.platform.registry.ids())
+
+
+def test_renamed_payment(desk: Desk) -> None:
+    from guard_kit import LEAD, MOVE, OTHER_CLERK
+
+    _, move = desk.approved("change_address", MOVE, run=desk.run(OTHER_CLERK))
+    desk.resume(move)
+    run = rename(desk, change_address="register_address")
+    same = desk.run(OTHER_CLERK, capabilities=desk.platform.registry.ids())
+    assert desk.refused(lambda: same.act("refund_deposit", REFUND, key="a")) == (
+        "separation_of_duties"
+    )
+    _, pause = desk.waiting(run=run)
+    with pytest.raises(ContractViolation):
+        desk.vote(pause.approval_id, LEAD)
+
+
+def test_renamed_totals_and_keys(desk: Desk) -> None:
+    for key in ("a", "b"):
+        _, pause = desk.approved(key=key)
+        desk.resume(pause)
+    run = rename(desk, refund_deposit="repay")
+    assert run.act("repay", REFUND, key="b").action_id == pause.action_id
+    assert desk.refused(lambda: run.act("repay", REFUND, key="c")) == "limit_reached"
+    _, rest = desk.approved("repay", dict(REFUND, amount="20"), run=run, key="d")
+    assert desk.resume(rest).verified
+
+
+def test_renamed_noes(desk: Desk) -> None:
+    from guard_kit import LEAD
+    from test_people import NO, refuse_refund
+
+    for amount in ("30", "40"):
+        refuse_refund(desk, desk.run(), amount, "Check the balance")
+    run = rename(desk, refund_deposit="repay")
+    _, pause = desk.waiting("repay", run=run)
+    assert "2 earlier no" in str(desk.store.approval(pause.approval_id)[0].packet.facts)
+    desk.vote(pause.approval_id, LEAD, NO)
+    again = desk.run(capabilities=frozenset({"repay"}))
+    assert desk.refused(lambda: again.act("repay", REFUND, key="last")) == "limit_reached"
+
+
+def test_renamed_loan_and_return(store: Any) -> None:
+    from test_speech import FIXED, office
+
+    desk = office(replace(FIXED, about="lend_tool", text="You hold {resource}."), store=store)
+    original = desk.run()
+    loan = original.act("lend_tool", LEND, key="one")
+    for key in ("two", "three"):
+        original.act("lend_tool", LEND, key=key)
+    run = rename(desk, lend_tool="lend", take_back="give_back")
+    assert run.say("hours", action=loan.action_id).text == "You hold T-042."
+    assert desk.refused(lambda: run.act("lend", LEND, key="four")) == "limit_reached"
+    run.act("give_back", BACK, key="return")
+    assert desk.refused(lambda: run.say("hours", action=loan.action_id)) == "wrong_outcome"
+    old = desk.run(run_id=original.run_id, capabilities=desk.platform.registry.ids())
+    assert "Done, later undone" in old.report().text()
+
+
+def test_old_worker_cannot_repeat_a_renamed_payment(desk: Desk) -> None:
+    old = desk.run()
+    new = rename(desk, refund_deposit="repay")
+    _, pause = desk.approved("repay", run=new)
+    desk.resume(pause)
+    assert old.act("refund_deposit", REFUND, key="k-1").action_id == pause.action_id
+    assert len(desk.library.landed) == 1
+
+
+def test_a_rename_keeps_the_original_lookup_key(desk: Desk) -> None:
+    from test_guard_stuck import in_doubt
+
+    action = in_doubt(desk)
+    original = desk.store.action(action).intent
+    rename(desk, lend_tool="lend")
+    receipt = desk.guard.reconcile(action)
+    assert receipt.verified and receipt.idempotency_key == original.idempotency_key
+    assert receipt.capability == original.capability
+    assert desk.library.did("lend_tool") == 1
+
+
+def test_restoring_a_name_keeps_the_intervening_keys(desk: Desk) -> None:
+    run = rename(desk, refund_deposit="repay")
+    _, pause = desk.approved("repay", run=run)
+    desk.resume(pause)
+    back = rename(desk, repay="refund_deposit")
+    assert back.act("refund_deposit", REFUND, key="k-1").action_id == pause.action_id
+    assert len(desk.library.landed) == 1
+
+
+def test_switch_holds_after_rename(desk: Desk) -> None:
+    desk.platform.set_switch("capability:lend_tool", off=True, by="on-call", reason="repair")
+    later = rename(desk, lend_tool="lend")
+    assert desk.refused(lambda: later.act("lend", LEND, key="one")) == "kill_switch"
+
+
+def test_a_read_keeps_no_undo_references(desk: Desk) -> None:
+    result = desk.run().act("read_member", READ)
+    assert result.output["email"]
+    assert not desk.store.action(result.action_id).created_tags

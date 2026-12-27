@@ -9,6 +9,7 @@ import sys
 from collections.abc import Callable, Collection, Iterable
 from contextlib import closing
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -29,8 +30,10 @@ from ..lint import LintReport, lint_app, lint_paths
 from ..policy import strict
 from ..policy.diff import ChangeKind
 from ..profiles import Coverage
+from ..registry.code import code_digest
 from ..sdk.app import AppSpec
 from ..sdk.platform import PRODUCTION
+from . import proof as release
 from .loading import CannotRun, Outcome, Target, load_app, load_opener, table
 from .packs import compare_files, compare_with
 from .reading import StoreToCheck, existing_store
@@ -112,8 +115,8 @@ def _conform(
     except ImportError as exc:
         raise CannotRun("this installation has no conformance suite") from exc
     report = run_conformance(app, only=only, store=load_opener(opener) if opener else None)
-    if not report.results:
-        raise CannotRun("no conformance check ran, which proves nothing")
+    if not report.ok and not report.failures and not (report.store and report.store.failures):
+        raise CannotRun("no conformance check ran to a verdict: check the suite and samples")
     return report
 
 
@@ -242,7 +245,7 @@ def _state(report: ConformanceReport, check: str, facts: frozenset[str]) -> str:
         results = [
             r
             for r in results
-            if r.capability is None or facts & report.facts.get(r.capability, frozenset())
+            if r.capability is None or facts & (r.facts or frozenset())
         ]
     if not any(r.status == "pass" for r in results):
         return NOT_TESTED
@@ -271,7 +274,8 @@ def _run_tests(tests: Collection[str]) -> dict[str, str]:
     found |= dict.fromkeys(runnable, "test file is not here")
     for test in present:
         done = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-rA", "--color=no", test],
+            [sys.executable, "-m", "pytest", "-p", "no:cacheprovider",
+             "-q", "-rA", "--color=no", test],
             capture_output=True,
             text=True,
             check=False,
@@ -483,7 +487,7 @@ class Part:
 
     name: str
     state: str
-    """``pass``, ``fail``, ``skipped`` or ``could not run``."""
+    """``pass``, ``fail``, ``open``, ``skipped`` or ``could not run``."""
     reasons: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     """What it did not look at, or took on someone's word. Shown even when it passes."""
@@ -494,11 +498,21 @@ def _platform_notes(target: Target) -> list[str]:
     built = target.built
     if built is None:
         return ["--app gave no Platform, so nothing here looked at the one that will run"]
-    where = f"this platform started as {built.environment}, with {type(built.store).__name__} and "
+    store = built._store
+    name = type(store).__name__
+    where = f"this platform started as {built.environment}, with {name} and "
     where += f"{built.signer.algorithm} signatures"
     if built.environment != PRODUCTION:
         where += ": what the profile asks of production was not checked"
     notes = [where]
+    clock = getattr(store, "_clock", getattr(store, "clock", None))
+    if clock is None:
+        notes.append(f"{name} clock unknown: check it against the platform clock")
+    elif clock != built.clock:
+        notes.append(
+            f"{name} uses a different clock from the platform: "
+            "pass the same clock= to both for a disposal drill"
+        )
     lifetime = built.issuer._default_lifetime
     if lifetime > DEFAULT_LIFETIME:
         notes.append(
@@ -514,7 +528,25 @@ def gate(args: argparse.Namespace) -> Outcome:
     A part you leave out has to be named with ``--skip``, and the verdict repeats it. A
     gate that quietly checks less than it seems to is worse than none.
     """
+    previous = release.retire(Path(args.proof)) if args.proof else ""
+    try:
+        return _gate(args, previous)
+    except Exception as exc:
+        if previous:
+            raise CannotRun(f"{previous}. {exc}") from exc
+        raise
+
+
+def _gate(args: argparse.Namespace, previous: str) -> Outcome:
+    if args.accept_widening is not None and not args.accept_widening.strip():
+        raise CannotRun("--accept-widening: missing reason: say who agreed and why")
     skip = set(args.skip)
+    closed = release.exceptions(args.not_here)
+    if args.proof:
+        if not args.against:
+            skip.add("policy")
+        if not args.store and not args.file:
+            skip.add("evidence")
     if "policy" not in skip and not args.against:
         raise CannotRun("say what to compare policy with: --against REF, or --skip policy")
     if skip == set(PARTS):
@@ -522,11 +554,17 @@ def gate(args: argparse.Namespace) -> Outcome:
     if "evidence" not in skip and not (args.file or args.store):
         raise CannotRun("give --evidence FILE or --store FILE to verify, or --skip evidence")
     target = load_app(args.app)
+    platform = target.platform()
     reports: list[ConformanceReport] = []
+    sources: list[str] = []
+    comments: list[str] = []
+    adapters: list[dict[str, Any]] = []
 
     def run_lint() -> list[str]:
         report = _lint(target, args.source)
         limits.extend(_lint_limits(report, target.spec))
+        sources.extend(report.files_read)
+        comments.extend(release.comments(report))
         return [
             f"{f.rule} {f.path}:{f.line}: {f.message}"
             for f in report.findings
@@ -538,6 +576,7 @@ def gate(args: argparse.Namespace) -> Outcome:
 
         # The platform itself when there is one, so that a guard put into it is seen.
         reports.append(_conform(target.built or target.spec, None, args.open_store))
+        notes["conformance"].extend(reports[0].substitutions())
         seen = {r.check_id for r in reports[0].results if r.status == "pass"}
         idle = sorted({r.check_id for r in reports[0].results if r.status != "fail"} - seen)
         if idle:
@@ -559,7 +598,10 @@ def gate(args: argparse.Namespace) -> Outcome:
     def run_controls() -> list[str]:
         report = reports[0] if reports else None
         proof = _prove(target.built or target.spec, report, args.open_store)
-        conditions.extend(_open(proof))
+        conditions.extend(line for line in _open(proof) if line.partition(":")[0] not in closed)
+        unused = closed.keys() - {line.partition(":")[0] for line in _open(proof)}
+        if unused:
+            raise CannotRun(f"--not-here: {sorted(unused)} not open: name only open conditions")
         return _failed(proof)
 
     def run_policy() -> list[str]:
@@ -577,10 +619,30 @@ def gate(args: argparse.Namespace) -> Outcome:
         notes["evidence"] = outcome.text.splitlines()
         return []
 
+    def run_adapters() -> list[str]:
+        from dataclasses import asdict
+
+        from ..conformance.adapters import check_adapters
+        from ..conformance.report import NOT_TESTED as UNTRIED
+
+        results = check_adapters(target.spec)
+        if not any(r.check_id == "CW-ADP-01" for r in results):
+            raise CannotRun("no adapter sample ran: add an ordinary Sample for each capability")
+        adapters.extend(asdict(r) for r in results)
+        adapter_limits.extend(
+            f"{r.check_id} {r.capability}: {r.detail}" for r in results
+            if r.status == "not_applicable" and r.detail.startswith(UNTRIED)
+        )
+        notes["adapters"] = [
+            f"{r.check_id} {r.capability} {r.status}: {r.detail}" for r in results
+        ]
+        return [r.check_id + " " + str(r.capability) for r in results if r.status == "fail"]
+
     accepted: list[str] = []
     limits: list[str] = []
     notes = {"lint": limits, "conformance": _platform_notes(target)}
     conditions: list[str] = []
+    adapter_limits: list[str] = []
     work: dict[str, Callable[[], list[str]]] = {
         "lint": run_lint,
         "conformance": run_conform,
@@ -588,6 +650,10 @@ def gate(args: argparse.Namespace) -> Outcome:
         "policy": run_policy,
         "evidence": run_evidence,
     }
+    if args.adapters:
+        work["adapters"] = run_adapters
+    if closed and "controls" in skip:
+        raise CannotRun("--not-here: controls skipped: run controls to name an open condition")
     parts = [
         Part(name, "skipped", ("left out with --skip",)) if name in skip else _part(name, check)
         for name, check in work.items()
@@ -595,16 +661,45 @@ def gate(args: argparse.Namespace) -> Outcome:
     parts = [
         p if p.name in skip else replace(p, notes=tuple(notes.get(p.name, ()))) for p in parts
     ]
+    if adapter_limits:
+        conditions.extend(adapter_limits)
+        parts = [
+            replace(p, state="open") if p.name == "adapters" and p.state == "pass" else p
+            for p in parts
+        ]
+    today = datetime.now(UTC).date()
+    ended = [f"{w.id}: waiver ended: remove it or approve a new waiver"
+             for w in release.waivers(target.spec) if w.until < today]
+    if ended:
+        parts.append(Part("waivers", "fail", tuple(ended)))
+    if args.proof and platform.code_digest != code_digest(platform.spec, platform.registry):
+        reason = "the build changed after start: rebuild the platform and run the gate again"
+        parts.append(Part("build", "fail", (reason,)))
+    if conditions:
+        # The table and the proof say the same: a condition nobody closed is not a pass.
+        parts = [replace(p, state="open") if p.name == "controls" and p.state == "pass" else p
+                 for p in parts]
     states = {part.state for part in parts}
     code = 2 if "could not run" in states else 1 if "fail" in states else 0
     verdict = "PASS" if code == 0 else "FAIL"
-    lines = [f"{verdict} {target.spec.name}, profile {target.spec.profile.id}"]
+    ran = any(r["check_id"] == "CW-ADP-01" and r["status"] == "pass" for r in adapters)
+    handlers = "run on your test system" if ran else "not run"
+    if args.adapters and not ran:
+        handlers = "requested, success unknown"
+    scope = "declarations and guard" if "conformance" not in skip else "guard not checked"
+    lines = [f"{verdict} {target.spec.name}: {scope}; handlers {handlers}"]
+    if conditions:
+        lines[0] += f"; {len(conditions)} open, production will not start"
+    if args.proof or "conformance" not in skip:
+        lines.append(f"  profile {target.spec.profile.id}")
     if missed := sum(note.startswith("NOT READ") for note in limits):
         lines[0] += f" (lint left {missed} unread, listed below)"
     if skip:
-        lines[0] += f"; left out: {', '.join(p.name for p in parts if p.name in skip)}"
+        lines[-1] += f"; left out: {', '.join(p.name for p in parts if p.name in skip)}"
     if "evidence" not in skip and not args.anchor:
-        lines[0] += "; evidence not held to an anchor"
+        lines[-1] += "; evidence not held to an anchor"
+    if previous:
+        lines.append(f"  {previous}")
     for part in parts:
         lines.append(f"  {part.state:14}{part.name}")
         lines += [f"      {reason}" for reason in part.reasons[:20]]
@@ -612,14 +707,32 @@ def gate(args: argparse.Namespace) -> Outcome:
             lines.append(f"      and {len(part.reasons) - 20} more")
         lines += [f"      note: {note}" for note in part.notes]
     if conditions:
-        lines[0] += f"; open conditions: {len(conditions)}"
+        lines.append(f"  open conditions: {len(conditions)}")
         lines.append("  open: a person has to confirm that what was not tested does not apply here")
         lines += [f"      {item}" for item in conditions]
     if accepted:
         lines.append(f"  policy widening accepted, because: {args.accept_widening}")
         lines += [f"      {item}" for item in accepted]
+    count = release.waiting(args.store, platform) if args.store and code == 0 else None
+    if args.store:
+        lines.append(f"  waiting under another build: {count if count is not None else 'unknown'}")
+    lines.extend(f"  not here {name}: {why}" for name, why in closed.items())
+    declared = list(release.declarations(platform, sources))
+    if not args.adapters:
+        declared.extend(f"{c.id}: ownership not tested on the real handler"
+                        for c in target.spec.capabilities if c.handler)
+    lines.extend(f"  {entry}" for entry in declared)
+    if args.proof and code == 0:
+        recorded = {part.name: part.state for part in parts}
+        release.write(args.proof, platform, recorded, closed, tuple(comments))
     data = {
         "ok": code == 0,
+        "previous_proof": previous or None,
+        "not_here": closed,
+        "waiting_under_other_build": count,
+        "declarations": declared,
+        "handlers": handlers,
+        "adapters": adapters,
         "partial": bool(skip),
         "app": target.spec.name,
         "profile": f"{target.spec.profile.id}@{target.spec.profile.version}",
@@ -646,3 +759,13 @@ def _part(name: str, check: Callable[[], list[str]]) -> Part:
     except Exception as exc:  # one broken part must not hide what the others found
         return Part(name, "could not run", (f"{type(exc).__name__}: {exc}",))
     return Part(name, "fail" if reasons else "pass", tuple(reasons))
+
+
+def failures(args: argparse.Namespace) -> Outcome:
+    """Use the declarations only, even if the module holds a platform."""
+    from ..failures import checks
+
+    target = load_app(args.app, close_factory=False)
+    comments = release.comments(lint_paths([target.folder]))
+    report = checks.run(target.spec, args.only, comments)
+    return Outcome(0 if report["ok"] else 1, checks.render(report), report)

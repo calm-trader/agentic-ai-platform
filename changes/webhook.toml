@@ -1,0 +1,86 @@
+never = "Something that the owner of the secret did not sign starts an action, or one signed delivery starts it twice for one person."
+harm = "A stranger makes the platform pay, or a customer is charged again by a repeat."
+strength = 3
+why_not_stronger = "A delivery exists only when it arrives."
+attacked = "An independent reviewer who did not write the change checked the webhook and its repairs."
+
+[honest]
+"the published example of the standard" = "tests/test_webhook.py::test_a_signed_delivery_comes_in"
+"a secret is changed while deliveries arrive" = "tests/test_webhook.py::test_a_secret_can_be_changed_without_losing_a_delivery"
+"a sender with its own form" = "tests/test_webhook.py::test_a_sender_with_another_form"
+"the repeat after an approval" = "tests/test_webhook.py::test_a_repeat_after_the_approval_finds_what_waited"
+
+[ways_in]
+act = "tests/test_webhook.py::test_a_repeated_delivery_acts_once"
+workflow = "does not apply: a delivery only gives a key. A workflow uses it like every other key"
+adapters = "does not apply: no model and no tool server hands in a delivery, only the web server of the app"
+other_run = "tests/test_webhook.py::test_a_repeat_after_the_approval_finds_what_waited"
+undo = "does not apply: receiving changes nothing that could be undone"
+person = "does not apply: there is no command that takes a delivery"
+
+[later]
+repeated = "tests/test_webhook.py::test_a_repeated_delivery_acts_once"
+restarted = "does not apply: it keeps nothing. The key comes from the delivery and the store knows it"
+stopped_half_way = "does not apply: it keeps nothing, and the sender repeats until it gets an answer"
+waits_for_a_person = "tests/test_webhook.py::test_a_repeat_after_the_approval_finds_what_waited"
+two_releases = "does not apply: the key depends on source and delivery, and on no release"
+disposed = "does not apply: it keeps nothing. What the action keeps follows the rules of the action"
+
+[silence]
+missing = "tests/test_webhook.py::test_what_a_reader_chokes_on_is_a_refused_delivery"
+unknown = "tests/test_webhook.py::test_a_number_that_no_program_can_hold_is_refused"
+part = "tests/test_webhook.py::test_everything_else_is_refused"
+
+[same]
+"did the other side sign this" = "causeway.authority.signer:mac_matches"
+"is this the same delivery" = "causeway.canonical:digest"
+
+[settings]
+left_out = "tests/test_webhook.py::test_a_mistake_in_the_setup_is_said"
+cannot_work = "tests/test_webhook.py::test_a_setting_that_refuses_every_delivery_does_not_start"
+
+[outside]
+real_form = [
+    "tests/test_webhook.py::test_a_signed_delivery_comes_in",
+    "tests/test_webhook.py::test_headers_come_as_each_server_gives_them",
+]
+odd_text = "tests/test_webhook.py::test_a_body_that_two_programs_could_read_differently_is_refused"
+fewer_rights = "does not apply: it opens no file and calls nobody"
+large = "tests/test_webhook.py::test_everything_else_is_refused"
+unsigned = "tests/test_webhook.py::test_a_sender_with_another_form"
+who_pays = "tests/test_webhook.py::test_many_signatures_cost_one_reading_of_the_body"
+
+[[guard]]
+file = "src/causeway/adapters/webhook.py"
+line = 'same = ["id", signed.id] if self._read is standard else ["body", body.hex()]'
+without = 'same = ["id", signed.id]'
+red = ["tests/test_webhook.py::test_a_sender_with_another_form"]
+green = ["tests/test_webhook.py::test_a_signed_delivery_comes_in"]
+
+[[guard]]
+file = "src/causeway/adapters/webhook.py"
+line = "if abs(self._clock() - signed.sent_at) > self._tolerance:"
+without = "if False:"
+red = ["tests/test_webhook.py::test_everything_else_is_refused"]
+green = ["tests/test_webhook.py::test_a_signed_delivery_comes_in"]
+
+[[guard]]
+file = "src/causeway/adapters/webhook.py"
+line = "if body not in signed.message:"
+without = "if False:"
+red = ["tests/test_webhook.py::test_a_sender_with_another_form"]
+green = ["tests/test_webhook.py::test_a_signed_delivery_comes_in"]
+
+[[guard]]
+file = "src/causeway/adapters/webhook.py"
+line = 'raise WebhookRefused(f"read= could not take the delivery apart ({fault})")'
+without = 'raise WebhookRefused("no signature fits")'
+red = ["tests/test_webhook.py::test_what_a_reader_chokes_on_is_a_refused_delivery"]
+green = ["tests/test_webhook.py::test_a_signed_delivery_comes_in"]
+
+[[guard]]
+file = "src/causeway/authority/signer.py"
+line = "return any([hmac.compare_digest(own, one) for one in given])"
+without = "return True"
+red = ["tests/test_webhook.py::test_everything_else_is_refused"]
+green = ["tests/test_webhook.py::test_a_signed_delivery_comes_in"]

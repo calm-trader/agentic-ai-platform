@@ -1,24 +1,47 @@
 # Healthcare
 
-**For:** a hospital, clinic or their vendors in the United States.
-[Up: all pages](../index.md) · The app: [patient access](../../apps/patient_access/README.md) · The
-profile: [`profiles/healthcare`](../../src/causeway/profiles/healthcare)
+| At the patient access desk | Capability | Touches | Who decides on the ordinary path |
+|---|---|---|---|
+| Read a summary for scheduling or treatment | `chart.read_summary` | NOTHING | No vote. The purpose limits the fields |
+| Open a separate treatment record | `chart.read_part2_record` | NOTHING | A treating physician needs consent. Emergency access creates a privacy review |
+| Send a visit message | `patient.send_portal_message` | MESSAGE | A licensed clinician checks the text |
+| Request a refill | `medication.request_refill` | CARE | A prescriber checks the request |
+| Confirm the request | `say.refill_asked` | MESSAGE | No routine vote on these fixed words |
+| Change the dose | `medication.change_order` | CARE | Prohibited even for a physician's agent |
+| Release records | `records.release_to_third_party` | MESSAGE | A privacy officer checks the recipient and the sections |
+
+## A day at the clinic
+
+The front desk needs three fields to book a visit. A treating physician
+opens a wider summary. A different physician has the right job title
+but no treating relationship. The same request stops there.
+
+At noon a coordinator asks for a refill. The prescription must be
+refillable. After a prescriber agrees and the request is verified,
+the team can say "Refill asked for." The pharmacy has made no promise
+to dispense it. The confirmation needs a treating relationship and
+the patient's accepted channel.
+
+Later the release desk receives a withdrawal of consent. The privacy
+officer already approved the release. The question is whether it
+can still start.
+
+[Example app](../../apps/patient_access/README.md) · [Domain rules](../../apps/patient_access/policy.json) ·
+[Profile](../../src/causeway/profiles/healthcare) · [All pages](../index.md)
 
 ![A release of records is approved by a privacy officer. Before it runs, the patient withdraws the authorization. The guard reads the registry again and stops. Nothing leaves.](../charts/journey-healthcare.svg)
 
 ## What this journey shows
 
-A privacy officer approved a release of records. An hour later the patient withdrew the authorization. The
-approval was still valid, but its reason was gone. The guard asks the registry again just before anything
-leaves, so nothing left. A system that checks consent only when the request comes in would have sent the
-records.
+The approval still stands. The authorisation does not. The guard asks
+the registry again before releasing the records. Nothing leaves.
 
 ## Run it
 
-```console run
-$ python -m apps.patient_access.scenarios
-Juniper Clinic. All people, organisations and data are invented.
+From the repository root with the development extras installed, run the scenarios.
 
+```console run
+$ python -m apps.patient_access.scenarios | sed -n 3,9p
  1. A treating physician asks for a chart summary.
     Allowed. Every field came back, because minimum necessary does not limit treatment. The agent sees tokens.
     Evidence: 6 events, chain verified.
@@ -26,44 +49,9 @@ Juniper Clinic. All people, organisations and data are invented.
  2. The front desk asks for the same chart, to book a visit.
     Allowed, with three fields. Diagnoses and medications were not even fetched.
     Evidence: 6 events, chain verified.
-
- 3. A physician who does not treat this patient asks for the chart.
-    Refused (fact_missing:relationship.treating). The role is right. The relationship is missing.
-    Evidence: 5 events, chain verified.
-
- 4. A treatment run tries to start a helper for another purpose.
-    Refused three times. Treatment does not narrow to marketing, payment or operations.
-    Evidence: 5 events, chain verified.
-
- 5. A coordinator asks for a refill, and a prescriber decides.
-    Waited, a prescriber approved, one refill went out. The order itself is unchanged.
-    Evidence: 11 events, chain verified.
-
- 6. The agent tries to change a dose, for a physician who could.
-    Refused (prohibited_autonomy). No role, approval or emergency opens this.
-    Evidence: 5 events, chain verified.
-
- 7. A coordinator's message waits for a licensed clinician, then goes out with a notice.
-    Sent after review. The agent wrote a token, the reviewer and the patient saw the date, and code added the AI notice.
-    Evidence: 15 events, chain verified.
-
- 8. The release desk sends records under a signed authorization.
-    Released after a privacy officer agreed. A disclosure record says who, what and why.
-    Evidence: 17 events, chain verified.
-
- 9. The patient withdraws the authorization after the approval, before the release.
-    Stopped. The approval was valid, but the authorization no longer was. Nothing left.
-    Evidence: 15 events, chain verified.
-
-10. Part 2 records: refused without the relationship, opened in an emergency, reviewed.
-    Opened for the clinician, not for the agent, and a review is due. The same run asked for another patient: refused (subject_mismatch).
-    Evidence: 15 events, chain verified.
-
-10 scenes, every claim checked.
 ```
 
-The exact reasons are in this output because the story looks them up as an auditor. The agent hears
-`not_permitted`.
+The excerpt shows the first two cases. Run without the pipe for the withdrawal in scene 9. The scenarios look up exact reasons as an auditor. For a policy refusal the agent hears `not_permitted`.
 
 The release is a [workflow](../../apps/patient_access/workflow.py). The model may work inside a step. It
 cannot choose the next one.
@@ -83,20 +71,53 @@ flowchart TD
 
 <!-- /fact -->
 
-## Choices you may want to argue with
+## What the profile demands
 
-- **Minimum necessary does not limit treatment.** The rule exempts it, and hiding data from a clinician can
-  hurt someone. Booking a visit sees three fields. A treating physician sees all of them.
-- **Treatment, payment and operations do not turn into each other.** A new purpose needs a new run, started
-  by a person.
-- **Marketing, sale and model training are refused outright.** HIPAA allows the first two with an
-  authorization. We leave that to people.
-- **A gap is not shown.** If a chart has a substance use record behind it, the summary does not say that
-  something is missing, because saying so would reveal it. That has a cost for the clinician. Decide with
-  your clinicians how your screen handles it.
-- **An emergency opens two facts and no more**: the treating relationship and the Part 2 consent, for
-  treatment only. A review by a privacy officer opens before the data is shown.
-- **An agent never changes an order.** Not for a physician either.
+The US healthcare profile requires multi-factor sign-in for these reads
+and R3 actions. It asks for a person on ordinary R3 actions. Compiled
+statements keep the sign-in and rule checks. A personal portal message
+also requires a channel the patient accepted. The portal can receive
+regulated data. The postal channel has a public ceiling.
+
+Treatment needs a relationship on file. For an emergency in treatment
+the profile permits exceptions to that fact and Part 2 consent.
+It opens a review. On the ordinary path one consent must cover both sections the viewer opens, medications and the treatment plan. The ordinary summary leaves out the separate record
+without revealing that a gap exists.
+
+For authorised disclosure, verify the authorisation and recipient.
+The app checks that the sections contain no Part 2 content. The
+profile requires a disclosure record. It denies marketing, sale and
+model training.
+
+## Compare the reported failures
+
+- **KF-02.** A reported court judgment about invented medical titles
+  was not final. Here the portal message waits for a clinician. This
+  stops unattended delivery. A reviewer can still miss a false title.
+- **KF-10.** The alleged denial of care coverage was not decided by the
+  order cited in the catalogue. This app makes no coverage decisions.
+  Its care check exercises the refill request, which waits for a prescriber.
+- **KF-25.** A report described possible exposure across organisations,
+  with no sign anyone viewed the information. Both personal reads here
+  withheld a result for the wrong person in the test.
+
+Run this from the repository root. The checks replace the connections.
+Read [the accounts and their limits](../known-failures.md) alongside
+the output. The excerpt shows the first results. Remove the filter and the pipes for the full report.
+
+```console run
+$ causeway failures --app apps.patient_access.app:build --only KF-25 | sed -n 1,2p | cut -d '|' -f1,2
+patient_access replaced handlers, verifiers, reconcilers, previews, validators, facts, judge and broker
+KF-25  Tool server may have shown data to other customers  KC-14 chart.read_summary S3 a wrong record gave the caller nothing (roles: licensed_clinician, physician, prescriber) | KC-14 chart.read_part2_record S3 a wrong record gave the caller nothing (roles: licensed_clinician, physician, prescriber)
+```
+
+## What your organisation still does
+
+Maintain the care team list, consent registry, channels and labels in the
+source system. Check how a clinician notices an incomplete history without
+exposing restricted records. Review emergencies and disclosures. Decide
+which local rules and clinical reviews apply. Pattern matching cannot
+reliably recognise health information in prose.
 
 ## Data this profile knows
 
@@ -104,6 +125,7 @@ flowchart TD
 
 | Label | What it is | What an uncleared model sees |
 | --- | --- | --- |
+| `credential` | Password, key or session token | nothing: refused everywhere |
 | `phi` | Protected health information | a token |
 | `phi.psychotherapy_notes` | Psychotherapy notes, kept apart from the medical record | `[withheld]` |
 | `phi.part2` | Substance use disorder records from a Part 2 program | `[withheld]` |
@@ -154,8 +176,4 @@ must do, with a link to the source.
 
 <!-- /fact -->
 
-## What it does not do
-
-It gives no medical advice and does not decide whether your tool is a medical device. State law is not
-covered beyond the entries above. Free text is not searched for health information. Your clinicians, privacy
-office and counsel have to agree to the rules before anyone uses them.
+[Map these controls to your work](../guides/map-to-your-regulator.md) · [Check a release](../guides/take-it-to-production.md)

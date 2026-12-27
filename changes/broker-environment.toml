@@ -1,0 +1,46 @@
+never = "A site broker must never be selected for a sandbox build."
+harm = "A developer could reach the live service during a rehearsal."
+strength = 2
+why_not_stronger = "The broker and environment meet when the platform is built."
+attacked = "not yet"
+ways_in = "does not apply: the platform checks the configuration before it accepts any action"
+
+[honest]
+"ordinary local credentials" = "tests/test_platform_start.py::test_a_start_says_what_is_in_force"
+"a site supplies its own mint" = "tests/test_platform_start.py::test_a_site_can_supply_its_own_mint"
+
+[later]
+repeated = "does not apply: the same declaration is checked at every build"
+restarted = "does not apply: the new worker supplies its own broker choice at build time"
+stopped_half_way = "tests/test_second_look.py::test_a_start_that_fails_halfway_is_not_on_record"
+waits_for_a_person = "does not apply: no human decision is involved in platform setup"
+two_releases = "does not apply: one worker never inherits another worker's broker choice"
+disposed = "does not apply: this check does not read or write action text"
+
+[silence]
+missing = "tests/test_platform_start.py::test_a_start_says_what_is_in_force"
+unknown = "tests/test_platform_start.py::test_a_flag_cannot_make_a_production_broker"
+part = "does not apply: broker selection is complete before the first grant is requested"
+
+[same]
+"which broker qualifies for the site" = "causeway.sdk.platform:_site_broker"
+"where is the environment selected" = "causeway.sdk.platform:_build"
+
+[settings]
+left_out = "tests/test_security_team.py::test_real_credentials_need_the_production_checks"
+cannot_work = "tests/test_platform_start.py::test_sandbox_broker_in_production"
+
+[outside]
+real_form = "tests/test_platform_start.py::test_a_site_can_supply_its_own_mint"
+odd_text = "does not apply: the broker marker is a boolean and contains no text"
+fewer_rights = "tests/test_platform_start.py::test_sandbox_broker_in_production"
+large = "does not apply: there is one broker per build"
+unsigned = "tests/test_platform_start.py::test_a_flag_cannot_make_a_production_broker"
+who_pays = "tests/test_security_team.py::test_real_credentials_need_the_production_checks"
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "if environment != PRODUCTION and getattr(credentials, \"sandbox\", None) is False:"
+without = "if False:"
+red = ["tests/test_security_team.py::test_real_credentials_need_the_production_checks"]
+green = ["tests/test_platform_start.py::test_a_start_says_what_is_in_force"]
