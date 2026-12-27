@@ -15,7 +15,7 @@ import pytest
 from tools import change
 from tools.change import CARDS, ROOT, TEMPLATE, cards, problems, prove, read
 
-RULES_START = "f0a3ad7d4640bbddffab97dc8b3fcb38f2f22b45"
+RULES_START = "213c888bb41a94d9ba822ebf1823c4d3ba1d8d0c"
 """The last commit before the rules. Each later one that changes the source changes a card."""
 
 
