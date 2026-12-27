@@ -12,6 +12,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from ..contracts.labels import LabelScheme
 from ..contracts.policy import Obligation
 from ..registry.capability import Capability
+from . import people
 from .pack import PolicyPack, Rule, RuleEffect
 
 _KEY = Obligation.REQUIRE_IDEMPOTENCY_KEY
@@ -21,16 +22,9 @@ def reaches(rule: Rule, capability: Capability, labels: frozenset[str]) -> bool:
     """Whether some call to ``capability`` could meet this rule."""
     if rule.effect is RuleEffect.DENY:
         return False
-    if rule.capabilities and capability.id not in rule.capabilities:
+    if not people.reaches(rule, capability):
         return False
-    if rule.domains and capability.domain not in rule.domains:
-        return False
-    if rule.labels and not rule.labels & labels:
-        return False
-    if rule.amount_over is not None and capability.bindings.amount is None:
-        return False
-    least = rule.risk_tier_at_least
-    return least is None or capability.risk_tier >= least
+    return not rule.labels or bool(rule.labels & labels)
 
 
 def reads_asked_for_a_key(

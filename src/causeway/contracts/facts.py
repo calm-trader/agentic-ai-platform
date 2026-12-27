@@ -18,8 +18,9 @@ patient cannot be used for another.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Protocol, runtime_checkable
 
 from ..canonical import digest
@@ -45,6 +46,11 @@ class FactRequest:
     """What is being asked for, from the argument's closed list of choices. An
     authorization usually covers some sections and not others."""
     labels: frozenset[str] = frozenset()
+    amount: Decimal | None = field(
+        default=None, repr=False
+    )
+    currency: str | None = None
+    parent_resource: str | None = None
 
     @property
     def digest(self) -> str:
@@ -61,6 +67,10 @@ class FactRequest:
                 "resource": self.resource,
                 "fields": self.fields,
                 "labels": self.labels,
+                "amount": self.amount,
+                "currency": self.currency,
+                **({"parent_resource": self.parent_resource}
+                   if self.parent_resource is not None else {}),
             }
         )
 
@@ -80,6 +90,10 @@ class Fact:
     expires_at: datetime | None = None
 
     def __post_init__(self) -> None:
+        if type(self.holds) is not bool:
+            raise ContractViolation(
+                f"fact {self.name!r}: holds must be True or False: compare the record's value"
+            )
         if not self.ref.strip() or not self.source.strip():
             raise ContractViolation(f"fact {self.name!r} must name its source and record")
 
@@ -110,6 +124,10 @@ class FactProvider(Protocol):
     record was really read earlier. ``causeway.gateway.facts.answer`` stamps it for you.
     Your own clock is usually a little later than ``request.at``, and a fact from after
     the request is refused, always and without a retry.
+
+    Two more attributes are optional, both a set of fact names. ``general``: facts that are
+    not about one record, so they never allow a change alone. ``covers_amount``: facts whose
+    answer took ``request.amount`` into account. Left out, a provider has neither.
     """
 
     @property

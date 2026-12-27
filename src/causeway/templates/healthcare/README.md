@@ -1,8 +1,11 @@
 # starter-app
 
 A visit assistant that can look up a patient's next visit and write to them about it. The
-agent proposes. Rules decide, a person approves each message, and everything leaves a record.
+agent proposes. Rules decide, a person approves each free text message, and everything leaves a record.
 The agent works with tokens: it can put the time of a visit in a message without reading it.
+
+The fixed reminder uses `run.say("reminder", channel="portal")`. The patient comes from the
+run. The nurse must be on the care team and the patient must have chosen the portal.
 
 Read in this order: `capabilities.py` (what can happen), `policy.json` (who may, and when),
 `facts.py` (what policy asks your systems), `app.py` (all of it as one value).
@@ -38,8 +41,8 @@ checks it, and policy believes it.
 
 ## Not done yet
 
-`ClinicFacts.not_connected` lists questions the healthcare profile asks that nothing here
-answers, such as consent for substance use records. Actions that need one are refused.
+If a new rule can ask for another fact, add its name and its lookup in `facts.py`.
+The app will refuse to start without a provider for it.
 
 The store is in memory and the signing key is made up at each start. For real use, build a
 `Platform` with `environment="production"`, a durable store, your own keys and a validated

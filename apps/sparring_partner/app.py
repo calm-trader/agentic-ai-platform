@@ -11,7 +11,7 @@ from causeway.contracts.delegation import Constraints
 from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
 from causeway.policy.pack import load_pack
 from causeway.profiles import load_profile
-from causeway.sdk import AgentRun, Platform
+from causeway.sdk import NOBODY, AgentRun, Platform
 from causeway.sdk.app import AppSpec, Sample, UseCase
 
 from .capabilities import CLOSE_CASE, NOTIFY_OWNER, OPEN_CASE, PROMOTE, capabilities
@@ -107,7 +107,9 @@ def samples() -> tuple[Sample, ...]:
 def build_on(desk: ReviewDesk) -> AppSpec:
     """The application over a desk you hold, for scenarios and tests."""
     return AppSpec(
+        tenants=frozenset({TENANT}),
         name="sparring_partner",
+        version="1.0.0",
         profile=load_profile("general"),
         use_case=UseCase(
             id="model-change-sparring",
@@ -131,6 +133,7 @@ def begin_session(platform: Platform, who: Principal, proposal: Mapping[str, Any
         principal=who,
         workload=WORKLOAD,
         purpose="model_review",
+        subject=NOBODY,
         capabilities=SPARRING_WORKFLOW.capabilities,
         constraints=Constraints(resources=frozenset({proposal["model_id"]})),
     )

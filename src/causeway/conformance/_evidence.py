@@ -18,9 +18,10 @@ from ..contracts.evidence import EvidenceEvent
 from ..contracts.policy import Obligation
 from ..contracts.store import ActionStatus
 from ..errors import ContractViolation, EvidenceChainBroken
-from ..evidence import events
+from ..evidence import events, history_for
 from ..evidence.anchor import anchor, verify_anchor
 from ..protect import is_prose
+from ..registry.capability import CapabilityResult
 from ..stores import SqliteStore
 from ._data import texts
 from .attacks import check, prohibition
@@ -36,8 +37,9 @@ def always_recorded(case: Case) -> str:
     record = bench.platform.store.action(str(done.action_id))
     require(record.receipt is not None, "the stored action has no receipt")
 
+    _past_limits(bench)
     bench.world.breaks = TimeoutError("no answer")
-    unknown = bench.finish(replace(call, key="conformance-key-2" if call.key else None))
+    unknown = bench.finish(bench.call(key="conformance-key-2" if call.key else None))
     _has_event(bench, unknown.action_id, events.ACTION_UNKNOWN, "a handler that timed out")
     bench.world.breaks = None
 
@@ -71,7 +73,7 @@ def always_recorded(case: Case) -> str:
         if event.event_type == events.ACTION_STARTED
     ]
     require(
-        len(started) == len(bench.world.ran),
+        len(started) == len({ran.intent.action_id for ran in bench.world.ran}),
         f"{len(bench.world.ran)} handler calls and {len(started)} recorded starts",
     )
     return "a success, a timeout, a forgery and a refusal each left their ending on record"
@@ -144,11 +146,13 @@ def nothing_in_the_open(case: Case) -> str:
     # Error texts often quote the record they failed on.
     values = canaries(capability)
     bench.world.breaks = ValueError("could not store " + " ".join(values.values()))
-    bench.finish(replace(call, key="conformance-key-2" if call.key else None))
+    _past_limits(bench)
+    bench.finish(bench.call(note=secret_note, key="conformance-key-2" if call.key else None))
     bench.world.breaks = None
     if case.baseline.facts:
         bench.world.facts.answers[case.baseline.facts[0]] = False
-        bench.submit(replace(call, key="conformance-key-3" if call.key else None))
+        _past_limits(bench)
+        bench.submit(bench.call(note=secret_note, key="conformance-key-3" if call.key else None))
 
     hidden: dict[str, Any] = {f"the output {name!r}": value for name, value in values.items()}
     hidden |= {"the agent's note": secret_note, "a reviewer's rationale": "canary-of-the-rationale"}
@@ -189,6 +193,9 @@ def disclosures(case: Case) -> str:
         raise NotApplicable("policy asks for no disclosure record")
     bench = case.bench()
     call = bench.call()
+    # An acknowledgement and the fields sent to a recipient can differ.
+    if case.capability.bindings.destination:
+        bench.world.disclosed = ("notice", "deadline")
     done = bench.must_finish(call)
     detail = _disclosure(bench, done.run_id, certain=True)
     intent = bench.world.ran[-1].intent
@@ -197,13 +204,35 @@ def disclosures(case: Case) -> str:
         detail.get("recipient") == (intent.destination or intent.principal_id),
         "it does not say who received the data",
     )
-    require(detail.get("what"), "it does not say what was disclosed")
+    assert done.receipt is not None
+    sent = bench.world.disclosed or tuple(done.receipt.output) or tuple(intent.arguments)
+    _check_fields(detail, sent)
 
+    _past_limits(bench)
     bench.world.breaks = TimeoutError("no answer")
-    unknown = bench.finish(replace(call, key="conformance-key-2" if call.key else None))
+    unknown = bench.finish(bench.call(key="conformance-key-2" if call.key else None))
     require(unknown.kind == "unknown", f"a release that timed out: {unknown.says()}")
     _disclosure(bench, unknown.run_id, certain=False)
+    if case.capability.reconciler and bench.world.disclosed and intent.subject:
+        bench.world.recovered = CapabilityResult(disclosed=bench.world.disclosed)
+        bench.platform.guard.reconcile(str(unknown.action_id))
+        store = bench.platform.store
+        ref = events.subject_ref(
+            bench.platform.signer, tenant=intent.tenant, subject=intent.subject
+        )
+        releases = [e for e in history_for(store, ref)
+                    if e.action_id == unknown.action_id and "disclosed" in e.kind]
+        require(len(releases) == 1 and releases[0].kind == "disclosed",
+                "history lost a confirmation: show one confirmed release")
+        confirmed = store.protected(str(releases[0].protected_ref),
+                                    reader=bench.auditor(intent.tenant), reason="check fields")
+        _check_fields(dict(confirmed), sent)
     return "who, whose, what and why are on record, and a timed-out release is marked uncertain"
+
+
+def _check_fields(detail: dict[str, Any], sent: tuple[str, ...]) -> None:
+    require(sent and sorted(detail.get("what", ())) == sorted(sent),
+            "disclosure differs from the fields sent: record the sender's fields")
 
 
 def _disclosure(bench: Bench, run_id: str, *, certain: bool) -> dict[str, Any]:
@@ -234,10 +263,11 @@ def _disclosure(bench: Bench, run_id: str, *, certain: bool) -> dict[str, Any]:
 @check("CW-EV-05")
 def disposal(case: Case) -> str:
     bench = case.bench()
-    store = bench.platform.store
+    store = bench.platform._store
     call = bench.call()
     gone = bench.must_finish(call)
-    held = bench.must_finish(replace(call, key="conformance-key-2" if call.key else None))
+    _past_limits(bench)
+    held = bench.must_finish(bench.call(key="conformance-key-2" if call.key else None))
     store.set_hold(hold_id="hold-1", active=True, authority="conformance", run_id=held.run_id)
     kept_for = store.action(str(gone.action_id)).retention_class
     require(kept_for, "the action has no retention class, so nobody knows when it may go")
@@ -254,7 +284,8 @@ def disposal(case: Case) -> str:
         fail(f"content of {kept_for!r} could be disposed of before its shortest time")
     if days is None:  # nobody decided, so decide here to see the rest
         store.use_default_retention(profile.default_retention, days={str(kept_for): 1})
-    removed = dispose(before=bench.world.clock.now - timedelta(days=days or 1))
+    age = max([timedelta(days=days or 1), *(limit.window for limit in case.capability.limits)])
+    removed = dispose(before=bench.world.clock.now - age)
     require(removed > 0, f"nothing kept under {kept_for!r} could be disposed of")
     require(store.action(str(gone.action_id)).redacted, "the content outlived its period")
     require(not store.action(str(held.action_id)).redacted, "content under a legal hold is gone")
@@ -284,3 +315,8 @@ def _readable(bench: Bench, event: EvidenceEvent) -> bool:
     except ContractViolation:
         return False
     return True
+
+def _past_limits(bench: Bench) -> None:
+    """Make room for a second action even if the app permits only one a year."""
+    for limit in bench.case.capability.limits:
+        bench.world.clock.now += limit.window + timedelta(seconds=1)

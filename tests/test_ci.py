@@ -1,4 +1,4 @@
-"""The pipeline runs on every push, can change nothing, and installs only what was reviewed."""
+"""A person starts the pipeline. It can change nothing, and installs only what was reviewed."""
 
 from __future__ import annotations
 
@@ -20,13 +20,12 @@ def test_every_action_is_pinned_to_a_full_commit() -> None:
         assert re.search(r"uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line), line
 
 
-def test_the_workflow_runs_on_every_branch_and_may_only_read() -> None:
+def test_a_person_starts_the_workflow_and_it_may_only_read() -> None:
     for file in WORKFLOWS:
         text = file.read_text()
-        assert re.search(r'^  push:\n    branches: \["\*\*"\]$', text, re.M), file
+        assert re.search(r"^on:\n  workflow_dispatch:\n\n", text, re.M), file
         assert re.search(r"^permissions:\n  contents: read\n\n", text, re.M), file
         assert len(re.findall(r"permissions:", text)) == 1, "a job may not ask for more"
-        assert "pull_request_target" not in text
         assert "persist-credentials: false" in text
 
 

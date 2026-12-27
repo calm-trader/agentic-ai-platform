@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -19,21 +19,20 @@ from causeway.contracts.facts import FactCondition
 from causeway.contracts.identity import AuthStrength, DataClass
 from causeway.contracts.labels import DataLabel, LabelScheme
 from causeway.contracts.policy import DecisionTier, Effect, Obligation, PublicCode
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import ConfigurationError
+from causeway.gateway.facts import FactDirectory
 from causeway.policy.engine import PolicyEngine, fact_request
-from causeway.policy.pack import Rule, RuleEffect, Thresholds, TierPosture, compose
-from causeway.registry.capability import (
-    ArgumentBindings,
-    ArgumentSpec,
-    ArgumentType,
-    OutputSpec,
-)
+from causeway.policy.pack import NoPerson, Rule, RuleEffect, Thresholds, TierPosture, compose
+from causeway.registry.capability import OPEN, OutputSpec
 from policy_kit import (
     CLEAN,
     LABELS,
     NOW,
+    PAID,
+    PAY,
     PURPOSES,
+    Accounts,
     Case,
     allow,
     capability,
@@ -43,18 +42,6 @@ from policy_kit import (
 )
 
 R1, R2, R3, R4 = (RiskTier(level) for level in (1, 2, 3, 4))
-PAY = capability(
-    arguments=(
-        ArgumentSpec("amount", ArgumentType.DECIMAL, "How much"),
-        ArgumentSpec("to", ArgumentType.STRING, "Where", pattern="[a-z]+"),
-    ),
-    bindings=ArgumentBindings(amount="amount", fixed_currency="USD", destination="to"),
-    max_amount=Decimal(500),
-    currencies=frozenset({"USD"}),
-    destinations=frozenset({"payee"}),
-)
-PAID: dict[str, Any] = {"amount": Decimal(500), "currency": "USD", "destination": "payee"}
-"""A payment exactly at its bound."""
 
 
 def require(**changes: Any) -> Rule:
@@ -127,14 +114,33 @@ def test_an_unknown_label_on_an_output_is_refused() -> None:
     [
         (Constraints(resources=frozenset({"r1"})), "resource_missing"),
         (Constraints(data_classes=frozenset({"public"})), "data_class_missing"),
-        (Constraints(max_amount=Decimal(1)), "amount_missing"),
-        (Constraints(currencies=frozenset({"USD"})), "currency_missing"),
-        (Constraints(destinations=frozenset({"payee"})), "destination_missing"),
     ],
 )
 def test_a_bound_on_a_value_nobody_stated_denies(bounds: Constraints, reason: str) -> None:
     """0.1 let a resource-scoped delegation act on no resource at all."""
-    refused(Case(constraints=bounds), reason)
+    refused(Case(constraints=bounds, intent={"resource": None}), reason)
+
+
+def test_an_amount_ceiling_limits_payments() -> None:
+    ceiling = Decimal(1)
+    case = Case(constraints=Constraints(max_amount=ceiling))
+    assert case.decide(engine()).effect is Effect.ALLOW
+    refused(case.but(intent={"resource": None}), "ungrounded_effect")
+    pay = case.but(capability=PAY)
+    refused(pay, "amount_missing")
+    refused(pay.but(intent=PAID), "amount_above_bound")
+    assert pay.but(intent={**PAID, "amount": ceiling}).decide(engine()).effect is Effect.REVIEW
+
+
+def test_bounds_on_currency_and_channel_leave_other_work_alone() -> None:
+    bounds = Constraints(currencies=frozenset({"USD"}), destinations=frozenset({"payee"}))
+    assert Case(constraints=bounds).decide(engine()).effect is Effect.ALLOW
+    paid = Case(capability=PAY, constraints=bounds, intent=PAID)
+    assert paid.decide(engine()).effect is Effect.REVIEW
+    refused(paid.but(intent={**PAID, "destination": None}), "destination_missing")
+    unnamed = replace(PAY, destinations=None, bindings=replace(PAY.bindings, destination=None))
+    refused(paid.but(capability=unnamed, intent={**PAID, "destination": None}),
+            "destination_missing")
 
 
 @pytest.mark.parametrize(
@@ -150,7 +156,7 @@ def test_a_bound_on_a_value_nobody_stated_denies(bounds: Constraints, reason: st
 )
 def test_transaction_bounds(changes: dict[str, Any], reason: str) -> None:
     paid = Case(capability=PAY, intent=PAID)
-    assert paid.decide(engine()).effect is Effect.ALLOW
+    assert paid.decide(engine()).effect is Effect.REVIEW
     refused(paid.but(intent={**PAID, **changes}), reason)
 
 
@@ -162,7 +168,7 @@ def test_an_amount_that_is_not_a_number_yields_no_decision_at_all() -> None:
 
 def test_an_amount_the_capability_binds_must_be_stated_even_without_a_bound() -> None:
     """Otherwise leaving it out would step around every ``amount_over`` rule."""
-    unbounded = replace(PAY, max_amount=None, currencies=None, destinations=None)
+    unbounded = replace(PAY, max_amount=None, currencies=None)
     refused(Case(capability=unbounded), "amount_missing")
 
 
@@ -179,7 +185,7 @@ def test_a_run_about_one_subject_reaches_nobody_else() -> None:
     refused(form.but(intent={"labels": frozenset({"health"})}), "subject_missing")
     assert form.decide(engine()).effect is Effect.ALLOW, "reading a public form names nobody"
     # What comes back counts as much as what goes in. A search by ward returns people.
-    search = capability(R1, outputs=(OutputSpec("hits", "health"), OutputSpec("count")))
+    search = capability(R1, outputs=(OutputSpec("hits", "health"), OutputSpec("count", OPEN)))
     refused(case.but(capability=search), "subject_missing")
     # A count of the hits still says something about people: "how many called Robin have it?"
     for fields in (frozenset({"count"}), frozenset[str]()):
@@ -189,7 +195,7 @@ def test_a_run_about_one_subject_reaches_nobody_else() -> None:
     # A run that is about nobody may count, and so may a capability that returns no person.
     anyone = Case(capability=search, intent={"requested_fields": frozenset({"count"})})
     assert anyone.decide(engine()).effect is Effect.ALLOW
-    counter = case.but(capability=capability(R1, outputs=(OutputSpec("count"),)))
+    counter = case.but(capability=capability(R1, outputs=(OutputSpec("count", OPEN),)))
     assert counter.decide(engine()).effect is Effect.ALLOW
 
 
@@ -244,7 +250,7 @@ def test_an_allow_rule_with_labels_covers_nothing_beyond_them() -> None:
 
 def test_a_deny_rule_with_labels_matches_any_of_them_wherever_they_appear() -> None:
     packs = guardrail(deny(labels=frozenset({"notes"}))), domain(allow())
-    reads = capability(R1, outputs=(OutputSpec("plan"), OutputSpec("notes", "notes")))
+    reads = capability(R1, outputs=(OutputSpec("plan", OPEN), OutputSpec("notes", "notes")))
     refused(Case(intent={"labels": frozenset({"contact", "notes"})}), "denied_by_rule:deny", *packs)
     refused(Case(capability=capability(labels=frozenset({"notes"})), intent={
         "labels": frozenset()}), "denied_by_rule:deny", *packs)
@@ -259,11 +265,14 @@ def test_amount_over_is_strict_and_applies_to_its_capabilities() -> None:
     rule = require(
         amount_over=Decimal(100), obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL})
     )
-    ask = engine(guardrail(rule), domain(allow()))
+    waiver = NoPerson("w1", "act", "Treasurer", "The payment is bounded", NOW.date())
+    covers = FactDirectory([Accounts()]).covers_amount()
+    pack = domain(allow(facts=(FactCondition("budget"),)), no_person=(waiver,))
+    ask = engine(guardrail(rule), pack, covers_amount=covers)
     at = Case(capability=PAY, intent={**PAID, "amount": Decimal(100)})
     over = Case(capability=PAY, intent={**PAID, "amount": Decimal("100.01")})
-    assert at.decide(ask).effect is Effect.ALLOW
-    assert over.decide(ask).effect is Effect.REVIEW
+    assert at.decide(ask, at.fact("budget")).effect is Effect.ALLOW
+    assert over.decide(ask, over.fact("budget")).effect is Effect.REVIEW
 
 
 def test_every_matching_rule_adds_its_demands() -> None:
@@ -350,7 +359,7 @@ CONSENT = FactCondition("consent", timedelta(hours=1))
 
 
 def test_a_fact_must_hold_be_fresh_and_answer_this_question() -> None:
-    packs = guardrail(require(facts=(CONSENT,))), domain(allow())
+    packs = guardrail(require(facts=(CONSENT,))), domain(allow(facts=()))
     case = Case(intent={"subject": "pt-1"})
     good = case.fact("consent")
     decision = case.decide(engine(*packs), good)
@@ -372,11 +381,11 @@ def test_a_fact_must_hold_be_fresh_and_answer_this_question() -> None:
 
 
 def test_a_fact_consented_for_one_recipient_is_not_spent_on_another() -> None:
-    packs = guardrail(require(facts=(CONSENT,))), domain(allow())
+    packs = guardrail(require(facts=(CONSENT,))), domain(allow(facts=()))
     send = replace(PAY, destinations=frozenset({"cardiologist", "employer"}))
     to = {**PAID, "destination": "cardiologist"}
     fact = Case(capability=send, intent=to).fact("consent")
-    assert Case(capability=send, intent=to).decide(engine(*packs), fact).effect is Effect.ALLOW
+    assert Case(capability=send, intent=to).decide(engine(*packs), fact).effect is Effect.REVIEW
     elsewhere = Case(capability=send, intent={**to, "destination": "employer"})
     refused(elsewhere, "fact_missing:consent", *packs, facts=(fact,))
 
@@ -587,7 +596,7 @@ def test_the_engine_is_pure() -> None:
 
 def test_authority_and_facts_are_judged_at_their_own_times() -> None:
     """An approval may outlast the delegation. A fact may not outlast its freshness."""
-    built = engine(guardrail(require(facts=(CONSENT,))), domain(allow()))
+    built = engine(guardrail(require(facts=(CONSENT,))), domain(allow(facts=())))
     later = Case(now=NOW + timedelta(hours=2))
     assert later.decide(built, later.fact("consent")).effect is Effect.ALLOW
     old = Case().fact("consent")
@@ -617,3 +626,55 @@ def test_fact_questions_carry_no_free_text() -> None:
     plain = Case().action()
     asked = [fact_request("f", each, fields=frozenset(), now=NOW) for each in (action, plain)]
     assert asked[0] == asked[1]
+
+
+def test_a_rule_matches_any_effect() -> None:
+    rule = deny(touches=frozenset({Touches.RIGHT, Touches.SYSTEM}))
+    built = engine(guardrail(rule), domain(allow()))
+    assert Case(capability=capability(R3)).decide(built).effect is Effect.ALLOW
+    both = capability(R3, touches={Touches.RECORD, Touches.RIGHT})
+    assert Case(capability=both).decide(built).reason_code == "denied_by_rule:deny"
+
+
+def test_a_waiver_ends_at_midnight_utc() -> None:
+    waiver = NoPerson("w1", "act", "Director", "Staff checked the record", NOW.date())
+    built = engine(guardrail(), domain(allow(), no_person=(waiver,)))
+    case = Case(capability=capability(R3, touches=Touches.CARE))
+    end = datetime.combine(NOW.date() + timedelta(days=1), time.min, UTC)
+    # Already tomorrow in the east, still yesterday in the west.
+    before = (end - timedelta(seconds=1)).astimezone(timezone(timedelta(hours=3)))
+    after = end.astimezone(timezone(timedelta(hours=-8)))
+    assert case.but(now=before).decide(built).effect is Effect.ALLOW
+    assert case.but(now=after).decide(built).effect is Effect.REVIEW
+
+
+def test_an_ended_waiver_asks_a_person() -> None:
+    waiver = NoPerson("w1", "act", "Head of Care", "Staff reviewed this plan", NOW.date())
+    pack = domain(allow(), no_person=(waiver,))
+    built = engine(guardrail(), pack)
+    end = datetime.combine(NOW.date() + timedelta(days=1), time.min, UTC)
+    case = Case(capability=capability(R3, touches=Touches.CARE, irreversible=True))
+    before = case.but(now=end - timedelta(microseconds=1)).decide(built)
+    assert (before.effect, before.waiver, before.waiver_ends_at) == (Effect.ALLOW, "w1", end)
+    assert Obligation.EMIT_ENHANCED_EVIDENCE in before.obligations
+    after = case.but(now=end).decide(built)
+    assert (after.effect, after.waiver, after.waiver_ends_at) == (Effect.REVIEW, None, None)
+    for review in (
+        case.but(signals={**CLEAN, "anomaly": 1}).decide(built),
+        case.decide(engine(guardrail(require(
+            obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL})
+        )), pack)),
+    ):
+        assert (review.effect, review.waiver, review.waiver_ends_at) == (Effect.REVIEW, None, None)
+
+
+def test_touch_conditions_apply_to_start_checks_too() -> None:
+    from causeway.policy.people import built_in_reasons
+    from causeway.policy.reads import reads_asked_for_a_key
+
+    rule = require(
+        touches=frozenset({Touches.RECORD}),
+        obligations=frozenset({Obligation.REQUIRE_IDEMPOTENCY_KEY}),
+    )
+    assert not list(reads_asked_for_a_key([capability(R1)], [guardrail(rule)], LABELS))
+    assert built_in_reasons(PAY, LABELS, [domain(allow())])

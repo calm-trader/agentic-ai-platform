@@ -18,12 +18,14 @@ from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
 from ..errors import ContractViolation, EvidenceChainBroken
 from . import events as names
+from .view import whole
 
 _ACTION_STATUS: Final = {
     names.ACTION_PROPOSED: "proposed",
     names.APPROVAL_REQUESTED: "waiting",
     names.ACTION_STARTED: "started",
     names.ACTION_SUCCEEDED: "succeeded",
+    names.ACTION_PART_DONE: "part_done",
     names.ACTION_UNVERIFIED: "unverified",
     names.ACTION_UNKNOWN: "unknown",
     names.ACTION_NOT_EXECUTED: "not_executed",
@@ -33,7 +35,9 @@ _ACTION_STATUS: Final = {
 }
 """A ``duplicate`` is the same request again. It did nothing itself: its
 ``original_action_id`` names the action that may have."""
-_MAY_HAVE_HAPPENED: Final = frozenset({"started", "succeeded", "unverified", "unknown"})
+_MAY_HAVE_HAPPENED: Final = frozenset(
+    {"started", "succeeded", "part_done", "unverified", "unknown"}
+)
 
 
 @dataclass(slots=True)
@@ -64,6 +68,18 @@ class RunReconstruction:
             key
             for key in self._with_status(_MAY_HAVE_HAPPENED)
             if _can_have_side_effect(self.actions[key])
+        )
+
+    @property
+    def open_model_calls(self) -> tuple[str, ...]:
+        """Calls to a model that started and have no end on record: still going, or lost. A
+        latency is only known for the others, so count these with it, or an outage in
+        which nothing answers looks fast."""
+        ended = {item.get("call_id") for item in self.models if "latency_ms" in item}
+        return tuple(
+            item["call_id"]
+            for item in self.models
+            if item["event_type"] == names.MODEL_CALLED and item["call_id"] not in ended
         )
 
     @property
@@ -137,7 +153,17 @@ def _of_run(events: Sequence[EvidenceEvent], run_id: str | None) -> list[Evidenc
 
 def _apply_to_action(action: dict[str, Any], event: EvidenceEvent, *, started: bool) -> None:
     if event.event_type == names.ACTION_RECONCILED:
-        action["status"] = "succeeded" if event.payload.get("landed") else "not_executed"
+        landed = event.payload.get("landed")
+        # Older events carried a count only after a person settled a list.
+        settled = event.payload.get(
+            "settled_by_person", "items_done" in event.payload and "items" not in event.payload
+        )
+        if not settled and event.payload.get("verified", True) is not True:
+            action["status"] = "unverified"
+        elif landed == "part_done":
+            action["status"] = "part_done"
+        else:
+            action["status"] = "succeeded" if landed else "not_executed"
     elif event.event_type == names.POLICY_DENIED and (
         started or _outlives_a_refusal(action["status"], event)
     ):
@@ -183,6 +209,7 @@ def forensic_package(
     A package from a broken chain is still made, and says so. An investigator needs
     it most then.
     """
+    store = whole(store)
     check_reader(reader)
     if not reason.strip():
         raise ContractViolation("a forensic package needs a reader and a reason")
@@ -267,6 +294,7 @@ class HistoryEntry:
 _HISTORY: Final = {
     names.ACTION_STARTED: "may_have_accessed",
     names.ACTION_SUCCEEDED: "accessed",
+    names.ACTION_PART_DONE: "accessed",
     names.ACTION_UNVERIFIED: "accessed",
     names.RETRIEVAL_PERFORMED: "accessed",
     names.MEMORY_READ: "accessed",
@@ -279,7 +307,8 @@ _HISTORY: Final = {
     names.PROTECTED_READ: "evidence_read",
 }
 _SETTLES: Final = frozenset(
-    {names.ACTION_SUCCEEDED, names.ACTION_UNVERIFIED, names.ACTION_NOT_EXECUTED}
+    {names.ACTION_SUCCEEDED, names.ACTION_PART_DONE, names.ACTION_UNVERIFIED,
+     names.ACTION_NOT_EXECUTED}
 )
 _SHOWN_TO_A_QUEUE: Final = frozenset({names.APPROVAL_REQUESTED, names.EMERGENCY_REVIEW_OPENED})
 """Anyone who works that queue may have seen the item, on a screen that reads the store
@@ -301,9 +330,9 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
     ``subject_ref`` comes from ``events.subject_ref``. An action that started and never
     reported back is listed as ``may_have_accessed``. A proposal or a denial is not
     listed, because nobody received anything. A disclosure recorded as uncertain says
-    so until the action is reconciled, and one release is listed once, at the time it was
-    first recorded. A call to a model is ``shown_to_model`` once the model answered. Without
-    an answer it may have arrived or not. Reviewers are listed when their vote is
+    so until a confirmed disclosure supplies the details. Each release keeps the time
+    and sequence of its first record. A call to a model is ``shown_to_model`` once it answers.
+    Without an answer it may have arrived or not. Reviewers are listed when their vote is
     on an action about this person. A search or a note that gave nothing back is left out.
 
     Everything comes from the chain ``verify`` has just checked. The table of actions is
@@ -344,22 +373,22 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
     reconciled = {
         e.action_id: bool(e.payload.get("landed"))
         for e in events
-        if e.event_type == names.ACTION_RECONCILED
+        if e.event_type == names.ACTION_RECONCILED and e.payload.get("landed") is not None
     }
     settled = {
         e.action_id
         for e in events
         if e.event_type in _SETTLES
-        or (e.event_type == names.ACTION_RECONCILED and not e.payload.get("landed"))
+        or (e.event_type == names.ACTION_RECONCILED and e.payload.get("landed") is False)
     }
     answered = {
-        e.payload.get("call_sequence") for e in chain if e.event_type == names.MODEL_ANSWERED
+        _call_id(e) for e in chain if e.event_type == names.MODEL_ANSWERED
     }
-    released = [e for e in events if e.event_type == names.DISCLOSURE_RECORDED]
     confirmed = {
-        e.action_id
-        for e in released
-        if e.action_id is not None and e.payload.get("certain") is not False
+        e.action_id: e
+        for e in events
+        if e.event_type == names.DISCLOSURE_RECORDED and e.action_id is not None
+        and e.payload.get("certain") is True
     }
     told: set[str] = set()
     entries = []
@@ -373,18 +402,21 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
             continue
         if event.subject_ref is None:
             kind = _NOBODY_NAMED.get(event.event_type, kind)
-        elif event.event_type == names.MODEL_CALLED and event.sequence in answered:
+        elif event.event_type == names.MODEL_CALLED and _call_id(event) in answered:
             kind = "shown_to_model"
-        if event.event_type == names.DISCLOSURE_RECORDED and event.action_id is not None:
-            # Reconciling writes a second record of the same release.
-            if event.action_id in told:
-                continue
-            told.add(event.action_id)
-        if event.payload.get("certain") is False and event.action_id not in confirmed:
-            landed = reconciled.get(event.action_id)
-            if landed is False:
-                continue
-            if landed is None:
+        detail = event
+        if event.event_type == names.ACTION_STARTED and reconciled.get(event.action_id):
+            kind = "accessed"
+        if event.event_type == names.DISCLOSURE_RECORDED:
+            # A lookup can confirm delivery without confirming which fields went out.
+            if event.action_id is not None:
+                if event.action_id in told:
+                    continue
+                told.add(event.action_id)
+                detail = confirmed.get(event.action_id, event)
+            if detail.payload.get("certain") is False:
+                if reconciled.get(event.action_id) is False:
+                    continue
                 kind = "may_have_been_disclosed"
         person = event.actor
         if event.event_type in _SHOWN_TO_A_QUEUE:
@@ -399,16 +431,21 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
                 run_id=event.run_id,
                 event_type=event.event_type,
                 sequence=event.sequence,
-                capability=event.payload.get("capability"),
-                purpose=event.payload.get("purpose"),
+                capability=detail.payload.get("capability"),
+                purpose=detail.payload.get("purpose"),
                 action_id=event.action_id,
-                protected_ref=event.protected_ref,
+                protected_ref=detail.protected_ref,
                 model_id=event.payload.get("model_id"),
                 model_version=event.payload.get("model_version"),
                 provider=event.payload.get("provider"),
             )
         )
     return tuple(entries)
+
+
+def _call_id(event: EvidenceEvent) -> str:
+    """What joins the end of a model call to its start."""
+    return str(event.payload["call_id"])
 
 
 def _came_back_empty(event: EvidenceEvent) -> bool:

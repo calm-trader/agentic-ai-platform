@@ -15,13 +15,17 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from enum import StrEnum
+from datetime import UTC, date, datetime
+from enum import Enum, StrEnum
+from typing import Any
 
+from ..canonical import _record_fields, digest
 from ..contracts.identity import DataClass
 from ..contracts.labels import DataLabel, LabelScheme
 from ..contracts.policy import PublicCode
 from ..contracts.risk import RiskTier
 from ..errors import ConfigurationError, PolicyDenied
+from ..evidence.events import check_identifier
 
 
 class ModelKind(StrEnum):
@@ -47,6 +51,29 @@ class ModelStatus(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class Validation:
+    """Who checked the model, on how many examples and until when."""
+
+    report_digest: str
+    sample_size: int
+    by: str
+    on: date
+    until: date
+
+    def __post_init__(self) -> None:
+        if not (
+            isinstance(self.report_digest, str) and self.report_digest.strip()
+            and isinstance(self.by, str) and self.by.strip()
+            and type(self.sample_size) is int and self.sample_size > 0
+            and type(self.on) is date and type(self.until) is date and self.on <= self.until
+        ):
+            raise ConfigurationError(
+                "validation: incomplete or invalid report: give a report digest, a positive "
+                "sample_size, a reviewer in by and dates with on <= until"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class ModelCard:
     """One approved model version and the terms it may be used under."""
 
@@ -60,7 +87,6 @@ class ModelCard:
     max_risk_tier: RiskTier = RiskTier.R4_HIGH_CONSEQUENCE
     """The highest-tier decision this model's output may inform. It never
     authorizes at any tier; this bounds what it may be consulted about."""
-    status: ModelStatus = ModelStatus.UNVALIDATED
     residency: str = "unspecified"
     retains_data: bool = False
     trains_on_data: bool = False
@@ -70,6 +96,43 @@ class ModelCard:
     """Labels this model may see in clear. Everything else reaches it as a token."""
     agreements: frozenset[str] = frozenset()
     """Contracts in force with the provider, such as a business associate agreement."""
+    max_call_tokens: int | None = None
+    """The most tokens one call can use, read and written together. Usually the size of the
+    context window, or less if your client sets a limit. It is taken from the run's budget
+    before each call. ``None`` means that nobody said: such a call gets all the tokens the
+    run has left, so there is one at a time, and production does not start with it."""
+
+    validation: Validation | None = None
+    serves: frozenset[str] = frozenset()
+    retired: bool = False
+
+    def status_on(self, day: date) -> ModelStatus:
+        """The status supported by the validation on this day."""
+        if self.retired:
+            return ModelStatus.RETIRED
+        if self.validation is not None and self.validation.on <= day <= self.validation.until:
+            return ModelStatus.VALIDATED
+        return ModelStatus.UNVALIDATED
+
+    @property
+    def status(self) -> ModelStatus:
+        return self.status_on(datetime.now(UTC).date())
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.serves, frozenset) or not all(
+            isinstance(name, str) and name.strip() for name in self.serves
+        ):
+            raise ConfigurationError(
+                f"model {self.id!r}: invalid provider names: write serves=frozenset({{'...'}})"
+            )
+        if self.validation is not None and not isinstance(self.validation, Validation):
+            raise ConfigurationError(
+                f"model {self.id!r}: invalid report: write validation=Validation(...)"
+            )
+        for name in ("id", "version", "provider"):
+            check_identifier(f"the {name} of a model card", getattr(self, name))
+        if self.max_call_tokens is not None and self.max_call_tokens < 1:
+            raise ConfigurationError(f"model {self.id!r}: max_call_tokens must be at least 1")
 
     @property
     def keeps_data(self) -> bool:
@@ -122,6 +185,23 @@ class ModelCard:
         )
 
 
+def _terms(card: ModelCard) -> dict[str, Any]:
+    """Every field, so that one added later cannot be forgotten here. ``None`` stays apart
+    from an empty set: they mean different things."""
+
+    def plain(value: Any) -> Any:
+        if isinstance(value, Validation):
+            return {
+                "report_digest": value.report_digest, "sample_size": value.sample_size,
+                "by": value.by, "on": value.on.isoformat(), "until": value.until.isoformat(),
+            }
+        if isinstance(value, frozenset):
+            return sorted(str(plain(item)) for item in value)
+        return value.value if isinstance(value, Enum) else value
+
+    return {key: plain(value) for key, value in _record_fields(card).items()}
+
+
 def _at_least(mine: frozenset[DataClass] | None, theirs: frozenset[DataClass] | None) -> bool:
     if mine is None or theirs is None:
         return mine is theirs
@@ -129,7 +209,7 @@ def _at_least(mine: frozenset[DataClass] | None, theirs: frozenset[DataClass] | 
 
 
 class ModelRefused(PolicyDenied):
-    """No approved model may be used for this call. Nothing was sent.
+    """No approved model may be used, or the wrong model answered.
 
     ``str()`` is the public code. ``detail`` is for operators.
     """
@@ -154,6 +234,7 @@ class ModelCatalog:
         signed before a model may see that label in clear. A profile supplies it."""
         self._cards: dict[str, ModelCard] = {}
         self._required = dict(required_agreements or {})
+        self._frozen = False
         for card in cards or []:
             self.register(card)
 
@@ -163,10 +244,34 @@ class ModelCatalog:
             self._required[label_id] = self._required.get(label_id, frozenset()) | needed
 
     def register(self, card: ModelCard) -> None:
-        """Add an approved model version to the catalog."""
+        """Add an approved model version to the catalog, before a platform is built on it."""
+        if self._frozen:
+            raise ConfigurationError(
+                "the catalog is in use, and what it held at the start is on record. Build a "
+                "platform with the new catalog"
+            )
         if card.id in self._cards:
             raise ConfigurationError(f"model {card.id!r} is already in the catalog")
         self._cards[card.id] = card
+
+    def freeze(self) -> None:
+        """No more cards from here on. ``Platform.build`` calls this and records what is
+        in force."""
+        self._frozen = True
+
+    def card_digests(self) -> tuple[str, ...]:
+        """Each card as ``id@version=digest`` over every one of its terms, sorted. Two starts
+        with another digest for one id had a changed card between them."""
+        return tuple(
+            f"{card.id}@{card.version}={digest(_terms(card))}"
+            for _, card in sorted(self._cards.items())
+        )
+
+    @property
+    def digest(self) -> str:
+        """One digest over all cards and over the agreements that labels need."""
+        needed = {label: sorted(names) for label, names in sorted(self._required.items())}
+        return digest({"cards": list(self.card_digests()), "required_agreements": needed})
 
     def get(self, model_id: str) -> ModelCard:
         """Fetch a model card, refusing unknown endpoints."""

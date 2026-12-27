@@ -22,6 +22,7 @@ from .records import (
     Case,
     CaseSystem,
     Notice,
+    filed,
 )
 
 Answer = tuple[bool, str] | None
@@ -34,6 +35,10 @@ class OfficeFacts:
 
     source: str
     answers: dict[str, Callable[[FactRequest], Answer]] = field(repr=False)
+
+    @property
+    def general(self) -> frozenset[str]:
+        return self.names & {"privacy_act_statement_current"}
 
     @property
     def names(self) -> frozenset[str]:
@@ -55,20 +60,18 @@ class CaseFacts:
     def __init__(self, system: CaseSystem) -> None:
         self._system = system
 
-    def _case(self, request: FactRequest) -> Case | None:
-        return self._system.cases.get(request.resource or "")
-
     def _notice(self, request: FactRequest) -> tuple[Notice, Case] | None:
         """The notice named by the action, if it is this claimant's."""
         notice = self._system.notice(request.resource or "")
         if notice is None or notice.claimant_id != request.subject:
             return None
-        return notice, self._system.cases[notice.case_id]
+        case = self._system.find_case(notice.case_id, request.subject)
+        return (notice, case) if case else None
 
     def case_belongs_to_claimant(self, request: FactRequest) -> Answer:
         """The case number and the person go together."""
-        case = self._case(request)
-        return None if case is None else (case.claimant_id == request.subject, case.id)
+        case = self._system.find_case(request.resource, request.subject)
+        return (True, case.id) if case else None
 
     def notice_is_current(self, request: FactRequest) -> Answer:
         """The latest version, not sent yet, and about an adverse outcome."""
@@ -123,6 +126,11 @@ class CaseFacts:
         earliest = request.at.date() + timedelta(days=ADVANCE_NOTICE_DAYS)
         return notice.outcome == "deny" or notice.effective_on >= earliest, notice.id
 
+    def no_match_used(self, request: FactRequest) -> Answer:
+        """Only the whole case can establish that no match was used."""
+        found = self._notice(request)
+        return None if found is None else (found[1].match is None, found[1].id)
+
     def match_independently_verified(self, request: FactRequest) -> Answer:
         """No matching result on the case is unchecked.
 
@@ -134,7 +142,7 @@ class CaseFacts:
             return None
         match = found[1].match
         if match is None:
-            return True, f"{found[1].id}: no matching result"
+            return None
         ref = match.verification_ref
         return bool(match.verified_by and ref), ref or match.id
 
@@ -145,7 +153,7 @@ class CaseFacts:
             return None
         match = found[1].match
         if match is None:
-            return True, f"{found[1].id}: no matching result"
+            return None
         told = match.contest_notice_at
         closed = told is not None and request.at >= told + timedelta(days=MATCH_RESPONSE_DAYS)
         return closed, match.id
@@ -159,23 +167,27 @@ class PrivacyFacts:
 
     def privacy_act_condition_met(self, request: FactRequest) -> Answer:
         """The one condition the run's purpose claims, for this person and recipient."""
+        if not self._system.find_case(request.resource, request.subject):
+            return None
         recipient = request.counterparty or ""
         ref: str | None = None
         if request.purpose == "disclosure_routine_use":
             ref = self._system.routine_uses.get(recipient)
         elif request.purpose == "disclosure_with_consent":
             ref = self._system.consents.get((request.subject or "", recipient))
-        return None if ref is None else (True, ref)
+        return (True, ref) if ref and filed(ref) else None
 
     def recipient_address_on_file(self, request: FactRequest) -> Answer:
         """An accounting needs the recipient's name and address."""
+        if not self._system.find_case(request.resource, request.subject):
+            return None
         name, address = self._system.recipients.get(request.counterparty or "", ("", ""))
         return (True, f"directory: {request.counterparty}") if name and address else None
 
     def privacy_act_statement_current(self, request: FactRequest) -> Answer:
         """An approved statement is in use for letters that ask for information."""
         ref = self._system.statement_ref
-        return None if ref is None else (True, ref)
+        return (True, ref) if ref and filed(ref) else None
 
     def tax_authority_on_file(self, request: FactRequest) -> Answer:
         """This program holds no tax information, so there is never an authority."""

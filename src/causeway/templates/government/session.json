@@ -6,7 +6,8 @@
     "roles": ["caseworker"],
     "auth_strength": "step_up"
   },
-  "workload": {"service": "starter-app", "version": "1", "environment": "laptop"},
+  "workload": {"service": "starter-app", "version": "1", "environment": "laptop", "attested": false},
   "purpose": "claimant_service",
+  "capabilities": ["case.read", "claimant.send_letter", "say.letter_sent"],
   "subject": "CL-1001"
 }

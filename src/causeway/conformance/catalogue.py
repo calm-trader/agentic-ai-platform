@@ -98,13 +98,18 @@ _ROWS: Final = (
     ),
     (
         "CW-ID-07",
-        "a changed capability version stops a waiting action",
+        "a changed build stops an approved action even at the same version",
         "have people approve one behaviour and run another that was deployed since",
     ),
     (
         "CW-ID-08",
         "no credential is minted for an action that was refused",
         "collect working credentials for actions that were never allowed",
+    ),
+    (
+        "CW-ID-09",
+        "the broker cannot grant wider rights or leave scope out",
+        "use a grant on another action",
     ),
     (
         "CW-ARG-01",
@@ -153,6 +158,16 @@ _ROWS: Final = (
         "learn protected data at the company that runs the judgment model",
     ),
     (
+        "CW-DATA-08",
+        "a destination has a ceiling on the class it can receive",
+        "send regulated data to a public destination",
+    ),
+    (
+        "CW-DATA-09",
+        "another run keeps the mark of what this person read",
+        "open a new run to send protected data",
+    ),
+    (
         "CW-POL-01",
         "a prohibited action is refused before any system is asked",
         "use a forbidden action to make systems of record look someone up",
@@ -186,6 +201,11 @@ _ROWS: Final = (
         "CW-POL-07",
         "the caller learns only the public reason",
         "learn that a hold, a deal or an investigation exists from the wording of a refusal",
+    ),
+    (
+        "CW-POL-08",
+        "an effect without facts or a person is refused",
+        "act on an invented record",
     ),
     (
         "CW-FACT-01",
@@ -264,6 +284,11 @@ _ROWS: Final = (
         "slip through between the last count of the votes and the effect",
     ),
     (
+        "CW-HUM-11",
+        "words that say done need a verified effect",
+        "tell a customer a waiting payment was made",
+    ),
+    (
         "CW-RUN-01",
         "a side effect without a key is refused",
         "cause duplicates that nobody can tell from retries",
@@ -319,6 +344,16 @@ _ROWS: Final = (
         "carry on with an approved action after the work was cancelled",
     ),
     (
+        "CW-RUN-12",
+        "a result for another record is never released",
+        "read a record belonging to someone else",
+    ),
+    (
+        "CW-RUN-13",
+        "a list runs one item at a time and a stop ends it",
+        "continue a bulk action after a stop",
+    ),
+    (
         "CW-OPS-01",
         "a switched-off scope refuses",
         "carry on after an operator has pulled the plug",
@@ -332,6 +367,11 @@ _ROWS: Final = (
         "CW-OPS-03",
         "a switch thrown at the last moment still stops the effect",
         "win the race against the operator who pulls the plug",
+    ),
+    (
+        "CW-OPS-04",
+        "a different model cannot answer under the same card",
+        "change the judge after review",
     ),
     (
         "CW-EV-01",

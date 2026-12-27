@@ -1,0 +1,99 @@
+# Conversion could lose reversal, address and refusal tags or repeat an item
+# after disposal. No writer converts any of them. Check the header before
+# SQLite can recover an old log, and check again under the opening lock.
+# Readers of forms 7 and 8 verify the chain as written. The gate needs only
+# waiting builds. It reads those directly. Missing builds cannot match.
+# Missing party, list and reply fields are never filled in or written back.
+never = "A worker must never act on or rewrite a store of an older form."
+harm = "A lost reversal or refusal could let someone send a payment twice."
+strength = 2
+why_not_stronger = "Only the stored header tells us which form the writer used."
+attacked = "An independent reviewer who did not write the change found that an old log could hold the current form number and a refusal could name a temporary copy. Both were repaired. The last look found nothing serious by inspection."
+
+[honest]
+"read the old chain and count waiting builds" = "tests/test_store_forms.py::test_checks"
+"let current workers share the file" = "tests/test_store_forms.py::test_current"
+"restore a current backup" = "tests/test_backup.py::test_a_restored_copy_waits_for_a_person"
+"keep a release overlap" = "tests/test_returns.py::test_overlap"
+
+[ways_in]
+act = "tests/test_store_forms.py::test_old_work"
+workflow = "does not apply: the file must open before a workflow can run"
+adapters = "does not apply: the same store opens before tools or MCP run"
+other_run = "tests/test_store_forms.py::test_current"
+undo = "tests/test_store_forms.py::test_old_work"
+person = "tests/test_store_forms.py::test_restore"
+
+[later]
+repeated = "tests/test_store_forms.py::test_old_work"
+restarted = "tests/test_store_forms.py::test_restore"
+stopped_half_way = "tests/test_store_forms.py::test_old_log"
+waits_for_a_person = "tests/test_store_forms.py::test_checks"
+two_releases = "tests/test_old_and_new_release.py::test_an_overlap_lets_the_old_workers_finish"
+disposed = "tests/test_store_forms.py::test_disposed"
+
+[silence]
+missing = "tests/test_store_processes.py::test_files_that_are_not_ours_are_refused"
+unknown = "tests/test_store_processes.py::test_files_that_are_not_ours_are_refused"
+part = "tests/test_store_forms.py::test_old_log"
+
+[same]
+"which form can do work" = "causeway.stores.sqlite:_check_form"
+"which approvals need attention" = "causeway.stores._sql:_other_builds"
+
+[settings]
+left_out = "tests/test_store_processes.py::test_files_that_are_not_ours_are_refused"
+cannot_work = "tests/test_store_forms.py::test_earlier_forms"
+
+[outside]
+real_form = "tests/test_store_forms.py::test_old_work"
+odd_text = "tests/test_store_forms.py::test_restore"
+fewer_rights = "tests/test_backup.py::test_what_was_read_without_a_lock_from_a_changed_file_is_worth_nothing"
+large = "does not apply: the writer reads the header regardless of row count"
+unsigned = "tests/test_store_processes.py::test_files_that_are_not_ours_are_refused"
+who_pays = "tests/test_store_forms.py::test_current"
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if version < SCHEMA_VERSION:"
+without = "if False:"
+red = ["tests/test_store_forms.py::test_earlier_forms", "tests/test_store_forms.py::test_restore", "tests/test_store_forms.py::test_old_work", "tests/test_store_forms.py::test_disposed"]
+green = ["tests/test_store_forms.py::test_current"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if for_work and application in (APPLICATION_ID, BACKUP_ID):"
+without = "if False:"
+red = ["tests/test_store_forms.py::test_old_log"]
+green = ["tests/test_store_forms.py::test_checks"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "json_extract(body, '$.fields.intent.fields.build') IS NOT ?"
+without = "json_extract(body, '$.fields.intent.fields.build') IS ?"
+red = ["tests/test_store_forms.py::test_checks"]
+green = ["tests/test_store_forms.py::test_current"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "CREATE TABLE switches (scope TEXT PRIMARY KEY)"
+without = "CREATE TABLE switches (scope TEXT PRIMARY KEY, extra TEXT)"
+red = ["tests/test_store_codec.py::test_stored_form"]
+green = ["tests/test_store_codec.py::test_records_keep_their_digests_and_signatures"]
+
+
+# Refuse at the source. A temporary copy disappears on failure.
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "_check_form(path, _version(live))"
+without = "pass"
+red = ["tests/test_store_forms.py::test_backup_source"]
+green = ["tests/test_backup.py::test_the_original_is_not_changed"]
+
+# An old writer could leave the form number itself in a log.
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if in_use and not waits and version != SCHEMA_VERSION:"
+without = "if False:"
+red = ["tests/test_store_forms.py::test_form_in_log"]
+green = ["tests/test_store_forms.py::test_current"]

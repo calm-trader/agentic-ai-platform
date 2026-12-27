@@ -43,6 +43,7 @@ from ..contracts import (
     store,
 )
 from ..errors import ContractViolation
+from ..required import UNSET
 
 T = TypeVar("T")
 
@@ -132,13 +133,9 @@ def _encode(value: Any) -> Any:
     if isinstance(value, bytes):
         return {"$bytes": value.hex()}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {
-            "$type": _registered(type(value)),
-            "fields": {
-                item.name: _encode(getattr(value, item.name))
-                for item in dataclasses.fields(value)
-            },
-        }
+        return {"$type": _registered(type(value)), "fields": {
+            f.name: _encode(getattr(value, f.name)) for f in dataclasses.fields(value)
+        }}
     if isinstance(value, Mapping):
         if not all(isinstance(key, str) for key in value):
             raise CanonicalEncodingError("object keys must be strings")
@@ -164,8 +161,17 @@ def _registered(kind: type[Any]) -> str:
 
 
 @cache
-def _hints(kind: type[Any]) -> Mapping[str, Any]:
-    return get_type_hints(kind)
+def _enum_hints(kind: type[Any]) -> Mapping[str, Any]:
+    """Only the fields that ``_fits`` can refuse."""
+    return {name: hint for name, hint in get_type_hints(kind).items() if _names_an_enum(hint)}
+
+
+def _names_an_enum(hint: Any) -> bool:
+    if isinstance(hint, type) and issubclass(hint, Enum):
+        return True
+    return hint is NoneType or any(
+        _names_an_enum(one) for one in get_args(hint) if one is not NoneType
+    )
 
 
 def _fits(hint: Any, value: Any) -> bool:
@@ -194,9 +200,13 @@ def _decode(value: Any) -> Any:
         if not dataclasses.is_dataclass(kind):
             raise ValueError("not a record type")
         fields = {key: _decode(item) for key, item in value["fields"].items()}
-        for name, hint in _hints(kind).items():
+        for name, hint in _enum_hints(kind).items():
             if name in fields and not _fits(hint, fields[name]):
                 raise TypeError("not the enum it should be")
+        if kind is action.ActionIntent:
+            # Only an explicit None proves that reconciliation is for a single call.
+            fields.setdefault("items_argument", UNSET)
+            fields["_stored_party"] = fields.pop("party")
         return kind(**fields)
     tag = next((key for key in value if key.startswith("$")), None)
     if tag is None:

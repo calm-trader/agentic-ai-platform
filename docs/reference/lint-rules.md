@@ -4,7 +4,7 @@
 
 `causeway lint --app your_app.app:build` reads your source code and your declarations. It looks for
 two things: ways around the guard, and declarations too weak to mean anything. There are
-<!-- fact:lint.count -->46<!-- /fact --> rules.
+<!-- fact:lint.count -->45<!-- /fact --> rules.
 
 <!-- fact:lint.table -->
 
@@ -36,15 +36,14 @@ two things: ways around the guard, and declarations too weak to mean anything. T
 | `CWL119` | error | NotExecuted without proof |
 | `CWL120` | error | protected arguments written to a log |
 | `CWL121` | error | callback that always gives the same answer |
+| `CWL122` | error | model text sent to a person |
+| `CWL123` | error | prose used as code |
 | `CWL201` | error | generic capability |
-| `CWL202` | error | free text an approver cannot judge |
-| `CWL203` | error | irreversible below R3 |
+| `CWL202` | warning | protected text in an approval |
 | `CWL204` | error | protected output with no label |
 | `CWL205` | warning | handler returns an undeclared field |
 | `CWL206` | warning | capability may write a fact it does not declare |
 | `CWL207` | error | no reconciler at R3 or above |
-| `CWL208` | error | amount with no cumulative limit |
-| `CWL209` | error | pattern that accepts prose |
 | `CWL210` | error | use case owner is not a person's role |
 | `CWL211` | error | use case review is overdue |
 | `CWL212` | warning | requester role can also approve |
@@ -53,9 +52,9 @@ two things: ways around the guard, and declarations too weak to mean anything. T
 | `CWL215` | error | read that can change something |
 | `CWL216` | error | rule for a role nobody has |
 | `CWL217` | warning | threshold that changes nothing |
-| `CWL218` | warning | money paid with no person and no running total |
 | `CWL219` | error | limit that starts again too soon |
 | `CWL220` | warning | takes something away with no notice asked for |
+| `CWL221` | warning | payment destination or lookup excluded from party checks |
 
 <!-- /fact -->
 

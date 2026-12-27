@@ -84,6 +84,16 @@ def test_no_right_can_be_added(wider: dict[str, Any]) -> None:
         ISSUER.attenuate(root(), now=NOW, **wider)
 
 
+def test_a_missing_capability_stops_before_policy() -> None:
+    with pytest.raises(AttenuationViolation) as caught:
+        ISSUER.attenuate(root(), capabilities=frozenset({"pay", "refund", "cancel"}), now=NOW)
+    assert str(caught.value) == (
+        "delegation: the parent does not hold 'cancel', 'refund' and no policy was asked: "
+        "if needed, add 'cancel', 'refund' to capabilities= in Platform.begin and each "
+        "parent run.spawn"
+    )
+
+
 def test_a_purpose_cannot_go_back_up() -> None:
     child = ISSUER.attenuate(root(), purpose="refund", now=NOW)
     with pytest.raises(AttenuationViolation):

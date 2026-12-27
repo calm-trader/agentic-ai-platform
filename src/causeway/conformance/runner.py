@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 
 from ..contracts.risk import RiskTier
 from ..errors import ConfigurationError
 from ..gateway.transaction_guard import TransactionGuard
 from ..policy.pack import RuleEffect
 from ..registry.capability import Capability
-from ..sdk.app import AppSpec
+from ..sdk.app import AppSpec, Sample
 from ..sdk.platform import Platform
+from ..stores import MemoryStore
 from . import _data, _evidence, _identity, _people, _policy, _running
 from ._wiring import differences
 from .attacks import ATTACKS, Attack
-from .bench import Case, Failed, NotApplicable, _plain
+from .bench import BenchCode, Case, Failed, NotApplicable, _plain
 from .catalogue import APP_CHECK, CHECKS, WIRING_CHECK
 from .report import NOT_TESTED, CheckResult, ConformanceReport, Status
 from .stores import OpenStore, StoreReport, run_store_contract
@@ -63,24 +64,44 @@ def run_conformance(
     contract = None if store is None else run_store_contract(store)
     results: list[CheckResult] = []
 
-    def add(check_id: str, capability: str | None, status: Status, detail: str) -> None:
-        results.append(CheckResult(check_id, CHECKS[check_id].title, capability, status, detail))
+    def add(
+        check_id: str, capability: str | None, status: Status, detail: str,
+        *, case: Case | None = None,
+    ) -> None:
+        facts = None
+        if case and case.sample:
+            if sum(s.capability == capability for s in spec.samples) > 1:
+                detail += f" (roles: {case.roles() or 'none'})"
+            if case.base:
+                facts = frozenset(case.base.facts)
+        results.append(CheckResult(
+            check_id, CHECKS[check_id].title, capability, status, detail, facts
+        ))
 
     def finish() -> ConformanceReport:
         order = list(CHECKS)
         ranked = sorted(results, key=lambda result: order.index(result.check_id))
+        facts: dict[str, frozenset[str]] = {}
+        for case in working:
+            name = case.capability.id
+            facts[name] = facts.get(name, frozenset()).union(case.baseline.facts)
         return ConformanceReport(
             tuple(ranked),
             app=spec.name,
             profile=spec.profile.id,
             store=contract,
-            facts={case.capability.id: frozenset(case.baseline.facts) for case in working},
+            facts=facts,
         )
 
     working: list[Case] = []
     add(WIRING_CHECK, None, *_wiring(app, guard, contract))
     # A platform that was handed in has started already, with a catalog of its own.
-    problem = None if isinstance(app, Platform) else _build_problem(spec)
+    code = BenchCode()
+    if isinstance(app, Platform):
+        code(spec, app.registry)
+        problem = None
+    else:
+        problem = _build_problem(spec, code)
     if problem is not None:
         add(APP_CHECK, None, "fail", problem)
         for check_id in CHECKS:
@@ -88,15 +109,15 @@ def run_conformance(
                 add(check_id, None, "fail", f"{NOT_TESTED}{problem}")
         return finish()
 
-    broken: list[tuple[Capability, str]] = []
-    for capability in _allowed(spec):
-        case, trouble = _start(spec, capability, guard)
-        if case is None:
-            broken.append((capability, trouble))
-            add(APP_CHECK, capability.id, "fail", trouble)
+    broken: list[tuple[Case, str]] = []
+    for case in _cases(spec, guard, code):
+        trouble = _start(case)
+        if trouble:
+            broken.append((case, trouble))
+            add(APP_CHECK, case.capability.id, "fail", trouble, case=case)
         else:
             working.append(case)
-            add(APP_CHECK, capability.id, "pass", "its ordinary call works")
+            add(APP_CHECK, case.capability.id, "pass", "its ordinary call works", case=case)
     for sample in spec.samples:
         if sample.capability not in {capability.id for capability in _allowed(spec)}:
             add(APP_CHECK, sample.capability, "fail", _stray(spec, sample.capability))
@@ -104,13 +125,15 @@ def run_conformance(
         add(APP_CHECK, None, "fail", "no allow rule names any capability, so nothing can run")
 
     prohibited = [
-        Case(spec, capability, None, guard)
+        Case(spec, capability, None, guard, code=code)
         for capability in spec.capabilities
         if _is_prohibited(spec, capability)
     ]
     for check_id in CHECKS:
         if check_id not in wanted or check_id in _ALWAYS:
             continue
+        if not ATTACKS.get(check_id):
+            add(check_id, None, "fail", "no attack registered: restore the missing check")
         for scope, attack in ATTACKS.get(check_id, []):
             if scope == "app":
                 if working:
@@ -119,10 +142,10 @@ def run_conformance(
                     add(check_id, None, "fail", f"{NOT_TESTED}no ordinary call works")
                 continue
             for case in prohibited if scope == "prohibited" else working:
-                add(check_id, case.capability.id, *_try(attack, case))
+                add(check_id, case.capability.id, *_try(attack, case), case=case)
             if scope == "capability":
-                for capability, trouble in broken:
-                    add(check_id, capability.id, "fail", f"{NOT_TESTED}{trouble}")
+                for case, trouble in broken:
+                    add(check_id, case.capability.id, "fail", f"{NOT_TESTED}{trouble}", case=case)
     return finish()
 
 
@@ -160,29 +183,40 @@ def _try(attack: Attack, case: Case) -> tuple[Status, str]:
         return "fail", f"the check stopped on {type(exc).__name__}: {_plain(exc)}"
 
 
-def _start(
-    spec: AppSpec, capability: Capability, guard: type[TransactionGuard]
-) -> tuple[Case | None, str]:
-    """A case whose ordinary call works, or the reason there is none."""
-    samples = [sample for sample in spec.samples if sample.capability == capability.id]
-    if not samples:
-        return None, (
+def _cases(
+    spec: AppSpec, guard: type[TransactionGuard] = TransactionGuard, code: BenchCode | None = None,
+) -> Iterator[Case]:
+    code = code or BenchCode()
+    samples: dict[str, list[Sample]] = {}
+    for sample in spec.samples:
+        samples.setdefault(sample.capability, []).append(sample)
+    for capability in _allowed(spec):
+        if capability.id not in samples:
+            yield Case(spec, capability, None, guard, code=code)
+        for example in samples.get(capability.id, ()):
+            yield Case(spec, capability, example, guard, code=code)
+
+
+def _start(case: Case) -> str:
+    """A reason the ordinary call could not be tried, or empty if it worked."""
+    if case.sample is None:
+        return (
             "policy can allow it and AppSpec.samples has no example of it. Add a Sample with "
             "ordinary arguments, a person with a role that an allow rule names, and the purpose"
         )
-    case = Case(spec, capability, samples[0], guard)
     try:
         case.prove()
     except Failed as exc:
-        return None, f"its ordinary call does not work: {exc}"
+        return f"its ordinary call does not work: {exc}"
     except Exception as exc:
-        return None, f"its ordinary call stopped on {type(exc).__name__}: {_plain(exc)}"
-    return case, ""
+        return f"its ordinary call stopped on {type(exc).__name__}: {_plain(exc)}"
+    return ""
 
 
-def _build_problem(spec: AppSpec) -> str | None:
+def _build_problem(spec: AppSpec, code: BenchCode) -> str | None:
     try:
-        Platform.build(spec)
+        with MemoryStore() as store:
+            Platform._build(spec, store=store, own_store=True, bench=code)
     except Exception as exc:
         return f"the application does not start: {_plain(exc)}"
     return None

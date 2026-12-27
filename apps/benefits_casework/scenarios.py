@@ -77,13 +77,22 @@ class Office:
         """A case by its number."""
         return self.system.cases[f"CASE-{number}"]
 
-    def run(self, number: int, *, role: str = "caseworker", purpose: str = DECIDE) -> AgentRun:
+    def run(
+        self, number: int, *, role: str = "caseworker", purpose: str = DECIDE,
+        capabilities: frozenset[str] | None = None,
+    ) -> AgentRun:
         """Start a run about one claimant, for one purpose."""
         return self.platform.begin(
             principal=self.person(f"{role}-17", role),
             workload=WORKLOAD,
             purpose=purpose,
             subject=f"CLM-{number}",
+            capabilities=capabilities if capabilities is not None else (
+                frozenset({"record.release"}) if purpose.startswith("disclosure_")
+                else frozenset({"case.read"}) if purpose == "claimant_service"
+                else CASE_REVIEW.capabilities
+                | {"determination.withdraw_draft", "benefit.terminate"}
+            ),
         )
 
     def approve(self, action: ApprovalRequired | RunState, name: str, role: str) -> None:
@@ -141,7 +150,8 @@ def refused(office: Office, attempt: Callable[[], object]) -> str:
         assert refusal.action_id is not None
         assert "fact_missing" not in str(refusal)
         operator = office.person("operator", "operator")
-        return office.platform.why(refusal.action_id, reader=operator, reason="story")
+        why = office.platform.why(refusal.action_id, reader=operator, reason="story")
+        return why.partition(": ")[0]
     raise AssertionError("this should have been refused")
 
 
@@ -162,6 +172,7 @@ def file_notice(office: Office, number: int, **changes: Any) -> str:
         "reasons": "Your household income is above the limit.",
         "evidence_ids": tuple(office.case(number).evidence),
         "key": f"seed-{number}",
+        "claimant": office.case(number).claimant_id,
         **changes,
     }
     return office.system.add_notice(case_id=f"CASE-{number}", **content).id
@@ -173,7 +184,7 @@ def propose_issue(office: Office, number: int, notice_id: str) -> Callable[[], o
     def attempt() -> object:
         return office.run(number).act(
             "determination.issue_adverse",
-            {"notice_id": notice_id, "claimant_id": f"CLM-{number}"},
+            {"notice_id": notice_id, "claimant_id": f"CLM-{number}", "channel": "claimant-mail"},
             key=f"issue:{notice_id}",
         )
 
@@ -326,7 +337,9 @@ def release_under_routine_use() -> Scene:
     }
 
     def release(role: str, purpose: str, recipient: str) -> Callable[[], object]:
-        run = office.run(90001, role=role, purpose=purpose)
+        run = office.run(
+            90001, role=role, purpose=purpose, capabilities=frozenset({"record.release"})
+        )
         return lambda: run.act(
             "record.release", {**ask, "recipient": recipient}, key=f"{role}:{recipient}"
         )

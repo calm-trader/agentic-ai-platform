@@ -75,3 +75,15 @@ def test_json_carries_everything(tmp_path: Path) -> None:
     assert set(data["findings"][0]) == {"rule", "severity", "path", "line", "message", "fix"}
     assert data["waivers"][0]["reason"] == "fine"
     assert data["files_read"] == [(tmp_path / "flow.py").as_posix()]
+
+
+def test_model_and_argument_text_cannot_be_waived(tmp_path: Path) -> None:
+    for name in "CWL122", "CWL123":
+        source = Path(__file__).parent / "lint_cases" / f"{name.lower()}_bad.py"
+        lines = source.read_text().splitlines()
+        index = next(i for i, line in enumerate(lines) if f"expect: {name}" in line)
+        lines[index] = lines[index].split("#")[0] + f"# causeway: allow {name} -- reviewed"
+        report = lint(tmp_path, "\n".join(lines))
+        assert (name, index + 2) in rules(report)
+        assert ("CWL003", index + 2) in rules(report)
+        assert not report.waivers

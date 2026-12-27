@@ -35,7 +35,7 @@ from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind, 
 from causeway.contracts.judgment import JudgmentResult, Question, State, SystemOne
 from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.purpose import Purpose
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.contracts.store import ActionStatus
 from causeway.errors import (
     ApprovalRequired,
@@ -48,15 +48,18 @@ from causeway.gateway.credentials import LocalCredentialBroker
 from causeway.gateway.facts import answer
 from causeway.human.decisions import QueueEntry
 from causeway.judgment import default_judge
-from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect
+from causeway.policy.pack import NoPerson, PackKind, PolicyPack, Rule, RuleEffect
 from causeway.profiles import Profile, load_profile
 from causeway.registry.capability import (
+    INSIDE,
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Text,
 )
 from causeway.sdk import AgentRun, Platform
 from causeway.sdk.app import AppSpec, UseCase
@@ -169,7 +172,7 @@ def tool_capabilities(library: ToolLibrary) -> tuple[Capability, ...]:
             "tools_out": 2,
             "staff_remark": "never declared, never released",
         }
-        return CapabilityResult(record)
+        return CapabilityResult(record, subject="M-1001", tenant="brook-street")
 
     def reconcile(intent: ActionIntent, key: str | None) -> bool | None:
         return library.remembers(any(entry["key"] == key for entry in library.landed))
@@ -181,7 +184,7 @@ def tool_capabilities(library: ToolLibrary) -> tuple[Capability, ...]:
             "domain": "lending",
             "summary": name.replace("_", " ").capitalize(),
             "handler": library.write,
-            "outputs": (OutputSpec("reference"),),
+            "outputs": (OutputSpec("reference", OPEN),),
             "verifier": lambda intent, result: library.confirms,
             "reconciler": reconcile,
             "approval": AUTHORITY,
@@ -198,8 +201,12 @@ def tool_capabilities(library: ToolLibrary) -> tuple[Capability, ...]:
             RiskTier.R2_REVERSIBLE_WRITE,
             MEMBER,
             TOOL,
-            ArgumentSpec("days", ArgumentType.INTEGER, "Days"),
-            ArgumentSpec("remark", ArgumentType.STRING, "Remark", required=False, free_text=True),
+            ArgumentSpec("days", ArgumentType.INTEGER, "Days", minimum=1, maximum=365),
+            ArgumentSpec(
+                "remark", ArgumentType.STRING, "Remark", required=False,
+                text=Text.FOR_A_PERSON, max_length=1000,
+            ),
+            touches=Touches.RECORD, destinations=INSIDE,
             bindings=ArgumentBindings(**about, resource="tool_id"),
             compensation_capability="take_back",
             limits=(Limit(LimitScope.SUBJECT, timedelta(days=1), max_count=3),),
@@ -209,6 +216,7 @@ def tool_capabilities(library: ToolLibrary) -> tuple[Capability, ...]:
             RiskTier.R2_REVERSIBLE_WRITE,
             MEMBER,
             TOOL,
+            touches=Touches.RECORD,
             bindings=ArgumentBindings(**about, resource="tool_id"),
             compensation_capability="lend_tool",
         ),
@@ -223,12 +231,13 @@ def tool_capabilities(library: ToolLibrary) -> tuple[Capability, ...]:
                 required=False,
                 choices=("name", "email", "tools_out"),
             ),
+            touches=Touches.NOTHING,
             bindings=ArgumentBindings(**about, fields="fields"),
             handler=read,
             outputs=(
                 OutputSpec("name", "personal"),
                 OutputSpec("email", "personal"),
-                OutputSpec("tools_out"),
+                OutputSpec("tools_out", OPEN),
             ),
             verifier=None,
             reconciler=None,
@@ -238,13 +247,17 @@ def tool_capabilities(library: ToolLibrary) -> tuple[Capability, ...]:
             RiskTier.R3_CUSTOMER_IMPACT,
             MEMBER,
             ArgumentSpec("amount", ArgumentType.DECIMAL, "Amount"),
+            touches=Touches.MONEY,
             bindings=ArgumentBindings(
                 **about, resource="member_id", amount="amount", fixed_currency="EUR"
             ),
             irreversible=True,
             max_amount=Decimal("60"),
             conflicts_with=frozenset({"change_address"}),
-            limits=(Limit(LimitScope.SUBJECT, timedelta(days=1), max_amount=Decimal("100")),),
+            limits=(
+                Limit(LimitScope.SUBJECT, timedelta(days=1), max_amount=Decimal("100")),
+                Limit(LimitScope.RESOURCE, timedelta(days=365), max_amount=Decimal("1000")),
+            ),
         ),
         make(
             "change_address",
@@ -255,10 +268,13 @@ def tool_capabilities(library: ToolLibrary) -> tuple[Capability, ...]:
                 ArgumentType.STRING,
                 "New address",
                 accepts_labels=frozenset({"personal"}),
-                free_text=True,
+                text=Text.FOR_A_PERSON,
+                max_length=1000,
             ),
+            touches=Touches.RECORD,
             bindings=ArgumentBindings(**about, resource="member_id"),
-            compensation_capability="change_address",
+            irreversible=True,
+            destinations=INSIDE,
             writes_facts=frozenset({"address_confirmed"}),
         ),
         make(
@@ -267,6 +283,7 @@ def tool_capabilities(library: ToolLibrary) -> tuple[Capability, ...]:
             MEMBER,
             ArgumentSpec("channel", ArgumentType.ENUM, "Channel", choices=CHANNELS),
             ArgumentSpec("letter_id", ArgumentType.STRING, "Letter", pattern=r"L-[0-9]"),
+            touches=Touches.MESSAGE,
             bindings=ArgumentBindings(**about, destination="channel"),
             irreversible=True,
             destinations=frozenset(CHANNELS),
@@ -277,6 +294,7 @@ def tool_capabilities(library: ToolLibrary) -> tuple[Capability, ...]:
             RiskTier.R5_PROHIBITED,
             MEMBER,
             TOOL,
+            touches=Touches.RECORD,
             bindings=ArgumentBindings(**about, resource="tool_id"),
             irreversible=True,
         ),
@@ -402,6 +420,10 @@ class WatchedSqlite(Watched, SqliteStore):
     """``SqliteStore``, watched."""
 
 
+CRASHED = "run_" + "0" * 25 + "C"
+"""The run of ``guard_crash_child``. An id as the platform makes them."""
+
+
 # -- the whole thing, wired --------------------------------------------------------
 
 
@@ -420,13 +442,19 @@ class Desk:
     broker: Broker = field(default_factory=Broker)
     agent_model: str | None = None
     profile: Profile = field(default_factory=lambda: load_profile("general"))
+    waivers: tuple[NoPerson, ...] = ()
+    tenants: frozenset[str] = frozenset({CLERK.tenant, "other-town"})
+    code_roots: tuple[Path, ...] = ()
     platform: Platform = field(init=False)
 
     def __post_init__(self) -> None:
         self.platform = Platform.build(
             AppSpec(
                 name="tool_library",
+                version="1.0.0",
                 profile=self.profile,
+                tenants=self.tenants,
+                code_roots=self.code_roots,
                 use_case=UseCase("tools", "Lend tools", "Head of lending", "standard", date.max),
                 capabilities=tuple(self.change(c) for c in tool_capabilities(self.library)),
                 domain_packs=(
@@ -435,6 +463,7 @@ class Desk:
                         "1",
                         PackKind.DOMAIN,
                         rules=(*RULES, *self.rules),
+                        no_person=self.waivers,
                         owns_domains=frozenset({"lending"}),
                     ),
                 ),
@@ -469,6 +498,7 @@ class Desk:
     def run(self, who: Principal = CLERK, **changes: Any) -> AgentRun:
         values: dict[str, Any] = {
             "workload": WORKLOAD,
+            "capabilities": EVERYTHING,
             "purpose": "lending",
             "subject": "M-1001",
             **changes,
@@ -528,7 +558,8 @@ class Desk:
     def why(self, action_id: str | None) -> str:
         assert action_id is not None
         tenant = next(e.tenant for e in self.store.events() if e.action_id == action_id)
-        return self.platform.why(action_id, reader=replace(AUDITOR, tenant=tenant), reason="test")
+        reason = self.platform.why(action_id, reader=replace(AUDITOR, tenant=tenant), reason="test")
+        return reason.partition(": ")[0]
 
     def queue(self) -> tuple[QueueEntry, ...]:
         return self.platform.approvals.pending(reader=AUDITOR)
@@ -551,6 +582,7 @@ class Desk:
 def assert_says_little(error: CausewayError) -> None:
     """The caller learns a public code only: not from the text, the code or a chained error."""
     assert str(error) in {
+        "denied",
         "not_permitted",
         "needs_approval",
         "invalid_request",

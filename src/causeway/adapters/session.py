@@ -13,16 +13,23 @@ from __future__ import annotations
 
 import os
 import stat
-from dataclasses import dataclass, replace
+from contextlib import AbstractContextManager
+from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, TypeVar
 
 from ..canonical import canonical_json
+from ..contracts.action import ActionIntent
+from ..contracts.delegation import Constraints
 from ..contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
+from ..contracts.store import ActionStatus
 from ..errors import ConfigurationError, PolicyDenied
 from ..policy import strict
+from ..required import UNSET
 from ..runtime.budgets import RunBudget
+from ..sdk.app import NOBODY, Nobody, _require_scope
+from .tools import ToolResult, resume
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..authority.signer import Signer
@@ -42,8 +49,11 @@ class Session:
     principal: Principal
     workload: WorkloadIdentity
     purpose: str
-    subject: str | None = None
-    capabilities: frozenset[str] | None = None
+    _: KW_ONLY
+    capabilities: frozenset[str]
+    subject: str | Nobody
+    if not TYPE_CHECKING:
+        capabilities = subject = UNSET
     max_tool_calls: int = RunBudget().max_tool_calls
     lifetime: timedelta = timedelta(minutes=DEFAULT_MINUTES)
     """Counted from ``principal.authenticated_at``, so starting the server again gives no more
@@ -53,6 +63,18 @@ class Session:
     """Names this conversation, and stays the same when the server restarts. A server on a
     durable store refuses to start without it. The same call in the same session happens
     once, so give a new conversation a new id."""
+
+    resources: frozenset[str] | None = None
+    destinations: frozenset[str] | None = None
+
+    def __post_init__(self) -> None:
+        _require_scope("session", self.capabilities, self.subject)
+        for name in ("resources", "destinations"):
+            bound = getattr(self, name)
+            if bound is not None and not isinstance(bound, frozenset):
+                raise ConfigurationError(
+                    f"session: {name} needs a set of ids: write {name}=frozenset({{...}})"
+                )
 
     def run_id(self, signer: Signer) -> str | None:
         """The run this session continues at every start, or ``None`` without an id.
@@ -64,7 +86,8 @@ class Session:
         """
         if self.id is None:
             return None
-        who = [self.principal.tenant, self.principal.id, self.purpose, self.subject]
+        subject = None if self.subject is NOBODY else self.subject
+        who = [self.principal.tenant, self.principal.id, self.purpose, subject]
         return f"run_{signer.tag('idempotency', canonical_json(['session', self.id, *who]))}"
 
 
@@ -86,13 +109,32 @@ def load_session(path: str | Path) -> Session:
             principal=obj.need("principal", _principal),
             workload=obj.need("workload", _workload),
             purpose=obj.need("purpose", strict.name),
-            subject=obj.get("subject", strict.text, None),
-            capabilities=obj.get("capabilities", strict.set_of(strict.name), None),
+            capabilities=_scope_word(
+                obj, "capabilities", strict.set_of(strict.name), '"capabilities": ["order.read"]'
+            ),
+            subject=_scope_word(
+                obj, "subject",
+                lambda value, at: NOBODY if value is None else strict.text(value, at),
+                '"subject": "CUS-1001", or "subject": null for nobody',
+            ),
+            resources=obj.get("resources", strict.set_of(strict.name), None),
+            destinations=obj.get("destinations", strict.set_of(strict.name), None),
             max_tool_calls=obj.get("max_tool_calls", strict.integer(1), RunBudget().max_tool_calls),
             lifetime=timedelta(
                 minutes=obj.get("session_minutes", strict.integer(1), DEFAULT_MINUTES)
             ),
         )
+
+
+T = TypeVar("T")
+
+
+def _scope_word(obj: strict.StrictObject, key: str, read: strict.Parser[T], hint: str) -> T:
+    """Give a JSON example for a missing word as well as a malformed one."""
+    try:
+        return obj.need(key, read)
+    except ConfigurationError as exc:
+        raise ConfigurationError(f"{exc}: write {hint}") from None
 
 
 def refuse_if_others_can_change(file: Path, status: os.stat_result) -> None:
@@ -198,6 +240,30 @@ class SessionRun:
         self._run = self._begin(run_id)
         # Or every restart would hand the client a full budget again.
         self._run.keep_budget()
+        self._closed = False
+
+    def close(self) -> None:
+        """Finish the shared run, even if its last envelope has lapsed."""
+        self._run.end(reason="The session has ended")
+        self._closed = True
+
+    def _working(self) -> AbstractContextManager[None]:
+        """Include protocol work in the call, never the wait for input."""
+        return self._run.budget._working()
+
+    @property
+    def _over(self) -> bool:
+        return self._platform.clock().astimezone(UTC) >= self._ends
+
+    def _expire(self) -> None:
+        """End the run with its session, unless a person still has a question of it open.
+        An approval may take longer than a sign-in lasts, and must not be wasted by that."""
+        if self._closed or not self._over:
+            return
+        if not self._platform.guard.actions_of(
+            self.run_id, tenant=self._session.principal.tenant, status=ActionStatus.WAITING
+        ):
+            self.close()
 
     @property
     def run_id(self) -> str:
@@ -206,9 +272,12 @@ class SessionRun:
 
     def current(self) -> AgentRun:
         """The run with live authority. Refuses once the session is over."""
+        self._expire()
+        if self._closed or self._over:
+            raise PolicyDenied(
+                "session: ended: sign in again with a new session id", reason_code="session_over"
+            )
         now = self._platform.clock().astimezone(UTC)
-        if now >= self._ends:
-            raise PolicyDenied("the session is over", reason_code="session_over")
         body = self._run.delegation.body
         issued, expires = body.issued_at.astimezone(UTC), body.expires_at.astimezone(UTC)
         if now >= issued + (expires - issued) / 2:
@@ -216,6 +285,25 @@ class SessionRun:
             fresh.budget = self._run.budget
             self._run = fresh
         return self._run
+
+    def answered(self, capability: str, key: str) -> ActionIntent | None:
+        """The action of this very call, if a person was still asked when the session ended.
+
+        Nothing else goes on by then. Without this the yes would be lost, and somebody would
+        be asked the same again.
+        """
+        if self._closed:
+            return None
+        return self._platform.guard.waiting_under(
+            self.run_id, capability, self._session.principal, f"{self.run_id}:{key}"
+        )
+
+    def finish(self, action_id: str) -> ToolResult:
+        """Resume it. The guard reads votes, rules and facts again, as for every action."""
+        try:
+            return resume(self._run, action_id)
+        finally:
+            self._expire()
 
     def _begin(self, run_id: str | None) -> AgentRun:
         session = self._session
@@ -225,6 +313,11 @@ class SessionRun:
             purpose=session.purpose,
             capabilities=session.capabilities,
             subject=session.subject,
-            budget=replace(RunBudget(), max_tool_calls=session.max_tool_calls),
+            constraints=Constraints(
+                resources=session.resources, destinations=session.destinations
+            ),
+            budget=replace(
+                self._platform.spec.profile.default_budget, max_tool_calls=session.max_tool_calls
+            ),
             run_id=run_id,
         )

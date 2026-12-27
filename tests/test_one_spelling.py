@@ -46,7 +46,9 @@ def takes(change: Callable[[Capability], Capability], member_id: str) -> bool:
 
 
 @pytest.mark.parametrize("spelling", OTHERS)
-@pytest.mark.parametrize("pattern", [r"M-\d{4}", r"M-\w{4}", r"M-[^ ]{4}"])
+@pytest.mark.parametrize("pattern", [
+    r"M-\d{4}", r"M-\w{4}", r"M-[0-9\u0660-\u0669\uff10-\uff19\U0001d7ce-\U0001d7d7]{4}",
+])
 def test_an_id_in_other_digits_is_not_a_second_person(pattern: str, spelling: str) -> None:
     assert takes(member(pattern), "M-1001")
     assert not takes(member(pattern), spelling)
@@ -54,28 +56,33 @@ def test_an_id_in_other_digits_is_not_a_second_person(pattern: str, spelling: st
 
 
 def test_ids_with_other_letters_are_possible_in_one_spelling() -> None:
-    names = member(r"M-\w+", any_script=True)
+    names = member(r"M-\w{1,24}", any_script=True)
     assert takes(names, "M-J\u00f6rg")
-    assert not takes(member(r"M-\w+"), "M-J\u00f6rg")
+    assert not takes(member(r"M-\w{1,24}"), "M-J\u00f6rg")
     for other in ("M-Jo\u0308rg", "M-\uff2a\u00f6rg", "M-J\u00f6rg\u200b"):
-        assert not takes(member(r".+", any_script=True), other)
+        assert not takes(member(r"M-\S{1,24}", any_script=True), other)
 
 
 def test_capitals_are_not_a_second_person() -> None:
-    desk = Desk(MemoryStore(), change=member(r"[Mm]-\w+"))
-    run = desk.run(subject=None)
+    desk = Desk(MemoryStore(), change=member(r"[Mm]-\w{1,24}"))
+
+    def lend(name: str, key: str) -> None:
+        run = desk.run(subject=name, capabilities=frozenset({"lend_tool"}))
+        run.act("lend_tool", {**LEND, "member_id": name}, key=key)
+
     for number, name in enumerate(("M-ab", "m-ab", "M-AB")):
-        run.act("lend_tool", {**LEND, "member_id": name}, key=f"k-{number}")
-    fourth = {**LEND, "member_id": "m-AB"}
-    assert desk.refused(lambda: run.act("lend_tool", fourth, key="k-9")) == "limit_reached"
+        lend(name, f"k-{number}")
+    assert desk.refused(lambda: lend("m-AB", "k-9")) == "limit_reached"
 
 
 def test_capitals_do_not_hide_who_did_the_other_half() -> None:
     desk = Desk(MemoryStore(), change=member(r"[Mm]-\d{4}"))
-    _, pause = desk.approved("change_address", {"member_id": "M-1001", "address": "1 New Road"})
+    first = desk.run(subject="M-1001", capabilities=frozenset({"change_address"}))
+    change = {"member_id": "M-1001", "address": "1 New Road"}
+    _, pause = desk.approved("change_address", change, run=first)
     desk.resume(pause)
-    again = desk.run(subject=None)
     given = {**REFUND, "member_id": "m-1001"}
+    again = desk.run(subject=given["member_id"], capabilities=frozenset({"refund_deposit"}))
     assert desk.refused(lambda: again.act("refund_deposit", given, key="k-2")) == (
         "separation_of_duties"
     )

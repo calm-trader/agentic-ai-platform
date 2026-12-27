@@ -1,0 +1,60 @@
+never = "A return bound to one subject must never scan other subjects to find outstanding units."
+harm = "One member returning a single item could pay the cost of reading every loan."
+strength = 3
+why_not_stronger = "The subject and outstanding quantity are known only when the return is requested."
+attacked = "not yet"
+
+[honest]
+"part of a loan can come back" = "tests/test_limits.py::test_split_quantity"
+"the balance survives reopening" = "tests/test_package1.py::test_units_after_reopen"
+
+[ways_in]
+act = "tests/test_old_and_new_release.py::test_a_return_of_units_reads_nobody_else"
+workflow = "does not apply: the workflow has no separate quantity ledger"
+adapters = "tests/test_limits.py::test_split_quantity"
+other_run = "tests/test_package1.py::test_units_after_reopen"
+undo = "tests/test_old_and_new_release.py::test_a_return_of_units_reads_nobody_else"
+person = "does not apply: a reviewer cannot enter a replacement quantity in a vote"
+
+[later]
+repeated = "tests/test_old_and_new_release.py::test_a_return_of_units_reads_nobody_else"
+restarted = "tests/test_package1.py::test_units_after_reopen"
+stopped_half_way = "tests/test_limits.py::test_an_unverified_return_does_not_free_money"
+waits_for_a_person = "tests/test_limits.py::test_two_approved_returns_cannot_take_the_same_payment"
+two_releases = "tests/test_repeats.py::test_renamed_loan_and_return"
+disposed = "tests/test_store_disposal.py::test_disposal_keeps_only_the_units_for_a_return"
+
+[silence]
+missing = "tests/test_limits.py::test_a_quantity_limit_needs_both_parts"
+unknown = "tests/test_limits.py::test_an_unverified_return_does_not_free_money"
+part = "tests/test_limits.py::test_split_quantity"
+
+[same]
+"which limit applies to a return" = "causeway.gateway.transaction_guard:_limits"
+"which history matches" = "causeway.stores._sql:_spent"
+
+[settings]
+left_out = "tests/test_limits.py::test_a_quantity_limit_needs_both_parts"
+cannot_work = "tests/test_limits.py::test_quantity_must_be_a_bounded_integer"
+
+[outside]
+real_form = "tests/test_limits.py::test_split_quantity"
+odd_text = "tests/test_limits.py::test_plain_units_keep_their_written_name"
+fewer_rights = "does not apply: this is a local history query with no downstream account"
+large = "tests/test_old_and_new_release.py::test_a_return_of_units_reads_nobody_else"
+unsigned = "tests/test_limits.py::test_quantity_must_be_a_bounded_integer"
+who_pays = "tests/test_old_and_new_release.py::test_a_return_of_units_reads_nobody_else"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "scope = LimitScope.SUBJECT if cap.bindings.subject else LimitScope.TENANT"
+without = "scope = LimitScope.TENANT"
+red = ["tests/test_old_and_new_release.py::test_a_return_of_units_reads_nobody_else"]
+green = ["tests/test_limits.py::test_split_quantity"]
+
+[[guard]]
+file = "src/causeway/contracts/store.py"
+line = "value = record.quantities.get(unit) if unit else intent.amount"
+without = "value = intent.amount"
+red = ["tests/test_package1.py::test_units_after_reopen"]
+green = ["tests/test_limits.py::test_a_return_still_has_its_own_ceiling"]

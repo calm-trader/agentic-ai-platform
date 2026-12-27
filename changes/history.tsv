@@ -1,0 +1,138 @@
+found in	number	cause	what could happen
+round 1	1	later	A wrong payment was reported as verified after a lookup
+round 1	2	ways	A second payment went out under another key during a timeout
+round 1	3	same	Leading zeros gave one order several limits
+round 1	4	width	A confirmation used up the customer's remaining allowance
+round 1	5	setting	A desk offered a currency it could never pay
+round 1	6	width	A run restricted to dollars could pay but could not confirm
+round 1	7	ways	One person's request could archive another's documents
+round 1	8	width	An appeal stalled for lack of evidence about a match never used
+round 1	9	width	A clinic could not open without unrelated records
+round 1	10	width	A desk could not declare a forbidden lookup honestly
+round 1	11	setting	A sentence passed as a record id
+round 1	12	proof	An author was told an unsafe pattern was missing
+round 1	13	setting	One integer set an excessive limit
+round 1	14	setting	A search sent private words to an undeclared service
+round 1	15	setting	A card number or key was stored as an id
+round 1	16	setting	Typed pieces carried a made-up account number
+round 1	17	outside	A reviewer missed hidden text or a link
+round 1	18	later	A cancelled visit still got a booking confirmation
+round 1	19	later	A portal delivered a reminder but the caller saw a refusal
+round 1	20	setting	A reply counted as done although policy hid every reply
+round 1	21	width	A claimant could not learn how many letters were waiting
+round 1	22	setting	An appointment reply needed an id the tool never bound
+round 1	23	width	A waiting run could not explain the delay
+round 1	24	later	A release changed what an old report said had happened
+round 1	25	setting	A merged handbook left two filing addresses under one citation
+round 1	26	proof	Another tenant's page was described as unreviewed
+round 1	27	later	A vote survived a change to an imported payment client
+round 1	28	later	Reopening a run bought more tool calls
+round 1 repairs	1	silence	A refund landed on the wrong order. The check said no. A lookup under the right order found nothing, so the refund was paid again
+round 1 repairs	2	silence	A made-up account number reached a customer, because it was the record the message was about
+round 1 repairs	3	outside	Blank letters and other invisible characters hid a sentence from the reviewer
+round 1 repairs	4	ways	A note or a model call in a second run forgot what the same person had just read
+round 1 repairs	5	later	Opening a run again reset the count of documents and helpers
+round 1 repairs	6	silence	A verifier that was down for a minute left a good refund unconfirmed for ever
+round 1 repairs	7	width	One request that waited for approval blocked a whole conversation, even after a no
+round 1 repairs	8	width	A payment in doubt could not be cleared without an automatic lookup
+round 1 repairs	9	width	A reviewer approved a payment that was then refused, because an earlier one was open
+round 1 repairs	10	width	“MRN:12345”, “BP 120.5/80” and a filing number were taken for links or keys
+round 2	1	same	Cancelling one visit made both visits look cancelled
+round 2	2	silence	Returning 5 of 50 euros made two payments look fully reversed
+round 2	3	same	A new booking listed the previous visit. Cancelling that visit cancelled both in the report
+round 2	4	later	A late lookup confirmed a payment after the money came back. The customer could be told the payment stood
+round 2	5	setting	A cancellation named the record alone and never matched the original action
+round 2	6	silence	A clerk could confirm a booking while its cancellation was in doubt or after a person confirmed the cancellation
+round 2	7	silence	Returning tools one at a time left the whole list on loan in the report
+round 2	8	width	Waiting for a reviewer used up the run's time
+round 2	9	later	A workflow stayed blocked after a person confirmed the payment
+round 2	10	later	A clerk could start no new effect after another worker resolved a lost reply
+round 2	11	later	An abandoned run kept a case past its disposal date
+round 2	12	later	After a restart, an old token stopped an approved request
+round 2	13	ways	An agent could keep asking after a no and each reviewer saw a fresh request
+round 2	14	silence	A person confirmed the second of three letters. The report implied all three went out
+round 2	15	silence	The text “N” counted as a yes from a record
+round 2	16	silence	A person confirmed delivery and the verifier could never answer later
+round 2	17	ways	A preference based on one member's file appeared in another member's case
+round 2	18	silence	Refused connections used up a person's daily token allowance
+round 2	19	later	A restart lost a note and the old receipt stopped the user saving it again
+round 2	20	width	A message about the patient needed a second check on the same patient id
+round 2 repairs	1	same	A clinic's system returned the booking id as a number, or the answer was lost. After the cancellation the patient could still be told that the visit stands
+round 2 repairs	2	silence	A person confirmed the second of three tools and the check said no. The member could be told that two were lent
+round 2 repairs	3	width	Three noes about one member stopped another member's request for the same tool, and the second reviewer read the reasons about the first
+round 2 repairs	4	outside	A line break in a reviewer's reason stopped every request on that record for 30 days
+round 2 repairs	5	silence	A refused retry was taken as proof that no attempt had left
+round 2 repairs	6	ways	A payment that a person settled kept its details after the retention period
+round 2 repairs	7	ways	An ended run could still write events and start helpers
+round 3	1	later	A release added or renamed a cancellation. A cancelled visit could still be confirmed
+round 3	2	later	A renamed action lost its limits, its noes and the names of who took part
+round 3	3	later	After any new build a repeated confirmation was refused
+round 3	4	later	A reviewer could vote on a request that the new build would never run
+round 3	5	ways	A changed prompt file kept old approvals alive
+round 3	6	later	A request lapsed, was asked again and paid. The customer could still be told “Nothing was paid”
+round 3	7	later	Years later an old key answered a different request with “done”
+round 3	8	later	An old page was still quoted after its revision
+round 3	9	width	A refund that came back still used up the limit, so the right one was refused
+round 3	10	setting	Six orders of 40 units passed a limit meant for 40
+round 3	11	outside	“52.439” passed as 52 euros and a bit, and large sums were hard to read
+round 3	12	setting	A price had a highest value and no lowest
+round 3	13	width	A helper with a payment limit could not even read a record
+round 3	14	ways	One confirmation went out again for every tool call
+round 3	15	ways	Health data went to a channel that was cleared for public data
+round 3	16	later	An address was changed, and the next payment or letter followed it
+round 3	17	proof	A limit on a statement also stopped the message about a second partial refund
+round 3	18	proof	Text in a record was read by nobody before colleagues relied on it
+round 3	19	width	Three noes also stopped a declared emergency
+round 3	20	silence	After a lost reply, the history named fields that were never sent
+round 3	21	proof	“This run was never started”, about a run with a payment in it
+round 3	22	silence	A payment nobody could confirm was labelled `refused`
+round 3	23	silence	Two lists that stopped at different places read the same
+round 3	24	same	An agent sent lists that were always refused
+round 3	25	outside	One sentence to a customer read every action of the organisation. With 12,000 on file it took 21 seconds, and others had to wait
+round 3	26	proof	The government starter said that its workload was attested
+round 3	27	proof	A check failed a correct application, and the team took a feature out to pass
+round 3	28	proof	A check asked a general fact about an invented person
+round 3	29	proof	An amount was tested after the balance was gone, so the no proved nothing
+round 3	30	proof	A lint warning asked for a declaration that would have been untrue
+round 3	31	proof	Advice to add a second sample that could not help
+round 3	32	same	A deletion drill did nothing, because the store had its own clock
+round 3	33	proof	A hold on one item kept the whole list, to everybody's surprise
+round 3 first check	1	width	Fixed words such as “We open at nine” could be said once to a customer, and never again
+round 3 first check	2	ways	A return with a limit of 50 a day could go out three times at 30
+round 3 first check	3	width	A run that may only use dollars, or only write to one channel, could not read a record
+round 3 repairs	1	later	A worker of the old release did not count what the new release paid under the new name: 175 paid against a limit of 100
+round 3 repairs	2	setting	An account was changed for a supplier, bound as the resource. The next payment showed the reviewer nothing
+round 3 repairs	3	same	`cus-1001` and `CUS-1001` were two people for the address rule
+round 3 repairs	4	later	An old id given to a new capability took the history with it, and a limit started again at zero
+round 3 repairs	5	outside	One return of units read the returns of all other people
+security team	1	ways	Somebody changed an account to their own and at once to a third, then undid the last step. The next payment went to them without a warning
+security team	2	later	A release could not go back after a new capability had been added
+security team	3	later	Workers of an old release went on with the old limits
+security team	4	setting	A sandbox with the real broker acted on real records without the production checks
+security team	5	ways	A clerk could approve a payment to themselves that a colleague had asked for
+security team	6	ways	A direct search passed by the rules and the stop switches
+security team	7	outside	A tool answer carried an instruction in characters that no reviewer saw
+security team	8	ways	Whoever approved a change of address could approve the payment that followed it
+security team	9	later	An old name moved to `retired` while its successor was still here, and a limit started at zero
+security team	10	later	An answer that came after the session hour of the tool server was lost
+security team	11	setting	A deny rule for a misspelled role loaded and matched nobody
+security team	12	same	One name in small and in capital letters was two people, with two votes
+security team	13	setting	One person could approve hundreds of requests in a minute
+security team	14	ways	A reference from another system showed a hidden value on the receipt
+security team	15	outside	A soft hyphen from a web page stopped a letter
+security team	16	ways	A reviewer could not see which page had put an idea in the agent's head
+security team repairs	1	later	One old worker that restarted took over, brought the old limits back and stopped all new workers
+security team repairs	2	width	A manager named in a request could not decide it, and the only switch let the employee decide too
+security team repairs	3	same	A verifier that asked again later got the masked reference and said that the action had failed
+security team repairs	4	ways	The undo of an undo put a bad address back without a warning
+security team repairs	5	outside	A database row in an answer turned a finished action into an unknown one
+security team repairs	6	ways	After 21 more pages, the packet no longer named the first. A recalled note named none
+security team repairs	7	outside	A mail address with a Cyrillic name and a Latin domain could not sign in
+security team repairs	8	later	The framework itself cannot go back to an older version on the same store
+fallback, webhooks, backup	1	later	A backup job that was stopped left a copy with nothing switched off. Restored, it could pay again
+fallback, webhooks, backup	2	outside	A sender did not sign the event id. With a new id, one captured delivery acted again and again
+fallback, webhooks, backup	3	later	A repeat after an approval did not find the request that waited
+fallback, webhooks, backup	4	outside	Headers as some web servers give them were refused
+fallback, webhooks, backup	5	later	With every model down, each call paid for each model
+fallback, webhooks, backup	6	outside	An account with read rights could not back up a store at rest
+fallback, webhooks, backup	7	width	A damaged store could not be copied

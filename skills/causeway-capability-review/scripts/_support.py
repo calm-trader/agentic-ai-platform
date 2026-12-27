@@ -8,12 +8,10 @@ differently in another Causeway version is reached through this file only.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import importlib
 import json
 import sys
-import sysconfig
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Collection, Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, fields, is_dataclass
 from functools import partial
 from pathlib import Path
@@ -22,10 +20,10 @@ from typing import Any
 import causeway
 from causeway.canonical import canonical_json, digest
 from causeway.cli.loading import CannotRun, load_opener
-from causeway.contracts.risk import RiskTier
 from causeway.errors import CausewayError
-from causeway.lint.coverage import codes
-from causeway.registry.capability import Capability
+from causeway.policy.people import always_asked
+from causeway.registry.capability import Capability, CapabilityRegistry
+from causeway.registry.code import code_digest
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
 
@@ -107,68 +105,14 @@ def sources_of(spec: AppSpec, given: Sequence[str]) -> list[str]:
 
 
 def release_id(spec: AppSpec) -> str:
-    """Identifies this exact code and policy, so an old result cannot vouch for new code.
-
-    Covers the Python files beside the handlers and behind every other callback, all that the
-    app declares, every pack, what the profile says, and the version of Causeway. It does not
-    cover other modules those files import, other packages, data files, the texts in
-    ``knowledge``, the samples, or the systems the handlers call.
-    """
-    files = {
-        file.resolve()
-        for folder in sources_of(spec, ())
-        for file in Path(folder).rglob("*.py")
-        if not any(part.startswith(".") for part in file.relative_to(folder).parts)
-    }
-    files.update(_callback_files(spec))
-    declared = (
-        "use_case",
-        "capabilities",
-        "workflows",
-        "purposes",
-        "agent_model",
-        "extra_outbound",
-        "roles",
-    )
-    return digest(
-        {
-            "app": spec.name,
-            "causeway": causeway.__version__,
-            # Sorted by content, so that the same code in another folder has the same id.
-            "code": sorted(hashlib.sha256(file.read_bytes()).hexdigest() for file in files),
-            "declared": {name: _plain(getattr(spec, name)) for name in declared},
-            "facts": [_plain(type(provider)) for provider in spec.fact_providers],
-            "packs": [
-                pack.artifact_digest for pack in (spec.profile.guardrails, *spec.domain_packs)
-            ],
-            "profile": {
-                item.name: _plain(getattr(spec.profile, item.name))
-                for item in fields(spec.profile)
-                if item.name != "guardrails"
-            }
-            | {"detectors": _plain(spec.profile.labels.detectors)},
-        }
-    )
-
-
-def _callback_files(spec: AppSpec) -> Iterator[Path]:
-    """The files of what Causeway calls in this app, wherever they are.
-
-    Causeway and Python itself are left out. Their version says enough.
-    """
-    calls: list[Any] = [provider.fetch for provider in spec.fact_providers]
-    calls += [step.handler for flow in spec.workflows for step in flow.steps]
-    for capability in spec.capabilities:
-        calls += [capability.handler, capability.verifier, capability.reconciler]
-        calls += [capability.preview, *capability.semantic_validators]
-    own = Path(causeway.__file__).resolve().parent
-    python = Path(sysconfig.get_path("stdlib")).resolve()
-    for call in calls:
-        for code in codes(call):
-            file = Path(code.co_filename).resolve()
-            shipped = file.is_relative_to(python) and "site-packages" not in file.parts
-            if file.is_file() and not file.is_relative_to(own) and not shipped:
-                yield file
+    """Keep the build and policy together with callback arguments such as partials."""
+    build = code_digest(spec, CapabilityRegistry(spec.capabilities))
+    return digest({
+        "causeway": causeway.__version__,
+        "build": build.all,
+        "capabilities": _plain(spec.capabilities),
+        "workflows": _plain(spec.workflows),
+    })
 
 
 def _plain(value: Any) -> Any:
@@ -194,29 +138,31 @@ def _plain(value: Any) -> Any:
     return _plain(type(value)) if unnamed else str(value)
 
 
-def asks_a_person(spec: AppSpec, capability: Capability) -> bool:
-    """Whether a person always decides on this capability, whatever the arguments.
-
-    Reads the tier, the labels and the declaration. A rule that asks for a person only
-    above some amount does not count, because then most actions pass without one.
-    """
-    duties = {
-        duty.value
-        for pack in (spec.profile.guardrails, *spec.domain_packs)
-        for duty in pack.posture_for(capability.risk_tier).obligations
-    }
-    duties |= {duty.value for duty in spec.profile.labels.obligations(capability.labels)}
-    for pack in (spec.profile.guardrails, *spec.domain_packs):
-        for rule in pack.rules:
-            narrow = rule.principal_roles or rule.purposes or rule.labels
-            if not narrow and rule.amount_over is None and reaches(rule, capability):
-                duties |= {duty.value for duty in rule.obligations}
-    return (
-        bool(duties & {"require_human_approval", "require_dual_control"})
-        or bool(capability.writes_facts)
-        or (capability.irreversible and capability.risk_tier >= RiskTier.R3_CUSTOMER_IMPACT)
-        or RiskTier.R4_HIGH_CONSEQUENCE <= capability.risk_tier < RiskTier.R5_PROHIBITED
+def review_capabilities(spec: AppSpec, registry: CapabilityRegistry) -> tuple[Capability, ...]:
+    """Ownership registers both memory operations. Only an allow rule offers one to the app."""
+    allows = [r for pack in spec.domain_packs for r in pack.rules if r.effect.value == "allow"]
+    return tuple(
+        cap for cap in registry.all()
+        if not cap.id.startswith("memory.") or any(reaches(rule, cap) for rule in allows)
     )
+
+
+def statement_fields(spec: AppSpec, capability: Capability) -> dict[str, Any]:
+    """What the owner can compare with the words that will reach a person."""
+    for words in spec.statements:
+        if capability.id == f"say.{words.id}":
+            return {
+                "text": words.text, "about": words.about or "fixed", "when": words.when.value,
+                "channels": sorted(f"{c}:{capability.class_for(c)}" for c in words.channels),
+            }
+    return {}
+
+
+def asks_a_person(spec: AppSpec, capability: Capability) -> bool:
+    """Use the same reasons as the policy review."""
+    return bool(always_asked(
+        capability, spec.profile.labels, (spec.profile.guardrails, *spec.domain_packs)
+    ))
 
 
 def possible_labels(capability: Capability) -> frozenset[str]:
@@ -235,6 +181,8 @@ def reaches(rule: Any, capability: Capability) -> bool:
     if rule.capabilities and capability.id not in rule.capabilities:
         return False
     if rule.domains and capability.domain not in rule.domains:
+        return False
+    if not rule.matches_effects(capability.touches, capability.risk_tier):
         return False
     if rule.risk_tier_at_least is not None and capability.risk_tier < rule.risk_tier_at_least:
         return False
@@ -276,7 +224,7 @@ def conformance(
             "capability": result.capability,
             "status": str(result.status),
             "detail": result.detail,
-            "facts": sorted(report.facts.get(result.capability or "", ())),
+            "facts": sorted(result.facts or ()),
         }
         for result in report.results
     )

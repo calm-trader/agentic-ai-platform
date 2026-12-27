@@ -11,24 +11,30 @@ same order:
    meets the profile. No operator has switched the model off.
 3. Values the model is not cleared for become tokens, in the data and the questions.
 4. The run's high-water mark records what the model is about to see in clear.
-5. ``model.called`` is written. Only then does the payload leave, so a crash cannot
-   hide that something was sent.
-6. The answer is checked against the question.
+5. The most this call can use is taken from the run's budget, and ``model.called`` is
+   written with it. Only then does the payload leave, so a crash cannot hide that
+   something was sent, and no call is made that was not paid for. See ``model_budget``.
+6. The answer is checked against the question, and what was used replaces what was
+   reserved. The call has a time, also when it failed.
 
-A refusal raises ``ModelRefused`` and sends nothing. A failure to answer raises
-``JudgmentUnavailable`` or ``ModelUnavailable``. Neither returns a default.
+A run that is out of budget raises ``BudgetExhausted``. Any other refusal raises
+``ModelRefused``. Both send nothing. A failure to answer raises ``JudgmentUnavailable`` or
+``ModelUnavailable``. None returns a default.
 """
 
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
-from typing import Any, Final, Protocol, runtime_checkable
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
 from ..authority.signer import Signer
 from ..canonical import canonical_json
-from ..contracts.evidence import EventDomain, EvidenceEvent
+from ..contracts.evidence import EventDomain
 from ..contracts.identity import DataClass
 from ..contracts.judgment import (
     Choice,
@@ -42,22 +48,66 @@ from ..contracts.judgment import (
 from ..contracts.labels import LabelScheme
 from ..contracts.policy import PublicCode
 from ..contracts.risk import RiskTier
-from ..contracts.store import EventDraft, Store
-from ..errors import CausewayError, ContractViolation, JudgmentUnavailable
+from ..contracts.store import ENDED_RUNS, EventDraft, Store
+from ..errors import (
+    BudgetExhausted,
+    CausewayError,
+    ConfigurationError,
+    ContractViolation,
+    JudgmentUnavailable,
+    LimitReached,
+    NotSent,
+)
 from ..evidence.events import subject_ref
+from ..ids import new_id
 from ..judgment.validation import in_our_words, validate_answers
+from ..knowledge.access import mark_subject_read
+from ..protect.egress import outbound_marks
 from ..protect.vault import FieldLabels, Path, TokenVault, View
 from ..registry.models import ModelCard, ModelCatalog, ModelRefused
+from ..required import UNSET
+from ..runtime.budgets import RunBudget
+from .model_budget import ModelBudgets, ModelUse, believable
+
+if TYPE_CHECKING:
+    from ..sdk.app import Daily
 
 MODEL_CALLED: Final = "model.called"
 MODEL_ANSWERED: Final = "model.answered"
 MODEL_REFUSED: Final = "model.refused"
+
+FAILURES_BEFORE_REST: Final = 3
+REST_SECONDS: Final = 60
+"""A call that fails is charged in full, because nobody knows what it used. So a model that
+failed three times in a row is passed over for a minute, if another one can answer."""
 
 
 class ModelUnavailable(CausewayError):
     """An ordinary model did not answer, or answered in the wrong shape."""
 
     reason_code = "model_unavailable"
+
+    def __init__(self, message: str, *, detail: str = "") -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
+class _MissingModel(ConfigurationError):
+    """Only the reply constructor can supply this fixed advice."""
+
+    detail = "model reply: say which model answered: served_by='...'"
+
+
+_Who = tuple[str, str, str]
+"""Whose failures count together: tenant and type of client."""
+
+
+class _Failed(Exception):
+    """One model failed. The next one may be asked."""
+
+    def __init__(self, model_id: str, error: ModelUnavailable) -> None:
+        super().__init__(model_id)
+        self.model_id, self.error = model_id, error
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +123,8 @@ class RunContext:
     subject: str | None
     """The person the run or the action is about. No default: a call that forgets it is
     missing from that person's history, and nothing would show it."""
+    principal_id: str | None = None
+    """The signed-in person when the actor is a workload."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,16 +132,28 @@ class ModelReply:
     """What an ordinary model said. Untrusted text, whoever runs the model."""
 
     text: str
-    input_tokens: int = 0
-    output_tokens: int = 0
+    input_tokens: int | None = None
+    """Leave it out if the provider did not say. ``None`` is unknown, which is not zero:
+    the run is then charged the most that the call could have used."""
+    output_tokens: int | None = None
+    if TYPE_CHECKING:
+        served_by: str = field(kw_only=True)
+    else:
+        served_by: str = field(default=UNSET, kw_only=True)
+
+    def __post_init__(self) -> None:
+        if self.served_by is UNSET or self.served_by == "":
+            raise _MissingModel(_MissingModel.detail)
 
 
 @runtime_checkable
 class ModelClient(Protocol):
     """The adapter a deployment writes for its model provider."""
 
-    def complete(self, model_id: str, messages: Sequence[Mapping[str, Any]]) -> ModelReply:
-        """Send ``messages`` to ``model_id``. It may be a fallback, so honour it."""
+    def complete(
+        self, model_id: str, messages: Sequence[Mapping[str, Any]], *, max_tokens: int
+    ) -> ModelReply:
+        """Send within the reservation. Raise NotSent only if no attempt left."""
         ...
 
 
@@ -101,7 +165,20 @@ class _Outbound:
     data: Any
     unlabelled: Any = None
     facts: dict[str, Any] = field(default_factory=dict)
-    """Open facts about the payload. ``call_sequence`` joins an answer to its call."""
+    """Open facts about the payload."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Call:
+    """One call with a reservation, ready to send."""
+
+    id: str
+    """Joins the end of a call to its start. A start without an end is a call that is still
+    going, or was lost with its process."""
+    card: ModelCard
+    reserved: int
+    day: str
+    began: float
 
 
 _BASELINE: Final = DataClass.INTERNAL
@@ -121,10 +198,14 @@ class ModelGateway:
         judge: SystemOne,
         judge_model_id: str,
         approved: Callable[[ModelCard], bool] = lambda _: True,
+        daily: Daily | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        timer: Callable[[], float] = time.monotonic,
     ) -> None:
         """``signer`` makes the keyed reference to the person each call is about.
         ``approved`` says whether a card meets what the deployment demands of every model.
-        It is asked at each call."""
+        It is asked at each call. ``timer`` measures how long a call takes, in seconds. A
+        wall clock can be set back in the middle of one."""
         self._catalog = catalog
         self._store = store
         self._labels = labels
@@ -132,6 +213,35 @@ class ModelGateway:
         self._judge = judge
         self._judge_model_id = judge_model_id
         self._approved = approved
+        from ..sdk.app import Daily
+
+        self._budgets = ModelBudgets(store, daily or Daily(), clock)
+        self._clock = clock
+        self._timer = timer
+        self._failures: dict[tuple[str, ...], tuple[int, float]] = {}
+        """Failures in a row for each model, and when the last was. For this process only."""
+
+    def open_budget(
+        self, run_id: str, *, tenant: str, budget: RunBudget, principal_id: str | None = None
+    ) -> None:
+        """Give a run its model budget. ``Platform.begin`` does this. No call is made for a
+        run without one, and a second budget can only lower the first."""
+        self._budgets.open(
+            run_id,
+            tenant=tenant,
+            principal_id=principal_id,
+            max_calls=budget.max_model_calls,
+            max_tokens=budget.max_model_tokens,
+        )
+
+    def budget_of(self, run_id: str, *, tenant: str) -> ModelUse:
+        """``use`` for a run that was begun. Refuses for any other."""
+        return self._budgets.held(run_id, tenant=tenant)
+
+    def use(self, run_id: str) -> ModelUse | None:
+        """What a run may use and has used, in every process that holds it, or ``None`` if it
+        was never begun."""
+        return self._budgets.use(run_id)
 
     @property
     def judge_model_id(self) -> str:
@@ -171,13 +281,52 @@ class ModelGateway:
     ) -> ModelReply:
         """Send messages to an ordinary model.
 
-        ``client`` receives the id of the model actually chosen, which may be a
-        declared fallback. The reply is returned as the model wrote it, tokens
-        included. A message with the role ``assistant`` is what the model wrote itself.
+        If the model is switched off, does not answer or answers in the wrong shape, the
+        next declared fallback is asked. Every attempt is a call of its own: it is checked,
+        masked for that model, paid and recorded. ``client`` receives the id of the model
+        actually chosen, so it can pick the provider. The reply is returned as the model
+        wrote it, tokens included. A message with the role ``assistant`` is what the model
+        wrote itself.
         A value in it that the model guessed goes back to it as it was, because a token
         would tell it that the guess was right.
+
+        The run pays for it, like for every call. See ``model_budget``.
         """
         _same_run(run, vault)
+        tried: frozenset[str] = frozenset()
+        failed: ModelUnavailable | None = None
+        # A client that is set up badly fails for its own application and for nobody else.
+        client_type = type(client)
+        who: _Who | None = (run.tenant, client_type.__module__, client_type.__qualname__)
+        while True:
+            # Raised outside "except", or the first failure would hang on to the second.
+            again: ModelUnavailable | None = None
+            try:
+                return self._attempt(
+                    run, vault, model_id, client, messages, data_labels, tried, who)
+            except _Failed as exc:
+                again, tried = exc.error, tried | {exc.model_id}
+            except ModelRefused as exc:
+                # Only "nobody is left to ask" makes the failure the answer.
+                if failed is None or exc.reason_code != "no_approved_model":
+                    raise
+            if again is None:
+                assert failed is not None
+                raise failed
+            failed = again
+
+    def _attempt(
+        self,
+        run: RunContext,
+        vault: TokenVault,
+        model_id: str,
+        client: ModelClient,
+        messages: Sequence[Mapping[str, Any]],
+        data_labels: FieldLabels,
+        tried: frozenset[str],
+        who: _Who | None,
+    ) -> ModelReply:
+        """One call to one model: the one that was asked for, or the next after ``tried``."""
         own = {n for n, message in enumerate(messages) if message.get("role") == "assistant"}
         outbound = self._prepare(
             run,
@@ -186,29 +335,49 @@ class ModelGateway:
             [dict(m) for m in messages],
             data_labels,
             fallback=True,
+            tried=tried,
+            who=who,
             written=lambda path: bool(path) and path[0] in own,
             to_agent=True,
         )
-        self._record_call(run, outbound, {"messages": outbound.data})
+        call = self._pay(run, outbound, {"messages": outbound.data})
         reply: Any = None
-        fault = ""
+        error: Exception | None = None
         try:
-            reply = client.complete(outbound.card.id, outbound.data)
+            reply = client.complete(outbound.card.id, outbound.data, max_tokens=call.reserved)
         except Exception as exc:
-            fault = type(exc).__name__
-        if fault:
+            error = exc
+        if error is not None:
             # Provider errors often quote the request. Raised out here, because "from
             # None" inside "except" would still leave the original on ``__context__``.
-            self._record_failure(run, outbound, fault)
-            raise ModelUnavailable(f"the model call failed ({fault})")
+            detail = self._record_failure(run, call, error)
+            if isinstance(error, _MissingModel):  # our own mistake, and a stand-in repeats it
+                raise ModelUnavailable("the model call failed (ConfigurationError)", detail=detail)
+            raise self._failed(
+                who, call, ModelUnavailable(f"the model call failed ({detail})", detail=detail))
         if not isinstance(reply, ModelReply) or not isinstance(reply.text, str):
-            self._record_failure(run, outbound, "malformed_reply")
-            raise ModelUnavailable("the model client returned something other than a ModelReply")
+            self._record_failure(run, call, "malformed_reply")
+            raise self._failed(who, call, ModelUnavailable(
+                "the model client returned something other than a ModelReply"))
         answer: ModelReply = reply
+        self._check_model(run, call, answer.served_by)
+        if who is not None:
+            self._failures.pop((*who, call.card.id), None)
         self._record_answer(
-            run, outbound, answer.input_tokens, answer.output_tokens, {"text": answer.text}
+            run, call, answer.input_tokens, answer.output_tokens, {"text": answer.text}
         )
         return answer
+
+    def _failed(self, who: _Who | None, call: _Call, error: ModelUnavailable) -> _Failed:
+        if who is not None:
+            count, _ = self._failures.get((*who, call.card.id), (0, 0.0))
+            self._failures[(*who, call.card.id)] = count + 1, self._timer()
+        return _Failed(call.card.id, error)
+
+    def _resting(self, who: _Who, model_id: str) -> bool:
+        """Whether it failed so often just now that a call would only cost its reservation."""
+        count, last = self._failures.get((*who, model_id), (0, 0.0))
+        return count >= FAILURES_BEFORE_REST and self._timer() - last < REST_SECONDS
 
     # -- shared steps ---------------------------------------------------------
 
@@ -244,29 +413,46 @@ class ModelGateway:
             # Renaming a key would break the match between question and answer.
             raise self._refuse(run, outbound.card, "protected_value_in_question_key")
         outbound.facts["question_count"] = len(safe)
-        self._record_call(run, outbound, {"state": outbound.data, "questions": outbound.unlabelled})
-        fault = ""
+        call = self._pay(
+            run, outbound, {"state": outbound.data, "questions": outbound.unlabelled}
+        )
+        error: str | Exception | None = None
         try:
-            result = self._judge.ask(outbound.data, safe)
-            validate_answers(safe, result)
-            result = in_our_words(safe, result)
+            try:
+                result = self._judge.ask(outbound.data, safe)
+            except NotSent as exc:
+                error = exc
+            else:
+                validate_answers(safe, result)
+                result = in_our_words(safe, result)
         except JudgmentUnavailable:
-            self._record_failure(run, outbound, "judgment_unavailable")
+            self._record_failure(run, call, "judgment_unavailable")
             raise
         except Exception as exc:
-            fault = type(exc).__name__
-        if fault:
-            self._record_failure(run, outbound, fault)
-            raise JudgmentUnavailable(f"the judge failed ({fault})")
+            error = type(exc).__name__
+        if error is not None:
+            detail = self._record_failure(run, call, error)
+            raise JudgmentUnavailable(f"the judge failed ({detail})")
+        self._check_model(run, call, result.model)
         self._record_answer(
             run,
-            outbound,
+            call,
             result.usage.input_tokens,
             result.usage.output_tokens,
             {"served_by": result.model, "answers": _plain(result.answers)},
         )
         # What the provider calls itself is text as well. The caller gets our name for it.
         return replace(result, model=self._judge_model_id)
+
+    def _check_model(self, run: RunContext, call: _Call, name: str) -> None:
+        if isinstance(name, str) and name in call.card.serves:
+            return
+        detail = f"model {call.card.id!r}: another model answered: check the card's serves"
+        self._end_call(
+            run, call, MODEL_REFUSED, {"public_code": PublicCode.NOT_PERMITTED.value},
+            {"reason_code": "model_changed", "detail": detail}, used=None,
+        )
+        raise ModelRefused(detail, reason_code="model_changed")
 
     def _prepare(
         self,
@@ -278,19 +464,29 @@ class ModelGateway:
         *,
         unlabelled: Any = None,
         fallback: bool = False,
+        tried: frozenset[str] = frozenset(),
+        who: _Who | None = None,
         written: Callable[[Path], bool],
         to_agent: bool,
     ) -> _Outbound:
         """Steps 1 to 4: check, mask, and raise the mark. Raises without sending."""
+        self._budgets.check_calls(
+            run.run_id, tenant=run.tenant, refused=self._no_budget(run, model_id)
+        )
+        seen, level = outbound_marks(
+            self._store, run.run_id, run.tenant, run.principal_id or run.actor,
+            run.subject and subject_ref(self._signer, tenant=run.tenant, subject=run.subject),
+            self._clock(),
+        )
         try:
             card = self._choose(
-                run, model_id, fallback=fallback, read=self._store.raise_run_class(run.run_id)
-            )
+                run, model_id, fallback=fallback, tried=tried, who=who, seen=seen, read=level)
         except ModelRefused as exc:
+            if tried:  # nobody is left to ask, and the failure itself is on record
+                raise
             self._record_refusal(run, model_id, exc.reason_code, exc.detail)
             raise
         clear = self._catalog.cleared_labels(card, self._labels)
-        seen = self._store.add_run_labels(run.run_id, frozenset())
         if seen - clear:
             raise self._refuse(run, card, "run_label_not_cleared", sorted(seen - clear))
 
@@ -306,6 +502,8 @@ class ModelGateway:
         data_class = max(self._labels.data_class(shown), _BASELINE, key=lambda item: item.rank)
         if not card.permits(data_class=data_class, risk_tier=run.risk_tier, labels=shown):
             raise self._refuse(run, card, "data_class_not_allowed", data_class.value)
+        if view.tokenised or view.withheld or rest.tokenised or rest.withheld:
+            mark_subject_read(self._store, run.run_id)
         if shown:
             self._store.add_run_labels(run.run_id, shown)
         return _Outbound(
@@ -316,15 +514,20 @@ class ModelGateway:
                 "tokenised_count": view.tokenised + rest.tokenised,
                 "withheld_count": view.withheld + rest.withheld,
                 "clear_label_count": len(shown),
+                **({"instead_of": model_id} if card.id != model_id else {}),
             },
         )
 
     def _choose(
-        self, run: RunContext, model_id: str, *, fallback: bool, read: DataClass
+        self, run: RunContext, model_id: str, *, fallback: bool, tried: frozenset[str],
+        who: _Who | None, seen: frozenset[str], read: DataClass,
     ) -> ModelCard:
         """``read`` is the class of the documents the run has read. Whatever it sends now
         may restate them, so the model has to be allowed that class."""
         floor = max(read, _BASELINE, key=lambda item: item.rank)
+        state = self._store.load_run(run.run_id)
+        if state is not None and state.get("status") in ENDED_RUNS:
+            raise ModelRefused("this run has ended", reason_code="run_ended")
         off = self._store.switched_off(["all", f"tenant:{run.tenant}"])
         if off is not None:
             raise ModelRefused(f"{off} is switched off", reason_code="kill_switch")
@@ -337,9 +540,47 @@ class ModelGateway:
 
         card = self._catalog.get(model_id)
         if fallback:
-            return self._catalog.resolve(
-                model_id, data_class=floor, risk_tier=run.risk_tier, available=available
+            def ready(candidate: str) -> bool:
+                """A stand-in has to be cleared for what the run has read."""
+                return candidate not in tried and available(candidate) and (
+                    candidate == model_id
+                    or seen <= self._catalog.cleared_labels(
+                        self._catalog.get(candidate), self._labels)
+                )
+
+            def choose(ready: Callable[[str], bool]) -> ModelCard:
+                return self._catalog.resolve(
+                    model_id, data_class=floor, risk_tier=run.risk_tier, available=ready
+                )
+
+            down = {
+                name for name in (model_id, *card.fallbacks)
+                if who is not None and self._resting(who, name)
+            }
+            use = self._budgets.held(run.run_id, tenant=run.tenant)
+
+            def fits(name: str) -> bool:
+                if not ready(name):
+                    return False
+                try:
+                    self._budgets.check_fit(use, self._catalog.get(name).max_call_tokens)
+                except (BudgetExhausted, LimitReached):
+                    return False
+                return True
+
+            with suppress(ModelRefused):
+                return choose(lambda name: name not in down and fits(name))
+            if down and tried:  # when all of them are down, one failure is paid for and not all
+                raise ModelRefused("the stand-ins are resting", reason_code="no_approved_model")
+            if down:
+                with suppress(ModelRefused):
+                    return choose(fits)
+            # Report the limit for the first eligible card, or the policy refusal if none.
+            first = choose(ready)
+            self._budgets.check_fit(
+                use, first.max_call_tokens, refused=self._no_budget(run, first.id)
             )
+            return first
         # The judge is one client for one model, so there is nothing to fall back to.
         if not self._approved(card):
             raise ModelRefused(
@@ -354,7 +595,10 @@ class ModelGateway:
                 reason_code="model_not_fit_for_tier",
             )
         if floor is not _BASELINE and not card.allows_class(floor, frozenset()):
-            raise ModelRefused(floor.value, reason_code="data_class_not_allowed")
+            raise ModelRefused(
+                f"model: class refused: choose a model cleared for {floor.value}",
+                reason_code="data_class_not_allowed",
+            )
         return card
 
     # -- evidence -------------------------------------------------------------
@@ -368,83 +612,139 @@ class ModelGateway:
     def _record_refusal(
         self, run: RunContext, model_id: str, reason_code: str, detail: Any
     ) -> None:
-        self._append(
+        self._budgets.turn_away(
+            run.run_id,
+            event=self._refusal(run, model_id, PublicCode.NOT_PERMITTED, reason_code, detail),
+        )
+
+    def _no_budget(self, run: RunContext, model_id: str) -> EventDraft:
+        return self._refusal(
+            run, model_id, PublicCode.LIMIT_REACHED, BudgetExhausted.reason_code, "model budget"
+        )
+
+    def _refusal(
+        self, run: RunContext, model_id: str, code: PublicCode, reason_code: str, detail: Any
+    ) -> EventDraft:
+        return self._draft(
             run,
             MODEL_REFUSED,
-            {"model_id": model_id, "public_code": PublicCode.NOT_PERMITTED.value},
+            {"model_id": model_id, "public_code": code.value},
             {"reason_code": reason_code, "detail": detail},
         )
 
-    def _record_failure(self, run: RunContext, outbound: _Outbound, fault: str) -> None:
-        self._append(
-            run,
-            MODEL_REFUSED,
-            {
-                "model_id": outbound.card.id,
-                "call_sequence": outbound.facts["call_sequence"],
-                "public_code": PublicCode.UNAVAILABLE.value,
-            },
-            {"reason_code": "no_usable_answer", "detail": fault},
+    def _pay(self, run: RunContext, outbound: _Outbound, sent: Mapping[str, Any]) -> _Call:
+        """Step 5: reserve and record, in one transaction. After this the payload may leave."""
+        card, call_id = outbound.card, new_id("call")
+        reserved, day = self._budgets.reserve(
+            run.run_id,
+            tenant=run.tenant,
+            most=card.max_call_tokens,
+            called=lambda tokens: self._draft(
+                run,
+                MODEL_CALLED,
+                {
+                    "model_id": card.id,
+                    "model_version": card.version,
+                    "provider": card.provider,
+                    "validation_state": card.status.value,
+                    "call_id": call_id,
+                    "reserved_tokens": tokens,
+                    **outbound.facts,
+                },
+                {"sent": sent},
+            ),
+            refused=self._no_budget(run, card.id),
         )
+        return _Call(call_id, card, reserved, day, self._timer())
 
-    def _record_call(self, run: RunContext, outbound: _Outbound, sent: Mapping[str, Any]) -> None:
-        card = outbound.card
-        called = self._append(
+    def _record_failure(self, run: RunContext, call: _Call, fault: str | Exception) -> str:
+        """Only the client's explicit promise releases the token reservation."""
+        unsent = isinstance(fault, NotSent)
+        detail = fault if isinstance(fault, str) else type(fault).__name__
+        if unsent:
+            detail = "NotSent: check the model endpoint and retry"
+        elif isinstance(fault, _MissingModel):
+            detail = _MissingModel.detail
+        self._end_call(
             run,
-            MODEL_CALLED,
-            {
-                "model_id": card.id,
-                "model_version": card.version,
-                "provider": card.provider,
-                "validation_state": card.status.value,
-                **outbound.facts,
-            },
-            {"sent": sent},
+            call,
+            MODEL_REFUSED,
+            {"public_code": PublicCode.UNAVAILABLE.value},
+            {"reason_code": NotSent.reason_code if unsent else "no_usable_answer",
+             "detail": detail},
+            used=0 if unsent else None,
         )
-        outbound.facts["call_sequence"] = called.sequence
+        return detail
 
     def _record_answer(
         self,
         run: RunContext,
-        outbound: _Outbound,
-        input_tokens: int,
-        output_tokens: int,
+        call: _Call,
+        input_tokens: object,
+        output_tokens: object,
         answer: Mapping[str, Any],
     ) -> None:
-        self._append(
+        # Something was sent, so no input at all is not a measurement either.
+        read, wrote = believable(input_tokens, least=1), believable(output_tokens)
+        self._end_call(
             run,
+            call,
             MODEL_ANSWERED,
-            {
-                "model_id": outbound.card.id,
-                "call_sequence": outbound.facts["call_sequence"],
-                "input_tokens": int(input_tokens),
-                "output_tokens": int(output_tokens),
-            },
+            {"input_tokens": read, "output_tokens": wrote},
             answer,
+            used=None if read is None or wrote is None else read + wrote,
         )
 
-    def _append(
+    def _end_call(
+        self,
+        run: RunContext,
+        call: _Call,
+        event_type: str,
+        payload: Mapping[str, Any],
+        protected: Mapping[str, Any],
+        *,
+        used: int | None,
+    ) -> None:
+        took = max(0, round((self._timer() - call.began) * 1000))
+        self._budgets.settle(
+            run.run_id,
+            reserved=call.reserved,
+            day=call.day,
+            used=used,
+            ended=lambda charged: self._draft(
+                run,
+                event_type,
+                {
+                    "model_id": call.card.id,
+                    "call_id": call.id,
+                    "charged_tokens": charged,
+                    "latency_ms": took,
+                    **payload,
+                },
+                protected,
+            ),
+        )
+
+    def _draft(
         self,
         run: RunContext,
         event_type: str,
         payload: Mapping[str, Any],
         protected: Mapping[str, Any],
-    ) -> EvidenceEvent:
-        return self._store.append(
-            EventDraft(
-                domain=EventDomain.MODEL,
-                event_type=event_type,
-                run_id=run.run_id,
-                tenant=run.tenant,
-                actor=run.actor,
-                payload={"purpose": run.purpose, **payload},
-                protected=protected,
-                subject_ref=(
-                    subject_ref(self._signer, tenant=run.tenant, subject=run.subject)
-                    if run.subject
-                    else None
-                ),
-            )
+    ) -> EventDraft:
+        return EventDraft(
+            domain=EventDomain.MODEL,
+            event_type=event_type,
+            run_id=run.run_id,
+            tenant=run.tenant,
+            actor=run.actor,
+            payload={"purpose": run.purpose, **payload},
+            protected=protected,
+            subject_ref=(
+                subject_ref(self._signer, tenant=run.tenant, subject=run.subject)
+                if run.subject
+                else None
+            ),
         )
 
 
@@ -464,8 +764,6 @@ class GatewayJudge:
         self._run = run
         self._vault = vault
         self._data_labels = data_labels
-        self.calls = 0
-        """Calls attempted through this judge, for the run's budget."""
 
     @property
     def model_id(self) -> str:
@@ -474,7 +772,6 @@ class GatewayJudge:
 
     def ask(self, state: State, questions: dict[str, Question]) -> JudgmentResult:
         """Check, mask, record, ask, and check the answer."""
-        self.calls += 1
         return self._gateway._ask_judge(
             self._run,
             self._vault,

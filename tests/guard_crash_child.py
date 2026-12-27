@@ -12,7 +12,7 @@ from pathlib import Path
 
 from causeway.runtime.workflow import WorkflowRunner
 from causeway.stores import SqliteStore
-from guard_kit import LEND, REFUND, Desk, ToolLibrary
+from guard_kit import CRASHED, LEND, REFUND, Desk, ToolLibrary
 
 
 def die() -> None:
@@ -30,16 +30,16 @@ def main(folder: str, moment: str, journey: str) -> None:
         desk.library.after = die
 
     if journey == "lend":
-        desk.run(run_id="run_crash").act("lend_tool", LEND, key="k-1")
+        desk.run(run_id=CRASHED).act("lend_tool", LEND, key="k-1")
     elif journey == "refund":
-        run, _ = desk.approved(run=desk.run(run_id="run_crash"))
+        run, _ = desk.approved(run=desk.run(run_id=CRASHED))
         if moment == "waiting":
             die()
         run.act("refund_deposit", REFUND, key="k-1")
     else:
         from test_guard_run import LENDING
 
-        WorkflowRunner(LENDING).start(desk.run(run_id="run_crash"))
+        WorkflowRunner(LENDING).start(desk.run(run_id=CRASHED))
     sys.exit("the process was supposed to die")
 
 

@@ -29,9 +29,12 @@ from causeway.templates.healthcare.app import build as build_clinic
 
 ORDER = {"order_id": "ORD-1001", "customer_id": "CUS-1001"}
 REFUND = ORDER | {"amount": "25"}
+READ_ONLY = frozenset({"order.read"})
+REFUND_ONLY = frozenset({"refund.issue"})
 
 
 def start(spec: AppSpec, **options: Any) -> AgentRun:
+    options.setdefault("capabilities", REFUND_ONLY)
     return Platform.build(spec).begin(
         principal=staff("agent-1", "care_agent"),
         workload=WorkloadIdentity("test", "1", "test"),
@@ -160,7 +163,7 @@ def test_a_rule_that_discloses_its_reason_does_not_disclose_it_to_the_model() ->
 
 
 def test_an_unknown_tool_and_one_not_held_get_the_same_answer_on_record() -> None:
-    run = start(build(), capabilities=frozenset({"order.read"}))
+    run = start(build(), capabilities=READ_ONLY)
     unknown = dispatch(run, "drop_tables", {}, "c1")
     not_held = dispatch(run, "refund_issue", REFUND, "c2")
     assert unknown == not_held and unknown["status"] == "refused"
@@ -190,7 +193,7 @@ def test_the_same_call_id_has_one_effect() -> None:
 
 
 def test_a_model_may_do_other_things_while_it_waits() -> None:
-    run = start(build())
+    run = start(build(), capabilities=READ_ONLY | REFUND_ONLY)
     dispatch(run, "refund_issue", REFUND, "c1")
     assert dispatch(run, "order_read", ORDER, "c2")["status"] == "done"
     assert run.pending is None
@@ -203,6 +206,7 @@ def test_call_ids_that_start_again_in_the_next_conversation_do_not_collide() -> 
             principal=staff("agent-1", "care_agent"),
             workload=WorkloadIdentity("test", "1", "test"),
             purpose="customer_service",
+            capabilities=REFUND_ONLY,
             subject="CUS-1001",
         )
         assert dispatch(run, "refund_issue", REFUND, "call_0")["status"] == "needs_approval"
@@ -234,6 +238,8 @@ def test_resume_is_only_for_this_run_s_own_actions() -> None:
         principal=staff("agent-2", "care_agent"),
         workload=WorkloadIdentity("test", "1", "test"),
         purpose="customer_service",
+        capabilities=REFUND_ONLY,
+        subject="CUS-1001",
     )
     assert resume(other, waiting["action_id"]) == resume(other, "act_invented")
     assert resume(other, waiting["action_id"])["status"] == "refused" and not shop.refunds
@@ -246,7 +252,7 @@ def test_losing_a_race_to_another_process_is_not_reported_as_nothing_happened(
     run = start(build(shop))
     waiting = dispatch(run, "refund_issue", REFUND, "c1")
     approve(run)
-    store = run.platform.store
+    store: Any = run.platform._store
     begin = store.begin_action
 
     def after_the_other(action_id: str, **rest: Any) -> Any:
@@ -285,7 +291,7 @@ def test_a_side_effect_without_a_call_id_is_refused() -> None:
     ],
 )
 def test_malformed_arguments_get_an_answer_and_never_an_exception(arguments: Any) -> None:
-    result = dispatch(start(build()), "order_read", arguments, "c1")
+    result = dispatch(start(build(), capabilities=READ_ONLY), "order_read", arguments, "c1")
     assert (result["status"], result["code"]) == ("refused", "invalid_request")
     assert "root" not in json.dumps(result)
 
@@ -294,20 +300,28 @@ def test_nesting_without_end_is_refused() -> None:
     deep: Any = "x"
     for _ in range(100_000):
         deep = [deep]
-    result = dispatch(start(build()), "order_read", {"order_id": deep}, "c1")
+    run = start(build(), capabilities=READ_ONLY)
+    result = dispatch(run, "order_read", {"order_id": deep}, "c1")
     assert result["code"] == "invalid_request"
 
 
 def test_an_unknown_outcome_says_do_not_repeat() -> None:
+    shop = Shop()
+
     def times_out(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+        assert intent.idempotency_key and intent.resource and intent.amount
+        assert shop.refund(intent.idempotency_key, intent.resource, intent.amount)
         raise TimeoutError("10.0.0.7 did not answer for Robin Vale")
 
-    run = start(with_handler(Shop(), times_out))
+    run = start(with_handler(shop, times_out))
     waiting = dispatch(run, "refund_issue", REFUND, "c1")
     approve(run)
     result = resume(run, waiting["action_id"])
-    assert (result["status"], result["code"]) == ("refused", "outcome_unknown")
+    assert (result["status"], result["code"]) == ("unknown", "outcome_unknown")
     assert "Robin" not in json.dumps(result) and "10.0.0.7" not in json.dumps(result)
+    assert "Do not call" in result["next"]
+    assert run.platform.guard.reconcile(result["action_id"]).verified
+    assert len(shop.refunds) == 1
 
 
 def test_a_handler_that_did_nothing_says_so_without_its_message() -> None:
@@ -329,7 +343,7 @@ def test_a_store_that_fails_after_the_effect_is_not_reported_as_nothing_happened
     run = start(build(shop))
     waiting = dispatch(run, "refund_issue", REFUND, "c1")
     approve(run)
-    store = run.platform.store
+    store: Any = run.platform._store
     move = store.move_action
 
     def fails(action_id: str, *, expected: ActionStatus, **rest: Any) -> Any:
@@ -340,11 +354,11 @@ def test_a_store_that_fails_after_the_effect_is_not_reported_as_nothing_happened
     monkeypatch.setattr(store, "move_action", fails)
     result = resume(run, waiting["action_id"])
     assert shop.refunds  # it did happen
-    assert result["code"] == "outcome_unknown"
+    assert result["code"] == "outcome_unknown" and result["status"] == "unknown"
 
 
 def test_a_used_up_budget_is_a_limit() -> None:
-    run = start(build(), budget=replace(RunBudget(), max_tool_calls=1))
+    run = start(build(), capabilities=READ_ONLY, budget=replace(RunBudget(), max_tool_calls=1))
     assert dispatch(run, "order_read", ORDER, "c1")["status"] == "done"
     assert dispatch(run, "order_read", ORDER, "c2")["code"] == "limit_reached"
     before = len(run.platform.store.events())
@@ -354,6 +368,85 @@ def test_a_used_up_budget_is_a_limit() -> None:
 
 
 def test_results_are_plain_json() -> None:
-    result = dispatch(start(build()), "order_read", ORDER, "c1")
+    result = dispatch(start(build(), capabilities=READ_ONLY), "order_read", ORDER, "c1")
     assert json.loads(json.dumps(result)) == result
     assert result["output"]["paid"] == "40"
+
+
+def test_number_schema() -> None:
+    from test_registry_touches import write
+
+    count = ArgumentSpec("count", ArgumentType.INTEGER, "Count", minimum=1, maximum=3)
+    dose = ArgumentSpec("dose", ArgumentType.DECIMAL, "Dose", minimum=0, maximum=Decimal("1.25"))
+    tool, = export_tools([write(arguments=(count, dose))])
+    props = tool.schema["properties"]
+    assert (props["count"]["minimum"], props["count"]["maximum"]) == (1, 3)
+    assert "minimum=0 maximum=1.25" in props["dose"]["description"]
+    json.dumps(tool.schema)
+
+
+def test_independent_approvals_in_one_session(desk: Any) -> None:
+    from guard_kit import REFUND as deposit
+
+    run = desk.run()
+    one = dispatch(run, "refund_deposit", deposit, "one")
+    two = dispatch(run, "refund_deposit", dict(deposit, amount="5"), "two")
+    assert one["status"] == two["status"] == "needs_approval"
+    assert one["action_id"] != two["action_id"]
+    desk.vote(desk.store.action(one["action_id"]).approval_id, outcome=DecisionOutcome.DENIED)
+    assert desk.status(one["action_id"]) is ActionStatus.DENIED
+    assert desk.status(two["action_id"]) is ActionStatus.WAITING
+    desk.vote(desk.store.action(two["action_id"]).approval_id)
+    assert resume(run, two["action_id"])["status"] == "done"
+
+
+@pytest.mark.parametrize("verified", [None, False])
+def test_partial_delivery_needs_a_check(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, verified: bool | None,
+) -> None:
+    from causeway.contracts.action import ResultClass
+    from guard_kit import LEND
+
+    run = desk.run()
+    partial = replace(run.act("lend_tool", LEND, key="one"), items=3, items_done=1,
+                      result_class=ResultClass.PART_DONE, verified=verified, notes=("landed",))
+    monkeypatch.setattr(AgentRun, "act", lambda *a, **kw: partial)
+    reply = dispatch(run, "lend_tool", LEND, "loan")
+    assert reply["status"] == "unknown" and reply["code"] == "outcome_unknown"
+    assert reply["verified"] is verified and reply["items_done"] == 1
+    assert "Do not repeat" in reply["next"] and "output" not in reply
+
+
+@pytest.mark.parametrize("tokens", [False, True])
+def test_list_schema(tokens: bool) -> None:
+    from guard_kit import tool_capabilities
+    from test_guard_items import Loans
+
+    loans = Loans()
+    cap = loans.batch(next(c for c in tool_capabilities(loans) if c.id == "lend_tool"))
+    member, tools = cap.arguments
+    if tokens:
+        tools = replace(tools, accepts_labels=frozenset({"personal"}))
+    tool, = export_tools([replace(cap, arguments=(member, tools))])
+    field = tool.schema["properties"]["tools"]
+    array = field["anyOf"][0] if tokens else field
+    assert array["minItems"] == 1 and array["maxItems"] == 3 and array["uniqueItems"] is True
+    json.dumps(tool.schema)
+
+
+def test_amount_ceiling() -> None:
+    amount = export_tools(build().capabilities)[1].schema["properties"]["amount"]
+    assert "maximum=100" in amount["description"]
+
+
+def test_unknown_receipt(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.contracts.action import ResultClass
+    from guard_kit import LEND
+
+    run = desk.run()
+    receipt = replace(run.act("lend_tool", LEND, key="one"),
+                      result_class=ResultClass.UNKNOWN, verified=None)
+    monkeypatch.setattr(AgentRun, "act", lambda *a, **kw: receipt)
+    reply = dispatch(run, "lend_tool", LEND, "loan")
+    assert reply["status"] == "unknown" and reply["code"] == "outcome_unknown"
+    assert "Do not call" in reply["next"] and "output" not in reply

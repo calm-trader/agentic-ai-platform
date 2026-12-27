@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 from ..canonical import canonical_json, one_spelling
+from ..contracts.action import resource_key
 from ..contracts.evidence import EventDomain
 from ..contracts.policy import PublicCode
 from ..contracts.store import EventDraft
@@ -34,6 +35,7 @@ from ..errors import ContractViolation
 if TYPE_CHECKING:  # pragma: no cover
     from ..authority.signer import Signer
     from ..contracts.delegation import Delegation
+    from ..contracts.evidence import EvidenceEvent
     from ..contracts.identity import Principal
 
 PLATFORM: Final = "platform"
@@ -59,8 +61,6 @@ MODEL_CALLED: Final = "model.called"
 """Appended before the payload leaves, so a crash cannot hide that data was sent."""
 MODEL_ANSWERED: Final = "model.answered"
 MODEL_REFUSED: Final = "model.refused"
-JUDGMENT_REQUESTED: Final = "judgment.requested"
-JUDGMENT_ANSWERED: Final = "judgment.answered"
 FALSIFICATION_RUN: Final = "judgment.falsification"
 BOARD_DELIBERATED: Final = "judgment.board_deliberated"
 
@@ -71,6 +71,8 @@ POLICY_DENIED: Final = "policy.denied"
 # The life of an action
 ACTION_PROPOSED: Final = "tool.action_proposed"
 ACTION_STARTED: Final = "tool.action_started"
+ITEM_DONE: Final = "tool.item_done"
+ACTION_PART_DONE: Final = "tool.action_part_done"
 ACTION_SUCCEEDED: Final = "tool.action_succeeded"
 ACTION_UNVERIFIED: Final = "tool.action_unverified"
 ACTION_UNKNOWN: Final = "tool.action_unknown"
@@ -85,10 +87,12 @@ changed, or the run ended. ``why`` tells which."""
 APPROVAL_REQUESTED: Final = "human.approval_requested"
 QUEUE_READ: Final = "human.queue_read"
 PACKET_OPENED: Final = "human.packet_opened"
+SETTLEMENT: Final = "human.settlement"
 VOTE_CAST: Final = "human.vote_cast"
 EMERGENCY_REVIEW_OPENED: Final = "human.emergency_review_opened"
 
 # Knowledge
+RETRIEVAL_WITHDRAWN: Final = "retrieval.withdrawn"
 RETRIEVAL_PERFORMED: Final = "retrieval.performed"
 MEMORY_READ: Final = "memory.read"
 MEMORY_WRITTEN: Final = "memory.written"
@@ -122,113 +126,40 @@ them, or a forged disposal event could explain away deleted evidence."""
 
 MAX_OPEN_STRING: Final = 200
 MAX_OPEN_ITEMS: Final = 500
-_RUN_IDS: Final = frozenset({"run_ids", "parent_run_id", "child_run_id"})
-"""Fields that repeat the id of a run. An application may choose that id, and it may hold a
-space. The run was accepted, so a later event that names it has to be accepted too."""
+_RUN_IDS: Final = frozenset({"run_ids"})
+"""Repeats the ids of runs whose state a store disposed of. ``Platform.begin`` takes no id
+that holds a space, but a store may hold a state that was saved without it, and one such id
+must not stop every later disposal."""
 
-_WORKFLOW = frozenset(
+_VERSIONS = frozenset(
     {
         "workflow",
         "workflow_version",
         "agent_version",
-        "purpose",
-        "domain",
-        "delegation_id",
         "policy_version",
-    }
-)
-_STEPS = frozenset(
-    {
-        "status",
-        "step",
-        "steps",
-        "tool_calls",
-        "elapsed_seconds",
-        "cost_usd",
-        "error_class",
-        "public_code",
-    }
-)
-_DELEGATION = frozenset(
-    {
-        "delegation_id",
-        "parent_hash",
-        "depth",
-        "capabilities",
-        "capability_count",
-        "purpose",
-        "expires_at",
-        "break_glass",
-        "child_run_id",
-        "key_id",
-        "algorithm",
-    }
-)
-_MODEL = frozenset(
-    {
-        "model_id",
-        "model_version",
-        "provider",
-        "role",
-        "purpose",
-        "capability",
-        "question_set",
         "question_set_version",
-        "question_count",
-        "call_sequence",
-        "input_tokens",
-        "output_tokens",
-        "latency_ms",
-        "cost_usd",
-        "tokenised_count",
-        "withheld_count",
-        "clear_label_count",
-        "offline",
-        "validation_state",
     }
 )
-_ACTION = frozenset(
-    {
-        "capability",
-        "capability_version",
-        "domain",
-        "risk_tier",
-        "purpose",
-        "action_digest",
-        "delegation_id",
-        "policy_version",
-        "decision_id",
-        "approval_id",
-        "registry_digest",
-        "enhanced",
-        "break_glass",
-    }
-)
-_OUTCOME = _ACTION | {
-    "result_class",
-    "verified",
-    "duration_ms",
-    "error_class",
-    "output_field_count",
+_STANDING = _VERSIONS | {
+    "status",
+    "step",
+    "steps",
+    "tool_calls",
+    "active_seconds",
+    "model_calls",
+    "model_tokens",
+    "open_model_calls",
+    "unmeasured_model_calls",
 }
-_APPROVAL = frozenset(
-    {
-        "approval_id",
-        "queue",
-        "quorum",
-        "capability",
-        "risk_tier",
-        "action_digest",
-        "packet_digest",
-        "expires_at",
-        "after_the_fact",
-    }
-)
+"""A count that is ``null`` was not taken. ``open_model_calls`` had not ended, and
+``unmeasured_model_calls`` ended without anybody saying what they used."""
+_ACTION_DONE = frozenset({"capability", "verified", "duration_ms"})
 
 OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     PLATFORM_STARTED: frozenset(
         {
             "app",
+            "agent_version",
             "use_case_id",
             "profile",
             "profile_version",
@@ -237,98 +168,114 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
             "policy_digest",
             "policy_packs",
             "registry_digest",
+            "capability_ids",
+            "formerly",
+            "successors",
+            "retired",
             "capability_count",
+            "model_catalog_digest",
+            "model_cards",
             "store_durable",
             "signer_algorithm",
             "tag_key_check",
             "default_retention",
             "judge_offline",
+            "code",
+            "waivers",
+            "waivers_ended",
+            # A digest of all rules, and until when workers with the rules before may go on.
+            "release",
+            "old_workers_until",
+            "proof",
+            "waiting_under_other_build",
         }
     ),
-    RUN_STARTED: _WORKFLOW
-    | {
-        "app",
-        "use_case_id",
-        "profile",
-        "profile_version",
-        "environment",
-        "registry_digest",
-        "break_glass",
-        "parent_run_id",
-    },
-    RUN_PAUSED: _STEPS | {"workflow", "approval_id"},
-    RUN_RESUMED: _STEPS | {"workflow", "approval_id"},
-    RUN_FINISHED: _WORKFLOW | _STEPS,
-    RUN_FAILED: _WORKFLOW | _STEPS,
-    DELEGATION_MINTED: _DELEGATION,
-    DELEGATION_ATTENUATED: _DELEGATION,
+    RUN_STARTED: _VERSIONS,
+    RUN_PAUSED: _STANDING,
+    RUN_RESUMED: _VERSIONS,
+    RUN_FINISHED: _STANDING,
+    RUN_FAILED: _STANDING,
+    # The first event of every run, also of one without a workflow.
+    DELEGATION_MINTED: frozenset(
+        {
+            "delegation_id",
+            "capability_count",
+            "purpose",
+            "break_glass",
+            "agent_version",
+            "policy_version",
+            "question_set_version",
+        }
+    ),
+    DELEGATION_ATTENUATED: frozenset({"depth", "capabilities"}),
     DELEGATION_REJECTED: frozenset({"public_code"}),
-    MODEL_CALLED: _MODEL,
-    MODEL_ANSWERED: _MODEL,
-    MODEL_REFUSED: _MODEL | {"public_code"},
-    JUDGMENT_REQUESTED: _MODEL,
-    JUDGMENT_ANSWERED: _MODEL,
-    FALSIFICATION_RUN: frozenset(
-        {"suite", "suite_version", "verdict", "test_count", "refuted", "model_id"}
-    ),
-    BOARD_DELIBERATED: frozenset(
-        {"case_id", "outcome", "members", "disagreement", "veto", "model_id"}
-    ),
-    POLICY_EVALUATED: frozenset(
+    MODEL_CALLED: frozenset(
         {
-            "capability",
-            "capability_version",
-            "decision_id",
-            "effect",
-            "risk_tier",
-            "tier_reached",
-            "policy_version",
-            "obligations",
-            "fact_count",
-            "action_digest",
-            "phase",
+            "model_id",
+            "model_version",
+            "provider",
+            "validation_state",
+            "purpose",
+            "call_id",
+            "reserved_tokens",
+            "question_count",
+            "tokenised_count",
+            "withheld_count",
+            "clear_label_count",
+            "instead_of",
         }
     ),
+    # ``null`` for a number of tokens means that the client did not say. What was charged is
+    # then the most the call could have used.
+    MODEL_ANSWERED: frozenset(
+        {
+            "model_id",
+            "purpose",
+            "call_id",
+            "input_tokens",
+            "output_tokens",
+            "charged_tokens",
+            "latency_ms",
+        }
+    ),
+    # With a ``call_id`` if something was sent, and without one if nothing was.
+    MODEL_REFUSED: frozenset(
+        {"model_id", "purpose", "public_code", "call_id", "charged_tokens", "latency_ms"}
+    ),
+    FALSIFICATION_RUN: frozenset({"suite", "verdict", "refuted"}),
+    BOARD_DELIBERATED: frozenset({"outcome", "members"}),
+    POLICY_EVALUATED: frozenset({"decision_id", "effect", "policy_version", "tier_reached"}),
     # No tier, rule, fact or signal here: each narrows down why it was refused.
-    POLICY_DENIED: frozenset(
-        {
-            "capability",
-            "capability_version",
-            "decision_id",
-            "risk_tier",
-            "policy_version",
-            "public_code",
-            "retryable",
-            "action_digest",
-        }
+    POLICY_DENIED: frozenset({"public_code", "retryable"}),
+    ACTION_PROPOSED: frozenset({"capability", "capability_version", "purpose", "risk_tier"}),
+    ACTION_STARTED: frozenset({"capability", "decision_id", "waiver"}),
+    ITEM_DONE: frozenset({"index", "outcome", "duration_ms"}),
+    ACTION_PART_DONE: frozenset({"capability", "items_done", "items", "duration_ms"}),
+    ACTION_SUCCEEDED: _ACTION_DONE,
+    ACTION_UNVERIFIED: _ACTION_DONE,
+    ACTION_UNKNOWN: frozenset({"cause", "duration_ms"}),
+    ACTION_NOT_EXECUTED: frozenset({"duration_ms"}),
+    ACTION_RECONCILED: frozenset(
+        {"landed", "verified", "items", "items_done", "settled_by_person"}
     ),
-    ACTION_PROPOSED: _ACTION,
-    ACTION_STARTED: _ACTION,
-    ACTION_SUCCEEDED: _OUTCOME,
-    ACTION_UNVERIFIED: _OUTCOME,
-    ACTION_UNKNOWN: _OUTCOME | {"cause"},
-    ACTION_NOT_EXECUTED: _OUTCOME,
-    ACTION_RECONCILED: _OUTCOME | {"landed"},
-    ACTION_DUPLICATE: _ACTION | {"original_action_id"},
-    ACTION_STALE: _ACTION | {"public_code", "retryable"},
-    APPROVAL_REQUESTED: _APPROVAL,
+    ACTION_DUPLICATE: frozenset({"original_action_id"}),
+    ACTION_STALE: frozenset({"public_code", "retryable"}),
+    APPROVAL_REQUESTED: frozenset({"approval_id", "queue", "quorum"}),
     # Whose requests are waiting, or how one stands. ``returned`` is how many were listed.
     QUEUE_READ: frozenset({"approval_id", "returned"}),
-    PACKET_OPENED: _APPROVAL | {"packet_digest"},
-    VOTE_CAST: _APPROVAL | {"outcome", "auth_strength", "key_id", "late"},
-    EMERGENCY_REVIEW_OPENED: _APPROVAL | {"review_by"},
-    RETRIEVAL_PERFORMED: frozenset(
-        {"purpose", "returned", "withheld", "filter_version", "delegation_id", "index_version"}
-    ),
+    PACKET_OPENED: frozenset({"approval_id", "packet_digest"}),
+    SETTLEMENT: frozenset({"happened", "index"}),
+    VOTE_CAST: frozenset({"approval_id", "outcome", "late"}),
+    EMERGENCY_REVIEW_OPENED: frozenset({"approval_id", "queue", "review_by"}),
+    RETRIEVAL_WITHDRAWN: frozenset({"page"}),
+    RETRIEVAL_PERFORMED: frozenset({"returned", "withheld", "pages"}),
     MEMORY_READ: frozenset(
-        {"scope", "purpose", "returned_count", "delegation_id", "public_code"}
+        {"scope", "purpose", "returned_count", "delegation_id", "public_code", "pages"}
     ),
     MEMORY_WRITTEN: frozenset(
-        {"scope", "purpose", "operation", "expires_at", "delegation_id", "public_code"}
+        {"scope", "purpose", "operation", "delegation_id", "public_code"}
     ),
-    DISCLOSURE_RECORDED: frozenset(
-        {"capability", "capability_version", "purpose", "recipient_kind", "field_count", "certain"}
-    ),
+    DISCLOSURE_RECORDED: frozenset({"purpose", "certain"}),
     # Which label it was is restricted. The rest of the platform acts as if nothing happened.
     HIDDEN_VALUE_WRITTEN: frozenset({"purpose"}),
     PROTECTED_READ: frozenset({"ref", "source_event_type", "source_sequence"}),
@@ -340,9 +287,44 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     EVIDENCE_EXPORTED: frozenset({"format", "event_count", "include_protected"}),
     SWITCH_CHANGED: frozenset({"scope", "off"}),
 }
+"""Only what some code writes. ``tests/test_true_numbers.py`` fails for a field that nothing
+fills in: whoever reads the table would take the gap in the record for a zero."""
 
 _APP_TYPE = re.compile(r"app\.[a-z0-9_]+(\.[a-z0-9_]+)*")
 _SUBJECT_REF = re.compile(r"[0-9a-f]{64}")
+
+
+def tag_key_check(tag: Callable[[str, str], str]) -> str:
+    """The store and every platform start must agree on this value."""
+    return tag("idempotency", "causeway/tag-key")
+
+
+def resource_tag(tag: Callable[[str, str], str], tenant: str, value: str) -> str:
+    """One record key across subjects, including after disposal."""
+    return tag("subject", one_spelling(canonical_json(["resource", tenant, resource_key(value)])))
+
+
+def page_tag(tag: Callable[[str, str], str], tenant: str, citation: str) -> str:
+    """A citation may itself name a person. Keep only a keyed reference in the open."""
+    return tag("subject", canonical_json(["page", tenant, citation]))
+
+
+def item_progress(history: Iterable[EvidenceEvent]) -> dict[str, tuple[int, str]]:
+    """Only a recorded, verified prefix can be skipped after a crash."""
+    progress: dict[str, tuple[int, str]] = {}
+    for event in history:
+        action = event.action_id
+        if not action or event.event_type != ITEM_DONE:
+            continue
+        done, stopped = progress.get(action, (0, ""))
+        if stopped:
+            continue
+        result = str(event.payload["outcome"])
+        if event.payload["index"] != done or result != "done":
+            progress[action] = done, result
+        else:
+            progress[action] = done + 1, ""
+    return progress
 
 
 def subject_ref(signer: Signer, *, tenant: str, subject: str) -> str:
@@ -360,6 +342,18 @@ def subject_ref(signer: Signer, *, tenant: str, subject: str) -> str:
     if "|" in tenant or "|" in subject:
         return signer.tag("subject", f"||{json.dumps([tenant, subject])}")
     return signer.tag("subject", f"{tenant}|{subject}")
+
+
+def undo_tag(
+    tag: Callable[[str, str], str], tenant: str, party: str | None, value: str,
+) -> str:
+    """A resource in the history of one party."""
+    return tag("subject", canonical_json(["undo", tenant, party, resource_key(value)]))
+
+
+def party_tag(tag: Callable[[str, str], str], tenant: str, key: str) -> str:
+    """Group an action for limits and warnings, separately from its evidence."""
+    return tag("party", canonical_json([tenant, key]))
 
 
 def reader_refused(reader: Principal, *, run_id: str, tenant: str, **what: str) -> EventDraft:
@@ -403,6 +397,15 @@ def hidden_value_written(
             subject_ref(signer, tenant=body.tenant, subject=body.subject) if body.subject else None
         ),
     )
+
+
+def check_app_type(event_type: str) -> None:
+    """Refuse a name that is not an application's own."""
+    if not _APP_TYPE.fullmatch(event_type):
+        raise ContractViolation(
+            f"an application records events named {APP_PREFIX}something, in small letters. "
+            "Only the platform writes its own"
+        )
 
 
 def open_fields(event_type: str) -> frozenset[str]:
@@ -449,6 +452,7 @@ def check_draft(draft: EventDraft) -> dict[str, Any]:
         _check_text(draft.event_type, name, value)
         if not value or len(value) > MAX_OPEN_STRING:
             raise ContractViolation(f"{draft.event_type}: {name} must be 1 to 200 characters")
+    _check_value(draft.event_type, "run_id", draft.run_id)
     for name in ("action_id", "retention_class"):
         value = getattr(draft, name)
         if value is not None:

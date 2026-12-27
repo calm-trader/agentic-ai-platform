@@ -42,7 +42,7 @@ from typing import Any, Final, Protocol
 from ..canonical import CanonicalEncodingError, canonical_json
 from ..contracts.labels import DataLabel, Fallback, LabelScheme
 from ..errors import ContractViolation, ValidationFailed
-from .detect import detect, detector_labels, fold
+from .detect import Detector, detect, detector_labels, fold
 
 MIN_KNOWN_LENGTH: Final = 4
 """Copies of a protected value shorter than this are not searched for in other text.
@@ -874,6 +874,8 @@ class TokenVault:
     ) -> list[_Span]:
         spans = self._find_known(text, shown_only=by_agent, own=own)
         for hit in detect(text, context=context):
+            if hit.detector is Detector.LINK:
+                continue  # Egress checks the host. A link alone has no data label.
             label = self._label_for(hit.detector)
             if label is None:
                 marker = WITHHELD
@@ -976,7 +978,13 @@ class TokenVault:
 
     def _refuse_impostors(self, name: str, text: str) -> None:
         folded, _ = fold(text)
-        if _TOKEN.search(folded) or _WITHHELD.search(folded):
+        if _TOKEN.search(folded):
+            error = ValidationFailed(
+                "token: unknown here: read the record again, then make the same call"
+            )
+            error.reason_code = "token_expired"
+            raise error
+        if _WITHHELD.search(folded):
             raise ValidationFailed(f"{name!r} holds a token that does not belong to this run")
         for match in _TOKEN_LIKE.finditer(folded):
             # "[SSN: kfb...]" with a letter dropped is a damaged token, not prose.

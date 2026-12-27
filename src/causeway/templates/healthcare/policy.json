@@ -21,6 +21,15 @@
       "purposes": ["treatment.care_coordination"],
       "facts": [{"name": "patient.accepts_channel", "max_age_seconds": 300}],
       "description": "A message goes only where the patient said they want it. The guardrails add that a person approves it."
+    },
+    {
+      "id": "team-reminds-patient",
+      "effect": "allow",
+      "capabilities": ["say.reminder"],
+      "principal_roles": ["nurse"],
+      "purposes": ["treatment.care_coordination"],
+      "facts": [{"name": "relationship.treating", "max_age_seconds": 300}, {"name": "patient.accepts_channel", "max_age_seconds": 300}],
+      "description": "Remind the patient when to arrive."
     }
   ]
 }

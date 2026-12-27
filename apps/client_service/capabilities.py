@@ -14,20 +14,24 @@ from typing import Any, Final
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.human import ApprovalRequirement
-from causeway.contracts.identity import AuthStrength
+from causeway.contracts.identity import AuthStrength, DataClass
 from causeway.contracts.limits import Limit, LimitScope
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import ValidationFailed
 from causeway.registry.capability import (
+    INSIDE,
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Reconciler,
+    Text,
 )
 
-from .facts import Bank, BankDetails
+from .facts import Bank, BankDetails, Dispute
 
 DISPUTE: Final = "dispute.open"
 CREDIT: Final = "dispute.provisional_credit"
@@ -67,8 +71,6 @@ def _positive(arguments: Mapping[str, Any]) -> None:
     amount: Decimal = arguments["amount"]
     if amount <= 0:
         raise ValidationFailed("an amount must be above zero")
-    if amount != amount.quantize(Decimal("0.01")):
-        raise ValidationFailed("an amount has at most two decimal places")
 
 
 def _id(name: str, prefix: str, description: str) -> ArgumentSpec:
@@ -90,8 +92,12 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
 
     def open_dispute(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         dispute = bank.open_dispute(
-            str(intent.subject), str(intent.resource), intent.idempotency_key
+            str(intent.subject), str(intent.resource), intent.arguments["reason"],
+            intent.idempotency_key,
         )
+        return dispute_result(dispute)
+
+    def dispute_result(dispute: Dispute) -> CapabilityResult:
         return CapabilityResult(
             {
                 "dispute_id": dispute.id,
@@ -101,12 +107,13 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
                 "final_deadline": dispute.final_deadline.isoformat(),
                 "in_time": dispute.in_time,
             },
-            dispute.id,
+            dispute.id, subject=dispute.customer_id,
         )
 
     def give_credit(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         ref = bank.credit(
-            str(intent.resource), intent.amount or Decimal(0), intent.idempotency_key
+            str(intent.resource), intent.subject, intent.amount or Decimal(0),
+            intent.idempotency_key,
         )
         return CapabilityResult({"credit_id": ref}, ref)
 
@@ -132,7 +139,8 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
 
     def send_message(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         ref = bank.message(
-            str(intent.subject), intent.arguments["body"], intent.idempotency_key
+            intent.principal_id, str(intent.subject), str(intent.resource),
+            intent.arguments["body"], intent.idempotency_key,
         )
         return CapabilityResult({"message_id": ref}, ref)
 
@@ -150,7 +158,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
     def show_credit(intent: ActionIntent) -> dict[str, str]:
         dispute = bank.disputes[str(intent.resource)]
         return {
-            "disputed amount": f"{dispute.amount} USD",
+            "disputed amount": f"{dispute.amount:,f} USD",
             "credit due by": dispute.first_deadline.isoformat(),
         }
 
@@ -170,15 +178,51 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             "call-back": payee.callback_ref or "none",
         }
 
-    def landed(operation: str) -> Any:
-        def check(intent: ActionIntent, key: str | None) -> bool | None:
-            return None if bank.down else bank.landed(operation, key)
+    def dispute_recorded(intent: ActionIntent, result: CapabilityResult) -> bool:
+        dispute = bank.disputes.get(result.external_ref or "")
+        return dispute is not None and (
+            dispute.transaction_id, dispute.customer_id, dispute.reason
+        ) == (intent.resource, intent.subject, intent.arguments["reason"])
+
+    def credited(intent: ActionIntent, result: CapabilityResult) -> bool:
+        return bank.credits.get(result.external_ref or "") == (
+            intent.resource, intent.amount,
+        )
+
+    def wired(intent: ActionIntent, result: CapabilityResult) -> bool:
+        return bank.wires.get(result.external_ref or "") == (
+            intent.subject, intent.resource, intent.amount,
+        )
+
+    def sent(intent: ActionIntent, result: CapabilityResult) -> bool:
+        return bank.messages.get(result.external_ref or "") == (
+            intent.subject, intent.arguments["body"],
+        )
+
+    def payee_set(intent: ActionIntent, result: CapabilityResult) -> bool:
+        payee = bank.payees.get(str(intent.resource))
+        args = intent.arguments
+        return payee is not None and payee.customer_id == intent.subject and payee.details == (
+            BankDetails(args["payee_name"], args["routing_number"], args["account_number"])
+        )
+
+    def landed(operation: str) -> Reconciler:
+        def check(intent: ActionIntent, key: str | None) -> CapabilityResult | bool | None:
+            if bank.down or key is None:
+                return None
+            ref = bank.by_key.get(f"{operation}|{key}")
+            if ref is None:
+                return False
+            if operation == "dispute" and ref in bank.disputes:
+                return dispute_result(bank.disputes[ref])
+            # The bank keeps no history of payee versions.
+            if operation == "payee":
+                return CapabilityResult(external_ref=ref)
+            return CapabilityResult({f"{operation}_id": ref}, ref)
 
         return check
 
     return (
-        # causeway: allow CWL203 -- a customer's notice is recorded at once, not after a review
-        # causeway: allow CWL206 -- the credit it makes possible needs a manager of its own
         # Version 1 also took the customer's own words, and nothing here read them. The bank's
         # own dispute form holds them, so version 2 does not ask for a second copy.
         Capability(
@@ -187,7 +231,8 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             owner="dispute-operations",
             domain="servicing",
             summary="Open a dispute. The customer's own words stay on the bank's dispute form",
-            risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
+            touches=Touches.RECORD,
+            risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 CUSTOMER,
                 _id("transaction_id", "txn", "The disputed transaction"),
@@ -200,17 +245,18 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             ),
             bindings=ArgumentBindings(subject="customer_id", resource="transaction_id"),
             outputs=(
-                OutputSpec("dispute_id"),
-                OutputSpec("regime"),
+                OutputSpec("dispute_id", OPEN),
+                OutputSpec("regime", OPEN),
                 OutputSpec("amount", label="npi"),
-                OutputSpec("first_deadline"),
-                OutputSpec("final_deadline"),
-                OutputSpec("in_time"),
+                OutputSpec("first_deadline", OPEN),
+                OutputSpec("final_deadline", OPEN),
+                OutputSpec("in_time", OPEN),
             ),
             labels=frozenset({"npi"}),
             handler=open_dispute,
-            verifier=lambda intent, result: result.external_ref in bank.disputes,
+            verifier=dispute_recorded,
             reconciler=landed("dispute"),
+            approval=ApprovalRequirement("dispute-review", frozenset({"dispute-manager"})),
             irreversible=True,  # The notice starts a legal clock. Nothing un-receives it.
             required_auth_strength=AuthStrength.MULTI_FACTOR,
         ),
@@ -220,6 +266,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             owner="dispute-operations",
             domain="servicing",
             summary="Give a customer provisional credit while a dispute is investigated",
+            touches=Touches.MONEY,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 CUSTOMER,
@@ -234,10 +281,10 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             bindings=ArgumentBindings(
                 subject="customer_id", resource="dispute_id", amount="amount", fixed_currency="USD"
             ),
-            outputs=(OutputSpec("credit_id"),),
+            outputs=(OutputSpec("credit_id", OPEN),),
             labels=frozenset({"npi"}),
             handler=give_credit,
-            verifier=lambda intent, result: result.external_ref in bank.credits,
+            verifier=credited,
             reconciler=landed("credit"),
             preview=show_credit,
             semantic_validators=(_positive,),
@@ -245,21 +292,24 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             max_amount=Decimal(500),
             currencies=frozenset({"USD"}),
             limits=(
-                Limit(LimitScope.RESOURCE, timedelta(days=365), max_count=1),
+                Limit(
+                    LimitScope.RESOURCE, timedelta(days=365), max_count=1, max_amount=Decimal(500)
+                ),
                 Limit(LimitScope.SUBJECT, MONTH, max_amount=Decimal(1000)),
                 Limit(LimitScope.PRINCIPAL, DAY, max_amount=Decimal(5000)),
             ),
             required_auth_strength=AuthStrength.MULTI_FACTOR,
             approval=ApprovalRequirement("dispute-review", frozenset({"dispute-manager"})),
         ),
+        # causeway: allow CWL202 -- the payee approver checks the name on the signed request
         # causeway: allow CWL206 -- it reads the customer's request and never writes one
-        # causeway: allow CWL209 -- names have spaces, and must equal the customer's signed request
         Capability(
             id=PAYEE,
             version="1",
             owner="payment-operations",
             domain="payments",
             summary="Set up or change a payee's bank details",
+            touches=Touches.RECORD,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 CUSTOMER,
@@ -268,6 +318,8 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
                     "payee_name",
                     ArgumentType.STRING,
                     "Name on the account",
+                    max_length=80,
+                    text=Text.FOR_A_PERSON,
                     pattern=r"[A-Za-z0-9 .,&'-]{2,80}",
                     accepts_labels=frozenset({"npi"}),
                 ),
@@ -275,22 +327,23 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
                     "routing_number",
                     ArgumentType.STRING,
                     "Bank routing number",
-                    pattern=r"\d{9}",
+                    pattern=r"\d{9}", resolves="routing_on_request",
                     accepts_labels=frozenset({"aba_routing"}),
                 ),
                 ArgumentSpec(
                     "account_number",
                     ArgumentType.STRING,
                     "Account number",
-                    pattern=r"\d{6,17}",
+                    pattern=r"\d{6,17}", resolves="account_on_request",
                     accepts_labels=frozenset({"account_number"}),
                 ),
             ),
             bindings=ArgumentBindings(subject="customer_id", resource="payee_id"),
-            outputs=(OutputSpec("payee_version"),),
+            outputs=(OutputSpec("payee_version", OPEN),),
             labels=frozenset({"npi", "account_number"}),
+            destinations=INSIDE,
             handler=set_up_payee,
-            verifier=lambda intent, result: intent.resource in bank.payees,
+            verifier=payee_set,
             reconciler=landed("payee"),
             preview=show_payee,
             irreversible=True,
@@ -305,6 +358,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             owner="payment-operations",
             domain="payments",
             summary="Send a wire from a customer's account to a payee",
+            touches=Touches.MONEY,
             risk_tier=RiskTier.R4_HIGH_CONSEQUENCE,
             arguments=(
                 CUSTOMER,
@@ -313,16 +367,17 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
                     "payee_version",
                     ArgumentType.INTEGER,
                     "Version of the payee's bank details that is being paid",
+                    minimum=1, maximum=2**63 - 1,
                 ),
                 ArgumentSpec("amount", ArgumentType.DECIMAL, "Payment in US dollars"),
             ),
             bindings=ArgumentBindings(
                 subject="customer_id", resource="payee_id", amount="amount", fixed_currency="USD"
             ),
-            outputs=(OutputSpec("wire_id"),),
+            outputs=(OutputSpec("wire_id", OPEN),),
             labels=frozenset({"npi"}),
             handler=release_wire,
-            verifier=lambda intent, result: result.external_ref in bank.wires,
+            verifier=wired,
             reconciler=landed("wire"),
             preview=show_wire,
             semantic_validators=(_positive,),
@@ -330,6 +385,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             max_amount=Decimal(50000),
             currencies=frozenset({"USD"}),
             limits=(
+                Limit(LimitScope.RESOURCE, MONTH, max_amount=Decimal(100000)),
                 Limit(LimitScope.RESOURCE, DAY, max_amount=Decimal(50000)),
                 Limit(LimitScope.SUBJECT, DAY, max_amount=Decimal(75000)),
             ),
@@ -344,6 +400,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             owner="client-communications",
             domain="communications",
             summary="Send a customer a written message",
+            touches=Touches.MESSAGE,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 CUSTOMER,
@@ -360,20 +417,20 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
                     "The full text the customer will read",
                     max_length=4000,
                     accepts_labels=frozenset({"npi"}),
-                    free_text=True,
+                    text=Text.FOR_A_PERSON,
                 ),
             ),
             bindings=ArgumentBindings(
                 subject="customer_id", resource="piece_id", destination="channel"
             ),
-            outputs=(OutputSpec("message_id"),),
+            outputs=(OutputSpec("message_id", OPEN),),
             labels=frozenset({"npi"}),
             handler=send_message,
-            verifier=lambda intent, result: result.external_ref in bank.messages,
+            verifier=sent,
             reconciler=landed("message"),
             semantic_validators=(_clean_message,),
             irreversible=True,
-            destinations=frozenset({"secure_inbox"}),
+            destinations={"secure_inbox": DataClass.RESTRICTED},
             # Above 25 recipients in 30 days it is a retail communication, which has
             # content and filing rules this capability does not cover.
             limits=(Limit(LimitScope.RESOURCE, MONTH, max_count=25),),
@@ -388,6 +445,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             owner="research",
             domain="research",
             summary="Look up what the firm holds on an issuer",
+            touches=Touches.NOTHING,
             risk_tier=RiskTier.R1_INTERNAL_READ,
             arguments=(
                 _id("issuer_id", "iss", "The issuer"),
@@ -400,8 +458,8 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             ),
             bindings=ArgumentBindings(resource="issuer_id", fields="fields"),
             outputs=(
-                OutputSpec("rating"),
-                OutputSpec("summary"),
+                OutputSpec("rating", OPEN),
+                OutputSpec("summary", OPEN),
                 OutputSpec("deal_note", label="mnpi"),
             ),
             handler=look_up,
@@ -413,6 +471,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             owner="financial-crime",
             domain="restricted",
             summary="Read, file or mention a record of the financial crime team",
+            touches=Touches.RECORD,
             risk_tier=RiskTier.R5_PROHIBITED,
             arguments=(CUSTOMER,),
             bindings=ArgumentBindings(subject="customer_id"),

@@ -1,0 +1,53 @@
+never = "A proof must never accept a failing green case or an incomplete outcome for any selected case."
+# Splitting a printed failure at a dash hid a broken green case.
+# Match full pytest node ids in both runs. Whole tests include all collected cases.
+harm = "A maintainer could accept a guard that nobody tested here."
+strength = 3
+why_not_stronger = "A test can skip after it starts, even only in the changed copy."
+attacked = "not yet"
+
+ways_in = "does not apply: only the local proof command runs these tests"
+same = "does not apply: pytest reports the outcome of each case itself"
+
+[honest]
+"whole parametrised selection" = "tests/test_changes.py::test_whole_test_and_named_neighbour"
+"a guard with a failure and a passing neighbour" = "tests/test_changes.py::test_small_proof"
+
+[later]
+repeated = "tests/test_changes.py::test_skips_do_not_prove_a_guard"
+restarted = "tests/test_changes.py::test_small_proof"
+stopped_half_way = "tests/test_changes.py::test_code_that_is_only_broken_proves_nothing"
+waits_for_a_person = "does not apply: no proof waits for a vote"
+two_releases = "tests/test_changes.py::test_skips_do_not_prove_a_guard"
+disposed = "does not apply: each run reads its own temporary report"
+
+[silence]
+missing = "tests/test_changes.py::test_incomplete_proof"
+unknown = "tests/test_changes.py::test_unknown_outcome"
+part = "tests/test_changes.py::test_skips_do_not_prove_a_guard"
+
+[settings]
+left_out = "tests/test_changes.py::test_a_guard_says_what_stays_green"
+cannot_work = "tests/test_changes.py::test_code_that_is_only_broken_proves_nothing"
+
+[outside]
+real_form = "tests/test_changes.py::test_skips_do_not_prove_a_guard"
+odd_text = "tests/test_changes.py::test_failed_green"
+fewer_rights = "tests/test_changes.py::test_skips_do_not_prove_a_guard"
+large = "does not apply: the report is read whole without a display limit"
+unsigned = "does not apply: the local child writes its own report"
+who_pays = "tests/test_changes.py::test_small_proof"
+
+[[guard]]
+file = "tools/change/_results.py"
+line = 'if outcome == "skipped":'
+without = "if False:"
+red = ["tests/test_changes.py::test_skips_do_not_prove_a_guard"]
+green = ["tests/test_changes.py::test_small_proof"]
+
+[[guard]]
+file = "tools/change/_results.py"
+line = 'if outcome == "failed":'
+without = "if outcome == 'failed' and ' - ' not in node:"
+red = ["tests/test_changes.py::test_failed_green"]
+green = ["tests/test_changes.py::test_small_proof"]

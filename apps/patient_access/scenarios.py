@@ -53,6 +53,7 @@ class Clinic:
     platform: Platform = field(init=False)
 
     def __post_init__(self) -> None:
+        self.records.clock = lambda: self.now
         self.platform = Platform.build(
             build_on(self.records), judge=self.judge, clock=lambda: self.now
         )
@@ -66,7 +67,14 @@ class Clinic:
     ) -> AgentRun:
         """Start a run for one person, one purpose and one patient."""
         return self.platform.begin(
-            principal=who, workload=WORKLOAD, purpose=purpose, subject=patient, emergency=emergency
+            principal=who, workload=WORKLOAD, purpose=purpose, subject=patient, emergency=emergency,
+            capabilities=(
+                RELEASE_WORKFLOW.capabilities if purpose == "authorized_disclosure"
+                else frozenset({READ_CHART}) if purpose == "operations.scheduling"
+                else frozenset({
+                    READ_CHART, READ_PART2, SEND_MESSAGE, REFILL, CHANGE_ORDER, "say.refill_asked"
+                })
+            ),
         )
 
     def decide(
@@ -98,7 +106,7 @@ class Clinic:
         except PolicyDenied as refusal:
             return self.platform.why(
                 str(refusal.action_id), reader=PRIVACY_OFFICER, reason="scenario check"
-            )
+            ).partition(": ")[0]
         raise AssertionError(f"{capability} was not refused")
 
     def waits(
@@ -177,7 +185,9 @@ def refill_waits_for_prescriber(clinic: Clinic) -> str:
     pause = clinic.waits(run, REFILL, ask, "refill:RX-3001:1")
     need(not clinic.records.refills, "nothing may go out before the decision")
     clinic.decide(pause.approval_id, PHYSICIAN)
-    run.act(REFILL, ask, key="refill:RX-3001:1")
+    receipt = run.act(REFILL, ask, key="refill:RX-3001:1")
+    said = run.say("refill_asked", action=receipt.action_id, channel="patient-portal")
+    need(said.text == "Refill asked for.", "confirm only the request")
     need(len(clinic.records.refills) == 1, "one refill goes out")
     need(clinic.records.prescriptions["RX-3001"].dose == dose, "the order is unchanged")
     return "Waited, a prescriber approved, one refill went out. The order itself is unchanged."
@@ -240,7 +250,7 @@ def consent_withdrawn_while_waiting(clinic: Clinic) -> str:
     state = runner.resume(run)
     need(state.status is RunStatus.FAILED, f"the release ended {state.status}")
     why = clinic.platform.why(action, reader=PRIVACY_OFFICER, reason="scenario check")
-    need(why == "fact_missing:authorization.valid", why)
+    need(why.partition(": ")[0] == "fact_missing:authorization.valid", why)
     need(not clinic.records.releases, "nothing may go out after a withdrawal")
     need(events_of(clinic, "disclosure.recorded") == 0, "no disclosure happened")
     return "Stopped. The approval was valid, but the authorization no longer was. Nothing left."

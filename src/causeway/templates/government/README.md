@@ -5,6 +5,9 @@ it. The agent proposes. Rules decide, a person approves each letter, and everyth
 record.
 The agent works with tokens: it can name a missing document in a letter without reading it.
 
+After the letter goes out, `run.say("letter_sent", action=receipt.action_id)` confirms it.
+The case assignment still matters. The supervisor need only approve the letter itself.
+
 Read in this order: `capabilities.py` (what can happen), `policy.json` (who may, and when),
 `facts.py` (what policy asks your systems), `app.py` (all of it as one value).
 
@@ -42,10 +45,12 @@ checks it, and policy believes it.
 
 ## Before you add an action that takes something away
 
-The profile asks for a notice with reasons, appeal rights and a checked match when a run is for a decision,
-an appeal, a match or a fraud check. This app runs as service to the claimant, and `claimant_service` asks for
-none of them. A capability that stops, reduces or refuses a benefit must not be allowed here. Allow it only
-under `eligibility_determination` or `continuing_review`. No linter or check finds this mistake for you.
+For a change to a right in a decision, appeal, match or fraud check, the profile asks for a
+notice with reasons and appeal rights. It also asks for both match checks unless the case
+record confirms `no_match_used`. This app runs as service to the claimant, and
+`claimant_service` asks for none of them. A capability that stops, reduces or refuses a benefit
+must not be allowed here. Allow it only under `eligibility_determination` or `continuing_review`.
+No linter or check finds this mistake for you.
 
 ## Not done yet
 
@@ -53,8 +58,8 @@ The government profile wants a fresh step-up sign-in and an attested workload be
 goes out. `session.json` claims neither, so over MCP the agent can read a case and not write.
 Add `authenticated_at` and `attested` once your sign-in and your deployment can stand behind them.
 
-`AgencyFacts.not_connected` lists questions the government profile asks that nothing here
-answers, such as authority to use tax records. Actions that need one are refused.
+If a new rule can ask for another fact, add its name and its lookup in `facts.py`.
+The app will refuse to start without a provider for it.
 
 The store is in memory and the signing key is made up at each start. For real use, build a
 `Platform` with `environment="production"`, a durable store, your own keys and a validated

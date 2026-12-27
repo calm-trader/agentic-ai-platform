@@ -18,16 +18,19 @@ from causeway.contracts.human import ApprovalRequirement
 from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.policy import Obligation
 from causeway.contracts.purpose import Purpose
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect
 from causeway.profiles import load_profile
 from causeway.registry.capability import (
+    INSIDE,
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Text,
 )
 from causeway.sdk.app import AppSpec, UseCase
 
@@ -73,6 +76,7 @@ def settled(intent: ActionIntent, key: str | None) -> bool | None:
 
 READ = Capability(
     id="summarise_claim",
+    touches=Touches.NOTHING,
     version="1",
     owner="Director of Claims",
     domain="claims",
@@ -87,6 +91,7 @@ READ = Capability(
 
 PAY = Capability(
     id="pay_claim",
+    touches=Touches.MONEY,
     version="1",
     owner="Director of Claims",
     domain="claims",
@@ -95,9 +100,10 @@ PAY = Capability(
     arguments=(
         ArgumentSpec("claim_id", ArgumentType.STRING, "claim", pattern=r"CL-\d{6}"),
         ArgumentSpec("total", ArgumentType.DECIMAL, "how much"),
-        ArgumentSpec("note", ArgumentType.STRING, "why", free_text=True, max_length=400),
+        ArgumentSpec("note", ArgumentType.STRING, "why", text=Text.FOR_A_PERSON, max_length=400),
     ),
     bindings=ArgumentBindings(subject="claim_id", amount="total", fixed_currency="USD"),
+    destinations=INSIDE,
     handler=pay,
     verifier=landed,
     reconciler=settled,
@@ -105,7 +111,7 @@ PAY = Capability(
     max_amount=Decimal(500),
     limits=(Limit(LimitScope.SUBJECT, timedelta(days=30), max_amount=Decimal(1000)),),
     approval=ApprovalRequirement("claims", frozenset({"claims_supervisor"})),
-    outputs=(OutputSpec("payment_ref"),),
+    outputs=(OutputSpec("payment_ref", OPEN),),
 )
 
 
@@ -151,6 +157,8 @@ class App:
             rules.append(Rule("key", RuleEffect.REQUIRE, obligations=key, **self.key_for))
         return AppSpec(
             name="claims-desk",
+            tenants=frozenset({"desk"}),
+            version="1.0.0",
             profile=load_profile("general"),
             use_case=UseCase("U-1", "Claims", self.owner, "standard", self.review_by),
             capabilities=tuple(self.capabilities),
@@ -175,7 +183,10 @@ class Agency(App):
     purpose: str | None = None
 
     def __init__(self, purpose: str | None, **changes: Any) -> None:
-        stop = {"id": "payment.suspend", "summary": "Suspend one payment", **changes}
+        stop = {
+            "id": "payment.suspend", "summary": "Suspend one payment",
+            "touches": {Touches.MONEY, Touches.RIGHT}, **changes,
+        }
         super().__init__(capabilities=[READ, replace(PAY, **stop)])
         self.purpose = purpose
 
@@ -199,12 +210,21 @@ def CLEAN() -> Any:
     return App().spec()
 
 
+def missing_lookup() -> Capability:
+    """CWL207 still covers an R3 write without money."""
+    return replace(
+        PAY, touches=Touches.RECORD, arguments=(PAY.arguments[0],),
+        bindings=ArgumentBindings(subject="claim_id"), max_amount=None, limits=(),
+        reconciler=None, summary="Close a claim",
+    )
+
+
 def _pay(**changes: Any) -> App:
     return App(capabilities=[READ, replace(PAY, **changes)])
 
 
 def small_payments(**changes: Any) -> Capability:
-    """A payment that can be taken back, so it may run with no person asked. The limit is
+    """A payment that can be taken back still needs a person. The limit is
     per customer and cannot see that one claim is paid many times."""
     values: dict[str, Any] = {
         "irreversible": False,
@@ -230,6 +250,18 @@ def _claim_pattern(pattern: str) -> App:
     return _pay(arguments=(replace(PAY.arguments[0], pattern=pattern), *PAY.arguments[1:]))
 
 
+def payment_route(destination: bool, names_party: bool | None = False) -> App:
+    route = ArgumentSpec(
+        "route", ArgumentType.STRING, "where to pay", pattern=r"B-[0-9]",
+        names_party=names_party, resolves=None if destination else "release_consent_on_file",
+    )
+    return _pay(
+        arguments=(*PAY.arguments, route),
+        bindings=replace(PAY.bindings, destination="route") if destination else PAY.bindings,
+        destinations=frozenset({"B-7"}) if destination else INSIDE,
+    )
+
+
 FAULTS: dict[str, dict[str, Callable[[], App]]] = {
     "CWL201": {
         "generic id": lambda: _pay(id="run_sql"),
@@ -239,16 +271,14 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
         "raw argument": lambda: App(
             capabilities=[
                 replace(
-                    READ,
-                    arguments=(*READ.arguments, ArgumentSpec("sql", ArgumentType.STRING, "query")),
+                    READ, destinations=INSIDE,
+                    arguments=(*READ.arguments, replace(PAY.arguments[-1], name="sql")),
                 )
             ]
         ),
     },
     "CWL202": {
-        "prose not marked": lambda: _note(free_text=False),
-        "prose with no end": lambda: _note(max_length=None),
-        "a list, whose pattern is not applied": lambda: _pay(
+        "a list with a valid id pattern": lambda: _pay(
             arguments=(
                 *PAY.arguments,
                 ArgumentSpec("reasons", ArgumentType.STRING_LIST, "why", pattern=r"[A-Z]{3}"),
@@ -256,15 +286,12 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
         ),
         "prose the approver sees masked": lambda: _note(accepts_labels=frozenset({"claim_file"})),
     },
-    "CWL203": {
-        "permanent and only R2": lambda: _pay(risk_tier=RiskTier.R2_REVERSIBLE_WRITE),
-    },
     "CWL204": {
         "read with bare output": lambda: App(
-            capabilities=[replace(READ, outputs=(OutputSpec("summary"),))]
+            capabilities=[replace(READ, outputs=(OutputSpec("summary", OPEN),))]
         ),
         "personal name": lambda: _pay(
-            outputs=(OutputSpec("payment_ref"), OutputSpec("claimant_email"))
+            outputs=(OutputSpec("payment_ref", OPEN), OutputSpec("claimant_email", OPEN))
         ),
     },
     "CWL205": {"extra key": lambda: _pay(handler=pay_and_tell)},
@@ -273,42 +300,7 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
             summary="Record consent to release a claim file"
         ),
     },
-    "CWL207": {"no reconciler": lambda: _pay(reconciler=None)},
-    "CWL208": {
-        "cap but no total": lambda: _pay(limits=()),
-        "count without a cap": lambda: _pay(
-            max_amount=None,
-            limits=(Limit(LimitScope.SUBJECT, timedelta(days=1), max_count=3),),
-        ),
-        "money that is not bound": lambda: _pay(
-            arguments=(
-                PAY.arguments[0],
-                ArgumentSpec("refund_amount", ArgumentType.DECIMAL, "how much"),
-            ),
-            bindings=ArgumentBindings(subject="claim_id"),
-            max_amount=None,
-            limits=(),
-        ),
-        "money in a read": lambda: App(
-            capabilities=[
-                replace(
-                    READ,
-                    arguments=(
-                        *READ.arguments,
-                        ArgumentSpec("refund_amount", ArgumentType.DECIMAL, "how much"),
-                    ),
-                )
-            ]
-        ),
-    },
-    "CWL209": {
-        "anything": lambda: _claim_pattern(r".+"),
-        "letters and spaces": lambda: _claim_pattern(r"[A-Za-z .,'-]{1,80}"),
-        "long only": lambda: _claim_pattern(r"[\w\s]{70,}"),
-        "capitals": lambda: _claim_pattern(r"[A-Z ]+"),
-        "tabs": lambda: _claim_pattern(r"[a-z\t]+"),
-        "slow": lambda: _claim_pattern(r"([a-z ]+)+X"),
-    },
+    "CWL207": {"no reconciler": lambda: App([READ, missing_lookup()])},
     "CWL210": {
         name: lambda name=name: App(owner=name)  # type: ignore[misc]
         for name in ("Claims Team", "claims@example.test", "#claims", "ml-platform", " ", "TBD")
@@ -326,23 +318,15 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
     "CWL217": {
         "a person is asked every time": lambda: App(ask_above=Decimal(100)),
     },
-    "CWL218": {
-        "small payments on one claim": lambda: App(
-            capabilities=[READ, small_payments()], ask_above=Decimal(100)
-        ),
-        "no threshold at all": lambda: App(capabilities=[READ, small_payments()]),
-    },
     "CWL219": {
-        "a second on money": lambda: _pay(
-            limits=(Limit(LimitScope.SUBJECT, timedelta(seconds=1), Decimal(1000)),)
-        ),
-        "money, beside a long limit that adds nothing up": lambda: _pay(
-            max_amount=None,
-            limits=(
-                Limit(LimitScope.SUBJECT, timedelta(minutes=59), Decimal(1000)),
-                Limit(LimitScope.SUBJECT, timedelta(days=30), max_count=3),
-            ),
-        ),
+        "short count on a read": lambda: App([
+            replace(READ, limits=(Limit(LimitScope.SUBJECT, timedelta(seconds=30), max_count=3),)),
+            PAY,
+        ]),
+    },
+    "CWL221": {
+        "destination": lambda: payment_route(True),
+        "lookup": lambda: payment_route(False),
     },
     "CWL220": {
         "a payment stopped as service to the claimant": lambda: Agency("claimant_service"),
@@ -351,4 +335,108 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
     "CWL216": {
         "misspelled in a deny rule": lambda: App(roles=STAFF, deny_role="trainees"),
     },
+}
+
+
+# Keep each registration error beside the cases that used to reach lint.
+_PATTERN = (
+    "is a string with no pattern: give it a pattern if it is an id, "
+    "or text=Text.FOR_A_PERSON with max_length if a person reads it"
+    ". If it names a payee, give it a pattern"
+)
+_TOTAL = (
+    "money needs a total for each claim_id: "
+    "add Limit(LimitScope.{}, timedelta(days=365), max_amount=...)"
+)
+_AMOUNT = "'refund_amount' looks like money: bind the amount"
+
+
+def _unbound_payment() -> App:
+    return _pay(
+        arguments=(
+            PAY.arguments[0],
+            ArgumentSpec("refund_amount", ArgumentType.DECIMAL, "how much"),
+        ),
+        bindings=ArgumentBindings(subject="claim_id"),
+        max_amount=None,
+        limits=(),
+    )
+
+
+def _money_in_a_write() -> App:
+    amount = ArgumentSpec("refund_amount", ArgumentType.DECIMAL, "how much",
+                          minimum=1, maximum=100)
+    return _pay(touches=Touches.RECORD, arguments=(PAY.arguments[0], amount),
+                bindings=ArgumentBindings(subject="claim_id"), max_amount=None, limits=())
+
+
+REFUSED: dict[str, tuple[str, Callable[[], App]]] = {
+    "CWL202: prose not marked": (f"'note' {_PATTERN}", lambda: _note(text=None)),
+    "CWL202: prose with no end": (
+        "'note' is text: give it text=Text.FOR_A_PERSON with max_length",
+        lambda: _note(max_length=None),
+    ),
+    "CWL203: permanent and only R2": (
+        "it touches money and cannot be undone, so it is at least R3",
+        lambda: _pay(risk_tier=RiskTier.R2_REVERSIBLE_WRITE),
+    ),
+    "CWL208: cap but no total": (_TOTAL.format("SUBJECT"), lambda: _pay(limits=())),
+    "CWL208: count without a cap": (
+        _TOTAL.format("SUBJECT"),
+        lambda: _pay(
+            max_amount=None,
+            limits=(Limit(LimitScope.SUBJECT, timedelta(days=1), max_count=3),),
+        ),
+    ),
+    "CWL208: money that is not bound": (
+        "it touches MONEY: bind the amount with ArgumentBindings(amount=...)",
+        _unbound_payment,
+    ),
+    "CWL208: money in a write": (_AMOUNT, _money_in_a_write),
+    "CWL209: anything": (
+        "'claim_id' pattern admits white space: give a bounded id pattern",
+        lambda: _claim_pattern(r".+"),
+    ),
+    "CWL209: letters and spaces": (
+        "'claim_id' pattern admits white space: give a bounded id pattern",
+        lambda: _claim_pattern(r"[A-Za-z .,'-]{1,80}"),
+    ),
+    "CWL209: long only": (
+        "'claim_id' pattern admits white space: give a bounded id pattern",
+        lambda: _claim_pattern(r"[\w\s]{70,}"),
+    ),
+    "CWL209: capitals": (
+        "'claim_id' pattern admits white space: give a bounded id pattern",
+        lambda: _claim_pattern(r"[A-Z ]+"),
+    ),
+    "CWL209: tabs": (
+        "'claim_id' pattern admits white space: give a bounded id pattern",
+        lambda: _claim_pattern(r"[a-z\t]+"),
+    ),
+    "CWL209: slow": (
+        "'claim_id' pattern admits white space: give a bounded id pattern",
+        lambda: _claim_pattern(r"([a-z ]+)+X"),
+    ),
+    "CWL218: small payments on one claim": (
+        _TOTAL.format("RESOURCE"),
+        lambda: App(capabilities=[READ, small_payments()], ask_above=Decimal(100)),
+    ),
+    "CWL218: no threshold at all": (
+        _TOTAL.format("RESOURCE"),
+        lambda: App(capabilities=[READ, small_payments()]),
+    ),
+    "CWL219: a second on money": (
+        _TOTAL.format("SUBJECT"),
+        lambda: _pay(limits=(Limit(LimitScope.SUBJECT, timedelta(seconds=1), Decimal(1000)),)),
+    ),
+    "CWL219: money, beside a long limit that adds nothing up": (
+        _TOTAL.format("SUBJECT"),
+        lambda: _pay(
+            max_amount=None,
+            limits=(
+                Limit(LimitScope.SUBJECT, timedelta(minutes=59), Decimal(1000)),
+                Limit(LimitScope.SUBJECT, timedelta(days=30), max_count=3),
+            ),
+        ),
+    ),
 }

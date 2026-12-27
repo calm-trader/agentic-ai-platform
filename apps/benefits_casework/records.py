@@ -13,6 +13,8 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Final
 
+from causeway.errors import NotExecuted
+
 PROGRAM_CRITERIA: Final[dict[str, str]] = {
     "income_over_limit": "Household income is above the program limit for its size.",
     "not_resident": "The household does not live in the service area.",
@@ -31,6 +33,10 @@ invented program. A real agency takes its period from its own rules."""
 MATCH_RESPONSE_DAYS: Final = 30
 """How long a person has to contest a match. The Privacy Act's figure for a program
 that has no period of its own."""
+
+
+def filed(ref: str | None) -> bool:
+    return bool(ref and ref.strip())
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,8 +166,20 @@ class CaseSystem:
     ai_file_until: datetime = datetime(2027, 6, 30, tzinfo=UTC)
     requests: list[tuple[str, str]] = field(default_factory=list)
     releases: list[Release] = field(default_factory=list)
+    release_fields: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    """The fields authorised for each key, to compare with what went out."""
     done: dict[str, str] = field(default_factory=dict)
     """Idempotency key to the reference of what it did, as a real system would keep."""
+
+    def find_case(self, case_id: str | None, claimant: str | None) -> Case | None:
+        case = self.cases.get(case_id or "")
+        return case if case and case.id == case_id and case.claimant_id == claimant else None
+
+    def case_for(self, case_id: str, claimant: str | None) -> Case:
+        case = self.find_case(case_id, claimant)
+        if case is None:
+            raise NotExecuted("case: wrong claimant: use the claimant on file")
+        return case
 
     def notice(self, notice_id: str) -> Notice | None:
         """Find one notice version."""
@@ -178,8 +196,15 @@ class CaseSystem:
 
     # -- what the capabilities do ---------------------------------------------
 
-    def ask_for_evidence(self, case_id: str, items: tuple[str, ...], key: str) -> str:
+    def ask_for_evidence(
+        self, case_id: str, items: tuple[str, ...], key: str, claimant: str | None,
+    ) -> str:
         """Send the standard letter, with the Privacy Act statement attached."""
+        case = self.case_for(case_id, claimant)
+        if not set(items) <= set(case.missing_evidence):
+            raise NotExecuted("letter: evidence is not missing: check the current case")
+        if not filed(self.statement_ref):
+            raise NotExecuted("letter: missing statement: restore the approved privacy statement")
         for item in items:
             self.requests.append((case_id, item))
         return self._did(key, f"LTR-{len(self.requests):05d}")
@@ -188,6 +213,7 @@ class CaseSystem:
         self,
         *,
         case_id: str,
+        claimant: str | None,
         outcome: str,
         reason_codes: tuple[str, ...],
         reasons: str,
@@ -196,7 +222,9 @@ class CaseSystem:
         appeal: AppealRights | None = STANDARD_APPEAL,
     ) -> Notice:
         """File a new notice version. Nothing is sent and nothing changes."""
-        case = self.cases[case_id]
+        case = self.case_for(case_id, claimant)
+        if not set(evidence_ids) <= set(case.evidence):
+            raise NotExecuted("the draft cites evidence that is not in this file")
         notice = Notice(
             id=f"NTC-{case_id.removeprefix('CASE-')}-v{len(case.notices) + 1}",
             case_id=case_id,
@@ -213,7 +241,8 @@ class CaseSystem:
         return notice
 
     def send_notice(
-        self, notice_id: str, *, decided_by: tuple[str, ...], text: str, key: str
+        self, notice_id: str, *, claimant: str | None, decided_by: tuple[str, ...],
+        text: str, key: str,
     ) -> str:
         """Mail a notice over the deciding official's name and record the decision.
 
@@ -222,7 +251,7 @@ class CaseSystem:
         """
         if not decided_by:
             raise ValueError("a decision needs a named official")
-        notice = self._unsent(notice_id)
+        notice = self._unsent(notice_id, claimant)
         if notice.text() != text:
             raise ValueError("the notice is not the one that was approved")
         case = self.cases[notice.case_id]
@@ -231,23 +260,29 @@ class CaseSystem:
         case.status = f"{notice.outcome} decided, effective {notice.effective_on.isoformat()}"
         return self._did(key, f"MAIL-{notice.id}")
 
-    def withdraw_notice(self, notice_id: str, key: str) -> str:
+    def withdraw_notice(self, notice_id: str, claimant: str | None, key: str) -> str:
         """Take a draft back. It stays in the file, marked as withdrawn."""
-        notice = self._unsent(notice_id)
+        notice = self._unsent(notice_id, claimant)
         notices = self.cases[notice.case_id].notices
         notices[notices.index(notice)] = replace(notice, withdrawn=True)
         return self._did(key, f"WD-{notice.id}")
 
-    def _unsent(self, notice_id: str) -> Notice:
+    def _unsent(self, notice_id: str, claimant: str | None) -> Notice:
         notice = self.notice(notice_id)
         if notice is None or notice.sent_at is not None or notice.withdrawn:
             raise ValueError("no open draft with that id")
+        self.case_for(notice.case_id, claimant)
+        if notice.claimant_id != claimant:
+            raise ValueError("notice: wrong claimant: use the claimant on file")
         return notice
 
     def release(
-        self, case_id: str, recipient: str, fields: tuple[str, ...], *, banner: str, key: str
+        self, case_id: str, recipient: str, fields: tuple[str, ...], *,
+        claimant: str | None, banner: str, key: str,
     ) -> str:
         """Send part of a record out, with its banner."""
+        self.case_for(case_id, claimant)
+        self.release_fields[key] = fields
         self.releases.append(Release(case_id, recipient, banner, fields))
         return self._did(key, f"REL-{len(self.releases):05d}")
 

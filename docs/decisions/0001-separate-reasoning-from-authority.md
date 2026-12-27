@@ -1,6 +1,6 @@
 # 0001 Separate the freedom to reason from the authority to act
 
-**Status:** Accepted. Still the base of 0.2
+**Status:** Accepted. Still the base of 0.3
 **Date:** 2026-09-18 · [All decisions](README.md)
 
 ## The problem
@@ -15,7 +15,8 @@ A hard line between **proposing** and **acting**. A model reads, thinks and asks
 Ordinary code decides whether it may happen. There is one supported path across the line, the transaction
 guard. It ends in a receipt or in an exception.
 
-Authority comes from a person who signed in. It is made outside the model, and it can only shrink.
+Authority comes from a person who signed in. Each run names its capabilities and its subject.
+Use `NOBODY` only for work about no particular person. A helper may narrow the authority it gets.
 
 ## Rejected
 

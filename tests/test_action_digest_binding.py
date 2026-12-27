@@ -65,10 +65,10 @@ def test_an_amount_has_one_spelling(desk: Desk, spelled: Any) -> None:
 
 @pytest.mark.parametrize(
     ("asked", "shown"),
-    [("40", "40.00 EUR"), ("39.5", "39.50 EUR"), ("1E+1", "10.00 EUR"), ("0.125", "0.125 EUR")],
+    [("40", "40.00 EUR"), ("39.5", "39.50 EUR"), ("1E+1", "10.00 EUR"), ("0.12", "0.12 EUR")],
 )
 def test_a_reviewer_reads_an_amount_as_people_write_it(desk: Desk, asked: str, shown: str) -> None:
-    """Two places at least, and never rounded: 0.125 must not pass for 0.13."""
+    """Show both places even for whole euros."""
     _, pause = desk.waiting(arguments={**REFUND, "amount": asked})
     item, _, _ = desk.store.approval(pause.approval_id)
     assert item.packet.amount_display == shown
@@ -136,11 +136,12 @@ def test_nobody_can_hand_the_guard_a_decision() -> None:
         "resume": {"action_id", "run_id"},
         "reconcile": {"action_id"},
         "recover": set(),
+        "mark_unknown": {"action_id", "by", "reason"},
         "actions_of": {"run_id", "tenant", "status"},
         "end_run": {"run_id", "tenant"},
         "sweep": {"every"},
     }
-    reads = {"simulate", "vault"}
+    reads = {"simulate", "vault", "stuck", "beyond_reconciling", "waiting_under"}
     public = {
         name
         for name, item in vars(TransactionGuard).items()
@@ -167,3 +168,35 @@ def test_advice_can_only_tighten(desk: Desk) -> None:
         )
     assert type(caught.value).__name__ in ("PolicyDenied", "ApprovalRequired")
     assert not desk.library.landed
+
+
+@pytest.mark.parametrize(("code", "good", "bad"), [
+    ("USD", "25.50", "52.439"), ("JPY", "25", "25.1"), ("KWD", "0.125", "0.1234"),
+    ("CLF", "0.1234", "0.12345"), ("eur", "25.5", "0.001"),
+])
+def test_minor_units(desk: Desk, code: str, good: str, bad: str) -> None:
+    cap = desk.platform.registry.get("refund_deposit")
+    cap = replace(cap, bindings=replace(cap.bindings, fixed_currency=code))
+    assert cap.normalise(dict(REFUND, amount=good))["amount"] == Decimal(good)
+    with pytest.raises(ValidationFailed, match=r"decimal places.*write") as refusal:
+        cap.normalise(dict(REFUND, amount=bad))
+    if code == "USD":
+        assert "52.439" in str(refusal.value) and "52,439" in str(refusal.value)
+        assert desk.refused(lambda: desk.run().act(
+            "refund_deposit", dict(REFUND, amount=bad), key="bad"
+        )) == "validation_failed"
+
+
+@pytest.mark.parametrize(("code", "amount", "shown"), [
+    ("JPY", "40", "40 JPY"), ("KWD", "40", "40.000 KWD"), ("TOK", "52.439", "52.439 TOK"),
+])
+def test_packet_uses_the_currency_scale(code: str, amount: str, shown: str) -> None:
+    from causeway.stores import MemoryStore
+    from guard_kit import fields_only
+
+    def money(cap: Any) -> Any:
+        return replace(cap, bindings=replace(cap.bindings, fixed_currency=code))
+
+    desk = Desk(MemoryStore(), change=fields_only("refund_deposit", money))
+    _, pause = desk.waiting(arguments=dict(REFUND, amount=amount))
+    assert desk.store.approval(pause.approval_id)[0].packet.amount_display == shown

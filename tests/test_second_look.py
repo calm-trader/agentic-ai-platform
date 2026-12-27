@@ -1,4 +1,4 @@
-"""What a second look at the fixes found about people, runs, votes and signatures.
+"""Keep the links between people, runs, votes and signatures.
 
 Each test makes one finding happen, and failed before its fix.
 """
@@ -20,7 +20,7 @@ from causeway.contracts.delegation import BreakGlass, Constraints
 from causeway.contracts.human import ApprovalRequirement, DecisionOutcome
 from causeway.contracts.identity import AuthStrength
 from causeway.contracts.policy import Obligation
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.contracts.store import ActionStatus
 from causeway.errors import (
     AttenuationViolation,
@@ -40,7 +40,7 @@ from causeway.policy.pack import Rule, RuleEffect, RuleQuery
 from causeway.registry.capability import CapabilityResult
 from causeway.runtime.budgets import RunBudget
 from causeway.runtime.workflow import RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
-from causeway.sdk import Platform
+from causeway.sdk import NOBODY, Platform
 from causeway.stores import SqliteStore
 from guard_kit import (
     AUDITOR,
@@ -113,7 +113,7 @@ def test_a_disclosure_names_only_what_came_back(
     store: Any, asked: list[str] | None, came: dict[str, str]
 ) -> None:
     def short(intent: Any, grant: CredentialGrant) -> CapabilityResult:
-        return CapabilityResult(dict(came))
+        return CapabilityResult(dict(came), subject="M-1001", tenant=CLERK.tenant)
 
     desk = Desk(
         store,
@@ -197,9 +197,9 @@ def test_a_tally_still_gives_the_answer_that_closed_it(
 
 
 def test_a_helper_is_not_given_a_person(desk: Desk) -> None:
-    free = desk.run(subject=None).delegation
-    held = desk.run().delegation
     only = frozenset({"read_member"})
+    free = desk.run(capabilities=only, subject=NOBODY).delegation
+    held = desk.run(capabilities=only, subject="M-1001").delegation
     attenuate = desk.platform.issuer.attenuate
     for parent, subject in ((free, "M-1001"), (held, "M-2002"), (held, "")):
         with pytest.raises(AttenuationViolation, match="different subject"):
@@ -409,8 +409,8 @@ def test_a_workflow_and_a_cancel_at_once_leave_one_end(
     runner = WorkflowRunner(
         Workflow("desk", "1", "serve", (Step("serve", serve, terminal=True),))
     )
-    for number in range(8):
-        run = first.run(run_id=f"run-{number}")
+    for _ in range(8):
+        run = first.run()
         said: list[Any] = []
         worker = threading.Thread(target=lambda r=run, to=said: to.append(runner.start(r)))
         worker.start()
@@ -446,6 +446,7 @@ def test_a_rule_on_a_label_sees_what_the_run_read_in_clear(
     rules = (label_rule(RuleEffect.DENY, reason_code="told_again"),)
     first = Desk(open_store(tmp_path / "s.db"), rules=rules)
     run = first.run()
+    first.store._clock = lambda: first.now
     first.store.add_run_labels(run.run_id, PERSONAL)
     # In any process: the mark is in the store, and the words are in nobody's memory.
     for desk in (first, Desk(open_store(tmp_path / "s.db"), rules=rules)):
@@ -462,7 +463,8 @@ def test_a_rule_on_a_label_sees_what_the_run_read_in_clear(
     # Without a text of its own there is nothing it could say again.
     assert again.act("lend_tool", LEND, key="b").verified
     assert again.act("take_back", SELL, key="c").verified
-    # Another run has not read it.
+    assert first.refused(lambda: first.run().act("lend_tool", SAID, key="d")) == "told_again"
+    first.wait(hours=25)
     assert first.run().act("lend_tool", SAID, key="d").verified
 
 
@@ -493,6 +495,7 @@ def test_what_the_run_read_never_makes_an_allow_rule_match() -> None:
         "purpose_line": frozenset({"lending"}),
         "amount": None,
         "risk_tier": RiskTier.R2_REVERSIBLE_WRITE,
+        "touches": frozenset({Touches.RECORD}),
     }
     for labels, retold, matches in (
         (frozenset(), PERSONAL, False),
@@ -519,6 +522,9 @@ def lending(roles: frozenset[str], approval: ApprovalRequirement | None, **rule:
         replace(item, **rule) if item.id == "members-in-good-standing" else item
         for item in pack.rules
     )
+    if "purposes" in rule or "labels" in rule:
+        # The narrower review rule leaves other loans needing their own record.
+        rules += (replace(pack.rules[1], id="on-file", waivable_facts=frozenset()),)
     return replace(
         spec, capabilities=items, roles=roles, domain_packs=(replace(pack, rules=rules),)
     )

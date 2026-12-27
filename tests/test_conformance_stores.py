@@ -36,6 +36,7 @@ from causeway.errors import (
     ConfigurationError,
     ContractViolation,
     KeyConflict,
+    PolicyDenied,
     ReplayDetected,
 )
 from causeway.evidence import events
@@ -68,8 +69,8 @@ class StoresInTwoSteps(SqliteStore):
     """Commits the action first and its events after."""
 
     def create_action(self, record: Any, events: Any) -> None:
-        super().create_action(record, [])
-        for event in events:
+        super().create_action(record, events[:1])
+        for event in events[1:]:
             self.append(event)
 
 
@@ -230,6 +231,12 @@ def forgets(code: str) -> type[SqliteStore]:
     """A store that leaves out the one check that would refuse with ``code``."""
 
     class Forgets(SqliteStore):
+        def _save_action(self, db: Any, record: ActionRecord) -> ActionRecord:
+            # Forget the denial at vote time as well as at the start.
+            if code == "approval_denied" and record.reason_code == code:
+                return record
+            return super()._save_action(db, record)
+
         def _still_holds(self, db: Any, record: Any, approval_id: Any, conditions: Any) -> Any:
             try:
                 return super()._still_holds(db, record, approval_id, conditions)
@@ -281,11 +288,6 @@ ANY_VOTE_IS_FRESH = misreads(
     votes=lambda votes: [replace(v, expires_at=v.expires_at + timedelta(days=1)) for v in votes]
 )
 A_REVIEW_WILL_DO = misreads(item=lambda item: replace(item, after_the_fact=False))
-ANY_APPROVAL_OF_THE_ACTION = misreads(
-    record=lambda record, approval_id: replace(
-        record, approval_id=record.approval_id and approval_id
-    )
-)
 NO_APPROVAL_NEEDED = misreads(
     record=lambda record, approval_id: record
     if approval_id
@@ -307,6 +309,8 @@ class LooksBeforehand(SqliteStore):
         conditions, event = more.pop("conditions"), more.pop("event")
         with self._reading() as db:
             record = self._load_action(db, action_id)
+            if record.reason_code == "approval_denied":
+                raise PolicyDenied("denied", reason_code=record.reason_code)
             if record.status is not expected:
                 raise ReplayDetected("moved on")
             now = self._still_holds(db, record, approval_id, conditions)
@@ -351,11 +355,11 @@ class WritesNoStart(SqliteStore):
         finally:
             self.__dict__["quiet"] = False
 
-    def _append(self, db: Any, draft: Any, *, by_store: bool = False) -> Any:
+    def _append(self, db: Any, draft: Any, **how: Any) -> Any:
         if self.__dict__.get("quiet"):
             events.check_draft(draft)
             return None
-        return super()._append(db, draft, by_store=by_store)
+        return super()._append(db, draft, **how)
 
 
 class SpendsNothing(SqliteStore):
@@ -438,7 +442,7 @@ def counts(sql: str) -> type[SqliteStore]:
 
     class Counts(SqliteStore):
         @staticmethod
-        def _spent(db: Any, check: Any, now: Any) -> Any:
+        def _spent(db: Any, check: Any, now: Any, undo_names: Any) -> Any:
             column = _rules.SCOPE_FIELD[check.limit.scope]
             values = {
                 "tenant": check.tenant,
@@ -465,16 +469,15 @@ COUNTED = "('started', 'succeeded', 'unverified', 'unknown')"
 class AddsInFloatingPoint(SqliteStore):
     """Keeps money as a binary fraction, as a REAL column does."""
 
-    @staticmethod
-    def _spent(db: Any, check: Any, now: Any) -> Any:
-        amount, count = SqliteStore._spent(db, check, now)
+    def _spent(self, db: Any, check: Any, now: Any, undo_names: Any) -> Any:
+        amount, count = super()._spent(db, check, now, undo_names)
         return Decimal(float(amount)), count
 
 
 class ReportsNoSpending(SqliteStore):
     """Has nothing to say to a dashboard."""
 
-    def spend(self, checks: Any, *, now: Any) -> Any:
+    def spend(self, checks: Any, *, now: Any, **names: Any) -> Any:
         return {check.key: (Decimal(0), 0) for check in checks}
 
 
@@ -522,7 +525,7 @@ class CountsLateVotes(SqliteStore):
                 "INSERT INTO votes (approval_id, approver_id, body) VALUES (?, ?, ?)",
                 (vote.approval_id, vote.approver_id, codec.dumps(vote)),
             )
-            self._append(db, event)
+            self._append(db, event, with_change=True)
 
 
 class StartsOnAnyRules(SqliteStore):
@@ -563,21 +566,23 @@ class DisposesOfEveryClass(SqliteStore):
 class ReadsCapitalsAsAnother(SqliteStore):
     """Compares ids letter by letter."""
 
-    @staticmethod
-    def _spent(db: Any, check: Any, now: Any) -> Any:
+    def _spent(self, db: Any, check: Any, now: Any, undo_names: Any) -> Any:
         same = db.execute(
             "SELECT 1 FROM actions WHERE started_at IS NOT NULL"
             " AND ? IN (principal_id, subject, resource, tenant)",
             (check.key,),
         ).fetchone()
-        return SqliteStore._spent(db, check, now) if same else (Decimal(0), 0)
+        return super()._spent(db, check, now, undo_names) if same else (Decimal(0), 0)
 
 
 class ForgetsTheShortestTime(SqliteStore):
     """Takes the days of a class and does nothing with them."""
 
-    def use_default_retention(self, class_id: str, *, days: Any = None) -> None:
-        super().use_default_retention(class_id)
+    def use_default_retention(
+        self, class_id: str, *, days: Any = None, start: Any = None,
+        shares_with: frozenset[str] = frozenset(), build: str = "",
+    ) -> None:
+        super().use_default_retention(class_id, start=start, shares_with=shares_with, build=build)
 
 
 class KeepsTheRun(SqliteStore):
@@ -722,14 +727,14 @@ class ComparesAndThenSwaps(SqliteStore):
         return True
 
 
-class KeepsTheRequestTag(SqliteStore):
-    """Blanks the arguments and keeps the digest of them."""
+class DropsTheRequestTag(SqliteStore):
+    """A different request under an old key could look like a repeat."""
 
     def dispose(self, **how: Any) -> int:
         removed = super().dispose(**how)
         with self._transaction() as db:
             for (action_id,) in db.execute("SELECT action_id FROM actions").fetchall():
-                record = replace(self._load_action(db, action_id), request_tag="kept")
+                record = replace(self._load_action(db, action_id), request_tag="")
                 self._save_action(db, record)
         return removed
 
@@ -801,10 +806,15 @@ class KeepsAReviewOfNothing(SqliteStore):
 class StartsInTwoWrites(SqliteStore):
     """Sets the retention first, and writes the start after."""
 
-    def use_default_retention(self, class_id: str, *, days: Any = None, start: Any = None) -> None:
+    def use_default_retention(
+        self, class_id: str, *, days: Any = None, start: Any = None,
+        shares_with: frozenset[str] = frozenset(), build: str = "",
+    ) -> None:
         super().use_default_retention(class_id, days=days)
         if start is not None:
-            self.append(start)
+            super().use_default_retention(
+                class_id, start=start, shares_with=shares_with, build=build
+            )
 
 
 class WritesTheEndLater(SqliteStore):
@@ -815,6 +825,66 @@ class WritesTheEndLater(SqliteStore):
         if done and event is not None:
             self.append(event)
         return done
+
+
+class MovesInSilence(SqliteStore):
+    """Changes the state of an action when nobody brought an event."""
+
+    def move_action(self, action_id: str, *, events: Any, **how: Any) -> Any:
+        if events:
+            return super().move_action(action_id, events=events, **how)
+        with self._transaction() as db:
+            record = self._load_action(db, action_id)
+            return self._save_action(db, replace(record, status=how["to"]))
+
+
+class BelievesTheOpposite(SqliteStore):
+    """Does not compare what the event says with where the action goes."""
+
+    def move_action(self, action_id: str, *, to: Any, events: Any, **how: Any) -> Any:
+        right = {"landed": to is ActionStatus.SUCCEEDED}
+        if to is ActionStatus.UNVERIFIED:
+            right = {"landed": True, "verified": False}
+        events = [replace(e, payload=right) if "landed" in e.payload else e for e in events]
+        return super().move_action(action_id, to=to, events=events, **how)
+
+
+class FilesAnOutcomeAlone(SqliteStore):
+    """Lets anyone write that an action succeeded."""
+
+    def append(self, event: Any) -> Any:
+        with self._transaction() as db:
+            return self._append(db, event, with_change=True)
+
+
+class GivesThePageTooMuch(SqliteStore):
+    """Takes the limit for a hint."""
+
+    def events(self, *, limit: Any = None, **how: Any) -> Any:
+        _rules.check_page(None, limit)
+        return super().events(**how)
+
+
+class RepeatsTheLastOne(SqliteStore):
+    """Reads ``after`` as "from here on"."""
+
+    def events(self, *, after: Any = None, **how: Any) -> Any:
+        _rules.check_page(after, None)
+        return super().events(after=after and after - 1, **how)
+
+
+class ThinksItIsAlone(SqliteStore):
+    """Never looks whether another server has the data open."""
+
+    def alone(self) -> bool:
+        return True
+
+
+class ListsTheYoungestFirst(SqliteStore):
+    """Puts what is stuck longest at the end."""
+
+    def overview(self, statuses: Any) -> Any:
+        return super().overview(statuses)[::-1]
 
 
 COUNTS_VOTES_NOT_PEOPLE = misreads(
@@ -854,7 +924,6 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-10", StartsFromAnyState, "from a state the action is not in was accepted"),
     ("CW-STO-10", NO_APPROVAL_NEEDED, "without the approval that the action waits for"),
     ("CW-STO-10", forgets("digest_mismatch"), "an approval of another action was accepted"),
-    ("CW-STO-10", ANY_APPROVAL_OF_THE_ACTION, "another approval than the one"),
     ("CW-STO-10", A_REVIEW_WILL_DO, "a review after the fact"),
     ("CW-STO-11", LooksBeforehand, "a denial was on file before"),
     ("CW-STO-11", forgets("approval_required"), "no vote was accepted"),
@@ -901,7 +970,7 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-19", ForgetsWhoSetItUp, "set up a payee is forgotten"),
     ("CW-STO-19", ForgetsTheWindows, "inside the longest limit window"),
     ("CW-STO-19", KeepsWhatWasWritten, "still has the arguments as the agent wrote them"),
-    ("CW-STO-19", KeepsTheRequestTag, "still has the tag of what the agent wrote"),
+    ("CW-STO-19", DropsTheRequestTag, "lost the tag of what the agent wrote"),
     ("CW-STO-20", ListsTheNewestFirst, "oldest first"),
     ("CW-STO-20", SaysNothingWhenItKnowsNothing, "an unknown action was accepted"),
     ("CW-STO-21", SwapsWithoutLooking, "a checkpoint that does not exist was accepted"),
@@ -939,6 +1008,13 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
         votes_again(lambda vote, item, now: vote.stands(item, now), beforehand=True),
         "2 of two renewals of one yes were kept",
     ),
+    ("CW-STO-23", MovesInSilence, "with no event was accepted"),
+    ("CW-STO-23", BelievesTheOpposite, "says the opposite was accepted"),
+    ("CW-STO-23", FilesAnOutcomeAlone, "alone, with no change behind it, was accepted"),
+    ("CW-STO-24", GivesThePageTooMuch, "as many events as its limit allows"),
+    ("CW-STO-24", RepeatsTheLastOne, "double or out of order"),
+    ("CW-STO-25", ThinksItIsAlone, "told that it is alone"),
+    ("CW-STO-25", ListsTheYoungestFirst, "the longest in it first"),
 )
 """The check, a store with one mistake, and what the check has to say about it."""
 

@@ -1,0 +1,188 @@
+never = "A sample must not use a record or permission that does not cover the work it actually does."
+harm = "A team copying the sample could send the wrong record, letter or payment."
+strength = 3
+why_not_stronger = "Only the source knows what changed after approval."
+attacked = "An independent reviewer who did not write the change found blank references and guide errors. Both were repaired. The last look found nothing serious when checking removal before release. The directory check and send are separate steps."
+# A recipient can disappear after approval. Check the directory again before
+# reading the preview. Nothing was sent, so do not leave the outcome open.
+
+[honest]
+"A recipient still on file" = "tests/test_app_benefits_casework.py::test_a_disclosure_is_accounted_for_and_an_internal_read_is_not"
+"An authorised disclosure" = "tests/test_app_patient_access.py::test_the_disclosure_record_names_recipient_patient_and_sections"
+"A dispute about a card" = "tests/test_app_client_service.py::test_the_account_decides_which_rule_applies"
+"A missing item" = "tests/test_app_benefits_casework.py::test_missing_items_only"
+"A reviewed case" = "tests/test_app_sparring_partner.py::test_only_the_person_who_opened_a_case_closes_it"
+
+[ways_in]
+act = "tests/test_app_patient_access.py::test_partial_consent"
+workflow = "tests/test_app_benefits_casework.py::test_scene"
+adapters = "tests/test_app_examples.py::test_sample_adapters"
+other_run = "tests/test_app_client_service.py::test_the_limit_counts_across_people_and_runs_and_frees_up_later"
+undo = "tests/test_app_sparring_partner.py::test_closure_after_change"
+person = ["tests/test_app_examples.py::test_readme_failures_command", "tests/test_app_examples.py::test_quickstart_prompt", "tests/test_app_examples.py::test_app_page", "tests/test_docs.py::test_counts_and_examples_are_current"]
+
+[later]
+repeated = "tests/test_app_benefits_casework.py::test_missing_items_only"
+restarted = "tests/test_app_patient_access.py::test_a_withdrawal_is_seen_after_a_restart_too"
+stopped_half_way = "tests/test_app_client_service.py::test_wire_timeout_checks_the_posting"
+waits_for_a_person = ["tests/test_app_benefits_casework.py::test_new_notice", "tests/test_app_benefits_casework.py::test_removed_recipient"]
+two_releases = "does not apply: these samples do not migrate a store"
+disposed = "tests/test_app_client_service.py::test_deleting_old_records_does_not_forget_who_set_up_the_payee"
+
+[silence]
+missing = ["tests/test_app_client_service.py::test_unrecognised_account", "tests/test_app_benefits_casework.py::test_removed_recipient"]
+unknown = "tests/test_app_client_service.py::test_a_bank_outage_is_a_refusal_that_can_be_tried_again"
+part = "tests/test_app_patient_access.py::test_partial_consent"
+
+[same]
+"Does the directory still name the recipient" = "apps.benefits_casework.facts:PrivacyFacts.recipient_address_on_file"
+"Which chart to read" = "apps.patient_access.records:patient"
+"Which fields and parties does this fact cover" = "causeway.policy.engine:fact_request"
+"Which case belongs to this claimant" = "apps.benefits_casework.records:case_for"
+"Whose payment is clear" = "apps.client_service.facts:payment_clear"
+"Who may close this case" = "apps.sparring_partner.records:opened_by_requester"
+
+[settings]
+left_out = "tests/test_app_examples.py::test_sample_adapters"
+cannot_work = "tests/test_app_examples.py::test_app_page"
+
+[outside]
+real_form = "tests/test_app_examples.py::test_quickstart_prompt"
+odd_text = "tests/test_app_patient_access.py::test_release_lines"
+fewer_rights = "tests/test_app_patient_access.py::test_booking_reads_only_booking_fields"
+large = "does not apply: these are individual records in invented stores"
+unsigned = "tests/test_app_patient_access.py::test_release_after_change"
+who_pays = "tests/test_app_benefits_casework.py::test_missing_items_only"
+
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = "if not set(items) <= set(case.missing_evidence):"
+without = "if False:"
+red = ["tests/test_app_benefits_casework.py::test_missing_items_only"]
+green = ["tests/test_app_benefits_casework.py::test_a_lost_letter_checks_its_own_items"]
+
+[[guard]]
+file = "apps/benefits_casework/workflow.py"
+line = '''"reasons": f"Your household income is {state['income']} a month.",'''
+without = '''"reasons": f"Your household income is {state['income']} a month. That is above the limit.",'''
+red = ["tests/test_app_benefits_casework.py::test_draft_ground"]
+green = ["tests/test_app_benefits_casework.py::test_scene[a_person_decides]"]
+
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = "return bool(ref and ref.strip())"
+without = "return bool(ref)"
+red = ["tests/test_app_benefits_casework.py::test_blank_authority"]
+green = ["tests/test_app_benefits_casework.py::test_a_disclosure_is_accounted_for_and_an_internal_read_is_not"]
+
+[[guard]]
+file = "apps/benefits_casework/capabilities.py"
+line = "if not all((answer := check(request)) and answer[0] for check in checks):"
+without = "if False:"
+red = ["tests/test_app_benefits_casework.py::test_new_notice"]
+green = ["tests/test_app_benefits_casework.py::test_the_official_reads_the_letter_and_signs_it"]
+
+[[guard]]
+file = "apps/benefits_casework/capabilities.py"
+line = "if not authority or not authority[0]:"
+without = "if False:"
+red = ["tests/test_app_benefits_casework.py::test_late_withdrawal"]
+green = ["tests/test_app_benefits_casework.py::test_a_disclosure_is_accounted_for_and_an_internal_read_is_not"]
+
+[[guard]]
+file = "apps/benefits_casework/capabilities.py"
+line = "case = system.case_for(intent.arguments[\"case_id\"], intent.subject)\n        wanted"
+without = "case = system.cases[intent.arguments[\"case_id\"]]\n        wanted"
+red = ["tests/test_app_examples.py::test_sample_adapters[benefits_casework]"]
+green = ["tests/test_app_benefits_casework.py::test_helping_a_caller_shows_the_status_and_nothing_more"]
+
+[[guard]]
+file = "apps/patient_access/facts.py"
+line = "replace(request, fields=frozenset(PART2_SECTIONS))"
+without = "replace(request, fields=frozenset())"
+red = ["tests/test_app_patient_access.py::test_partial_consent"]
+green = ["tests/test_app_patient_access.py::test_part2_consent_withdrawn_closes_the_record"]
+
+[[guard]]
+file = "apps/patient_access/capabilities.py"
+line = "for name in CHART_FIELDS if name in wanted"
+without = "for name in CHART_FIELDS if name in wanted or patient.section(name) and False"
+red = ["tests/test_app_patient_access.py::test_booking_reads_only_booking_fields"]
+green = ["tests/test_app_patient_access.py::test_the_ordinary_chart_does_not_carry_part2_or_session_text"]
+
+[[guard]]
+file = "apps/patient_access/capabilities.py"
+line = "if not fact or not fact.holds:"
+without = "if False:"
+red = ["tests/test_app_patient_access.py::test_release_after_change"]
+green = ["tests/test_app_patient_access.py::test_the_disclosure_record_names_recipient_patient_and_sections"]
+
+[[guard]]
+file = "apps/patient_access/capabilities.py"
+line = "json.dumps(lines, ensure_ascii=False)"
+without = "\"; \".join(lines)"
+red = ["tests/test_app_patient_access.py::test_release_lines"]
+green = ["tests/test_app_patient_access.py::test_the_reviewer_sees_what_will_be_sent_and_a_later_change_voids_the_yes"]
+
+[[guard]]
+file = "apps/patient_access/capabilities.py"
+line = "if not records.contact_allowed(intent.subject, intent.destination):"
+without = "if False:"
+red = ["tests/test_app_patient_access.py::test_message_after_change"]
+green = ["tests/test_app_patient_access.py::test_scene[message_is_read_first]"]
+
+[[guard]]
+file = "apps/patient_access/capabilities.py"
+line = "if order.id != intent.resource or not order.refillable(intent.subject):"
+without = "if False:"
+red = ["tests/test_app_patient_access.py::test_refill_after_change"]
+green = ["tests/test_app_patient_access.py::test_scene[refill_waits_for_prescriber]"]
+
+[[guard]]
+file = "apps/client_service/facts.py"
+line = "if not self.payment_clear(customer_id, payee_id) or not payee.callback_ref:"
+without = "if False:"
+red = ["tests/test_app_client_service.py::test_wire_after_change"]
+green = ["tests/test_app_client_service.py::test_wire_timeout_checks_the_posting"]
+
+[[guard]]
+file = "apps/client_service/facts.py"
+line = "if not self.assigned(principal, customer_id) or piece not in self.pieces:"
+without = "if False:"
+red = ["tests/test_app_examples.py::test_sample_adapters[client_service]"]
+green = ["tests/test_app_client_service.py::test_only_a_person_with_the_registration_can_pass_a_message"]
+
+[[guard]]
+file = "apps/client_service/facts.py"
+line = "if item.kind not in {\"deposit\", \"credit_card\"}:"
+without = "if False:"
+red = ["tests/test_app_client_service.py::test_unrecognised_account"]
+green = ["tests/test_app_client_service.py::test_the_account_decides_which_rule_applies"]
+
+[[guard]]
+file = "apps/client_service/facts.py"
+line = "reason=reason, regime=regime,"
+without = "reason=\"duplicate\", regime=regime,"
+red = ["tests/test_app_client_service.py::test_dispute_reason"]
+green = ["tests/test_app_client_service.py::test_a_credit_card_dispute_skips_the_credit"]
+
+[[guard]]
+file = "apps/sparring_partner/capabilities.py"
+line = "if grant.preview is not None and show_case(intent) != grant.preview:"
+without = "if False:"
+red = ["tests/test_app_sparring_partner.py::test_closure_after_change"]
+green = ["tests/test_app_sparring_partner.py::test_only_the_person_who_opened_a_case_closes_it"]
+
+[[guard]]
+file = "apps/patient_access/records.py"
+line = "if patient is None:"
+without = "if False:"
+red = ["tests/test_app_patient_access.py::test_missing_chart"]
+green = ["tests/test_app_patient_access.py::test_booking_reads_only_booking_fields"]
+
+[[guard]]
+file = "apps/benefits_casework/capabilities.py"
+line = "if not recipient or not recipient[0]:"
+without = "if False:"
+red = ["tests/test_app_benefits_casework.py::test_removed_recipient"]
+green = ["tests/test_app_benefits_casework.py::test_a_disclosure_is_accounted_for_and_an_internal_read_is_not"]

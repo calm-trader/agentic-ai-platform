@@ -1,6 +1,6 @@
 # 0018 One machine, for now
 
-**Status:** Accepted for 0.2
+**Status:** Accepted for 0.3
 **Date:** 2026-12-23 · [All decisions](README.md)
 
 ## The problem
@@ -9,8 +9,11 @@ The store that ships is SQLite. Several processes on one machine can share it. W
 
 ## The decision
 
-0.2 supports one machine, and says so. The parts are cut so that a store on a database server can replace
-SQLite without a change to the guard. Nobody has written or tested that store.
+Causeway supports one machine. A store on a database server could replace SQLite without
+a change to the guard. Nobody has written or tested that store.
+
+Keep a separate store for each environment. The store records the app and environment on
+first use. Sharing between apps in the same environment requires an explicit declaration.
 
 ## What breaks beyond one machine
 
@@ -21,7 +24,7 @@ SQLite without a change to the guard. Nobody has written or tested that store.
 | The chain of events | Each event needs the hash of the one before, so all writes wait for each other | One chain for each tenant, or accept the queue. Not designed yet |
 | Tokens | They live in the memory of the process. Another machine cannot read them | Keep a run on one machine, or start a new run |
 | Memory | It lives in the process too | Your own memory store |
-| `recover()` | It marks every started action as unknown, also one that another machine is running | Stop all workers first, or a lease for each worker. Not built |
+| `recover()` | It marks every started action as unknown, so it is refused while another process has the store open. SQLite can tell that on one machine only | Your store's `alone()` has to know about the other machines, or a lease for each worker. Not built |
 | Keys | A different `tag_key` makes every repeat look new | The same `tag_key` on every machine |
 | Clocks | Expiry, limits and fresh sign-ins compare times | Clocks that are kept in step |
 

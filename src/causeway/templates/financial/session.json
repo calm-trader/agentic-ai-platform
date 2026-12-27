@@ -8,5 +8,6 @@
   },
   "workload": {"service": "starter-app", "version": "1", "environment": "laptop"},
   "purpose": "customer_servicing",
+  "capabilities": ["fee.read", "fee.refund", "say.refunded"],
   "subject": "CUS-1001"
 }

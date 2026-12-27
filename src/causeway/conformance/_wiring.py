@@ -18,6 +18,7 @@ from ..authority.issuer import DelegationIssuer
 from ..authority.verifier import DelegationVerifier
 from ..gateway.facts import FactDirectory
 from ..gateway.model_gateway import ModelGateway
+from ..gateway.store_watch import behind
 from ..gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS, TransactionGuard
 from ..human.decisions import HumanDecisionService
 from ..knowledge.memory import MemoryPlane
@@ -25,6 +26,7 @@ from ..knowledge.retrieval import RetrievalGateway
 from ..policy.engine import PolicyEngine
 from ..policy.pack import compose
 from ..registry.capability import CapabilityRegistry
+from ..registry.code import _Sources
 from ..sdk.platform import Platform
 from ..stores import MemoryStore, SqliteStore
 from .stores import StoreReport
@@ -70,7 +72,7 @@ def _differences(platform: Platform, contract: StoreReport | None) -> Iterator[s
         yield f"the platform is a {type(platform).__name__}, not the shipped Platform"
     yield from _changed_methods("platform", platform)
     for name, shipped in _SHIPPED.items():
-        part = getattr(platform, name)
+        part = _part(platform, name)
         if name == "store" and (contract is not None or type(part) not in shipped):
             yield from _untested_store(part, contract)
             continue
@@ -81,10 +83,15 @@ def _differences(platform: Platform, contract: StoreReport | None) -> Iterator[s
             )
         yield from _changed_methods(name, part)
         for held in _SHARED.get(name, ()):
-            if getattr(part, f"_{held}", None) is not getattr(platform, held):
+            if behind(getattr(part, f"_{held}", None)) is not _part(platform, held):
                 yield f"its {name} uses another {held} than the platform does"
     yield from _missing_steps(platform.guard)
     yield from _other_rules(platform)
+
+
+def _part(platform: Platform, name: str) -> Any:
+    """The store itself, not the view of it that an application gets."""
+    return platform._store if name == "store" else getattr(platform, name)
 
 
 def _untested_store(store: Any, contract: StoreReport | None) -> Iterator[str]:
@@ -148,7 +155,8 @@ def _changed_methods(name: str, part: Any) -> Iterator[str]:
 def _other_rules(platform: Platform) -> Iterator[str]:
     """Settings that an ``AppSpec`` fixes and a hand-made part could loosen."""
     spec = platform.spec
-    if platform.registry.all() != CapabilityRegistry(spec.capabilities).all():
+    declarations = _Sources(platform.environment).declarations(spec, platform.registry)
+    if declarations != platform.code_digest.declarations:
         yield "its registry holds other capabilities than the AppSpec"
     pack = compose(spec.profile.guardrails, *spec.domain_packs)
     if getattr(platform.policy, "_pack", None) != pack:

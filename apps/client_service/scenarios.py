@@ -21,6 +21,7 @@ from causeway.contracts.identity import AuthStrength, Principal, WorkloadIdentit
 from causeway.contracts.store import Store
 from causeway.errors import ApprovalRequired, CausewayError, PolicyDenied, ValidationFailed
 from causeway.runtime.workflow import RunStatus, WorkflowRunner
+from causeway.sdk import NOBODY
 from causeway.sdk.platform import Platform
 from causeway.sdk.run import AgentRun
 
@@ -74,7 +75,15 @@ class Desk:
             principal=who,
             workload=WorkloadIdentity("client-service-agent", "1.0.0", "sandbox"),
             purpose=purpose,
-            subject=subject,
+            subject=NOBODY if subject is None else subject,
+            capabilities={
+                "payee_maintenance": frozenset({PAYEE}),
+                "payment_release": frozenset({WIRE}),
+                "dispute_resolution": DISPUTE_JOURNEY.capabilities | {RESTRICTED},
+                "client_communication": frozenset({MESSAGE}),
+                "investment_research": frozenset({RESEARCH}),
+                "deal_execution": frozenset({RESEARCH}),
+            }[purpose],
         )
 
     def approve(self, approval_id: str, *people: Principal) -> None:
@@ -118,7 +127,7 @@ class Desk:
         except PolicyDenied as refusal:
             why = self.platform.why(
                 refusal.action_id or "", reader=self.staff("ops"), reason="checking the story"
-            )
+            ).partition(": ")[0]
             assert why == because, why
             assert because not in f"{refusal} {refusal.reason_code}" or because == str(refusal)
             return refusal
@@ -279,13 +288,20 @@ def race_for_the_last_of_the_limit() -> Desk:
         try:
             desk.go(item)
         except PolicyDenied as refusal:
-            return str(refusal)
+            why = desk.platform.why(
+                refusal.action_id or "", reader=desk.staff("ops"), reason="checking the race"
+            ).partition(": ")[0]
+            # The first wire may still be in flight when the second tries to start.
+            assert (why, str(refusal)) in {
+                ("outcome_open", "not_permitted"), ("limit_reached", "limit_reached"),
+            }
+            return why
         return "sent"
 
     with ThreadPoolExecutor(2) as pool:
         results = sorted(pool.map(press, waiting))
-    assert results == ["limit_reached", "sent"] and len(desk.bank.wires) == 1, results
-    say("  One is sent. The other is told: \"limit_reached\". It does not matter who wins.")
+    assert results.count("sent") == len(desk.bank.wires) == 1, results
+    say(f"  One is sent. The operator sees why the other stopped ({results[0]}).")
     return desk
 
 

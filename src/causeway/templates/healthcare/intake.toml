@@ -9,10 +9,12 @@ impact = "patient-affecting"
 review_by = 2027-12-01
 profile = "healthcare"
 purposes = ["treatment.care_coordination"]
+words = "Send the fixed reminder. A clinician checks free text."
 people_affected = "Patients with a visit ahead. A wrong message can make them miss it or prepare badly. For now the app holds two invented patients. Count your own."
 
 [[capabilities]]
 id = "visit.read"
+touches = ["nothing"]
 does = "Look up when a patient's next visit is and how to prepare"
 tier = 1
 why_this_tier = "Read only. The values reach the agent as tokens."
@@ -25,6 +27,7 @@ undo = "changes nothing"
 
 [[capabilities]]
 id = "patient.send_message"
+touches = ["message"]
 does = "Send a patient a message about their visit"
 tier = 3
 why_this_tier = "It reaches a patient, who acts on it."
@@ -33,6 +36,22 @@ labels = ["phi"]
 facts = ["relationship.treating", "patient.accepts_channel"]
 approved_by = ["charge_nurse"]
 undo = "cannot be undone"
+
+[[capabilities]]
+id = "say.reminder"
+touches = ["message"]
+does = "Send the fixed reminder. A clinician checks free text."
+tier = 3
+why_this_tier = "The person may rely on this message."
+subject = "nobody"
+labels = []
+facts = ["relationship.treating", "patient.accepts_channel"]
+approved_by = []
+undo = "cannot be undone"
+text = "Please arrive ten minutes early."
+about = "fixed"
+when = "done"
+channels = ["portal:regulated"]
 
 [[must_never]]
 outcome = "Staff who do not treat a patient look up the visit"

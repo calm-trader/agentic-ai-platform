@@ -1,7 +1,6 @@
 """Ways a hidden value came back in clear, or a guess about it was confirmed.
 
-Each test began as a script of the review of 10620fb. The other half is here too: what an
-honest agent must still get.
+Each case also checks what an honest agent must still get.
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ import pytest
 from apps.client_service.app import build as bank_app
 from apps.patient_access.app import PHYSICIAN, build
 from apps.patient_access.app import WORKLOAD as CLINIC
-from tests.protect_support import vault
+from tests.protect_support import allow_notes, vault, with_notes
 
 from causeway.authority.signer import HmacSigner
 from causeway.contracts.delegation import Constraints
@@ -36,13 +35,15 @@ from causeway.knowledge.retrieval import Chunk
 from causeway.policy.pack import Rule, RuleEffect
 from causeway.protect.detect import _cards, detect
 from causeway.registry.capability import (
+    OPEN,
     ArgumentSpec,
     ArgumentType,
     Capability,
     CapabilityResult,
     OutputSpec,
+    Text,
 )
-from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
+from causeway.registry.models import ModelCard, ModelCatalog, ModelRefused, Validation
 from causeway.sdk import Platform
 from causeway.sdk.platform import offline_catalog
 from causeway.stores import MemoryStore, SqliteStore
@@ -71,7 +72,9 @@ def echo_app(say: Say, record: Mapping[str, Any] = RECORD) -> Callable[[Capabili
         if item.id == "read_member":
             return replace(
                 item,
-                handler=lambda i, g: CapabilityResult(dict(record)),
+                handler=lambda i, g: CapabilityResult(
+                    dict(record), subject="M-1001", tenant="brook-street"
+                ),
                 arguments=item.arguments[:1],
                 bindings=replace(item.bindings, fields=None),
                 outputs=tuple(OutputSpec(name, "personal") for name in record),
@@ -80,7 +83,11 @@ def echo_app(say: Say, record: Mapping[str, Any] = RECORD) -> Callable[[Capabili
             return item
 
         def spec(name: str, kind: ArgumentType) -> ArgumentSpec:
-            return ArgumentSpec(name, kind, name, required=False, accepts_labels=PERSONAL)
+            if kind is ArgumentType.STRING_LIST:
+                return ArgumentSpec(name, kind, name, required=False, accepts_labels=PERSONAL,
+                                    text=Text.FOR_A_PERSON, max_length=1000)
+            return ArgumentSpec(name, kind, name, required=False, accepts_labels=PERSONAL,
+                                minimum=-1_000_000, maximum=1_000_000)
 
         return replace(
             item,
@@ -88,11 +95,13 @@ def echo_app(say: Say, record: Mapping[str, Any] = RECORD) -> Callable[[Capabili
             arguments=(
                 *item.arguments[:3],
                 replace(item.arguments[3], accepts_labels=PERSONAL),
-                spec("amount", ArgumentType.DECIMAL),
+                spec("number", ArgumentType.DECIMAL),
                 spec("count", ArgumentType.INTEGER),
-                spec("tags", ArgumentType.STRING_LIST),
+                replace(
+                    spec("tags", ArgumentType.STRING_LIST), text=Text.FOR_A_PERSON, max_length=1000
+                ),
             ),
-            outputs=(OutputSpec("said"),),
+            outputs=(OutputSpec("said", OPEN),),
             limits=(),
         )
 
@@ -113,7 +122,7 @@ def lend(run: Any, key: str, **arguments: Any) -> Any:
         ("blood_type", "remark"),
         ("status", "remark"),
         ("code", "remark"),
-        ("balance", "amount"),
+        ("balance", "number"),
         ("age", "count"),
         ("groups", "tags"),
     ],
@@ -139,10 +148,10 @@ def test_a_value_behind_a_token_does_not_come_back_in_clear(field: str, argument
 
 @pytest.mark.parametrize("money", ["{:.2f}", "{:,.2f}", "{:,}", "EUR {:.3f}", "EUR{:.2f}"])
 def test_a_number_is_known_by_its_value_and_not_its_spelling(money: str) -> None:
-    desk = Desk(MemoryStore(), change=echo_app(lambda a: money.format(a["amount"])))
+    desk = Desk(MemoryStore(), change=echo_app(lambda a: money.format(a["number"])))
     run = desk.run()
     token = run.act("read_member", READ).output["balance"]
-    assert lend(run, "k", amount=token) == money.split("{")[0] + token
+    assert lend(run, "k", number=token) == money.split("{")[0] + token
 
 
 def test_a_short_value_does_not_hide_what_only_looks_like_it() -> None:
@@ -189,10 +198,10 @@ def test_one_long_answer_with_many_repeats_is_quick() -> None:
 
 
 def test_a_typed_amount_is_left_as_typed_in_every_spelling() -> None:
-    desk = Desk(MemoryStore(), change=echo_app(lambda a: f"{a['amount']:.2f}"))
+    desk = Desk(MemoryStore(), change=echo_app(lambda a: f"{a['number']:.2f}"))
     run = desk.run()
     run.act("read_member", READ)
-    said = {lend(run, amount, amount=amount) for amount in ("5200.5", "5200.4")}
+    said = {lend(run, amount, number=amount) for amount in ("5200.5", "5200.4")}
     assert said == {"5200.50", "5200.40"}
 
 
@@ -204,7 +213,8 @@ def test_a_note_from_another_run_stays_a_token_when_it_is_echoed() -> None:
         return f"on file: {kept[0]}"
 
     desk = Desk(MemoryStore(), change=echo_app(say))
-    first = desk.run()
+    allow_notes(desk)
+    first = desk.run(capabilities=desk.platform.registry.ids())
     first.remember("contact", first.act("read_member", READ).output["name"], scope=PREFERENCE)
     first.end()
     run = desk.run()
@@ -236,7 +246,7 @@ def test_after_a_restart_the_echo_of_an_approved_action_is_still_masked(
         capabilities=frozenset({"lend_tool"}),
         obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL}),
     )
-    name = {"balance": "amount", "groups": "tags"}.get(field, "remark")
+    name = {"balance": "number", "groups": "tags"}.get(field, "remark")
     change = echo_app(lambda a: f"noted {a[name]}")
     desk = Desk(open_store(tmp_path / "s.db"), rules=(ask,), change=change)
     run = desk.run()
@@ -324,7 +334,10 @@ def test_an_honest_mistake_is_still_called_an_invalid_request(desk: Desk) -> Non
 def clinic(
     *cards: ModelCard, judge: Any = None, store: Any = None, signer: Any = None, **changes: Any
 ) -> Platform:
+    notes = changes.pop("notes", False)
     spec = replace(build(), **changes)
+    if notes:
+        spec = with_notes(spec)
     (offline,) = offline_catalog(spec).all()
     return Platform.build(
         spec,
@@ -338,6 +351,7 @@ def clinic(
 def start(platform: Platform, **changes: Any) -> Any:
     about: dict[str, Any] = {
         "principal": PHYSICIAN,
+        "capabilities": platform.registry.ids(),
         "workload": CLINIC,
         "purpose": "treatment",
         "subject": "PT-1001",
@@ -390,8 +404,10 @@ def agent(*classes: DataClass, **changes: Any) -> ModelCard:
         id="agent",
         version="1",
         provider="vendor",
-        status=ModelStatus.VALIDATED,
+        validation=Validation("check", 1, "desk", date.min, date.max),
+        serves=frozenset({"helper", "agent"}),
         allowed_data_classes=frozenset(classes) or None,
+        max_call_tokens=1000,
         **changes,
     )
 
@@ -428,9 +444,9 @@ def test_a_document_does_not_reach_another_model_whose_card_is_lower() -> None:
     sent: list[str] = []
 
     class Vendor:
-        def complete(self, model_id: str, messages: Any) -> ModelReply:
+        def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
             sent.append(model_id)
-            return ModelReply("ok")
+            return ModelReply("ok", served_by=model_id)
 
     def ask(run: Any, model: str) -> None:
         context = RunContext(
@@ -459,8 +475,8 @@ def test_the_class_of_a_document_goes_with_the_run_and_with_its_notes(
     cards = (reads_all, replace(agent(DataClass.INTERNAL), id="helper"))
 
     class Vendor:
-        def complete(self, model_id: str, messages: Any) -> ModelReply:
-            return ModelReply("ok")
+        def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
+            return ModelReply("ok", served_by=model_id)
 
     def ask(platform: Platform, run: Any, model: str = "helper") -> None:
         context = RunContext(
@@ -473,6 +489,7 @@ def test_the_class_of_a_document_goes_with_the_run_and_with_its_notes(
     def worker() -> Platform:
         return clinic(
             *cards,
+            notes=True,
             knowledge=PAPERS,
             agent_model="agent",
             store=open_store(tmp_path / "s.db"),
@@ -518,7 +535,7 @@ class Listening:
                 answers[key] = ScoreAnswer(0.0, odds, {"0": f"it says {state}"}, 1.0)
             else:
                 answers[key] = NoulAnswer(0.1)
-        return JudgmentResult(f"judge {state}", answers)
+        return JudgmentResult(self.model_id, answers)
 
 
 def test_a_copy_of_a_value_that_may_never_be_kept_is_withheld() -> None:
@@ -559,18 +576,21 @@ def _with_a_code(profile: Any) -> Any:
 
 
 def test_a_card_code_is_kept_neither_in_a_note_nor_with_a_search() -> None:
-    platform = Platform.build(bank_app())
+    platform = Platform.build(with_notes(bank_app()))
     run = platform.begin(
         principal=replace(PHYSICIAN, tenant="larkfield-bank", roles=frozenset({"dispute-agent"})),
         workload=CLINIC,
         purpose="dispute_resolution",
-        subject="cust-100",
+        subject="cust-100", capabilities=platform.registry.ids(),
     )
     text = "The card ends 4242 and the CVV is 917"
     for key, value in (("calls", text), (text, "calls")):
         with pytest.raises(PolicyDenied) as refusal:
             run.remember(key, value, scope=PREFERENCE)
-        assert refusal.value.reason_code == "label_not_storable"
+        assert refusal.value.action_id is not None
+        assert platform.why(
+            refusal.value.action_id, reader=replace(AUDITOR, tenant=run.tenant), reason="test"
+        ).partition(": ")[0] == "label_not_storable"
     assert not any(platform.memory._entries.values())
     run.retrieve(text)
     with pytest.raises(PolicyDenied):
@@ -581,12 +601,16 @@ def test_a_card_code_is_kept_neither_in_a_note_nor_with_a_search() -> None:
 
 def test_a_note_with_an_identifier_stays_with_its_subject_and_stays_readable() -> None:
     desk = Desk(MemoryStore())
-    run = desk.run()
+    allow_notes(desk)
+    run = desk.run(capabilities=desk.platform.registry.ids())
+    run.remember("plain", "prefers mornings", scope=PREFERENCE)
     run.remember("contact", "mornings, at wil@example.org", scope=PREFERENCE)
     again = desk.run().recall("contact", scope=PREFERENCE)
     assert again is not None and again.value.startswith("mornings, at [PERSONAL:")
     assert desk.run(subject="M-2002").recall("contact", scope=PREFERENCE) is None
-    run.remember("plain", "prefers mornings", scope=PREFERENCE)
+    # After the guard's judge read the address, even a plain note carries its label.
+    run.remember("later", "prefers mornings", scope=PREFERENCE)
+    assert desk.run(subject="M-2002").recall("later", scope=PREFERENCE) is None
     other = desk.run(subject="M-2002").recall("plain", scope=PREFERENCE)
     assert other is not None and other.value == "prefers mornings"
 
@@ -617,6 +641,17 @@ def test_a_hidden_value_in_a_search_is_not_turned_into_its_token() -> None:
 
 
 # -- data-9: a judge answers in numbers ------------------------------------------------
+
+
+def test_state_in_a_model_name_is_refused() -> None:
+    class Echo(Listening):
+        def ask(self, state: Any, questions: Any) -> JudgmentResult:
+            return replace(super().ask(state, questions), model=f"judge {state}")
+
+    run = start(clinic(judge=Echo()))
+    with pytest.raises(ModelRefused, match="not_permitted") as caught:
+        run.ask({"chart": "private"}, {"q": Noul("Was it read?")})
+    assert caught.value.reason_code == "model_changed" and "private" not in str(caught.value)
 
 
 def test_a_judge_cannot_put_text_into_its_answer() -> None:
@@ -658,7 +693,8 @@ def kept_notes(desk: Desk) -> list[str]:
 
 def test_working_notes_go_when_the_run_ends() -> None:
     desk = Desk(MemoryStore())
-    run = desk.run()
+    allow_notes(desk)
+    run = desk.run(capabilities=desk.platform.registry.ids())
     run.remember("n", "a working note")
     run.remember("p", "a preference", scope=PREFERENCE)
     run.end()
@@ -694,3 +730,17 @@ def test_the_card_search_finds_what_it_found_before() -> None:
     assert (3, 22) in _cards(f"12 {card} 05 27")
     assert _cards("4111 1111 1111 1112") == []
     assert _cards("4" * 25) == []
+
+
+def test_a_masked_model_input_keeps_the_note_with_its_subject() -> None:
+    from test_model_gateway import SpyClient
+
+    platform = clinic(agent(DataClass.INTERNAL), notes=True)
+    run = start(platform)
+    client = SpyClient()
+    run.complete("agent", client, [{"role": "user", "content": "A private concern"}],
+                 labels={"content": frozenset({"phi"})})
+    assert "private concern" not in client.sent[0][1]
+    note = run.remember("next", "Follow up", scope=PREFERENCE)
+    assert not note.labels
+    assert start(platform, subject="PT-1002").recall("next", scope=PREFERENCE) is None

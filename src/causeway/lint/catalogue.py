@@ -109,30 +109,32 @@ RULES: dict[str, RuleInfo] = {
         E,
         "Ask the other system. A reconciler that cannot ask returns None, never False.",
     ),
+    "CWL122": RuleInfo(
+        "model text sent to a person", E, "Use run.say with a reviewed statement."
+    ),
+    "CWL123": RuleInfo(
+        "prose used as code", E, "Use a fixed command or SQL statement with bound parameters."
+    ),
     "CWL201": RuleInfo(
         "generic capability", E, "Name one business action, with typed arguments for it alone."
     ),
     "CWL202": RuleInfo(
-        "free text an approver cannot judge",
-        E,
-        "Mark it free_text=True, set max_length, or replace it with an ENUM.",
+        "protected text in an approval",
+        W,
+        "Mask this text on the review screen for anyone without clearance. "
+        "If it matters to the decision, ask a cleared approver. "
+        "If it names a payee, give it a pattern.",
     ),
-    "CWL203": RuleInfo("irreversible below R3", E, "Raise the tier to R3 or higher."),
     "CWL204": RuleInfo("protected output with no label", E, "Set OutputSpec.label."),
     "CWL205": RuleInfo(
         "handler returns an undeclared field", W, "Declare an OutputSpec, or stop returning it."
     ),
     "CWL206": RuleInfo(
-        "capability may write a fact it does not declare", W, "Name the fact in writes_facts."
+        "capability may write a fact it does not declare", W,
+        "Check the handler. If it changes the fact, name it in writes_facts."
     ),
     "CWL207": RuleInfo(
         "no reconciler at R3 or above", E, "Add one, or an unknown outcome can never be settled."
-    ),
-    "CWL208": RuleInfo(
-        "amount with no cumulative limit", E, "Bind the amount and add a Limit with max_amount."
-    ),
-    "CWL209": RuleInfo(
-        "pattern that accepts prose", E, "Remove whitespace from the pattern, or fix the length."
     ),
     "CWL210": RuleInfo(
         "use case owner is not a person's role", E, "Name a role, such as Director of Claims."
@@ -163,11 +165,6 @@ RULES: dict[str, RuleInfo] = {
         W,
         "Remove amount_over from the rule, or make the action one that can run without a person.",
     ),
-    "CWL218": RuleInfo(
-        "money paid with no person and no running total",
-        W,
-        "Add a Limit with max_amount for the thing that is paid on, or ask a person every time.",
-    ),
     "CWL219": RuleInfo(
         "limit that starts again too soon",
         E,
@@ -178,6 +175,12 @@ RULES: dict[str, RuleInfo] = {
         W,
         "If it takes a benefit away, make it R3 and allow it only for a purpose for which the "
         "profile asks for a notice. If it does not, give it a name that says what it does.",
+    ),
+    "CWL221": RuleInfo(
+        "payment destination or lookup excluded from party checks",
+        W,
+        "Set names_party=True for a payee. For a channel or branch, write "
+        "`# causeway: allow CWL221 -- reason` above the capability and explain why.",
     ),
 }
 

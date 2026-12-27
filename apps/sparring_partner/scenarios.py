@@ -17,7 +17,7 @@ from causeway.errors import ApprovalRequired, AuthorityError, ContractViolation,
 from causeway.evidence.replay import reconstruct
 from causeway.human.decisions import Standing
 from causeway.runtime.workflow import RunState, RunStatus, WorkflowRunner
-from causeway.sdk import AgentRun, Platform
+from causeway.sdk import NOBODY, AgentRun, Platform
 from causeway.verify.supervisors import BoardDecision, BoardOutcome
 
 from .app import (
@@ -29,7 +29,7 @@ from .app import (
     build_on,
     release_manager,
 )
-from .capabilities import DELETE_LINEAGE, NOTIFY_OWNER, OPEN_CASE, PROMOTE
+from .capabilities import CLOSE_CASE, DELETE_LINEAGE, NOTIFY_OWNER, OPEN_CASE, PROMOTE
 from .records import ReviewDesk, synthetic_desk
 from .sandbox import HOSTILE_PROPOSAL, STRONG_PROPOSAL, WEAK_PROPOSAL, sandbox_judge
 from .workflow import SPARRING_WORKFLOW
@@ -65,7 +65,13 @@ class Office:
 
     def run(self, who: Principal, purpose: str) -> AgentRun:
         """A run outside the workflow, for one call."""
-        return self.platform.begin(principal=who, workload=WORKLOAD, purpose=purpose)
+        return self.platform.begin(
+            principal=who, workload=WORKLOAD, purpose=purpose, subject=NOBODY,
+            capabilities=(
+                frozenset({PROMOTE, DELETE_LINEAGE}) if purpose == "model_promotion"
+                else frozenset({OPEN_CASE, CLOSE_CASE, NOTIFY_OWNER, PROMOTE})
+            ),
+        )
 
     def approve(self, approval_id: str | None, *people: Principal) -> Standing:
         """People look at the packet and say yes. Returns where the approval stands."""
@@ -107,7 +113,7 @@ class Office:
         except PolicyDenied as refusal:
             return self.platform.why(
                 str(refusal.action_id), reader=RISK_LEAD, reason="scenario check"
-            )
+            ).partition(": ")[0]
         raise AssertionError("this was not refused")
 
 
@@ -284,9 +290,13 @@ def told_from_evidence(office: Office) -> str:
     story = reconstruct(office.platform.store, run.run_id)
     need(story.principal_id == ENGINEER.id and story.status == "completed", story.status)
     need(len(story.approvals) >= 2 and bool(story.judgments), "votes and judgments are there")
-    need(len(story.possible_side_effects) == 2 and not story.to_reconcile, "two known effects")
+    effects = [
+        office.platform.store.action(key).intent.capability for key in story.possible_side_effects
+    ]
+    need(effects == ["memory.keep", OPEN_CASE, NOTIFY_OWNER], "note, case and notice")
+    need(not story.to_reconcile, "every effect is known")
     return (
-        f"{len(story.timeline)} events name who asked, what was judged, who approved and the two "
+        f"{len(story.timeline)} events name who asked, what was judged, who approved and the three "
         "things that changed."
     )
 

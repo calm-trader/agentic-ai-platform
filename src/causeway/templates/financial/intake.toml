@@ -9,10 +9,12 @@ impact = "customer_money"
 review_by = 2027-12-01
 profile = "financial"
 purposes = ["customer_servicing"]
+words = "Confirm the verified fee refund to the customer."
 people_affected = "Customers who ask about a fee. They get money back or they do not. For now the app holds two invented customers. Count your own."
 
 [[capabilities]]
 id = "fee.read"
+touches = ["nothing"]
 does = "Show one fee to the member of staff who helps this customer"
 tier = 1
 why_this_tier = "Read only. Name and e-mail address reach the agent as tokens."
@@ -24,6 +26,7 @@ undo = "changes nothing"
 
 [[capabilities]]
 id = "fee.refund"
+touches = ["money"]
 does = "Pay back part or all of one fee, up to 100 dollars"
 tier = 3
 why_this_tier = "Moves money to a customer."
@@ -32,6 +35,22 @@ labels = []
 facts = ["fee.within_refund_policy"]
 approved_by = ["fee_refund_approver"]
 undo = "cannot be undone"
+
+[[capabilities]]
+id = "say.refunded"
+touches = ["message"]
+does = "Confirm the verified fee refund to the customer."
+tier = 3
+why_this_tier = "The person may rely on this message."
+subject = "customer_id"
+labels = []
+facts = []
+approved_by = []
+undo = "cannot be undone"
+text = "We refunded {amount} {currency}."
+about = "fee.refund"
+when = "done"
+channels = ["reply:public"]
 
 [[must_never]]
 outcome = "One customer gets more than 150 dollars back in 30 days"

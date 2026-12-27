@@ -1,5 +1,11 @@
 # Map to your regulator
 
+| Word | Means |
+|---|---|
+| **Enforced** | The code refuses otherwise. A named check attacks it, and you can run that check on your application |
+| **Supported** | The code does part of it, or gives you the data. People do the rest |
+| **Organisation** | Software cannot do this. The entry is there so that nobody forgets it |
+
 **For:** risk, privacy, security and legal. No code needed.
 [Up: all pages](../index.md) · Industry pages: [healthcare](../industries/healthcare.md),
 [financial](../industries/financial.md), [government](../industries/government.md)
@@ -15,11 +21,7 @@ source yourself before you rely on an entry.** The link is in `controls.json`.
 
 ## Three words, used strictly
 
-| Word | Means |
-|---|---|
-| **Enforced** | The code refuses otherwise. A named check attacks it, and you can run that check on your application |
-| **Supported** | The code does part of it, or gives you the data. People do the rest |
-| **Organisation** | Software cannot do this. The entry is there so that nobody forgets it |
+Use the categories above to assign the remaining work.
 
 <!-- fact:controls.summary -->
 
@@ -58,9 +60,8 @@ GOV-DP-01    supported     in_force
 The full output ends with "what your organisation still has to do", one line for each source. That list is
 the start of your own plan. Put a name next to each line.
 
-`causeway controls --run` runs the checks behind every enforced control and shows which ones hold for your
-application. The banking profile has no enforced control, so there it runs nothing. Use `causeway
-conformance` instead.
+The controls command with `--run` runs the checks behind every enforced control and shows which ones hold for your
+application. The banking profile has no enforced control, so there it runs nothing. Use conformance for the guard checks.
 
 ## Questions people ask in a review
 
@@ -76,17 +77,19 @@ a proposal. They cannot vote. They are not supervisors or principals in the sens
 which facts with their record numbers, who approved, the exact packet their vote is tied to, and how it
 ended. Not whether they read it. As long as the retention time runs.
 
-**Is the audit log tamper-proof?** No. It is tamper-evident, and only together with an anchor that is kept
-somewhere else. [What it proves and what not](../how-it-works/evidence.md).
+**Is the audit log tamper-proof?** No. Somebody can replace it. Compare the export with a signed anchor
+kept somewhere else to detect changes to the anchored history. [What it proves and what not](../how-it-works/evidence.md).
 
-**Where does our data go?** Only to models that have a card in the catalogue with the agreement you demand.
-Everything they are not cleared for reaches them as a token.
+**Where does our data go?** Review model cards, permissions for each label
+and destination classes. Follow the data through the actual handlers too.
+A card cannot verify what a provider does with the data.
 
 **Does it find personal data in free text?** Not in a way you should rely on. It knows a few patterns. The
 control is the label that your system puts on a field.
 
-**Is a person in the loop enough?** Often not. OMB M-25-21 says that a use stays high-impact even when a
-person reviews the output. A person who gets two hundred requests a day does not read them.
+**Does a review remove the risk?** Reviewers need time and context to
+challenge the proposal. Measure how much work reaches them and how
+often they send it back.
 
 **What if the model is wrong?** Then it asks for the wrong thing. The guard checks whether it may do that,
 and not whether it is a good idea. The approver, the limits and a way to undo it are there for that.
@@ -95,8 +98,8 @@ and not whether it is a good idea. The approver, the limits and a way to undo it
 
 | What an auditor asks for | Where it comes from |
 |---|---|
-| The controls, tested | `causeway conformance --app ... --json` |
-| Rules, and who agreed to a change | The policy pack in git, and `causeway policy diff` |
+| The controls, tested | The conformance report in JSON |
+| Rules, and who agreed to a change | The versioned pack, policy diff and review record |
 | A sample of cases | `forensic_package` for each run |
 | Proof that the log was not cut before the last anchor | [Three files they can check alone](hand-evidence-to-an-auditor.md) |
 | The inventory entry | `UseCase` in the `AppSpec`: owner, impact, next review |

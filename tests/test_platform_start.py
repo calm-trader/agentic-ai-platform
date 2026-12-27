@@ -7,6 +7,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from causeway.authority.signer import HmacSigner
 from causeway.contracts.evidence import EventDomain
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
+from causeway.contracts.risk import Touches
 from causeway.contracts.store import EventDraft
 from causeway.errors import (
     ApprovalRequired,
@@ -26,16 +28,35 @@ from causeway.errors import (
 )
 from causeway.evidence import events
 from causeway.judgment import CountingJudge, OfflineSystemOne
-from causeway.policy.pack import compose
-from causeway.registry.capability import CapabilityRegistry
-from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
-from causeway.sdk import Platform
-from causeway.sdk.app import AppSpec
+from causeway.policy.pack import NoPerson, Rule, RuleEffect, compose
+from causeway.registry.capability import CapabilityRegistry, _FrameworkCapability
+from causeway.registry.models import ModelCard, ModelCatalog, Validation
+from causeway.sdk import Platform, ReleaseProof
+from causeway.sdk.app import AppSpec, Sample
 from causeway.stores import MemoryStore, SqliteStore
-from causeway.templates.general.app import build, staff
+from guard_kit import CLERK, LEAD, REFUND, ToolLibrary, tool_capabilities
 
 SIGNER = HmacSigner({"k1": bytes(range(32))}, "k1")
-SOURCE = str(Path(__file__).parents[1] / "src")
+SOURCE = os.pathsep.join((str(Path(__file__).parent), str(Path(__file__).parents[1] / "src")))
+
+
+def build() -> AppSpec:
+    """A declared read and a refund that needs a lead's approval."""
+    from test_begin_required import small_app
+
+    spec = small_app()
+    read, = spec.capabilities
+    pay = next(c for c in tool_capabilities(ToolLibrary()) if c.id == "refund_deposit")
+    pay = replace(pay, domain=read.domain, conflicts_with=frozenset())
+    allow = Rule("service", RuleEffect.ALLOW, capabilities=frozenset({read.id, pay.id}))
+    return replace(
+        repacked(spec, rules=(allow,)), tenants=frozenset({CLERK.tenant}),
+        capabilities=(read, pay),
+        samples=(
+            Sample(read.id, {"id": "C-1"}, CLERK, "customer_service"),
+            Sample(pay.id, REFUND, CLERK, "customer_service"),
+        ),
+    )
 
 
 def starts(store: Any) -> list[dict[str, Any]]:
@@ -47,6 +68,28 @@ def starts(store: Any) -> list[dict[str, Any]]:
 def repacked(spec: AppSpec, **changes: Any) -> AppSpec:
     first, *rest = spec.domain_packs
     return replace(spec, domain_packs=(replace(first, **changes), *rest))
+
+
+def test_output_choices_at_build() -> None:
+    from causeway.registry import OPEN, OutputSpec
+    from test_begin_required import small_app
+
+    spec = small_app()
+    read, = spec.capabilities
+    read = replace(read, outputs=(OutputSpec("case_status", "OPEN"), OutputSpec("help_url", OPEN)))
+    with pytest.raises(ProfileViolation) as caught:
+        Platform.build(replace(spec, capabilities=(read,)))
+    assert str(caught.value) == (
+        "orders cannot start under general:\n- "
+        "capability 'order.read', output 'case_status': unknown label 'OPEN': "
+        "say who may read it with "
+        "label='personal' (Data about an identifiable person), "
+        "label='payment_card' (Payment card number), "
+        "label='bank_account' (Bank account or routing number), "
+        "label='credential' (Password, key, session token or card security code), "
+        "label='secret' (Business secret, such as an unannounced deal or a formula), "
+        "or label=OPEN (anyone the agent talks to may read it)"
+    )
 
 
 def test_a_start_says_what_is_in_force() -> None:
@@ -95,7 +138,7 @@ def test_a_changed_pack_needs_a_new_version(
     assert store.head() == before, "a start that was refused did not happen"
     Platform.build(repacked(changed, version="2099.1"), store=store, signer=SIGNER)
     # Going back is allowed: the old label still means the old rules.
-    Platform.build(spec, store=store, signer=SIGNER)
+    Platform.build(replace(spec, version="1.0.1"), store=store, signer=SIGNER)
     assert len(starts(store)) == 3
 
 
@@ -130,6 +173,13 @@ def test_a_platform_that_does_not_meet_its_profile_records_no_start() -> None:
     assert store.events() == ()
 
 
+def judge_card() -> ModelCard:
+    return ModelCard(
+        "judge-7", "1", "example", validation=Validation("check", 1, "lab", date.min, date.max),
+        serves=frozenset({"judge-7"}), max_call_tokens=1000,
+    )
+
+
 class Renamed(OfflineSystemOne):
     """The stand-in in other clothes."""
 
@@ -146,22 +196,20 @@ class Renamed(OfflineSystemOne):
 )
 def test_production_refuses_the_offline_judge_under_any_name(judge: Any) -> None:
     spec = build()
-    card = ModelCard(id="judge-7", version="1", provider="example", status=ModelStatus.VALIDATED)
     with pytest.raises(ProfileViolation) as refused:
         Platform.build(
             spec,
             environment="production",
             judge=judge,
             judge_model_id="judge-7",
-            catalog=ModelCatalog([card]),
+            catalog=ModelCatalog([judge_card()]),
         )
     assert "stand-in, whatever name" in str(refused.value)
 
 
 def test_a_judge_that_is_named_must_be_given() -> None:
-    card = ModelCard(id="judge-7", version="1", provider="example", status=ModelStatus.VALIDATED)
     with pytest.raises(ProfileViolation, match="no judge was given"):
-        Platform.build(build(), judge_model_id="judge-7", catalog=ModelCatalog([card]))
+        Platform.build(build(), judge_model_id="judge-7", catalog=ModelCatalog([judge_card()]))
 
 
 CHANGES: dict[str, Callable[[Any], Any]] = {
@@ -185,7 +233,7 @@ def test_the_registry_digest_sees_a_changed_declaration(change: str) -> None:
 def test_the_registry_digest_is_the_same_in_every_process() -> None:
     """Sets and callbacks differ from process to process when they are printed as is."""
     code = (
-        "from causeway.templates.general.app import build\n"
+        "from test_platform_start import build\n"
         "from causeway.registry.capability import CapabilityRegistry\n"
         "print(CapabilityRegistry(build().capabilities).digest)"
     )
@@ -215,18 +263,19 @@ KEY, TAG = bytes(range(32)), bytes(range(32, 64))
 
 
 def pay_once(platform: Platform) -> str:
-    """Do the starter app's action under one key, as a client would after each restart."""
+    """Refund under one key, as a client would after each restart."""
     _, act = platform.spec.samples
     run = platform.begin(
-        principal=act.principal,
+        principal=replace(act.principal, authenticated_at=platform.clock()),
         workload=WorkloadIdentity("test", "1", "test", attested=True),
         purpose=act.purpose,
+        capabilities=frozenset({act.capability}),
         subject=act.subject,
     )
     try:
         return run.act(act.capability, act.arguments, key="k").result_class.value
     except ApprovalRequired as pause:
-        approver = staff("approver-1", "refund_approver")
+        approver = replace(LEAD, authenticated_at=platform.clock())
         item = platform.approvals.look(
             pause.approval_id, reader=approver, reason="to decide"
         )
@@ -279,3 +328,557 @@ def test_another_tag_key_does_not_start(
         with pytest.raises(ConfigurationError, match="would not recognise a repeat"):
             Platform.build(build(), store=store, signer=other)
     assert store.head() == before
+
+
+def test_a_store_of_0_2_is_refused(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    SqliteStore(path).close()
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA user_version = 5")
+    db.close()
+    with pytest.raises(ConfigurationError, match="settle what is open, export the evidence"):
+        SqliteStore(path).close()
+
+
+def proof_for(spec: AppSpec, registry: CapabilityRegistry | None = None) -> ReleaseProof:
+    """A passing report for the declarations and files in this test."""
+    import causeway
+    from causeway.registry import code_digest
+    from store_helpers import NOW
+
+    code = code_digest(spec, registry or CapabilityRegistry(spec.capabilities))
+    pack = compose(spec.profile.guardrails, *spec.domain_packs)
+    return ReleaseProof(
+        spec.name, spec.version, f"{spec.profile.id}@{spec.profile.version}", code,
+        pack.artifact_digest, {"lint": "pass", "controls": "pass", "conformance": "pass",
+                               "policy": "skipped", "evidence": "skipped"},
+        {}, "skipped", tuple(w.id for w in pack.no_person), (), NOW, causeway.__version__,
+    )
+
+
+@pytest.fixture
+def site() -> tuple[AppSpec, ReleaseProof, dict[str, Any]]:
+    from datetime import datetime
+
+    from store_helpers import NOW, PERSON
+    from test_begin_required import small_app
+    from test_reported_failures import LibraryBroker
+
+    class Login:
+        def verify(self, token: str, *, now: datetime) -> Any:
+            assert token == "ticket" and now == NOW
+            return PERSON
+
+    spec = small_app()
+    needs = replace(
+        spec.profile.requirements, durable_store=False, asymmetric_signer=False,
+        forbid_offline_judge=False,
+    )
+    spec = replace(spec, profile=replace(spec.profile, requirements=needs))
+    return spec, proof_for(spec), dict(
+        sign_in=Login(), credentials=LibraryBroker(), environment="production", clock=lambda: NOW
+    )
+
+
+def test_production_reads_files_again_after_conformance(site: Any, tmp_path: Path) -> None:
+    from causeway.conformance.runner import run_conformance
+
+    spec, _, options = site
+    helper = tmp_path / "helper.py"
+    helper.write_text("value = 1\n")
+    spec = replace(build(), profile=spec.profile, code_roots=(tmp_path,))
+    proof = proof_for(spec)
+    with Platform.build(spec, release=proof, **options) as platform:
+        assert run_conformance(platform, only=()).ok
+    helper.write_text("value = 2\n")
+    with pytest.raises(ProfileViolation, match=r"helper\.py"):
+        Platform.build(spec, release=proof, **options)
+
+
+def test_production_needs_a_proof_for_this_code(site: Any) -> None:
+    spec, proof, options = site
+    code = replace(
+        proof.code, files={**proof.code.files, "orders.py": "old"},
+        packages=dict.fromkeys(proof.code.packages, "old"), python="other",
+    )
+    with pytest.raises(ProfileViolation) as caught:
+        Platform.build(spec, **options, release=replace(proof, code=code, policy_digest="other"))
+    message = str(caught.value)
+    for word in (
+        "orders.py", "packages", min(proof.code.packages), "Python", "policy", "causeway gate",
+    ):
+        assert word in message
+
+
+@pytest.mark.parametrize("part,state", [
+    ("lint", "skipped"), ("controls", "open"), ("conformance", "skipped"),
+    ("evidence", "fail"), ("policy", "could not run"),
+])
+def test_an_open_condition_is_no_proof(site: Any, part: str, state: str) -> None:
+    spec, proof, options = site
+    proof = replace(proof, parts=proof.parts | {part: state})
+    with pytest.raises(ProfileViolation, match=part):
+        Platform.build(spec, **options, release=proof)
+
+
+def test_a_test_tool_in_the_proof_is_no_difference(site: Any, tmp_path: Path) -> None:
+    from causeway.canonical import canonical_json
+
+    spec, proof, options = site
+    extra = replace(proof.code, packages={**proof.code.packages, "tests": "3"}, all="other")
+    path = tmp_path / "release.json"
+    path.write_text(canonical_json(replace(proof, code=extra)))
+    platform = Platform.build(spec, **options, release=path)
+    assert platform.code_digest == proof.code
+    assert platform.guard._build == proof.code.all
+    (start,) = starts(platform.store)
+    assert "policy=skipped" in start["proof"] and "evidence=skipped" in start["proof"]
+    assert len(start["code"]) == 3
+    path.write_text('{"app": "orders", "app": "other"}')
+    with pytest.raises(ProfileViolation, match="causeway gate"):
+        Platform.build(spec, **options, release=str(path))
+
+
+def test_sandbox_broker_in_production(site: Any) -> None:
+    from causeway.gateway.credentials import LocalCredentialBroker
+
+    spec, _, _ = site
+    with pytest.raises(ProfileViolation) as caught:
+        Platform.build(spec, environment="production", credentials=LocalCredentialBroker())
+    for word in ("sign_in=YourVerifier()", "release='release.json'", "credentials=YourBroker()"):
+        assert word in str(caught.value)
+
+
+@pytest.mark.parametrize("kind", [
+    "local", "inherited", "alias", "bench", "bench_child", "testing", "mixin",
+])
+def test_a_flag_cannot_make_a_production_broker(site: Any, kind: str) -> None:
+    from causeway.conformance.bench import CountingBroker
+    from causeway.gateway.credentials import LocalCredentialBroker
+    from test_reported_failures import LibraryBroker
+
+    class Inherited(LocalCredentialBroker):
+        sandbox = False
+
+    class Alias(Inherited):
+        mint = LocalCredentialBroker.mint
+
+    class Child(CountingBroker):
+        sandbox = False
+
+    class Testing(LibraryBroker):
+        __module__ = "causeway.testing"
+
+    class Mixed(LibraryBroker, LocalCredentialBroker):
+        pass
+
+    broker: Any = {
+        "local": LocalCredentialBroker(), "inherited": Inherited(), "alias": Alias(),
+        "bench": CountingBroker(), "bench_child": Child(), "testing": Testing(), "mixin": Mixed(),
+    }[kind]
+    spec, proof, options = site
+    broker.sandbox = False
+    with pytest.raises(ProfileViolation) as caught:
+        Platform.build(spec, **(options | {"credentials": broker}), release=proof)
+    assert str(caught.value) == (
+        "orders cannot start under general:\n- "
+        "production: a site credential broker is required: implement Broker.mint in "
+        "production.py from `causeway init` and pass credentials=YourBroker()"
+    )
+
+
+def test_a_site_can_supply_its_own_mint(site: Any) -> None:
+    from types import SimpleNamespace
+
+    from causeway.gateway.credentials import LocalCredentialBroker
+    from test_reported_failures import LibraryBroker
+
+    class OwnBroker(LocalCredentialBroker):
+        sandbox = False
+
+        def mint(self, **request: Any) -> Any:
+            return LibraryBroker().mint(**request)
+
+    spec, proof, options = site
+    for broker in (OwnBroker(), SimpleNamespace(sandbox=False, mint=LibraryBroker().mint)):
+        platform = Platform.build(spec, **(options | {"credentials": broker}), release=proof)
+        assert platform.guard._credentials is broker
+
+
+def test_a_store_of_another_environment(site: Any) -> None:
+    spec, proof, options = site
+    store = MemoryStore()
+    Platform.build(spec, **options, store=store, signer=SIGNER, release=proof)
+    with pytest.raises(ConfigurationError, match="belongs to orders in production"):
+        Platform.build(spec, store=store, signer=SIGNER, shares_store_with=frozenset({"orders"}))
+    assert len(store.events()) == 1
+
+
+def test_a_typed_principal_in_production(site: Any) -> None:
+    from store_helpers import NOW, PERSON
+    from test_begin_required import READ, WORK
+
+    spec, proof, options = site
+    platform = Platform.build(spec, **options, release=proof)
+    signed = platform.sign_in("ticket")
+    assert signed.proof
+    calls = [
+        lambda p: platform.begin(principal=p, workload=WORK, purpose="customer_service",
+                                 capabilities=READ, subject="C-1"),
+        lambda p: platform.rejoin("run", principal=p, workload=WORK),
+        lambda p: platform.why("act", reader=p, reason="check"),
+        lambda p: platform.approvals.pending(reader=p),
+        lambda p: platform.approvals.look("item", reader=p, reason="check"),
+        lambda p: platform.approvals.tally("item", reader=p, now=NOW),
+        lambda p: platform.approvals.vote(
+            approval_id="item", approver=p, outcome=DecisionOutcome.APPROVED,
+            packet_digest="digest", now=NOW,
+        ),
+    ]
+    another = Platform.build(spec, **options, release=proof)
+    for person in (
+        PERSON, replace(signed, roles=frozenset({"admin"})), another.sign_in("ticket"),
+        replace(signed, authenticated_at=NOW.replace(tzinfo=None)),
+    ):
+        for call in calls:
+            with pytest.raises(ContractViolation, match="sign_in") as caught:
+                call(person)
+            assert caught.value.reason_code == "unproven_person"
+    assert calls[0](signed).principal == signed
+    assert platform.approvals.pending(reader=signed) == ()
+
+
+def test_ungrounded_is_checked_at_start() -> None:
+    from test_begin_required import small_app
+
+    spec = small_app()
+    effect = replace(
+        spec.capabilities[0], id="order.note", touches=Touches.RECORD, risk_tier=None,
+        bindings=replace(spec.capabilities[0].bindings, resource="id"),
+        compensation_capability="order.undo", verifier=lambda *args: True,
+    )
+    undo = replace(effect, id="order.undo", compensation_capability=effect.id)
+    allow = Rule("note", RuleEffect.ALLOW, capabilities=frozenset({effect.id}))
+    spec = repacked(replace(spec, capabilities=(effect, undo)), rules=(allow,))
+    with pytest.raises(ProfileViolation, match=r"order\.note.*name a fact"):
+        Platform.build(spec)
+
+
+def with_waivers(orders: AppSpec, *waivers: NoPerson) -> AppSpec:
+    from guard_kit import Desk
+
+    return Desk(MemoryStore(), profile=orders.profile, waivers=waivers).platform.spec
+
+
+def test_waiting_and_ended_waivers_are_counted(site: Any) -> None:
+    from datetime import timedelta
+
+    from causeway.contracts.store import ActionStatus
+    from store_helpers import NOW, approval_for, move, proposed, record
+
+    orders, _, options = site
+    last = NoPerson("W-1", "send_notice", "Head of Orders", "Staff checked this text", NOW.date())
+    old = replace(last, id="W-2", capability="change_address", until=last.until - timedelta(days=1))
+    spec = with_waivers(orders, last, old)
+    proof = proof_for(spec)
+    store = MemoryStore(clock=lambda: NOW)
+    for tenant, build_id in (
+        (CLERK.tenant, proof.code.all), (CLERK.tenant, "other"), (CLERK.tenant, ""), ("away", ""),
+    ):
+        item = record(run_id=f"run-{store.head().sequence}", tenant=tenant, build=build_id)
+        store.create_action(item, proposed(item))
+        move(store, item, ActionStatus.WAITING, approval=approval_for(item, tenant=tenant))
+    Platform.build(spec, **options, release=proof, store=store)
+    (event,) = starts(store)
+    assert event["waiting_under_other_build"] == 2
+    assert event["waivers"] == ["W-1"]
+    assert event["waivers_ended"] == ["W-2"]
+
+
+def test_the_delay_in_the_gate_does_not_expire_a_proof(site: Any) -> None:
+    from datetime import timedelta
+
+    spec, proof, options = site
+    Platform.build(spec, **options, release=replace(proof, made_at=proof.made_at - timedelta(900)))
+
+
+def test_the_compiler_registers_before_freeze_and_supplies_the_resolver(
+    site: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from causeway.sdk import Statement
+    from causeway.sdk import platform as wiring
+
+    spec, proof, options = site
+    statement = Statement("ready", "1", "Head of Orders", "Tell", "orders", "Ready")
+    resolver = object()
+    memory_seen = []
+
+    def compile_for_app(app: AppSpec, registry: CapabilityRegistry, store: Any, memory: Any) -> Any:
+        assert app.statements == (statement,)
+        memory_seen.append(memory)
+        registry.register(compiled)
+        return resolver
+
+    monkeypatch.setattr(wiring, "_compile", compile_for_app)
+    cap = spec.capabilities[0]
+    compiled = _FrameworkCapability(
+        id="say.ready", version="1", owner="orders", domain=cap.domain,
+        summary="Say it is ready", arguments=(), handler=cap.handler, touches=Touches.NOTHING,
+    )
+    spec = replace(spec, statements=(statement,))
+    proof = proof_for(spec, CapabilityRegistry((*spec.capabilities, compiled)))
+    platform = Platform.build(spec, **options, release=proof)
+    assert platform.guard._statements is resolver
+    assert memory_seen == [platform.memory]
+    assert platform.registry.has("say.ready")
+    assert starts(platform.store)[0]["capability_count"] == 2
+
+
+@pytest.mark.parametrize("name", ["source.exists", ""])
+def test_a_reference_needs_a_provider_at_start(name: str) -> None:
+    from test_begin_required import small_app
+
+    spec = small_app()
+    (cap,) = spec.capabilities
+    (arg,) = cap.arguments
+    cap = replace(cap, arguments=(replace(arg, resolves=name),))
+    spec = replace(spec, capabilities=(cap,))
+    with pytest.raises(ProfileViolation, match="register a fact provider") as caught:
+        Platform.build(spec)
+    assert f"no answer for {name!r}" in str(caught.value)
+
+
+def test_a_model_without_serves_is_refused_with_a_release(site: Any) -> None:
+    from causeway.sdk.platform import offline_catalog
+
+    spec, proof, options = site
+    (card,) = offline_catalog(spec).all()
+    catalog = ModelCatalog([replace(card, serves=frozenset())])
+    with pytest.raises(ProfileViolation, match="serves=frozenset"):
+        Platform.build(spec, **options, release=proof, catalog=catalog)
+
+
+def test_the_waiting_count_is_current_when_the_start_is_written(
+    site: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from causeway.contracts.store import ActionStatus
+    from store_helpers import NOW, approval_for, move, proposed, record
+
+    spec, proof, options = site
+    path = tmp_path / "start.db"
+    with SqliteStore(path, clock=lambda: NOW) as store, SqliteStore(path) as worker:
+        item = record(build="older")
+        worker.create_action(item, proposed(item))
+        start = store.use_default_retention
+
+        def after_worker(*args: Any, **kwargs: Any) -> None:
+            move(worker, item, ActionStatus.WAITING, approval=approval_for(item))
+            start(*args, **kwargs)
+
+        monkeypatch.setattr(store, "use_default_retention", after_worker)
+        Platform.build(spec, **options, release=proof, store=store, signer=SIGNER)
+        assert starts(store)[0]["waiting_under_other_build"] == 1
+
+
+class ForwardingStore:
+    def __init__(self, store: SqliteStore) -> None:
+        self.store = store
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.store, name)
+
+
+@pytest.mark.parametrize("crash", [None, "_append", "overview"])
+def test_failed_start_leaves_no_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crash: str | None
+) -> None:
+    from test_begin_required import small_app
+
+    path = tmp_path / "start.db"
+    spec = small_app()
+    with SqliteStore(path) as store:
+        if crash:
+            operation = getattr(store, crash)
+
+            def interrupted(*args: Any, **kwargs: Any) -> None:
+                operation(*args, **kwargs)
+                raise RuntimeError("interrupted")
+
+            monkeypatch.setattr(store, crash, interrupted)
+            refusal = pytest.raises(RuntimeError, match="interrupted")
+        else:
+            spec = replace(spec, use_case=replace(spec.use_case, id="two words"))
+            refusal = pytest.raises(ConfigurationError, match=r"use_case_id.*use an identifier")
+        with refusal:
+            Platform.build(spec, signer=SIGNER, store=ForwardingStore(store))
+    with SqliteStore(path) as reopened:
+        assert not reopened.events()
+        reopened.stamp("other", "production", frozenset())
+
+
+def test_forwarded_start_shares_and_counts(site: Any, tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from causeway.contracts.store import ActionStatus
+    from store_helpers import approval_for, move, proposed, record
+
+    spec, proof, options = site
+    with SqliteStore(tmp_path / "shared.db") as store:
+        store.stamp("first", "production", frozenset())
+        item = record(build="old")
+        store.create_action(item, proposed(item))
+        move(store, item, ActionStatus.WAITING, approval=approval_for(item))
+        with patch.object(store, "actions", wraps=store.actions) as read:
+            Platform.build(
+                spec, **options, release=proof, store=ForwardingStore(store), signer=SIGNER,
+                shares_store_with=frozenset({"first"}),
+            )
+            read.assert_not_called()
+        assert starts(store)[0]["waiting_under_other_build"] == 1
+
+
+@pytest.mark.parametrize("separate_clock", [False, True])
+def test_waivers_use_recorded_time(site: Any, separate_clock: bool) -> None:
+    from datetime import datetime, timedelta
+
+    from store_helpers import NOW
+
+    orders, _, options = site
+    midnight = NOW.replace(hour=0, minute=0, second=0, microsecond=0)
+    before = midnight - timedelta(microseconds=1)
+    waiver = NoPerson("W-1", "send_notice", "Head of Orders", "It uses fixed text", before.date())
+    spec = with_waivers(orders, waiver)
+    proof = proof_for(spec)
+    readings = []
+
+    def clock() -> datetime:
+        readings.append(midnight if readings or separate_clock else before)
+        return readings[-1]
+
+    options["clock"] = (lambda: before) if separate_clock else clock
+    store = MemoryStore(clock=clock) if separate_clock else None
+    platform = Platform.build(spec, **options, release=proof, store=store)
+    (event,) = platform.store.events()
+    ended = event.recorded_at.date() > waiver.until
+    assert event.payload["waivers_ended"] == (["W-1"] if ended else [])
+    assert event.payload["waivers"] == ([] if ended else ["W-1"])
+    assert readings == [event.recorded_at]
+
+
+def test_review_is_current_at_start(site: Any) -> None:
+    from datetime import timedelta
+
+    from store_helpers import NOW
+
+    spec, _, options = site
+    spec = replace(spec, use_case=replace(spec.use_case, review_by=NOW.date()))
+    proof = proof_for(spec)
+    store = MemoryStore(clock=lambda: NOW + timedelta(days=1))
+    with pytest.raises(ProfileViolation, match="due for review"):
+        Platform.build(spec, **options, release=proof, store=store)
+    assert not store.events()
+
+
+@pytest.mark.parametrize("name", ["credentials", "store", "signer", "judge", "catalog"])
+def test_empty_provider_is_used(site: Any, name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.sdk.platform import offline_catalog
+
+    spec, proof, options = site
+    options.update(store=MemoryStore(), signer=SIGNER, judge=OfflineSystemOne(),
+                   catalog=offline_catalog(spec))
+    given = options[name]
+    monkeypatch.setattr(type(given), "__len__", lambda self: 0, raising=False)
+    platform = Platform.build(spec, **options, release=proof)
+    if name == "credentials":
+        assert platform.guard._credentials.mint == given.mint
+    elif name == "store":
+        assert len(starts(given)) == 1
+    elif name == "judge":
+        assert platform.models._judge is given
+    else:
+        assert getattr(platform, name) is given
+
+
+def test_start_code_digests(site: Any) -> None:
+    from causeway.canonical import digest
+
+    spec, proof, options = site
+    platform = Platform.build(spec, **options, release=proof)
+    (start,) = starts(platform.store)
+    code = proof.code
+    assert start["code"] == [
+        code.declarations, digest(code.files), digest([code.packages, code.python])
+    ]
+
+
+def test_a_restart_leaves_unchanged_settings_alone(store: Any) -> None:
+    from test_begin_required import small_app
+
+    spec = small_app()
+    Platform.build(spec, store=store, signer=SIGNER)
+    with store._transaction() as db:
+        db.execute("CREATE TEMP TABLE changed (name TEXT)")
+        for change in ("INSERT", "UPDATE"):
+            db.execute(
+                f"CREATE TEMP TRIGGER on_{change} AFTER {change} ON settings "
+                "BEGIN INSERT INTO changed VALUES (new.name); END"
+            )
+    Platform.build(spec, store=store, signer=SIGNER)
+    assert len(starts(store)) == 2
+    with store._reading() as db:
+        assert db.execute("SELECT name FROM changed").fetchall() == []
+
+
+def test_merged_handbooks() -> None:
+    from datetime import UTC, datetime
+
+    from causeway.contracts.identity import DataClass
+    from causeway.knowledge import Chunk
+
+    north = Chunk("filing", "File at North Hall.", "appeals", "1", "North", DataClass.PUBLIC,
+                  datetime.now(UTC), tenant=CLERK.tenant, reviewed_until=date.max)
+    south = replace(north, text="File at South Hall.", owner="South")
+    with pytest.raises(ConfigurationError, match=r"appeals@1#filing.*give each page"):
+        Platform.build(replace(build(), knowledge=(north, south)))
+
+
+def test_disappearing_id(tmp_path: Path, open_store: Callable[[Path], SqliteStore]) -> None:
+    from test_begin_required import small_app
+
+    path = tmp_path / "store.db"
+    spec = small_app()
+    read, = spec.capabilities
+    changed = replace(spec, capabilities=(replace(read, id="order.lookup"),))
+    first = open_store(path)
+    Platform.build(spec, store=first, signer=SIGNER)
+    later = open_store(path)
+    with pytest.raises(ConfigurationError, match=r"order.read.*formerly=.*retired"):
+        Platform.build(changed, store=later, signer=SIGNER)
+    assert starts(later)[0]["capability_ids"] == ["order.read"]
+    assert len(starts(later)) == 1
+    Platform.build(replace(changed, retired=("order.read",)), store=later, signer=SIGNER)
+    with pytest.raises(ConfigurationError, match=r"order.read"):
+        Platform.build(changed, store=later, signer=SIGNER)
+    Platform.build(replace(changed, name="another"), shares_store_with=frozenset({spec.name}),
+                   store=later, signer=SIGNER)
+    memory = MemoryStore()
+    Platform.build(spec, store=memory, signer=SIGNER)
+    Platform.build(changed, store=memory, signer=SIGNER)
+
+
+def test_a_former_name_has_one_successor() -> None:
+    from test_begin_required import small_app
+
+    spec = small_app()
+    read, = spec.capabilities
+    with pytest.raises(ConfigurationError, match="formerly="):
+        replace(read, formerly="order.view")
+    with pytest.raises(ConfigurationError, match=r"order.view.*one successor"):
+        Platform.build(replace(spec, capabilities=(
+            replace(read, formerly=("order.view",)),
+            replace(read, id="order.lookup", formerly=("order.view",)),
+        )))
+    with pytest.raises(ConfigurationError, match=r"order.read.*retired"):
+        Platform.build(replace(spec, retired=("order.read",)))

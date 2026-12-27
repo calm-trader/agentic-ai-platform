@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from datetime import date
 from importlib import resources
 from importlib.resources.abc import Traversable
@@ -35,6 +35,7 @@ from ..policy import strict
 from ..policy.engine import PolicyEngine
 from ..policy.pack import PackKind, PolicyPack, compose, read_pack
 from ..registry.models import ModelCard, ModelStatus
+from ..runtime.budgets import RunBudget
 from .controls import Control, ControlStatus, Coverage, read_controls, refuse_claims
 
 __all__ = [
@@ -47,6 +48,9 @@ __all__ = [
     "available_profiles",
     "load_profile",
 ]
+
+RUN_LIMITS = tuple(f.name for f in fields(RunBudget) if f.name != "max_active_time")
+"""What ``run_limits`` may hold."""
 
 _FILES = ("profile.json", "guardrails.json", "controls.json")
 
@@ -120,10 +124,20 @@ class Profile:
     requirements: DeploymentRequirements
     impact_classes: tuple[str, ...]
     controls: tuple[Control, ...] = ()
+    run_limits: Mapping[str, int] = field(default_factory=dict)
+    """The most any run may use, by the names in ``RUN_LIMITS``. A run gets these where the
+    caller asks for nothing, and never more."""
     notes: tuple[str, ...] = ()
+    general_facts: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         owner = f"profile {self.id!r}"
+        for name, most in self.run_limits.items():
+            if name not in RUN_LIMITS or isinstance(most, bool) or most < 1:
+                raise ConfigurationError(
+                    f"{owner}: run_limits holds {name!r}: {most!r}; there is "
+                    f"{', '.join(RUN_LIMITS)}, each at least 1"
+                )
         if self.guardrails.kind is not PackKind.GUARDRAIL:
             raise ConfigurationError(f"{owner}: its policy pack must be a guardrail pack")
         classes = [rule.id for rule in self.retention]
@@ -157,6 +171,20 @@ class Profile:
             )
         except ConfigurationError as exc:
             raise ConfigurationError(f"{owner}: {exc}") from exc
+
+    @property
+    def default_budget(self) -> RunBudget:
+        """What a run gets when nobody asks for less."""
+        return replace(RunBudget(), **dict(self.run_limits))  # type: ignore[arg-type]
+
+    def capped(self, budget: RunBudget | None) -> RunBudget:
+        """``budget``, or less where this profile allows less."""
+        if budget is None:
+            return self.default_budget
+        lower: dict[str, Any] = {
+            name: min(getattr(budget, name), most) for name, most in self.run_limits.items()
+        }
+        return replace(budget, **lower)
 
     @property
     def retention_days(self) -> Mapping[str, int | None]:
@@ -210,6 +238,9 @@ def _load(folder: Path | Traversable, *, expected_id: str | None) -> Profile:
         purposes = obj.need("purposes", strict.list_of(_read_purpose))
         values: dict[str, Any] = {
             "id": profile_id,
+            "general_facts": obj.get(
+                "general_facts", strict.set_of(strict.name, allow_empty=True), frozenset()
+            ),
             "title": obj.need("title", strict.text),
             "version": obj.need("version", strict.name),
             "effective_from": obj.need("effective_from", strict.day),
@@ -225,6 +256,7 @@ def _load(folder: Path | Traversable, *, expected_id: str | None) -> Profile:
             "controls": read_controls(
                 documents["controls.json"], "controls.json", profile_id=profile_id
             ),
+            "run_limits": obj.get("run_limits", strict.map_of(strict.integer(1)), {}),
             "notes": obj.get("notes", strict.list_of(strict.text, allow_empty=True), ()),
         }
     return Profile(**values)

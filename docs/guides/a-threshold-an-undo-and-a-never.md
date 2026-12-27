@@ -1,12 +1,15 @@
 # A threshold, an undo and a never
 
-**For:** engineers. **You need:** [build your first capability](build-a-capability.md).
-[Up: all pages](../index.md) · Next: [write a policy pack](write-a-policy-pack.md) ·
-Look up: [every field of a pack or profile](../reference/profiles.md)
+| Request | Decision | Why |
+|---|---|---|
+| Pay a supplier up to 500 USD | Normally wait. In this exercise a dated exception allows payment | A fact checks this supplier, invoice, currency and amount |
+| Pay more than 500 USD | Ask a controller even with the exception | A separate rule still applies |
+| Record a request to recall a payment | Ask a controller | This request cannot be undone |
+| Change a supplier's bank account | Refuse | R5 has no handler |
 
-An agent pays supplier invoices. Up to 500 dollars it pays alone. Above that a controller agrees. It can
-ask the bank to recall a payment. It never changes a supplier's bank account. This page builds that in
-one file, `invoices.py`, and shows how such a threshold can fail.
+Start in an empty folder after [building a capability](build-a-capability.md).
+Build `invoices.py` in order. Save the JSON as `invoices.json`.
+Run the Python exercises in one session. The ledger is invented.
 
 ## The records
 
@@ -72,7 +75,7 @@ ledger = Ledger()
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.human import ApprovalRequirement
 from causeway.contracts.limits import Limit, LimitScope
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import NotExecuted
 from causeway.registry.capability import (
     ArgumentBindings,
@@ -111,14 +114,15 @@ pay_invoice = Capability(
     owner="Head of Accounts Payable",
     domain="payables",
     summary="Pay one supplier invoice",
-    risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
+    touches=Touches.MONEY,
     arguments=(INVOICE, SUPPLIER, ArgumentSpec("amount", ArgumentType.DECIMAL, "In dollars")),
     bindings=ArgumentBindings(
         resource="invoice", subject="supplier", amount="amount", fixed_currency="USD"
     ),
-    compensation_capability="invoice.recall_payment",  # and so not irreversible
+    irreversible=True,  # the ledger cannot bring the money back
     max_amount=Decimal(5000),
     limits=(
+        Limit(LimitScope.RESOURCE, timedelta(days=365), max_amount=Decimal(5000)),
         Limit(LimitScope.RESOURCE, timedelta(days=365), max_count=1),
         Limit(LimitScope.SUBJECT, timedelta(days=30), max_amount=Decimal(8000)),
     ),
@@ -135,8 +139,8 @@ recall_payment = Capability(
     version="1",
     owner="Head of Accounts Payable",
     domain="payables",
-    summary="Ask the bank to recall the payment of one invoice",
-    risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
+    summary="Record a recall request for one invoice",
+    touches=Touches.RECORD,
     arguments=(INVOICE, SUPPLIER),
     bindings=ArgumentBindings(resource="invoice", subject="supplier"),
     irreversible=True,
@@ -155,6 +159,7 @@ change_account = Capability(
     domain="payables",
     summary="Change where a supplier is paid",
     risk_tier=RiskTier.R5_PROHIBITED,
+    touches=Touches.RECORD,
     arguments=(SUPPLIER,),
     bindings=ArgumentBindings(resource="supplier"),
 )
@@ -223,13 +228,18 @@ class LedgerFacts:
     """Is this an invoice of this supplier with something left to pay?"""
 
     names = frozenset({"invoice.open"})
+    covers_amount = names
 
     def fetch(self, request: FactRequest) -> Fact | None:
         invoice = ledger.find(request.resource, request.subject)
         if invoice is None:
             return None
         return answer(
-            request, holds=invoice.open > 0, source="ledger", ref=f"invoice/{request.resource}"
+            request, source="ledger", ref=f"invoice/{request.resource}",
+            holds=(
+                request.currency == "USD" and request.amount is not None
+                and 0 < request.amount <= invoice.open
+            ),
         )
 
 
@@ -248,6 +258,8 @@ def build() -> AppSpec:
     who, why = clerk("clerk-1"), "internal_operations"
     return AppSpec(
         name="payables",
+        tenants=frozenset({"example-company"}),
+        version="1.0.0",
         profile=load_profile("general"),
         use_case=UseCase(
             id="AI-20",
@@ -264,6 +276,39 @@ def build() -> AppSpec:
             Sample("invoice.recall_payment", PAID, who, why, "SUP-10"),
         ),
     )
+```
+
+## The threshold depends on the exception
+
+First try 120 dollars without an exception. This payment touches money
+and is irreversible. Either reason alone would require a controller.
+
+```console run
+$ causeway policy simulate --app invoices:build invoice.pay --all-facts | sed -n 1,3p
+REVIEW invoice.pay
+reason: approval_required: invoice.pay at R3: deterministic part only; signals still to come
+rules: clerk-pays-invoices
+```
+
+For this exercise, add a short exception to the domain pack. The script
+sets a date once when you prepare the file. Never renew it on application start.
+The provider declares `covers_amount` because it checks the exact sum and currency.
+
+```python run
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+path = Path("invoices.json")
+pack = json.loads(path.read_text())
+pack["no_person"] = [{
+    "id": "pilot-1",
+    "capability": "invoice.pay",
+    "owner": "Head of Accounts Payable",
+    "reason": "Pilot for ledger-checked payments with one payment per invoice.",
+    "until": (datetime.now(UTC).date() + timedelta(days=7)).isoformat(),
+}]
+path.write_text(json.dumps(pack, indent=2))
 ```
 
 ## See the threshold
@@ -289,35 +334,34 @@ reason: prohibited_autonomy: an agent may never do this
 small payment.
 
 The never has no sample, so `simulate` wants its arguments and purpose. Leave the sample out on purpose:
-each sample is a call that should work, and `causeway conformance` reports one that no rule allows.
+each sample is a call that should work, and the conformance suite reports one that no rule allows.
 
 `simulate` does not count. It knows nothing of what was paid before, so it cannot show a `Limit`.
 
-## The threshold depends on the undo
+## When a recall is an undo
 
-`compensation_capability` names the action that undoes this one. Suppose you write `irreversible=True`
-instead, because it is quicker:
+A recall request needs its own capability. Here `invoice.recall_payment`
+records the request and its verifier checks that entry. The invoice
+stays paid. Both actions say `irreversible=True`. A controller must
+approve each request, even under the payment exception.
 
-```console run
-$ sed 's/compensation_capability="invoice.recall_payment",.*/irreversible=True,/' invoices.py > no_undo.py
-$ causeway policy simulate --app no_undo:build invoice.pay --all-facts | sed -n 1,3p
-REVIEW invoice.pay
-reason: approval_required: invoice.pay at R3: deterministic part only; signals still to come
-rules: clerk-pays-invoices
-```
+Only declare a `compensation_capability` if the action actually puts
+things back. For this payment that means verifying the money came back.
+[Bind the same subject and identify the payment](../how-it-works/states.md#what-an-undo-changes).
+The guard never calls an undo automatically. The gate cannot tell what
+the bank did. If you declare the request as an undo, the report can say
+“Done, later undone” while the supplier still has the money.
 
-Now a controller must agree to 120 dollars too, and no rule asked for it. The engine sends every
-irreversible action of tier R3 to a person, so `amount_over` changes nothing. Three other things have the
-same effect: a tier of R4, a capability that lists `writes_facts`, and a profile that wants a person for
-every R3 action, as `healthcare` does.
-
-Name an undo only if it works. The platform checks that the capability exists, and the approver sees its
-name. It does not run it for you. Here the recall is itself irreversible, so a controller always agrees to it.
+Here the reconciler can answer yes or no because the verifier looks
+up the key directly. After a timeout prefer the recovered
+[`CapabilityResult`](connect-your-systems.md#reconcilers) if the
+verifier needs a reference or other fields.
 
 ## A threshold can be split
 
 Invoice INV-200 is for 900 dollars. Two payments of 450 are each below 500, and the ledger accepts both,
-because 900 is what is owed. So the threshold needs a limit next to it: one payment for each invoice.
+because 900 is what is owed. So the threshold needs a limit next to it: one payment for each invoice. Remove only the count limit for comparison.
+The mandatory total stays in both versions.
 
 ```python run
 from dataclasses import replace
@@ -335,6 +379,7 @@ def ask(platform, who, key, invoice, amount):
         workload=WorkloadIdentity("payables", "1", "laptop"),
         purpose="internal_operations",
         subject="SUP-10",
+        capabilities=frozenset({"invoice.pay"}),
     )
     arguments = {"invoice": invoice, "supplier": "SUP-10", "amount": amount}
     try:
@@ -344,25 +389,29 @@ def ask(platform, who, key, invoice, amount):
 
 
 app = invoices.build()
-unlimited = replace(invoices.pay_invoice, limits=())
+payment = invoices.pay_invoice
+unlimited = replace(payment, limits=tuple(l for l in payment.limits if l.max_count is None))
 careless = Platform.build(replace(app, capabilities=(unlimited, *app.capabilities[1:])))
-print("without the limit:", ask(careless, "clerk-1", "first half", "INV-200", "450"))
+print("without count cap:", ask(careless, "clerk-1", "first half", "INV-200", "450"))
 print("                  ", ask(careless, "clerk-1", "second half", "INV-200", "450"))
 
 invoices.ledger = invoices.Ledger()
 platform = Platform.build(app)
-print("with the limit:   ", ask(platform, "clerk-1", "first half", "INV-200", "450"))
+print("with count cap:   ", ask(platform, "clerk-1", "first half", "INV-200", "450"))
 print("                  ", ask(platform, "clerk-1", "second half", "INV-200", "450"))
 ```
 
 ```text output
-without the limit: payment/INV-200
+without count cap: payment/INV-200
                    payment/INV-200
-with the limit:    payment/INV-200
+with count cap:    payment/INV-200
                    limit_reached
 ```
 
-The limit per supplier in the same capability catches the other way to split: many small invoices.
+The count limit stops the second half. It still lets the first half
+through. If the pilot must pay only whole invoices, compare the amount
+with the entire outstanding balance in both the fact and the ledger.
+The separate supplier total bounds payments across many invoices.
 
 ## Once per invoice, whoever asks
 
@@ -385,9 +434,9 @@ half, clerk-2: limit_reached
 payments made: 2
 ```
 
-The second line is the first payment's receipt again. The third is a new action, and the fact
+The second line returns the first payment's receipt. The third is a new action, and the fact
 `invoice.open` stops it: the ledger says that nothing is left to pay. In the fourth, 450 dollars are still
-open, and only the limit stops it. Use both:
+open. The count limit stops the payment. Each check covers a different failure.
 
 | | Holds for | Two at the same moment |
 |---|---|---|
@@ -395,15 +444,21 @@ open, and only the limit stops it. Use both:
 | `Limit(LimitScope.RESOURCE, ..., max_count=1)` | Everyone in the tenant, within the window | One runs. The store checks it in the transaction that starts the action |
 | A fact from your records | Everyone, for as long as the record says so | Both may pass. Your handler must check again, as `Ledger.pay` does |
 
-A limit counts what ran and what may have run. It keeps counting after a recall, so paying a recalled
-invoice again waits for the window or needs another way.
+An open payment can also stop a new key on the same invoice in that
+currency. [Check the first payment](operate-and-handle-incidents.md#unknown-outcomes)
+before asking again.
+
+A limit counts what ran and what may have run. A recall request
+neither restores the balance nor frees a place under the limit.
+A verified undo with an amount reduces the payment total. The call
+still counts toward the one payment allowed per invoice.
 
 ## The never
 
 `supplier.change_bank_account` has tier R5 and no handler. That alone is enough: no role, rule or approval
 opens it.
 The pack repeats it under `hard_deny_capabilities`, so that a person who reads only the JSON sees it, and
-`causeway lint` does not report an action that no rule mentions. It needs no verifier and no approver.
+the linter does not report an action that no rule mentions. It needs no verifier and no approver.
 
 Why register something that never runs? The attempt is then on record with a reason, and nobody can
 later register the same name in a lower tier without removing this line.
@@ -412,11 +467,18 @@ later register the same name in a lower tier without removing this line.
 
 ```console run
 $ causeway lint --app invoices:build
-2 files read, 0 errors, 0 warnings, 0 waivers
+invoices.py:118: CWL206 warning: invoice.recall_payment: does 'invoice' mean you change fact 'invoice.open'?
+    fix: Check the handler. If it changes the fact, name it in writes_facts.
+1 files read, 0 errors, 1 warnings, 0 waivers
 $ causeway conformance --app invoices:build | sed -n 3p
-52 controls attacked on 3 capabilities: 52 hold, 0 failed.
+56 controls attacked on 3 capabilities: 56 hold, 0 failed.
 ```
 
-The claims desk in [`skills/evals/base`](../../skills/evals/base/claims_desk/capabilities.py) is a second
-example. There a supervisor decides on every payment, and above 250 dollars the officer must also sign in
-again: a `require` rule with `min_auth_strength` in place of an approval.
+Lint asks about `invoice.open` because it found a verb for writing
+and the word `invoice`. Check the ledger before acting on that warning.
+Recording a request changes only `recalled`.
+If a future capability restores the balance, declare that dependency
+in its `writes_facts` and test the new decision.
+
+[Write a policy pack](write-a-policy-pack.md) explains what happens when
+the exception ends. [All pages](../index.md)

@@ -4,6 +4,15 @@
   "kind": "domain",
   "description": "What staff of Larkfield Bank may do through the agent. Anything not listed is refused.",
   "owns_domains": ["servicing", "payments", "communications", "research", "restricted"],
+  "no_person": [
+    {
+      "id": "W-1",
+      "capability": "dispute.open",
+      "owner": "Head of Disputes",
+      "reason": "Receipt starts the legal clock. Waiting for a manager could cost the customer time. Staff can log only a coded reason on the customer’s own transaction. No money moves and a manager decides any credit.",
+      "until": "2027-06-30"
+    }
+  ],
   "rules": [
     {
       "id": "allow-open-dispute",

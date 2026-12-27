@@ -27,6 +27,7 @@ from apps.patient_access.app import (
     build,
 )
 from apps.patient_access.scenarios import RELEASE_ARGUMENTS
+from tests.protect_support import with_notes
 
 from causeway.adapters.tools import dispatch
 from causeway.authority.signer import HmacSigner
@@ -57,8 +58,8 @@ from causeway.evidence import (
 from causeway.gateway.model_gateway import ModelReply, ModelUnavailable, RunContext
 from causeway.knowledge.memory import MemoryScope
 from causeway.knowledge.retrieval import Chunk
-from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
-from causeway.sdk import Platform
+from causeway.registry.models import ModelCard, ModelCatalog, Validation
+from causeway.sdk import NOBODY, Daily, Nobody, Platform
 from causeway.sdk.platform import offline_catalog
 from causeway.sdk.run import AgentRun
 from causeway.stores import SqliteStore
@@ -71,8 +72,18 @@ BIRTH_DATE = "1971-02-11"
 SIGNER = HmacSigner({"k1": bytes(range(32))}, "k1")
 
 
-def start(platform: Platform, who: Principal = PHYSICIAN, subject: str | None = "PT-1001") -> Any:
-    return platform.begin(principal=who, workload=WORKLOAD, purpose="treatment", subject=subject)
+def start(platform: Platform, *tools: str, subject: str | Nobody = "PT-1001") -> AgentRun:
+    return platform.begin(
+        principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment",
+        capabilities=frozenset(tools), subject=subject,
+    )
+
+
+def release_run(clinic: Platform) -> AgentRun:
+    return clinic.begin(
+        principal=RELEASE_DESK, workload=WORKLOAD, purpose="authorized_disclosure",
+        capabilities=frozenset({RELEASE}), subject="PT-1001",
+    )
 
 
 def ref(platform: Platform, subject: str = "PT-1001") -> str:
@@ -83,15 +94,26 @@ def told(platform: Platform, subject: str = "PT-1001") -> list[tuple[str, str]]:
     return [(e.on_behalf_of, e.kind) for e in history_for(platform.store, ref(platform, subject))]
 
 
+def same_run() -> dict[str, Any]:
+    return dict(
+        workload=WORKLOAD, purpose="treatment", run_id="run_" + "7" * 26,
+        capabilities=frozenset({READ}),
+    )
+
+
 def cleared_for(labels: frozenset[str], **changes: Any) -> Platform:
     """The clinic, with an agent model that may read ``labels`` in clear."""
+    notes = changes.pop("notes", False)
     spec = replace(build(), agent_model="agent", **changes)
+    if notes:
+        spec = with_notes(spec)
     (offline,) = offline_catalog(spec).all()
     agent = ModelCard(
         id="agent",
         version="1",
         provider="test",
-        status=ModelStatus.VALIDATED,
+        validation=Validation("check", 1, "desk", date.min, date.max),
+        serves=frozenset({"agent"}),
         permitted_labels=labels,
         agreements=offline.agreements,
     )
@@ -102,22 +124,26 @@ def cleared_for(labels: frozenset[str], **changes: Any) -> Platform:
 
 
 def test_history_lists_what_a_judge_was_shown_and_what_was_read_from_memory() -> None:
-    clinic = Platform.build(build())
-    run = start(clinic)
+    clinic = Platform.build(with_notes(build()))
+    run = start(clinic, "memory.keep")
     run.ask({"chart": "Marlowe Fennick"}, {"q": Noul("Urgent?")}, labels={"chart": PHI})
     run.remember("note", "Fennick is diabetic", scope=PREFERENCE)
-    start(clinic).recall("note", scope=PREFERENCE)
-    assert told(clinic) == [("dr-okonedo", "shown_to_model"), ("dr-okonedo", "accessed")]
+    start(clinic, READ).recall("note", scope=PREFERENCE)
+    # The guard asks its judge about the write. The write and the read both count.
+    assert told(clinic) == [
+        ("dr-okonedo", "shown_to_model"), ("dr-okonedo", "shown_to_model"),
+        ("dr-okonedo", "accessed"), ("dr-okonedo", "accessed"),
+    ]
     assert told(clinic, "PT-1002") == []
 
 
 def test_history_lists_an_ordinary_model_and_the_judge_the_guard_asks() -> None:
     clinic = Platform.build(build())
-    run = start(clinic)
+    run = start(clinic, SEND)
 
     class Writer:
-        def complete(self, model_id: str, messages: Any) -> ModelReply:
-            return ModelReply("ok")
+        def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
+            return ModelReply("ok", served_by=model_id)
 
     context = RunContext(
         run.run_id, run.tenant, "agent", "treatment", RiskTier.R1_INTERNAL_READ, "PT-1001"
@@ -137,10 +163,10 @@ def test_history_lists_an_ordinary_model_and_the_judge_the_guard_asks() -> None:
 
 def test_history_says_which_model_and_whether_it_answered() -> None:
     clinic = Platform.build(build())
-    run = start(clinic)
+    run = start(clinic, READ)
 
     class Broken:
-        def complete(self, model_id: str, messages: Any) -> ModelReply:
+        def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
             raise ConnectionError("no route")
 
     context = RunContext(
@@ -161,25 +187,22 @@ def test_history_says_which_model_and_whether_it_answered() -> None:
 
 def test_nothing_found_is_not_an_access() -> None:
     clinic = Platform.build(build())
-    run = start(clinic)
+    run = start(clinic, READ)
     assert run.recall("nothing", scope=PREFERENCE) is None
     assert run.retrieve("nothing at all").chunks == ()
     assert told(clinic) == []
 
 
-def test_a_run_about_nobody_that_acted_on_somebody_says_may_have() -> None:
+def test_a_run_about_nobody_cannot_read_or_mark_a_patients_history() -> None:
     clinic = Platform.build(build())
-    run = start(clinic, subject=None)
+    run = start(clinic, READ, subject=NOBODY)
     run.ask({"x": "before"}, {"q": Noul("Fine?")})
-    try:
+    with pytest.raises(PolicyDenied, match="begin with subject=") as refused:
         run.act(READ, {"patient_id": "PT-1001"})
-    except PolicyDenied:
-        pytest.skip("the clinic no longer lets a run about nobody read a chart")
+    assert refused.value.reason_code == "subject_missing"
+    assert told(clinic) == []
     run.ask({"x": "after"}, {"q": Noul("Fine?")})
-    assert told(clinic) == [
-        ("dr-okonedo", "accessed"),
-        ("dr-okonedo", "may_have_been_shown_to_model"),
-    ]
+    assert told(clinic) == []
 
 
 # -- history and reconstruction come from the chain, not from tables or indexes --
@@ -189,10 +212,10 @@ def test_a_run_about_nobody_that_acted_on_somebody_says_may_have() -> None:
 def lived(tmp_path: Path) -> Iterator[tuple[Path, Platform, Any, str]]:
     path = tmp_path / "clinic.db"
     clinic = Platform.build(build(), store=SqliteStore(path), signer=SIGNER)
-    run = start(clinic)
+    run = start(clinic, READ)
     run.act(READ, {"patient_id": "PT-1001"})
     held = anchor(clinic.store, clinic.signer)
-    clinic.store.close()  # type: ignore[attr-defined]
+    clinic.close()
     yield path, clinic, held, run.run_id
 
 
@@ -236,13 +259,14 @@ def test_an_emptied_index_hides_nothing(lived: Any) -> None:
     [
         (NURSE, "PT-1001"),
         (PHYSICIAN, "PT-1002"),
-        (PHYSICIAN, None),
+        (PHYSICIAN, NOBODY),
         (replace(PHYSICIAN, tenant="another-clinic"), "PT-1001"),
     ],
 )
-def test_a_run_id_in_use_is_refused_to_anyone_else(who: Principal, subject: str | None) -> None:
-    clinic = Platform.build(build())
-    asked = {"workload": WORKLOAD, "purpose": "treatment", "run_id": "case-7"}
+def test_a_run_id_in_use_is_refused_to_anyone_else(who: Principal, subject: str | Nobody) -> None:
+    app = build()
+    clinic = Platform.build(replace(app, tenants=app.tenants | {"another-clinic"}))
+    asked = same_run()
     clinic.begin(principal=PHYSICIAN, subject="PT-1001", **asked)
     before = len(clinic.store.events())
     with pytest.raises(ContractViolation, match="in use"):
@@ -256,8 +280,8 @@ def test_two_people_who_ask_at_the_same_moment_do_not_share_a_run(
 ) -> None:
     """The second one looks before the first has written, and finds the id free."""
     clinic = Platform.build(build())
-    asked = {"workload": WORKLOAD, "purpose": "treatment", "run_id": "case-7"}
-    look, looked = clinic.store.events, []
+    asked = same_run()
+    look, looked = clinic._store.events, []
 
     def events_late(**query: Any) -> Any:
         seen = look(**query)
@@ -266,15 +290,16 @@ def test_two_people_who_ask_at_the_same_moment_do_not_share_a_run(
             clinic.begin(principal=PHYSICIAN, subject="PT-1001", **asked)
         return seen
 
-    monkeypatch.setattr(clinic.store, "events", events_late)
+    monkeypatch.setattr(clinic._store, "events", events_late)
     with pytest.raises(ContractViolation, match="in use"):
         clinic.begin(principal=NURSE, subject="PT-1001", **asked)
 
 
 def test_the_id_of_the_platform_is_nobodys_run() -> None:
-    with pytest.raises(ContractViolation):
+    with pytest.raises(ContractViolation, match="turn a key of your own into one with Platform"):
         Platform.build(build()).begin(
-            principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment", run_id=events.PLATFORM
+            principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment",
+            run_id=events.PLATFORM, subject="PT-1001", capabilities=frozenset({READ}),
         )
 
 
@@ -309,7 +334,7 @@ def test_a_handlers_error_is_not_on_the_exception(handler: Any) -> None:
     changed = tuple(replace(c, handler=handler) if c.id == READ else c for c in spec.capabilities)
     clinic = Platform.build(replace(spec, capabilities=changed))
     with pytest.raises((OutcomeUnknown, NotExecuted)) as caught:
-        start(clinic).act(READ, {"patient_id": "PT-1001"})
+        start(clinic, READ).act(READ, {"patient_id": "PT-1001"})
     assert "Fennick" not in _chain(caught.value)
     assert caught.value.__context__ is None
 
@@ -333,15 +358,10 @@ def test_no_other_part_puts_its_error_on_the_exception(
     else:
         kept = clinic.registry.get(RELEASE)
         monkeypatch.setitem(clinic.registry._by_id, RELEASE, replace(kept, preview=_fails))
-    run = clinic.begin(
-        principal=RELEASE_DESK,
-        workload=WORKLOAD,
-        purpose="authorized_disclosure",
-        subject="PT-1001",
-    )
+    run = release_run(clinic)
     with pytest.raises(CausewayError) as caught:
         if part == "broker":
-            start(clinic).act(READ, {"patient_id": "PT-1001"})
+            start(clinic, READ).act(READ, {"patient_id": "PT-1001"})
         else:
             run.act(RELEASE, RELEASE_ARGUMENTS, key="k-1")
     assert not isinstance(caught.value, ApprovalRequired)
@@ -362,7 +382,7 @@ def test_no_other_part_puts_its_error_on_the_exception(
 )
 def test_an_export_header_with_more_in_it_does_not_verify(tamper: Any, tmp_path: Path) -> None:
     clinic = Platform.build(build())
-    start(clinic)
+    start(clinic, READ)
     held = anchor(clinic.store, clinic.signer)
     file = tmp_path / "chain.jsonl"
     export_jsonl(clinic.store, file)
@@ -394,7 +414,7 @@ NOTE = Chunk(
 
 def test_the_caller_cannot_choose_to_see_a_label_the_model_is_not_cleared_for() -> None:
     clinic = Platform.build(replace(build(), knowledge=(NOTE,)))
-    run = start(clinic)
+    run = start(clinic, READ)
     with pytest.raises(PolicyDenied) as refusal:
         run.retrieve("visit relapse", allowed_labels=PHI)
     assert refusal.value.reason_code == "label_not_cleared"
@@ -403,14 +423,14 @@ def test_the_caller_cannot_choose_to_see_a_label_the_model_is_not_cleared_for() 
 
 
 def test_clear_text_from_a_document_marks_the_run_and_what_it_writes_down() -> None:
-    clinic = cleared_for(PHI, knowledge=(NOTE,))
-    run = start(clinic)
+    clinic = cleared_for(PHI, knowledge=(NOTE,), notes=True)
+    run = start(clinic, "memory.keep")
     (hit,) = run.retrieve("visit relapse", allowed_labels=PHI).chunks
     assert clinic.store.add_run_labels(run.run_id, frozenset()) == PHI
     # In its own words, too: the vault cannot know them, and the mark does not need to.
     for text in (hit.text, "the patient had a relapse"):
         assert run.remember("handoff", text, scope=PREFERENCE).labels == PHI
-        other = start(clinic, subject="PT-1002")
+        other = start(clinic, READ, subject="PT-1002")
         assert other.recall("handoff", scope=PREFERENCE) is None
 
 
@@ -431,7 +451,7 @@ def test_a_document_read_in_clear_does_not_reach_a_model_that_may_not_see_it() -
         [replace(offline, permitted_labels=frozenset()), catalog.get("agent")]
     )
     clinic.models._judge = Judge()
-    run = start(clinic)
+    run = start(clinic, READ)
     (hit,) = run.retrieve("visit relapse", allowed_labels=PHI).chunks
     with pytest.raises(CausewayError):
         run.ask({"note": hit.text}, {"q": Noul("Urgent?")})
@@ -444,12 +464,7 @@ def test_a_document_read_in_clear_does_not_reach_a_model_that_may_not_see_it() -
 @pytest.fixture
 def waiting() -> tuple[Platform, AgentRun, ApprovalRequired]:
     clinic = Platform.build(build())
-    run = clinic.begin(
-        principal=RELEASE_DESK,
-        workload=WORKLOAD,
-        purpose="authorized_disclosure",
-        subject="PT-1001",
-    )
+    run = release_run(clinic)
     with pytest.raises(ApprovalRequired) as pause:
         run.act(RELEASE, RELEASE_ARGUMENTS, key="k-1")
     return clinic, run, pause.value
@@ -525,8 +540,8 @@ def _said(answer: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_two_hundred_guesses_at_a_withheld_medication_teach_nothing() -> None:
-    clinic = Platform.build(build())
-    run = start(clinic, subject="PT-1002")
+    clinic = Platform.build(replace(build(), daily=Daily(runs=201)))
+    run = start(clinic, "chart.read_part2_record", subject="PT-1002")
     seen = dispatch(run, "chart_read_part2_record", {"patient_id": "PT-1002"}, "1")["output"]
     assert seen["part2_medications"] == "[withheld]"
     drugs = ["Examplin", "Samplestat", "Dormivane", "Placidon", "Calmazole"]
@@ -537,7 +552,7 @@ def test_two_hundred_guesses_at_a_withheld_medication_teach_nothing() -> None:
     assert len(guesses) == 200 and "Placidon 8 mg, daily" in guesses
     answers = []
     for number, guess in enumerate(guesses):
-        run = start(clinic, subject="PT-1002")
+        run = start(clinic, "chart.read_part2_record", SEND, subject="PT-1002")
         dispatch(run, "chart_read_part2_record", {"patient_id": "PT-1002"}, "1")
         sent = dispatch(
             run, "patient_send_portal_message", _message(guess, "PT-1002"), f"m{number}"
@@ -551,7 +566,7 @@ def test_two_hundred_guesses_at_a_withheld_medication_teach_nothing() -> None:
 
 def test_no_birth_date_can_be_found_with_notes() -> None:
     clinic = Platform.build(build())
-    run = start(clinic)
+    run = start(clinic, READ)
     token = run.act(READ, {"patient_id": "PT-1001", "fields": ["date_of_birth"]}).output[
         "date_of_birth"
     ]
@@ -573,7 +588,7 @@ def test_no_birth_date_can_be_found_with_notes() -> None:
 def test_the_token_of_a_note_cannot_be_compared_with_the_token_of_a_value() -> None:
     """In a marked run every note comes back as a token. Equal tokens would be a yes."""
     clinic = Platform.build(build())
-    run = start(clinic)
+    run = start(clinic, READ)
     token = run.act(READ, {"patient_id": "PT-1001", "fields": ["date_of_birth"]}).output[
         "date_of_birth"
     ]
@@ -586,16 +601,16 @@ def test_the_token_of_a_note_cannot_be_compared_with_the_token_of_a_value() -> N
 
 def test_a_model_does_not_get_its_own_right_guess_back_as_a_token() -> None:
     clinic = Platform.build(build())
-    run = start(clinic)
+    run = start(clinic, READ)
     run.act(READ, {"patient_id": "PT-1001", "fields": ["date_of_birth"]})
     (offline,) = clinic.models._catalog.all()
     clinic.models._catalog = ModelCatalog([replace(offline, permitted_labels=frozenset())])
     sent: list[Any] = []
 
     class Writer:
-        def complete(self, model_id: str, messages: Any) -> ModelReply:
+        def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
             sent.append(messages)
-            return ModelReply("ok")
+            return ModelReply("ok", served_by=model_id)
 
     context = RunContext(
         run.run_id, run.tenant, "agent", "treatment", RiskTier.R1_INTERNAL_READ, "PT-1001"
@@ -617,7 +632,7 @@ def test_a_guess_does_not_raise_the_mark_of_the_run() -> None:
     clinic = Platform.build(build())
     marks = []
     for text in ("Born 1971-02-11?", "Born 1980-01-01?"):
-        run = start(clinic)
+        run = start(clinic, READ, SEND)
         run.act(READ, {"patient_id": "PT-1001", "fields": ["date_of_birth"]})
         dispatch(run, "patient_send_portal_message", _message(text), "m1")
         marks.append(clinic.store.add_run_labels(run.run_id, frozenset()))
@@ -642,8 +657,8 @@ def shows_but_does_not_send() -> Platform:
 def test_a_value_shown_in_clear_still_cannot_leave() -> None:
     clinic = shows_but_does_not_send()
     with pytest.raises(ApprovalRequired):  # the same message, from a run that read nothing
-        start(clinic).act(SEND, _message("in other words"), key="m0")
-    run = start(clinic)
+        start(clinic, SEND).act(SEND, _message("in other words"), key="m0")
+    run = start(clinic, READ, SEND)
     name = str(run.act(READ, {"patient_id": "PT-1001"}).output["name"])
     assert name == "Marlowe Fennick"
     for key, body in (("m1", f"Dear {name}"), ("m2", "in other words")):
@@ -655,7 +670,7 @@ def test_a_value_shown_in_clear_still_cannot_leave() -> None:
 def test_a_value_learned_after_its_text_was_read_marks_the_run() -> None:
     """The agent has read the name in a plain field. Only later is it known as protected."""
     clinic = Platform.build(build())
-    run = start(clinic)
+    run = start(clinic, READ)
     vault = clinic.guard.vault(run.run_id)
     vault.view({"list": "next: Marlowe Fennick, 9:00"}, {})
     assert clinic.store.add_run_labels(run.run_id, frozenset()) == frozenset()
@@ -666,7 +681,7 @@ def test_a_value_learned_after_its_text_was_read_marks_the_run() -> None:
 @pytest.mark.parametrize("reader", ["parent", "child"])
 def test_a_run_and_what_it_starts_are_one_reader(reader: str) -> None:
     clinic = shows_but_does_not_send()
-    parent = start(clinic)
+    parent = start(clinic, READ, SEND)
     child = parent.spawn(capabilities=frozenset({READ, SEND}))
     first, second = (parent, child) if reader == "parent" else (child, parent)
     name = str(first.act(READ, {"patient_id": "PT-1001"}).output["name"])

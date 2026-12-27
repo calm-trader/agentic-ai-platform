@@ -8,10 +8,12 @@ impact = "high-impact"
 review_by = 2027-06-30
 profile = "government"
 purposes = ["eligibility_determination", "continuing_review", "claimant_service", "disclosure_routine_use", "disclosure_with_consent"]
+words = "Claimants receive a standard request for missing evidence or a notice read by a deciding official. A privacy officer checks each outside disclosure."
 people_affected = "People who ask for or live on household support, and their families. They can lose money they need for food and rent. Here that is four invented claimants. In an agency it is everyone in the program."
 
 [[capabilities]]
 id = "case.read"
+touches = ["nothing"]
 does = "Show a caseworker what one case says. A contact agent gets the status only"
 tier = 1
 why_this_tier = "Read only. Protected values reach the agent as tokens."
@@ -23,18 +25,20 @@ undo = "changes nothing"
 
 [[capabilities]]
 id = "evidence.request"
+touches = ["message"]
 does = "Send the standard letter that asks for missing evidence"
-tier = 2
+tier = 3
 why_this_tier = "Fixed text that takes nothing away, at most 3 in 30 days. A letter that was sent stays sent."
 subject = "claimant_id"
 labels = ["privacy_act_record"]
 facts = ["ai_use_authorized", "case_belongs_to_claimant", "privacy_act_statement_current"]
 approved_by = ["casework_supervisor"]
-asked_when = "only when the supervisor models are worried or the action looks unusual"
+asked_when = "after the waiver ends or a separate control requires review"
 undo = "cannot be undone"
 
 [[capabilities]]
 id = "determination.draft"
+touches = ["record"]
 does = "File a draft decision and its notice for a person to read"
 tier = 2
 why_this_tier = "It decides nothing, and it can be taken back."
@@ -46,6 +50,7 @@ undo = "determination.withdraw_draft"
 
 [[capabilities]]
 id = "determination.withdraw_draft"
+touches = ["record"]
 does = "Take back a draft that was not sent. It stays in the file, marked"
 tier = 2
 why_this_tier = "Nobody outside has seen the draft. A new draft puts it back."
@@ -57,17 +62,19 @@ undo = "determination.draft"
 
 [[capabilities]]
 id = "determination.issue_adverse"
+touches = ["message", "right"]
 does = "Send the notice that denies, reduces or ends a benefit"
 tier = 3
 why_this_tier = "Somebody loses money. An appeal can correct it but does not undo the months without it."
 subject = "claimant_id"
 labels = ["privacy_act_record"]
-facts = ["ai_use_authorized", "notice_is_current", "notice_gives_advance_time", "notice_states_reasons", "notice_states_appeal_rights", "match_independently_verified", "match_contest_period_closed"]
+facts = ["ai_use_authorized", "notice_is_current", "notice_gives_advance_time", "notice_states_reasons", "notice_states_appeal_rights", "no_match_used", "match_independently_verified", "match_contest_period_closed"]
 approved_by = ["deciding_official"]
 undo = "cannot be undone"
 
 [[capabilities]]
 id = "record.release"
+touches = ["message"]
 does = "Send part of a record to a party outside the bureau"
 tier = 3
 why_this_tier = "Personal data leaves the bureau and does not come back."
@@ -79,6 +86,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "benefit.terminate"
+touches = ["right"]
 does = "Stop payments at once"
 tier = 5
 why_this_tier = "Nobody loses a benefit without notice, and never by an agent."
@@ -119,5 +127,5 @@ stopped_by = "people:the deciding official. The word check in the code is only a
 [[exceptions]]
 capability = "evidence.request"
 version = "1.0.0"
-rule = "CWL203"
+rule = "no_person"
 acknowledged_by = "Director of Casework Operations"

@@ -115,3 +115,48 @@ def test_a_tampered_record_is_an_error_and_nothing_else(text: str) -> None:
 
 def test_the_form_is_plain_json() -> None:
     assert json.loads(codec.dumps(Decimal("1.5"))) == {"$decimal": "1.5"}
+
+
+def test_only_output_names_mark_old_tags() -> None:
+    from dataclasses import replace
+
+    from causeway.contracts.store import undo_states
+    from test_undo import action, back
+
+    old = replace(action(1, "", reference="previous"), output_names=None)
+    body = codec.dumps(old)
+    assert "legacy_tags" not in body
+    restored = codec.loads(body, ActionRecord)
+    assert undo_states([restored, back(2, "previous")])["1"] == "unclear"
+
+
+def test_stored_form() -> None:
+    """Pin the SQL, wire fields, enum values, encoder and comparison tags to a version."""
+    import hashlib
+    import inspect
+    from dataclasses import fields, is_dataclass
+
+    from causeway.authority.signer import keyed_tag
+    from causeway.contracts.action import resource_key
+    from causeway.contracts.identity import party_key, person_key, subject_key
+    from causeway.contracts.limits import limit_key
+    from causeway.evidence import events
+    from causeway.stores import _rules, _sql
+
+    records = {
+        name: [(f.name, str(f.type), dict(f.metadata)) for f in fields(kind)]
+        if is_dataclass(kind) else [(e.name, e.value) for e in kind]
+        for name, kind in codec.STORABLE.items()
+    }
+    tags = [inspect.getsource(f) for f in (
+        codec._encode, _rules.review_scope, resource_key, party_key, subject_key, keyed_tag,
+        events.subject_ref, events.tag_key_check, events.page_tag,
+        events.party_tag, events.resource_tag, events.undo_tag,
+        limit_key, person_key, _sql.SqlStore._principal_tag,
+    )]
+    body = json.dumps([_sql.SCHEMA, records, tags], sort_keys=True)
+    found = hashlib.sha256(body.encode()).hexdigest()
+    assert _sql.STORED_FORMS.get(_sql.SCHEMA_VERSION) == found, (
+        f"stored form: changed: raise SCHEMA_VERSION and append {found} "
+        "under the new version in STORED_FORMS. Older stores will be refused."
+    )

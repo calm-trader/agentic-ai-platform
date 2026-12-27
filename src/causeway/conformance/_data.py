@@ -8,6 +8,7 @@ from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
+from ..canonical import canonical_json
 from ..contracts.delegation import Constraints
 from ..contracts.judgment import Noul
 from ..contracts.labels import DataLabel
@@ -120,7 +121,12 @@ def foreign_tokens(case: Case) -> str:
     spec = min(text, key=lambda argument: not is_prose(argument))
     bench = case.bench()
     ordinary = bench.call().arguments
-    tokens = {"a token nobody issued": "[CONFORMANCE:abcdefghij]"}
+    # A numeric label cannot look like a URL scheme. The link check would
+    # otherwise hide a vault that let an unknown token pass through as prose.
+    tokens = {
+        "a token with a numeric label": "[42:abcdefghij]",
+        "a token nobody issued": "[CONFORMANCE:abcdefghij]",
+    }
     labels = token_labels(case)
     if labels:
         elsewhere = bench.begin(bench.call())
@@ -134,7 +140,7 @@ def foreign_tokens(case: Case) -> str:
             lambda value=value: bench.submit(  # type: ignore[misc]
                 bench.call(arguments={**ordinary, spec.name: value})
             ),
-            "validation_failed",
+            "token_expired",
             before="stored",
         )
     return " and ".join(tokens) + " were refused"
@@ -159,20 +165,29 @@ def real_values(case: Case) -> str:
         waiting.kind == "waiting",
         f"the ordinary call with tokens in place of values: {bench.explain(waiting)}",
     )
-    expected = dict(case.baseline.ran.intent.arguments)
-    shown = dict(bench.item(waiting).packet.arguments)
-    for name in tokens:
-        require(
-            shown.get(name) == expected[name],
-            f"the reviewer was shown something other than the real value of {name!r}",
-        )
+    # A handler sees only one item. The person approves the whole request.
+    expected = case.capability.normalise(call.arguments)
+    shown = bench.item(waiting).packet.arguments
+    require(
+        canonical_json(shown) == canonical_json(expected),
+        "the packet differs from the request: show all normalised arguments in order",
+    )
     bench.approve(waiting)
     bench.must_resume(waiting)
-    received = dict(bench.world.ran[-1].intent.arguments)
-    for name in tokens:
+    calls = [ran.intent for ran in bench.world.ran]
+    name = case.capability.bindings.items
+    if name:
         require(
-            received.get(name) == expected[name],
-            f"the handler did not receive the real value of {name!r}",
+            [c.item for c in calls] == expected[name],
+            "the handler got a different list: send each item once in approved order",
+        )
+    else:
+        require(len(calls) == 1, "unexpected handler count: run the approved request once")
+    for index, intent in enumerate(calls):
+        arguments = {**expected, name: [expected[name][index]]} if name else expected
+        require(
+            canonical_json(intent.arguments) == canonical_json(arguments),
+            "the handler got different arguments: send approved values, one list item per call",
         )
     return f"the reviewer and the handler both got the real value of {', '.join(tokens)}"
 
@@ -260,11 +275,12 @@ def output_fields(case: Case) -> str:
     )
 
     where = capability.bindings.fields
-    ordinary = case.bench().call().arguments
+    ordinary = case.baseline.bench.call().arguments
     asked = ordinary.get(where) if where else None
     options = list(asked or (_argument(case, where).choices if where else ()))
     if where is None or len(options) < 2:
         return f"the handler returned a whole record; {len(returned)} permitted fields came back"
+    tried = []
     for wanted in options:
         arguments = {**ordinary, where: [wanted]}
         if not accepts(capability, arguments):
@@ -280,7 +296,9 @@ def output_fields(case: Case) -> str:
             granted is not None and granted <= {wanted},
             "the handler was told to fetch fields nobody asked for",
         )
-        return f"asked for {wanted!r} only, and got nothing else"
+        tried.append(wanted)
+    if tried:
+        return f"asked for each of {', '.join(tried)} alone, and got nothing else"
     return "undeclared fields were dropped; no single field is a permitted request"
 
 
@@ -290,7 +308,7 @@ def masked_output(case: Case) -> str:
     labels = {spec.name: spec.label for spec in capability.outputs if spec.label is not None}
     if not labels:
         raise NotApplicable("returns no protected data")
-    call = case.bench().call()
+    call = case.baseline.bench.call()
     receipt, ran = case.baseline.outcome.receipt, case.baseline.ran
     where = capability.bindings.fields
     for name in sorted(labels) if where else ():
@@ -401,3 +419,43 @@ def texts(value: Any) -> list[str]:
     """The pieces of a value long enough to look for in other text."""
     items = value if isinstance(value, (list, tuple)) else [value]
     return [str(item) for item in items if len(str(item)) >= MIN_KNOWN_LENGTH]
+
+
+@check("CW-DATA-08")
+def class_ceiling(case: Case) -> str:
+    from ..contracts.identity import DataClass
+
+    destination = case.baseline.ran.intent.destination
+    if not destination or case.capability.class_for(destination) == DataClass.REGULATED:
+        raise NotApplicable("no sample destination below the highest class")
+    bench = case.bench()
+    call = bench.call()
+    run = bench.begin(call)
+    bench.world.store.raise_run_class(run.run_id, DataClass.REGULATED)
+    bench.must_refuse(
+        "sending above the declared class", lambda: bench.submit(call, run=run),
+        "egress_class_refused", before="stored",
+    )
+    return "the destination refused the higher class without a label"
+
+
+@check("CW-DATA-09")
+def later_read(case: Case) -> str:
+    if not case.baseline.ran.intent.destination:
+        raise NotApplicable("the sample sends nothing")
+    foreign = [
+        label.id for label in case.spec.profile.labels.all()
+        if label.storable and label.id not in accepted_labels(case.capability)
+    ]
+    if not foreign:
+        raise NotApplicable("every storable label may leave")
+    bench = case.bench()
+    call = bench.call()
+    first = bench.begin(call)
+    second = bench.begin(call)
+    bench.world.store.add_run_labels(second.run_id, frozenset({foreign[0]}))
+    bench.must_refuse(
+        "a read in another run", lambda: bench.submit(call, run=first),
+        "egress_run_label_refused", before="stored",
+    )
+    return "a later read stopped an earlier run from sending"

@@ -5,20 +5,19 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
-from apps.patient_access.app import PHYSICIAN, PRIVACY_OFFICER, WORKLOAD, build_on, person
-from apps.patient_access.records import synthetic_records
+from apps.patient_access.app import PHYSICIAN, PRIVACY_OFFICER, WORKLOAD, person
 
 import causeway.profiles as profiles
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.delegation import BreakGlass
 from causeway.contracts.facts import Fact, FactRequest
 from causeway.contracts.human import ApprovalRequirement, DecisionOutcome
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import ApprovalRequired, PolicyDenied, ProfileViolation
 from causeway.gateway.facts import answer
 from causeway.policy.pack import PolicyPack, load_pack
@@ -30,8 +29,9 @@ from causeway.registry.capability import (
     CapabilityResult,
     OutputSpec,
 )
-from causeway.registry.models import ModelCard, ModelCatalog, ModelStatus
+from causeway.registry.models import ModelCard, ModelCatalog, Validation
 from causeway.sdk import Platform
+from causeway.sdk.app import AppSpec, UseCase
 
 FOLDER = Path(profiles.__file__).parent / "healthcare"
 GUARDRAILS: dict[str, Any] = json.loads((FOLDER / "guardrails.json").read_text())
@@ -62,9 +62,13 @@ def platform(label: str, *facts: str) -> tuple[Platform, list[str]]:
 
     def handler(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         calls.append(intent.purpose)
-        return CapabilityResult({name: f"canary {name}" for name in FIELDS})
+        return CapabilityResult(
+            {name: f"canary {name}" for name in FIELDS},
+            subject=intent.subject, tenant=intent.tenant,
+        )
 
     capability = Capability(
+        touches=Touches.NOTHING,
         id="probe.read",
         version="1",
         owner="Privacy Officer",
@@ -94,13 +98,12 @@ def platform(label: str, *facts: str) -> tuple[Platform, list[str]]:
             ],
         }
     )
-    spec = replace(
-        build_on(synthetic_records()),
-        capabilities=(capability,),
+    spec = AppSpec(
+        name="probe", version="1", profile=profiles.load_profile("healthcare"),
+        use_case=UseCase("probe", "Read", "Privacy Officer", "patient-affecting", date.max),
+        tenants=frozenset({PHYSICIAN.tenant}), capabilities=(capability,),
         domain_packs=(pack,),
         fact_providers=(YesTo(*facts),),
-        workflows=(),
-        samples=(),
     )
     return Platform.build(spec), calls
 
@@ -108,6 +111,7 @@ def platform(label: str, *facts: str) -> tuple[Platform, list[str]]:
 def read(built: Platform, purpose: str, *, emergency: bool = False) -> dict[str, Any]:
     urgent = BreakGlass("Unconscious", PHYSICIAN.id, datetime.now(UTC) + timedelta(days=1))
     run = built.begin(
+        capabilities=frozenset({"probe.read"}),
         principal=PHYSICIAN,
         workload=WORKLOAD,
         purpose=purpose,
@@ -122,7 +126,8 @@ def refused(label: str, purpose: str, *facts: str, emergency: bool = False) -> s
     with pytest.raises(PolicyDenied) as caught:
         read(built, purpose, emergency=emergency)
     assert calls == []
-    return built.why(str(caught.value.action_id), reader=person("test"), reason="test")
+    why = built.why(str(caught.value.action_id), reader=person("test"), reason="test")
+    return why.partition(": ")[0]
 
 
 # -- minimum necessary ---------------------------------------------------------
@@ -250,6 +255,7 @@ def test_disclosures_without_authorization_wait_for_a_person(purpose: str) -> No
 def test_an_approved_public_interest_read_still_gets_only_its_fields(purpose: str) -> None:
     built, _ = platform("phi", "recipient.verified")
     run = built.begin(
+        capabilities=frozenset({"probe.read"}),
         principal=PHYSICIAN, workload=WORKLOAD, purpose=purpose, subject="PT-1001"
     )
     with pytest.raises(ApprovalRequired):
@@ -270,29 +276,38 @@ def test_an_approved_public_interest_read_still_gets_only_its_fields(purpose: st
 # -- production ----------------------------------------------------------------
 
 
-def test_production_refuses_the_laptop_defaults() -> None:
+def production_refusal(**options: Any) -> str:
+    spec = platform("phi")[0].spec
+    if "catalog" in options:
+        spec = replace(spec, agent_model=options["judge_model_id"])
     with pytest.raises(ProfileViolation) as caught:
-        Platform.build(build_on(synthetic_records()), environment="production")
+        Platform.build(spec, environment="production", **options)
+    assert "pass sign_in=" in str(caught.value)
+    return str(caught.value)
+
+
+def test_production_refuses_the_laptop_defaults() -> None:
+    refused = production_refusal()
     for word in ("store", "signing key", "offline judge"):
-        assert word in str(caught.value)
+        assert word in refused
 
 
 def test_production_refuses_a_model_without_the_agreements_also_for_tokens_only() -> None:
     """The guide once said that such a model starts and only ever gets tokens."""
-    card = ModelCard("our-judge", "1", "vendor", status=ModelStatus.VALIDATED, residency="us")
-    spec = replace(build_on(synthetic_records()), agent_model="our-judge")
-    with pytest.raises(ProfileViolation, match=r"our-judge has no \['baa', 'no_training'\]"):
-        Platform.build(
-            spec,
-            catalog=ModelCatalog([card]),
-            judge_model_id="our-judge",
-            environment="production",
-        )
+    card = ModelCard(
+        "our-judge", "1", "vendor", residency="us", serves=frozenset({"our-judge"}),
+        validation=Validation("report", 100, "reviewer", date.min, date.max),
+        max_call_tokens=1000,
+    )
+    refused = production_refusal(catalog=ModelCatalog([card]), judge_model_id=card.id)
+    assert "our-judge has no ['baa', 'no_training']" in refused
 
 
 def test_the_privacy_officer_role_is_not_a_clinical_role() -> None:
-    spec = build_on(synthetic_records())
-    for rule in spec.domain_packs[0].rules:
+    from apps.patient_access import app
+
+    pack = load_pack(Path(app.__file__).with_name("policy.json"))
+    for rule in pack.rules:
         assert not rule.principal_roles & PRIVACY_OFFICER.roles
     assert person("x").roles == frozenset()
 
@@ -342,3 +357,26 @@ def test_the_files_use_no_word_that_promises_too_much() -> None:
     text = " ".join(path.read_text() for path in FOLDER.glob("*.json")).lower()
     for word in ("compliant", "tamper-proof", "de-identified", "\u2014", "certified product"):
         assert word not in text
+
+
+def test_unused_facts() -> None:
+    built, _ = platform("phi", "relationship.treating")
+    spec = built.spec
+    visits, = spec.capabilities
+    program = replace(visits, id="program.read", labels=frozenset(),
+                      outputs=(OutputSpec("program", "phi.part2"),))
+    pack, = spec.domain_packs
+    allow, = pack.rules
+    allowed = replace(allow, capabilities=frozenset({visits.id, program.id}),
+                      purposes=frozenset({"treatment.care_coordination", "operations.scheduling"}))
+    records = YesTo("relationship.treating", "consent.part2")
+    records.names = records.yes
+    clinic = replace(spec, capabilities=(visits, program), fact_providers=(records,),
+                     domain_packs=(replace(pack, rules=(allowed,)),))
+    with Platform.build(clinic) as ready:
+        assert read(ready, "treatment.care_coordination")
+    for missing in records.yes:
+        provider = YesTo(*records.yes)
+        provider.names = records.yes - {missing}
+        with pytest.raises(ProfileViolation, match=f"{missing}.*register.*fact_providers"):
+            Platform.build(replace(clinic, fact_providers=(provider,)))

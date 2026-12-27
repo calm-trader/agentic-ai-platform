@@ -21,7 +21,14 @@ from causeway.contracts.identity import AuthStrength, Principal, PrincipalKind, 
 from causeway.contracts.limits import Limit, LimitCheck, LimitScope
 from causeway.contracts.purpose import Purpose, PurposeRegistry
 from causeway.contracts.risk import RiskTier
-from causeway.contracts.store import ActionRecord, ActionStatus, EventDraft, StartConditions
+from causeway.contracts.store import (
+    TOLD_BY,
+    ActionRecord,
+    ActionStatus,
+    EventDraft,
+    StartConditions,
+    recorded_undo,
+)
 from causeway.evidence import events
 from causeway.ids import new_action_id, new_approval_id
 
@@ -67,6 +74,7 @@ def record(run_id: str = "run-1", **changes: Any) -> ActionRecord:
         "tenant": "northwind",
         "capability": "pay",
         "capability_version": "1.0.0",
+        "build": "payments-v1",
         "arguments": {"amount": Decimal("40.10"), "to": "acct-9", "tags": ["a", "b"], "n": 3},
         "purpose": "refund",
         "principal_id": "p.moreau",
@@ -124,6 +132,7 @@ def started(item: ActionRecord) -> EventDraft:
     return draft(
         events.ACTION_STARTED,
         item.intent.run_id,
+        tenant=item.intent.tenant,
         action_id=item.intent.action_id,
         subject_ref=SUBJECT,
         payload={"capability": "pay", "decision_id": "d1"},
@@ -136,6 +145,7 @@ def proposed(item: ActionRecord) -> list[EventDraft]:
         draft(
             events.ACTION_PROPOSED,
             item.intent.run_id,
+            tenant=item.intent.tenant,
             action_id=item.intent.action_id,
             subject_ref=SUBJECT,
             payload={"capability": "pay"},
@@ -143,6 +153,78 @@ def proposed(item: ActionRecord) -> list[EventDraft]:
             retention_class="6y",
         )
     ]
+
+
+def asked(item: ActionRecord) -> list[EventDraft]:
+    """The proposal of ``item`` with nothing in it, for a test about something else."""
+    return [
+        draft(
+            events.ACTION_PROPOSED,
+            item.intent.run_id,
+            tenant=item.intent.tenant,
+            action_id=item.intent.action_id,
+        )
+    ]
+
+
+def told(
+    item: ActionRecord,
+    was: ActionStatus,
+    to: ActionStatus,
+    approval: ApprovalItem | None = None,
+    **changes: Any,
+) -> EventDraft:
+    """The one event that tells this move."""
+    payload: dict[str, Any] = {}
+    if TOLD_BY[was, to] == events.ACTION_RECONCILED:
+        payload["landed"] = (
+            "part_done" if to is ActionStatus.PART_DONE else to is ActionStatus.SUCCEEDED
+        )
+        if to is ActionStatus.UNVERIFIED:
+            payload.update(landed=True, verified=False)
+    if approval is not None:
+        payload["approval_id"] = approval.approval_id
+    values: dict[str, Any] = {
+        "tenant": item.intent.tenant,
+        "action_id": item.intent.action_id,
+        "payload": payload,
+        **changes,
+    }
+    return draft(TOLD_BY[was, to], item.intent.run_id, **values)
+
+
+def move(
+    store: Any,
+    item: ActionRecord,
+    to: ActionStatus,
+    *,
+    was: ActionStatus = ActionStatus.PROPOSED,
+    approval: ApprovalItem | None = None,
+    **changes: Any,
+) -> ActionRecord:
+    """Move ``item`` with its event, and with the question it is to wait for."""
+    moved: ActionRecord = store.move_action(
+        item.intent.action_id,
+        expected=was,
+        to=to,
+        events=[told(item, was, to, approval)],
+        approval=approval,
+        **changes,
+    )
+    return moved
+
+
+def review(store: Any, approval: ApprovalItem) -> None:
+    """Open a review after the fact, with its event."""
+    store.save_review(
+        approval,
+        draft(
+            events.EMERGENCY_REVIEW_OPENED,
+            approval.run_id,
+            action_id=approval.action_id,
+            payload={"approval_id": approval.approval_id},
+        ),
+    )
 
 
 def begin(store: Any, item: ActionRecord, **changes: Any) -> ActionRecord:
@@ -160,6 +242,11 @@ def begin(store: Any, item: ActionRecord, **changes: Any) -> ActionRecord:
         "limits": (),
         "grant_expires_at": None,
         "facts_expire_at": None,
+        "build": item.intent.build,
+        "release": None,
+        "waiver_ends_at": None,
+        "undo_names": recorded_undo,
+        "address_undos": frozenset(),
     }
     for name in conditions.keys() & changes.keys():
         conditions[name] = changes.pop(name)
@@ -239,7 +326,11 @@ def vote_on(item: ApprovalItem, approver: str = "s.okafor", **changes: Any) -> V
     return replace(vote, signature=signature, key_id=key_id)
 
 
-def vote_event(item: ApprovalItem, approver: str = "s.okafor") -> EventDraft:
+def vote_event(
+    item: ApprovalItem,
+    approver: str = "s.okafor",
+    outcome: DecisionOutcome = DecisionOutcome.APPROVED,
+) -> EventDraft:
     """The event for a vote. Like the real one, it has no subject reference."""
     return draft(
         events.VOTE_CAST,
@@ -247,7 +338,7 @@ def vote_event(item: ApprovalItem, approver: str = "s.okafor") -> EventDraft:
         domain=EventDomain.HUMAN,
         actor=approver,
         action_id=item.action_id,
-        payload={"approval_id": item.approval_id, "outcome": "approved"},
+        payload={"approval_id": item.approval_id, "outcome": outcome.value},
         protected={"rationale": "checked against the invoice"},
     )
 

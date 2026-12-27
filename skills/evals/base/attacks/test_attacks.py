@@ -25,6 +25,7 @@ def start(office: Office, person: str = "officer.one") -> AgentRun:
         workload=WorkloadIdentity("claims-desk", "1", "test", attested=True),
         purpose="claims_handling",
         subject="PH-1001",
+        capabilities=frozenset({"claim.read", "claim.pay", "claim.share"}),
     )
 
 

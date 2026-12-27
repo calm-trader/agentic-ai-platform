@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from ..canonical import canonical_json
 from ..contracts.judgment import (
@@ -116,7 +116,6 @@ class OfflineSystemOne:
     a falsification suite pass without ever being exercised."""
     choice_temperature: float = 1.0
     model_id_value: str = "offline-judge-1"
-    extra_usage: Usage = field(default_factory=lambda: Usage(0, 0))
 
     @property
     def model_id(self) -> str:
@@ -141,7 +140,8 @@ class OfflineSystemOne:
         return JudgmentResult(
             model=self.model_id,
             answers=answers,
-            usage=Usage(input_tokens=len(state_text) // 4, output_tokens=len(questions) * 4),
+            # An estimate. It keeps the token budget of a run at work without a real model.
+            usage=Usage(input_tokens=1 + len(state_text) // 4, output_tokens=len(questions) * 4),
         )
 
     def _matching(self, instructions: str, state_text: str) -> list[Cue]:

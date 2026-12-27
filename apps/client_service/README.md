@@ -15,7 +15,7 @@ flowchart LR
 
 | Capability | Tier | What must hold |
 |---|---|---|
-| `dispute.open` | R2 | The transaction is the customer's. The account type picks Regulation E or Z, not the agent. |
+| `dispute.open` | R3 | The transaction is the customer's. The account type picks Regulation E or Z, not the agent. |
 | `dispute.provisional_credit` | R3 | An open Regulation E dispute, a dispute manager, 500 at most, one for each dispute, 1,000 for each customer in 30 days. |
 | `payee.set_up` | R3 | The customer signed a request with these exact details, and a second person agrees. |
 | `wire.release` | R4 | A call-back to the payee, a customer instruction, no payment hold, a fresh sign-in, two approvers. Nobody who set up or approved the payee may ask or approve. 50,000 a day for each payee, 75,000 for each customer. |
@@ -33,9 +33,9 @@ PYTHONPATH=src python -m pytest tests/test_app_client_service.py
 `intake.toml` is the page an owner would agree to, `policy_cases.json` is who gets a yes and who
 gets a no, and `attacks/` tries to break the promises. The skills in `skills/` check all three.
 
-`dispute.open` cannot be undone, and it is below tier 3 on purpose, because a customer's notice must
-be recorded at once. The intake lists that as an exception, acknowledged by the (invented) owner for
-version 2 only.
+`dispute.open` cannot be undone. Recording the coded reason starts a clock.
+W-1 waives the usual R3 vote through 30 June 2027. A dispute manager decides after that.
+The waiver covers no payments.
 
 The design intake skill found that version 1 took the customer's statement as free text and nothing
 used it. It was taken out, and the bank's own dispute form holds the customer's words.
@@ -43,6 +43,10 @@ used it. It was taken out, and the bank's own dispute form holds the customer's 
 The stories include a payment split into pieces, one person trying both halves of a wire, two approved wires racing for the last of a limit, and bank details changed after approval.
 
 ## Read this before you copy it
+
+The sample keeps records in memory. A wire instruction is a ceiling per payment.
+It is not a single-use order. Use your payment system to track each real order,
+its remaining amount and its key across restarts.
 
 - FINRA's 2027 oversight report lists keeping agents away from payment and account modification systems as an effective practice. A broker-dealer should start by deleting the two payment capabilities.
 - A registered principal is a person with that registration. A model supervisor in this framework is a critic. It is neither a supervisor nor a principal, and it cannot vote.

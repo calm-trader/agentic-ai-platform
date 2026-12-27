@@ -18,6 +18,7 @@ from .capabilities import (
     RELEASE,
     SEND_MESSAGE,
     capabilities,
+    refill_confirmation,
 )
 from .facts import ClinicFacts, ConsentRegistry
 from .records import ClinicRecords, synthetic_records
@@ -87,7 +88,9 @@ SAMPLES: Final = (
 def build_on(records: ClinicRecords) -> AppSpec:
     """The application over a system of record you hold, for scenarios and tests."""
     return AppSpec(
+        tenants=frozenset({TENANT}),
         name="patient_access",
+        version="1.0.0",
         profile=load_profile("healthcare"),
         use_case=UseCase(
             id="patient-access-desk",
@@ -97,6 +100,7 @@ def build_on(records: ClinicRecords) -> AppSpec:
             review_by=date(2027, 6, 30),
         ),
         capabilities=capabilities(records),
+        statements=(refill_confirmation(records),),
         domain_packs=(load_pack(Path(__file__).with_name("policy.json")),),
         fact_providers=(ConsentRegistry(records), ClinicFacts(records)),
         workflows=(RELEASE_WORKFLOW,),

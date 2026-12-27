@@ -14,7 +14,7 @@ The guard calls it in three steps, cheapest first:
    is complete.
 
 Whatever the engine cannot interpret it denies: an unknown label or purpose, a
-signal that is not a number, a limit on a value the action does not state, a
+signal that is not a number, a missing payment amount, a
 capability whose domain nobody owns.
 """
 
@@ -29,16 +29,18 @@ from enum import StrEnum
 from ..contracts.action import ActionIntent
 from ..contracts.delegation import Constraints, SignedDelegation
 from ..contracts.facts import Fact, FactCondition, FactRequest
-from ..contracts.identity import AuthStrength, Principal
+from ..contracts.identity import AuthStrength, DataClass, Principal, same_subject
 from ..contracts.labels import LabelScheme
 from ..contracts.policy import DecisionTier, Effect, Obligation, PolicyDecision, PublicCode
 from ..contracts.purpose import PurposeRegistry
-from ..contracts.risk import RiskTier
+from ..contracts.risk import RiskTier, Touches
 from ..errors import ConfigurationError
 from ..ids import new_id
 from ..protect import is_prose
 from ..registry.capability import Capability
-from .pack import PackKind, PolicyPack, Rule, RuleEffect, RuleQuery, Thresholds
+from .grounds import Conditional, demands, exceptions, problem, purpose_lines
+from .pack import ASKS, NoPerson, PackKind, PolicyPack, Rule, RuleEffect, RuleQuery, Thresholds
+from .people import needs_person
 
 
 class Reason(StrEnum):
@@ -92,6 +94,30 @@ class Reason(StrEnum):
     GUARDRAIL_MISSING = "guardrail_missing"
     PROMPT_INJECTION_SUSPECTED = "prompt_injection_suspected"
     EGRESS_ABOVE_CLASSIFICATION = "egress_above_classification"
+    UNGROUNDED_EFFECT = "ungrounded_effect"
+    STALE_CODE = "stale_code"
+    WAIVER_ENDED = "waiver_ended"
+    WRONG_RECORD = "wrong_record"
+    GRANT_MISMATCH = "grant_mismatch"
+    EGRESS_CLASS_REFUSED = "egress_class_refused"
+    LINK_NOT_ALLOWED = "link_not_allowed"
+    UNPROVEN_PERSON = "unproven_person"
+    UNKNOWN_TENANT = "unknown_tenant"
+    MODEL_CHANGED = "model_changed"
+    TOO_MANY_ITEMS = "too_many_items"
+    DUPLICATE_ITEM = "duplicate_item"
+    STOPPED_PART_WAY = "stopped_part_way"
+    DAILY_RUNS = "daily_runs"
+    DAILY_TOKENS = "daily_tokens"
+    NO_SUCH_ACTION = "no_such_action"
+    ACTION_OF_ANOTHER = "action_of_another"
+    WRONG_OUTCOME = "wrong_outcome"
+    VALUE_MISSING = "value_missing"
+    VALUE_WRONG_FORM = "value_wrong_form"
+    STALE_SOURCE = "stale_source"
+    NO_SUCH_SOURCE = "no_such_source"
+    SOURCE_NOT_REVIEWED = "source_not_reviewed"
+    REFERENCE_UNRESOLVED = "reference_unresolved"
 
 
 _PUBLIC: Mapping[str, PublicCode] = {
@@ -170,7 +196,8 @@ def released_fields(
 
 
 def fact_request(
-    name: str, intent: ActionIntent, *, fields: frozenset[str], now: datetime
+    name: str, intent: ActionIntent, *, fields: frozenset[str], now: datetime,
+    parent_resource: str | None = None,
 ) -> FactRequest:
     """The one question that answers ``name`` for this action. Only identifiers that
     passed a pattern get in. ``fields`` comes from ``released_fields``.
@@ -188,6 +215,9 @@ def fact_request(
         subject=intent.subject,
         counterparty=intent.destination,
         resource=intent.resource,
+        parent_resource=parent_resource,
+        amount=intent.amount,
+        currency=intent.currency,
         fields=fields,
         labels=intent.labels,
     )
@@ -235,6 +265,7 @@ class _Evaluation:
     obligations: frozenset[Obligation] = frozenset()
     conditions: tuple[FactCondition, ...] = ()
     waived: frozenset[str] = frozenset()
+    waiver: NoPerson | None = None
     permitted_fields: frozenset[str] | None = None
     retention_class: str | None = None
     facts: tuple[Fact, ...] = ()
@@ -243,6 +274,8 @@ class _Evaluation:
     @property
     def signals_wanted(self) -> tuple[str, ...]:
         """What a model must have looked at before this may run."""
+        if self.capability.compiled:
+            return ()
         wanted = []
         if self.capability.risk_tier.has_side_effect:
             wanted.append("injection_probability")
@@ -261,6 +294,8 @@ class PolicyEngine:
         labels: LabelScheme,
         purposes: PurposeRegistry,
         retention_days: Mapping[str, int | None] | None = None,
+        general_facts: frozenset[str] = frozenset(),
+        covers_amount: frozenset[str] = frozenset(),
     ) -> None:
         """Check that the pack uses only labels and purposes that exist.
 
@@ -268,16 +303,18 @@ class PolicyEngine:
         no fixed end. With it, an action under several classes is kept for the
         longest. Without it, two different classes on one action are refused.
         """
+        self._general = general_facts
+        self._covers_amount = covers_amount
         if pack.kind is not PackKind.COMPOSED:
             raise ConfigurationError(
                 f"policy pack {pack.name!r} must go through compose() first; "
                 "on its own it lacks either permissions or tier controls"
             )
-        known_purposes = frozenset(purpose.id for purpose in purposes.all())
+        self._purpose_lines = purpose_lines(purposes)
         for rule in pack.rules:
             unknown = sorted(
                 [f"label {name!r}" for name in rule.labels - labels.ids()]
-                + [f"purpose {name!r}" for name in rule.purposes - known_purposes]
+                + [f"purpose {name!r}" for name in rule.purposes - self._purpose_lines.keys()]
             )
             if (
                 retention_days is not None
@@ -296,12 +333,6 @@ class PolicyEngine:
         self._labels = labels
         self._thresholds = pack.thresholds or Thresholds()
         self._retention_days = dict(retention_days or {})
-        self._purpose_lines = {
-            purpose: frozenset(
-                above for above in known_purposes if purposes.may_narrow(above, purpose)
-            )
-            for purpose in known_purposes
-        }
 
     @property
     def pack(self) -> PolicyPack:
@@ -336,7 +367,7 @@ class PolicyEngine:
         """
         state = self._begin(intent, delegation, capability, authority_at, read)
         try:
-            self._deterministic(state)
+            self._deterministic(state, authority_at)
         except _Denied as denied:
             return self._deny(state, denied, authority_at)
         return None
@@ -351,7 +382,7 @@ class PolicyEngine:
     ) -> tuple[FactCondition, ...]:
         """The facts this action needs, without those a declared emergency skips."""
         rules = self._matching(intent, delegation, capability, read)
-        return _conditions(rules, emergency=delegation.body.break_glass is not None)[0]
+        return demands(rules, emergency=delegation.body.break_glass is not None)[0]
 
     def released_fields(
         self,
@@ -403,7 +434,7 @@ class PolicyEngine:
         """
         state = self._begin(intent, delegation, capability, authority_at, read)
         try:
-            self._deterministic(state)
+            self._deterministic(state, now)
             self._check_facts(state, facts, now)
             if signals is not None:
                 self._check_signals(state, signals)
@@ -448,14 +479,28 @@ class PolicyEngine:
             retold=retold_labels(intent, capability, read),
             amount=intent.amount,
             risk_tier=capability.risk_tier,
+            touches=capability.touches,
         )
         return tuple(rule for rule in self._pack.rules if rule.matches(query))
 
-    def _deterministic(self, state: _Evaluation) -> None:
+    def _deterministic(self, state: _Evaluation, now: datetime) -> None:
         self._check_invariants(state)
         self._apply_rules(state)
         self._check_scope(state)
-        self._collect_obligations(state)
+        self._collect_obligations(state, now)
+        if (
+            Obligation.REQUIRE_HUMAN_APPROVAL not in state.obligations
+            and state.delegation.body.break_glass is None
+        ):
+            allow = next(rule for rule in state.rules if rule.effect is RuleEffect.ALLOW)
+            missing = problem(
+                state.capability, allow, state.conditions, self._general, self._covers_amount,
+                intent=state.intent,
+            )
+            if missing:
+                raise _Denied(
+                    Reason.UNGROUNDED_EFFECT, DecisionTier.L1_CACHED_AUTHORIZATION, missing
+                )
         self._check_identity(state)
 
     def _check_invariants(self, state: _Evaluation) -> None:
@@ -543,7 +588,7 @@ class PolicyEngine:
                 Reason.NO_MATCHING_RULE, level, f"no rule in {self.version} allows this"
             )
 
-        state.conditions, state.waived = _conditions(
+        state.conditions, state.waived = demands(
             state.rules, emergency=state.delegation.body.break_glass is not None
         )
         state.permitted_fields = _permitted(state.rules)
@@ -572,7 +617,7 @@ class PolicyEngine:
         return max(named, key=length)
 
     def _check_scope(self, state: _Evaluation) -> None:
-        """Every bound, whoever set it. A bound on a value nobody stated denies."""
+        """Check each applicable bound, whoever set it."""
         intent, bounds = state.intent, state.constraints
 
         def refuse(reason: Reason, why: str) -> _Denied:
@@ -590,16 +635,23 @@ class PolicyEngine:
                     raise refuse(
                         Reason.SUBJECT_MISSING, "the run is about one subject; none is named"
                     )
-            elif intent.subject != subject:
+            elif not same_subject(subject, intent.subject):
                 raise refuse(Reason.SUBJECT_OUT_OF_SCOPE, "the action is about another subject")
-        if bounds.resources is not None:
+        # Fixed words and reviewed public quotations refer to no record.
+        speech = state.capability.compiled
+        no_action = speech and "action" not in intent.arguments
+        if bounds.resources is not None and not no_action:
             if intent.resource is None:
                 raise refuse(Reason.RESOURCE_MISSING, "resources are limited; none is named")
             if intent.resource not in bounds.resources:
                 raise refuse(Reason.RESOURCE_OUT_OF_SCOPE, "the resource was not delegated")
         if bounds.data_classes is not None:
             classes = {self._labels.get(label).min_class.value for label in state.labels}
-            if not classes:
+            if not classes and speech:
+                # Open slots and quotations are public. Fixed words carry no data.
+                if not no_action or intent.capability == "say.quote":
+                    classes.add(DataClass.PUBLIC.value)
+            elif not classes:
                 raise refuse(Reason.DATA_CLASS_MISSING, "data classes are limited; none is known")
             outside = sorted(classes - bounds.data_classes)
             if outside:
@@ -607,21 +659,27 @@ class PolicyEngine:
 
         amount = intent.amount
         if amount is None:
-            if bounds.max_amount is not None or state.capability.bindings.amount is not None:
+            cap = state.capability
+            if cap.bindings.amount is not None or Touches.MONEY in cap.touches:
                 raise refuse(Reason.AMOUNT_MISSING, "the amount is not stated")
         else:
             # A negative amount passes every ceiling and may move money the other way.
             if not amount.is_finite() or amount < 0:
                 raise refuse(Reason.AMOUNT_INVALID, "not an amount that can be bounded")
-            if bounds.max_amount is not None and amount > bounds.max_amount:
-                raise refuse(Reason.AMOUNT_ABOVE_BOUND, f"above the bound {bounds.max_amount}")
-        if bounds.currencies is not None:
+            if not bounds.permits_amount(amount):
+                raise refuse(Reason.AMOUNT_ABOVE_BOUND, f"above the bound {bounds.max_amount:,}")
+        if bounds.currencies is not None and amount is not None:
             if intent.currency is None:
                 raise refuse(Reason.CURRENCY_MISSING, "the currency is not stated")
             if intent.currency not in bounds.currencies:
                 raise refuse(Reason.CURRENCY_NOT_PERMITTED, "the currency is not permitted")
         if intent.destination is None:
-            if bounds.destinations is not None:
+            # A read or a booking that names no place for text has no channel to bound.
+            # INSIDE names one: a note kept there can be read out again later.
+            cap = state.capability
+            sends = (cap.destinations is not None or cap.bindings.destination
+                     or cap.touches & {Touches.MONEY, Touches.MESSAGE})
+            if bounds.destinations is not None and sends:
                 raise refuse(Reason.DESTINATION_MISSING, "the destination is not stated")
         elif (
             state.capability.destinations is None
@@ -631,10 +689,14 @@ class PolicyEngine:
             # No allowlist means the capability said data never leaves. A run cannot add one.
             raise refuse(Reason.DESTINATION_NOT_ALLOWLISTED, "the destination is not approved")
 
-    def _collect_obligations(self, state: _Evaluation) -> None:
+    def _collect_obligations(self, state: _Evaluation, now: datetime) -> None:
         """Add up what the tier, the labels, the capability and the rules demand."""
         capability = state.capability
         found = set(self._pack.posture_for(capability.risk_tier).obligations)
+        if capability.compiled:
+            found -= ASKS
+            if capability.asks_a_person:
+                found.add(Obligation.REQUIRE_HUMAN_APPROVAL)
         found |= self._labels.obligations(
             state.labels | retold_labels(state.intent, capability, state.read)
         )
@@ -654,7 +716,13 @@ class PolicyEngine:
             # Otherwise an agent could create the fact it relies on next.
             found.add(Obligation.REQUIRE_HUMAN_APPROVAL)
         if capability.irreversible and capability.risk_tier >= RiskTier.R3_CUSTOMER_IMPACT:
-            found |= {Obligation.REQUIRE_HUMAN_APPROVAL, Obligation.EMIT_ENHANCED_EVIDENCE}
+            found.add(Obligation.EMIT_ENHANCED_EVIDENCE)
+        if needs_person(capability):
+            waiver = self._pack.waiver_for(capability)
+            if waiver is not None and now < waiver.ends_at:
+                state.waiver = waiver
+            else:
+                found.add(Obligation.REQUIRE_HUMAN_APPROVAL)
         if capability.risk_tier >= RiskTier.R4_HIGH_CONSEQUENCE:
             found |= {Obligation.REQUIRE_DUAL_CONTROL, Obligation.EMIT_ENHANCED_EVIDENCE}
         if state.delegation.body.break_glass is not None:
@@ -702,31 +770,26 @@ class PolicyEngine:
 
     def _check_facts(self, state: _Evaluation, facts: Mapping[str, Fact], now: datetime) -> None:
         """Every demanded fact must answer this exact question, say yes, and be fresh."""
-        state.facts = tuple(
-            facts[condition.name] for condition in state.conditions if condition.name in facts
-        )
         fields = released_fields(
             state.intent, state.capability, permitted=state.permitted_fields
         )
-        for condition in state.conditions:
-            request = fact_request(condition.name, state.intent, fields=fields, now=now)
-            try:
-                met = condition.met_by(facts.get(condition.name), request)
-            except TypeError:  # a date without a time zone cannot be compared
-                met = False
-            if not met:
-                demanding = [
-                    rule
-                    for rule in state.rules
-                    if any(item.name == condition.name for item in rule.facts)
-                ]
-                raise _Denied(
-                    f"fact_missing:{condition.name}",
-                    DecisionTier.L1_CACHED_AUTHORIZATION,
-                    f"{condition.name} is absent, says no, is stale, or answers something else",
-                    # One silent rule is enough to keep the reason private.
-                    disclose=all(rule.disclose_reason for rule in demanding),
-                )
+        needed = selected(state.conditions, facts, state.intent, fields, now)
+        asked = {c.name for c in (*exceptions(state.conditions), *needed)}
+        state.facts = tuple(facts[name] for name in sorted(asked) if name in facts)
+        unmet = tuple(c for c in needed if not _met(c, facts, state.intent, fields, now))
+        if unmet:
+            name = min(c.name for c in unmet)
+            demanding = [
+                rule for rule in state.rules if any(item.name == name for item in rule.facts)
+            ]
+            raise _Denied(
+                f"fact_missing:{name}",
+                DecisionTier.L1_CACHED_AUTHORIZATION,
+                f"{name} is absent, says no, is stale, or answers something else"
+                + _hint(name, unmet),
+                # One silent rule is enough to keep the reason private.
+                disclose=all(rule.disclose_reason for rule in demanding),
+            )
 
     def _check_signals(self, state: _Evaluation, signals: Mapping[str, float]) -> None:
         """Let model judgment tighten the decision. No branch here loosens anything."""
@@ -789,6 +852,7 @@ class PolicyEngine:
             )
             note = "permitted"
         reason = Reason.APPROVAL_REQUIRED if review else Reason.ALLOWED
+        waiver = None if review else state.waiver
         return replace(
             self._decision(state, now),
             effect=Effect.REVIEW if review else Effect.ALLOW,
@@ -797,6 +861,8 @@ class PolicyEngine:
             public_code=_PUBLIC.get(reason, PublicCode.NOT_PERMITTED),
             explanation=f"{state.capability.id} at {state.capability.risk_tier.label}: {note}",
             obligations=state.obligations,
+            waiver=waiver.id if waiver else None,
+            waiver_ends_at=waiver.ends_at if waiver else None,
         )
 
     def _deny(self, state: _Evaluation, denied: _Denied, now: datetime) -> PolicyDecision:
@@ -854,24 +920,34 @@ def _permitted(rules: tuple[Rule, ...]) -> frozenset[str] | None:
     return frozenset.intersection(*limits) if limits else None
 
 
-def _conditions(
-    rules: tuple[Rule, ...], *, emergency: bool
-) -> tuple[tuple[FactCondition, ...], frozenset[str]]:
-    """Combine the facts matching rules demand, and name those an emergency skips.
+def _met(
+    condition: FactCondition, facts: Mapping[str, Fact], intent: ActionIntent,
+    fields: frozenset[str], now: datetime,
+) -> bool:
+    request = fact_request(condition.name, intent, fields=fields, now=now)
+    try:
+        return condition.met_by(facts.get(condition.name), request)
+    except TypeError:  # A date without a time zone cannot be compared.
+        return False
 
-    Each rule can waive only its own demand. A fact is skipped when *every* rule that
-    demands it lists it as waivable, so a domain pack cannot waive for a guardrail.
-    When rules demand different freshness, the shortest wins.
-    """
-    ages: dict[str, list[timedelta]] = {}
-    skipped: set[str] = set()
-    for rule in rules:
-        for condition in rule.facts:
-            if emergency and condition.name in rule.waivable_facts:
-                skipped.add(condition.name)
-                continue
-            known = ages.setdefault(condition.name, [])
-            if condition.max_age is not None:
-                known.append(condition.max_age)
-    needed = tuple(FactCondition(name, min(ages[name], default=None)) for name in sorted(ages))
-    return needed, frozenset(skipped - set(ages))
+
+def selected(
+    conditions: tuple[FactCondition, ...], facts: Mapping[str, Fact], intent: ActionIntent,
+    fields: frozenset[str], now: datetime,
+) -> tuple[FactCondition, ...]:
+    """Only a fresh yes for this request substitutes for a rule's demands."""
+    confirmed = {c for c in exceptions(conditions) if _met(c, facts, intent, fields, now)}
+    return tuple(
+        c.unless if isinstance(c, Conditional) and c.unless in confirmed else c
+        for c in conditions
+    )
+
+
+def _hint(name: str, needed: tuple[FactCondition, ...]) -> str:
+    choices = set()
+    for fact in needed:
+        if fact.name == name:
+            if not isinstance(fact, Conditional):
+                return ""
+            choices.add(fact.unless.name)
+    return " or have the record confirm " + " and ".join(sorted(choices))

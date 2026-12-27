@@ -108,7 +108,9 @@ def script(platform: Platform):
     return platform
 
 
-RUN = Platform.build(None).begin(principal=None, workload=None, purpose="p")
+RUN = Platform.build(None).begin(
+    principal=None, workload=None, purpose="p", subject="C-7", capabilities=frozenset({"pay"})
+)
 try:
     RUN.act("pay", {}, key="k")
 except PolicyDenied as refusal:

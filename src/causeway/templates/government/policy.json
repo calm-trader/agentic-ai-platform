@@ -26,6 +26,15 @@
       ],
       "obligations": ["require_human_approval"],
       "description": "A letter goes only where the claimant said they want it, and only after a person approved it."
+    },
+    {
+      "id": "confirm-letter-sent",
+      "effect": "allow",
+      "capabilities": ["say.letter_sent"],
+      "principal_roles": ["caseworker"],
+      "purposes": ["claimant_service"],
+      "facts": [{"name": "case.assigned", "max_age_seconds": 300}],
+      "description": "Confirm that the letter was sent."
     }
   ]
 }

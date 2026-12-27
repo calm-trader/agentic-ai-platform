@@ -1,4 +1,4 @@
-"""What the second look at f6a06ec found in masking, notes, searches, tools and commands.
+"""Keep protected data out of masking, notes, searches, tools and commands.
 
 Each test failed before its fix. Next to it is what an honest agent must still get.
 """
@@ -91,7 +91,7 @@ def said(field: str, value: Any, argument: str, say: Any) -> tuple[str, str, Any
 def test_the_token_of_a_number_does_not_stand_for_another_one(
     hidden: str, result: Any, real: str
 ) -> None:
-    token, back, resolved = said("balance", Decimal(hidden), "amount", lambda a: result)
+    token, back, resolved = said("balance", Decimal(hidden), "number", lambda a: result)
     assert back != token
     assert str(resolved) == real
     assert "50" not in back  # still hidden, behind a token of its own
@@ -108,7 +108,7 @@ def test_the_token_of_a_number_does_not_stand_for_another_one(
     ],
 )
 def test_the_same_number_keeps_its_token(hidden: str, text: str) -> None:
-    token, back, _ = said("balance", Decimal(hidden), "amount", lambda a: text)
+    token, back, _ = said("balance", Decimal(hidden), "number", lambda a: text)
     assert back == token
 
 
@@ -290,6 +290,7 @@ def test_a_name_that_is_data_is_still_hidden() -> None:
 def test_a_search_that_the_budget_refuses_does_not_mark_the_run() -> None:
     platform = cleared_for(frozenset({"phi"}), knowledge=(NOTE,))
     run = platform.begin(
+        capabilities=platform.registry.ids(),
         principal=PHYSICIAN,
         workload=CLINIC,
         purpose="treatment",
@@ -373,6 +374,7 @@ def test_a_page_copied_into_a_letter_reaches_only_a_judge_cleared_for_it(may_rea
 
     platform.models._judge = Judge()  # type: ignore[assignment]
     run = platform.begin(
+        capabilities=platform.registry.ids(),
         principal=PHYSICIAN, workload=CLINIC, purpose="treatment", subject="PT-1001"
     )
     (hit,) = run.retrieve("northgate ward").chunks
@@ -393,6 +395,7 @@ def test_a_session_lasts_as_long_when_the_clocks_change(signed_in: datetime) -> 
     now = [signed_in]
     session = Session(
         principal=replace(staff("agent-1", "care_agent"), authenticated_at=signed_in),
+        capabilities=frozenset({"order.read"}),
         workload=CLINIC,
         purpose="customer_service",
         subject="CUS-1001",
@@ -410,8 +413,10 @@ def test_a_session_needs_a_sign_in_with_a_time_zone() -> None:
     signed_in = datetime(2026, 3, 1, 9)
     session = Session(
         principal=replace(staff("agent-1", "care_agent"), authenticated_at=signed_in),
+        capabilities=frozenset({"order.read"}),
         workload=CLINIC,
         purpose="customer_service",
+        subject="CUS-1001",
     )
     with pytest.raises(ConfigurationError, match="time zone"):
         SessionRun(Platform.build(build()), session)
@@ -433,10 +438,12 @@ def test_a_prohibited_capability_with_an_odd_id_does_not_stop_the_server(odd: st
     never = replace(refunder, id=odd, risk_tier=RiskTier.R5_PROHIBITED, handler=None)
     platform = Platform.build(replace(app, capabilities=(reader, refunder, never)))
     session = Session(
+        capabilities=platform.registry.ids(), subject="CUS-1001",
         principal=staff("agent-1", "care_agent"), workload=CLINIC, purpose="customer_service"
     )
     server = McpServer(platform, session)
-    assert [tool["name"] for tool in server._tools] == ["order_read", "refund_issue"]
+    known = {tool["name"] for tool in server._tools}
+    assert known == {"order_read", "refund_issue", "say_refunded"}
     call = {
         "jsonrpc": "2.0",
         "id": 1,

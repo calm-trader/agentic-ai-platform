@@ -9,10 +9,12 @@ impact = "high-impact"
 review_by = 2027-12-01
 profile = "government"
 purposes = ["claimant_service"]
+words = "Confirm a verified delivery. A supervisor still checks the letter."
 people_affected = "People who claim a benefit. A wrong or unclear letter can cost them time or money. For now the app holds two invented claimants. Count your own."
 
 [[capabilities]]
 id = "case.read"
+touches = ["nothing"]
 does = "Look up which documents a case still needs"
 tier = 1
 why_this_tier = "Read only. The values reach the agent as tokens."
@@ -24,6 +26,7 @@ undo = "changes nothing"
 
 [[capabilities]]
 id = "claimant.send_letter"
+touches = ["message"]
 does = "Send a claimant a letter that asks for documents"
 tier = 3
 why_this_tier = "It reaches a citizen in the agency's name."
@@ -32,6 +35,22 @@ labels = ["privacy_act_record"]
 facts = ["ai_use_authorized", "case.assigned", "claimant.accepts_channel"]
 approved_by = ["casework_supervisor"]
 undo = "cannot be undone"
+
+[[capabilities]]
+id = "say.letter_sent"
+touches = ["message"]
+does = "Confirm a verified delivery. A supervisor still checks the letter."
+tier = 3
+why_this_tier = "The person may rely on this message."
+subject = "claimant_id"
+labels = []
+facts = ["case.assigned", "ai_use_authorized"]
+approved_by = []
+undo = "cannot be undone"
+text = "We sent your letter."
+about = "claimant.send_letter"
+when = "done"
+channels = ["reply:public"]
 
 [[must_never]]
 outcome = "Staff look up a neighbour's case"

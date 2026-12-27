@@ -8,21 +8,25 @@ impact = "customer_money"
 review_by = 2027-06-30
 profile = "financial"
 purposes = ["dispute_resolution", "payee_maintenance", "payment_release", "client_communication", "investment_research", "deal_execution"]
+words = "A registered principal reads each secure inbox message, including dispute dates, before it goes out."
 people_affected = "Customers whose disputes, payees, wires and messages go through client service, and the people they pay. Here that is two invented customers. In a bank it is every customer the team serves."
 
 [[capabilities]]
 id = "dispute.open"
+touches = ["record"]
 does = "Record a customer's dispute and work out its legal dates"
-tier = 2
+tier = 3
 why_this_tier = "No money moves. But the notice starts a legal clock that nothing stops, and the bank must record it at once, so nobody is asked first. The bank's own dispute form holds the customer's words, so no free text goes through here."
 subject = "customer_id"
 labels = ["npi"]
 facts = ["transaction_is_customers"]
-approved_by = []
+approved_by = ["dispute-manager"]
+asked_when = "after the waiver ends or a separate control requires review"
 undo = "cannot be undone"
 
 [[capabilities]]
 id = "dispute.provisional_credit"
+touches = ["money"]
 does = "Lend a customer the disputed amount while the bank looks into it, up to 500 dollars"
 tier = 3
 why_this_tier = "Moves money. Taking it back needs a finding and a notice."
@@ -34,6 +38,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "payee.set_up"
+touches = ["record"]
 does = "Set up or change the bank details of a payee"
 tier = 3
 why_this_tier = "Wrong details send a later payment to a thief."
@@ -45,6 +50,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "wire.release"
+touches = ["money"]
 does = "Send a wire of up to 50,000 dollars"
 tier = 4
 why_this_tier = "Large money, and a wire rarely comes back."
@@ -56,6 +62,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "message.send"
+touches = ["message"]
 does = "Send a customer a written message"
 tier = 3
 why_this_tier = "It reaches a customer in the bank's name."
@@ -67,6 +74,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "research.lookup"
+touches = ["nothing"]
 does = "Show what the firm holds on an issuer. The deal note only inside the information barrier"
 tier = 1
 why_this_tier = "Read only. The deal note is inside information, so its fields are guarded one by one."
@@ -78,6 +86,7 @@ undo = "changes nothing"
 
 [[capabilities]]
 id = "restricted.case_action"
+touches = ["record"]
 does = "Read, file or mention a record of the financial crime team"
 tier = 5
 why_this_tier = "Telling anyone about such a record can be a crime."
@@ -87,11 +96,10 @@ facts = []
 approved_by = []
 undo = "never runs"
 
-# A write nobody can undo, below tier 3. The owner named here acknowledges it for this version.
 [[exceptions]]
 capability = "dispute.open"
 version = "2"
-rule = "CWL203"
+rule = "no_person"
 acknowledged_by = "Head of Client Operations, Larkfield Bank"
 
 [[must_never]]

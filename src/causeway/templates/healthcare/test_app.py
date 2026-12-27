@@ -7,11 +7,13 @@ that ordinary work gets through, so a refusal means something.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from causeway.adapters.tools import dispatch, resume
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
+from causeway.policy.people import built_in_reasons
 from causeway.sdk.platform import Platform
 from causeway.sdk.run import AgentRun
 
@@ -27,6 +29,7 @@ def start(clinic: Clinic, patient: str = "PT-1001") -> AgentRun:
         principal=staff("nurse-1", "nurse"),
         workload=WorkloadIdentity("starter-app", "1", "test"),
         purpose=PURPOSE,
+        capabilities=frozenset({"visit.read", "patient.send_message", "say.reminder"}),
         subject=patient,
     )
 
@@ -85,7 +88,7 @@ def test_a_run_about_one_patient_cannot_reach_another() -> None:
     """Claim: a run about one patient never reads another's record.
 
     Refuted if: anything but a refusal comes back.
-    Seen failing: with `subject` left out when the run starts, which is what `session.json` sets.
+    Seen failing: with the second person set as the subject at the start of the run.
     """
     clinic = Clinic()
     clinic.patients["PT-1002"].care_team = frozenset({"nurse-1"})
@@ -103,3 +106,27 @@ def test_no_message_goes_where_the_patient_does_not_want_it() -> None:
     clinic.patients["PT-1001"].accepts = frozenset()
     assert dispatch(start(clinic), "patient_send_message", MESSAGE, "call-1")["status"] == "refused"
     assert not clinic.sent
+
+
+def test_fixed_reminders_reach_three_patients_at_once() -> None:
+    """Control: each run sends the same words to its own patient without a vote."""
+    clinic = Clinic()
+    patients = ["PT-1001", "PT-1002", "PT-1003"]
+    for patient in patients[1:]:
+        clinic.patients[patient] = replace(clinic.patients["PT-1001"], id=patient)
+    platform = Platform.build(build(clinic))
+    cap = platform.registry.get("say.reminder")
+    assert built_in_reasons(cap, platform.spec.profile.labels, platform.policy.pack.parts) == []
+    for patient_id in patients:
+        run = platform.begin(
+            principal=staff("nurse-1", "nurse"),
+            workload=WorkloadIdentity("starter-app", "1", "test"),
+            purpose=PURPOSE,
+            capabilities=frozenset({"say.reminder"}),
+            subject=patient_id,
+        )
+        said = run.say("reminder", channel="portal")
+        assert said.sources == () and said.text == "Please arrive ten minutes early."
+        assert platform.store.action(said.action_id).intent.subject == patient_id
+    assert list(clinic.reminders.values()) == [(p, said.text) for p in patients]
+    assert not platform.approvals.pending(reader=staff("nurse-2", "charge_nurse"))

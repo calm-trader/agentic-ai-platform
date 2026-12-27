@@ -9,11 +9,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from causeway.contracts.action import ActionIntent
 from causeway.contracts.delegation import BreakGlass, Constraints, Delegation, SignedDelegation
-from causeway.contracts.facts import Fact
+from causeway.contracts.facts import Fact, FactCondition, FactRequest
 from causeway.contracts.human import ApprovalRequirement
 from causeway.contracts.identity import (
     AuthStrength,
@@ -23,14 +24,24 @@ from causeway.contracts.identity import (
     WorkloadIdentity,
 )
 from causeway.contracts.labels import DataLabel, LabelScheme
+from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.policy import Obligation, PolicyDecision
 from causeway.contracts.purpose import Purpose, PurposeRegistry
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
+from causeway.gateway.facts import answer
 from causeway.policy.engine import PolicyEngine, fact_request, released_fields
 from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect, compose
-from causeway.registry.capability import Capability, CapabilityResult
+from causeway.registry.capability import (
+    ArgumentBindings,
+    ArgumentSpec,
+    ArgumentType,
+    Capability,
+    CapabilityResult,
+)
 
-NOW = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
+NOW = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+RECORD = FactCondition("record.exists")
+CASE_ID = ArgumentSpec("case_id", ArgumentType.STRING, "Case", pattern="r[0-9]+")
 CLEAN = {"injection_probability": 0.01, "egress_probability": 0.01}
 
 LABELS = LabelScheme(
@@ -67,6 +78,7 @@ def capability(tier: RiskTier = RiskTier.R2_REVERSIBLE_WRITE, **changes: Any) ->
         "domain": "clinic",
         "summary": "Do one thing",
         "risk_tier": tier,
+        "touches": Touches.RECORD if tier.has_side_effect else Touches.NOTHING,
         "arguments": (),
         "handler": None if tier is RiskTier.R5_PROHIBITED else _handler,
         "verifier": lambda intent, result: True,
@@ -74,15 +86,52 @@ def capability(tier: RiskTier = RiskTier.R2_REVERSIBLE_WRITE, **changes: Any) ->
         "compensation_capability": "undo" if tier.has_side_effect else None,
         "approval": ApprovalRequirement("reviews", frozenset({"lead"})),
     }
+    if tier.has_side_effect and "arguments" not in changes:
+        values["arguments"] = (CASE_ID,)
+        values["bindings"] = ArgumentBindings(resource="case_id")
+    if changes.get("id") == "undo":
+        values["compensation_capability"] = "act"
     if changes.get("irreversible"):
         values["compensation_capability"] = None
     return Capability(**{**values, **changes})
 
 
+PAY = capability(
+    RiskTier.R3_CUSTOMER_IMPACT,
+    touches=Touches.MONEY, reconciler=lambda *_: None,
+    limits=(Limit(LimitScope.RESOURCE, timedelta(days=365), max_amount=Decimal(1000)),),
+    arguments=(
+        ArgumentSpec("amount", ArgumentType.DECIMAL, "How much"),
+        ArgumentSpec("to", ArgumentType.STRING, "Where", pattern="[a-z]{1,32}"),
+    ),
+    bindings=ArgumentBindings(
+        amount="amount", fixed_currency="USD", destination="to", resource="to"
+    ),
+    max_amount=Decimal(500),
+    currencies=frozenset({"USD"}),
+    destinations=frozenset({"payee"}),
+)
+PAID: dict[str, Any] = {
+    "amount": Decimal(500), "currency": "USD", "destination": "payee", "resource": "payee",
+}
+"""A payment exactly at its bound."""
+
+
+class Accounts:
+    names = frozenset({"record.exists", "budget", "open"})
+    covers_amount = frozenset({"budget"})
+    general = frozenset({"open"})
+
+    def fetch(self, request: FactRequest) -> Fact:
+        self.last = request
+        return answer(request, holds=True, source="accounts", ref="a1")
+
+
 def allow(**changes: Any) -> Rule:
-    """An allow rule for ``act`` that demands nothing."""
+    """An allow rule for ``act`` that checks its record."""
     values: dict[str, Any] = {
         "id": "allow-act",
+        "facts": (RECORD,),
         "effect": RuleEffect.ALLOW,
         "capabilities": frozenset({"act"}),
     }
@@ -172,6 +221,9 @@ class Case:
             "salt": "s",
             "labels": self.capability.labels,
         }
+        if self.capability.bindings.resource == "case_id":
+            values["resource"] = "r1"
+            values["arguments"] = {"case_id": "r1"}
         return ActionIntent(**{**values, **self.intent})
 
     def fact(self, name: str, **changes: Any) -> Fact:
@@ -197,11 +249,14 @@ class Case:
         early = engine.precheck(
             intent=intent, delegation=signed, capability=self.capability, authority_at=NOW
         )
+        answers = {fact.name: fact for fact in facts}
+        if RECORD.name in engine.pack.fact_names():
+            answers.setdefault(RECORD.name, self.fact(RECORD.name))
         full = engine.evaluate(
             intent=intent,
             delegation=signed,
             capability=self.capability,
-            facts={fact.name: fact for fact in facts},
+            facts=answers,
             signals=self.signals,
             now=self.now,
             authority_at=NOW,

@@ -8,6 +8,7 @@ from decimal import Decimal
 from functools import partial
 from typing import Any
 
+from ..contracts.human import DecisionOutcome
 from ..contracts.identity import DataClass
 from ..contracts.store import ActionRecord, ActionStatus, Store
 from ..errors import ContractViolation, DigestMismatch, ReplayDetected, StoreUnavailable
@@ -55,8 +56,8 @@ def _create(place: Place) -> str:
         won = winners(
             "two actions with one envelope",
             [
-                partial(one.create_action, rivals[0], []),
-                partial(two.create_action, rivals[1], []),
+                partial(one.create_action, rivals[0], [make.proposal(rivals[0])]),
+                partial(two.create_action, rivals[1], [make.proposal(rivals[1])]),
             ],
             ReplayDetected,
         )
@@ -75,27 +76,30 @@ def _key(place: Place) -> str:
         )
 
     for other in ({"tenant": "tenant-2"}, {"principal_id": "clerk-2"}, {"capability": "refund"}):
-        store.create_action(make.action(idempotency_key="k", **other), [])
+        make.proposed(store, idempotency_key="k", **other)
     mine, rival = (make.action(idempotency_key="k") for _ in range(2))
-    store.create_action(mine, [])
+    store.create_action(mine, [make.proposal(mine)])
     if holder("k") != mine:
         fail("the key of one person, tenant or capability is mixed up with another's")
     refused(
         store,
         "a second action with a key that is held",
-        lambda: store.create_action(rival, []),
+        lambda: store.create_action(rival, [make.proposal(rival)]),
         ContractViolation,
         about=[mine, rival],
     )
-    store.move_action(mine.intent.action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.DENIED)
+    make.move(store, mine, ActionStatus.DENIED)
     if holder("k") is not None:
         fail("a refused action still holds its key")
-    store.create_action(rival, [])
+    store.create_action(rival, [make.proposal(rival)])
     for number, (one, two) in enumerate(both(place)):
         pair = [make.action(idempotency_key=f"race-{number}") for _ in range(2)]
         won = winners(
             "two actions with one key",
-            [partial(one.create_action, pair[0], []), partial(two.create_action, pair[1], [])],
+            [
+                partial(one.create_action, pair[0], [make.proposal(pair[0])]),
+                partial(two.create_action, pair[1], [make.proposal(pair[1])]),
+            ],
             ContractViolation,
         )
         if won > 1:
@@ -107,26 +111,28 @@ def _key(place: Place) -> str:
 def _move(place: Place) -> str:
     store = place.store
     item = make.action()
-    store.create_action(item, [])
+    store.create_action(item, [make.proposal(item)])
     action_id = item.intent.action_id
+    asked, denial = make.approval(item), make.event(events.POLICY_DENIED, action_id=action_id)
+    waits = [make.told(item, ActionStatus.PROPOSED, ActionStatus.WAITING, asked)]
     wrong: tuple[tuple[str, ActionStatus, ActionStatus, dict[str, Any]], ...] = (
         (
             "a move from a state the action is not in",
             ActionStatus.WAITING,
             ActionStatus.DENIED,
-            {},
+            {"events": [denial]},
         ),
         (
             "a move the state machine does not have",
             ActionStatus.PROPOSED,
             ActionStatus.SUCCEEDED,
-            {},
+            {"events": [make.event(events.ACTION_SUCCEEDED, action_id=action_id)]},
         ),
         (
             "a move that swaps what was judged",
             ActionStatus.PROPOSED,
             ActionStatus.WAITING,
-            {"intent": make.action().intent},
+            {"events": waits, "approval": asked, "intent": make.action().intent},
         ),
     )
     for what, expected, to, changes in wrong:
@@ -137,12 +143,12 @@ def _move(place: Place) -> str:
             ContractViolation,
             about=[item],
         )
-    bad = make.event(events.ACTION_PROPOSED, payload={"amount": "1"})
+    bad = make.event(events.POLICY_DENIED, action_id=action_id, payload={"amount": "1"})
     refused(
         store,
         "a move with an event that is not allowed",
         lambda: store.move_action(
-            action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.WAITING, events=[bad]
+            action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.DENIED, events=[bad]
         ),
         ContractViolation,
         about=[item],
@@ -153,13 +159,17 @@ def _move(place: Place) -> str:
         # compares too early is caught in that order only, so the two take turns.
         ends = (ActionStatus.WAITING, ActionStatus.DENIED)
         first, last = ends if number % 2 else reversed(ends)
-        one.create_action(raced, [])
+        one.create_action(raced, [make.proposal(raced)])
 
         won = winners(
             "two moves of one action",
             [
                 partial(
-                    store.move_action, raced.intent.action_id, expected=ActionStatus.PROPOSED, to=to
+                    make.move,
+                    store,
+                    raced,
+                    to,
+                    item=make.approval(raced) if to is ActionStatus.WAITING else None,
                 )
                 for store, to in ((one, first), (two, last))
             ],
@@ -174,10 +184,7 @@ def _move(place: Place) -> str:
 @promise("CW-STO-04", "a vote counts once, for exactly what was shown")
 def _votes(place: Place) -> str:
     store = place.store
-    item = make.action()
-    store.create_action(item, [])
-    approval = make.approval(item)
-    store.save_approval(approval)
+    item, approval = make.waiting(store)
     vote = make.vote(approval)
     for other in (replace(vote, action_digest="sha256:0"), replace(vote, packet_digest="sha256:0")):
         refused(
@@ -185,6 +192,19 @@ def _votes(place: Place) -> str:
             "a vote about something else",
             partial(store.add_vote, other, make.vote_cast(approval)),
             DigestMismatch,
+            about=[item],
+        )
+    no = DecisionOutcome.DENIED
+    for what, event in (
+        ("with the event of another person's vote", make.vote_cast(approval, "supervisor-2")),
+        ("yes, with an event that says no", make.vote_cast(approval, outcome=no)),
+        ("with an event that tells no vote", make.event(events.RUN_STARTED)),
+    ):
+        refused(
+            store,
+            f"a vote {what},",
+            partial(store.add_vote, vote, event),
+            ContractViolation,
             about=[item],
         )
     store.add_vote(vote, make.vote_cast(approval))
@@ -290,6 +310,14 @@ def _shared_state(place: Place) -> str:
     one.set_switch(named, off=True, by="on-call", reason="drill")
     if two.switched_off([named]) != named:
         fail("a tenant whose id has a space cannot be stopped")
+    one.set_switch("tenant:Two_Words", off=True, by="on-call", reason="drill")
+    shown = [item.payload["scope"] for item in one.events()[-2:]]
+    if len(set(shown)) != 2 or named in shown:
+        fail("the events of two switches read the same, and their scopes are not")
+    for scope in (named, "tenant:Two_Words"):
+        two.set_switch(scope, off=False, by="on-call", reason="drill over")
+        if one.switched_off([scope]) is not None:
+            fail("the switch of a tenant whose id has a space cannot be lifted")
     one.set_switch("all", off=True, by="on-call", reason="drill")
     if [two.switched_off(order) for order in (scopes, scopes[::-1])] != ["all", scopes[1]]:
         fail("switched_off does not name the first of the scopes that is off")
@@ -331,10 +359,8 @@ def _shared_state(place: Place) -> str:
 @promise("CW-STO-08", "everything is still there after a restart")
 def _restart(place: Place) -> str:
     store = place.store
-    item, other = make.action(idempotency_key="k"), make.action()
-    store.create_action(item, [make.proposal(item)])
-    approval = make.approval(item)
-    store.save_approval(approval)
+    waits, approval = make.waiting(store, idempotency_key="k")
+    item, other = store.action(waits.intent.action_id), make.action()
     vote = make.vote(approval)
     store.add_vote(vote, make.vote_cast(approval))
     store.set_switch("all", off=True, by="on-call", reason="drill")
@@ -360,7 +386,8 @@ def _restart(place: Place) -> str:
         store,
         "a key that was held before the restart",
         lambda: store.create_action(
-            replace(other, intent=replace(other.intent, idempotency_key="k")), []
+            replace(other, intent=replace(other.intent, idempotency_key="k")),
+            [make.proposal(other)],
         ),
         ContractViolation,
         about=[item],
@@ -369,7 +396,7 @@ def _restart(place: Place) -> str:
     refused(
         store,
         "an envelope that was used before the restart",
-        lambda: store.create_action(reused, []),
+        lambda: store.create_action(reused, [make.proposal(reused)]),
         ReplayDetected,
         about=[item],
     )

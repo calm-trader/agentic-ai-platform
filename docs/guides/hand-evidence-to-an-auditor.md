@@ -1,5 +1,11 @@
 # Hand evidence to an auditor
 
+| Give the auditor | What it establishes |
+|---|---|
+| Export of open events | Whether the events fit together |
+| Anchor held outside the store | How far the chain had reached |
+| Public key sent by a trusted route | Whose key signed the anchor |
+
 **For:** whoever has to give out the record, and the auditor who has to check it.
 [Up: all pages](../index.md) · Why it works, and where it stops:
 [evidence](../how-it-works/evidence.md)
@@ -8,6 +14,11 @@ An auditor can check your record on their own machine, without your platform and
 need three files: the record, an anchor, and a public key.
 
 ## Before: have something to anchor with
+
+Work in a private temporary folder with the development extras installed.
+Before changing folders, add the repository root to `PYTHONPATH` so Python
+can find the example apps. Use disposable keys for this exercise. Keep
+real keys in a key service.
 
 You need an `EcdsaSigner`, so that the public key can check a signature and cannot make one. This file
 returns the running platform. The command line loads it.
@@ -47,7 +58,8 @@ from apps.patient_access.app import PHYSICIAN, WORKLOAD
 from live import platform
 
 run = platform().begin(
-    principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment", subject="PT-1001"
+    principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment", subject="PT-1001",
+    capabilities=frozenset({"chart.read_summary"}),
 )
 run.act("chart.read_summary", {"patient_id": "PT-1001"})
 ```
@@ -70,7 +82,7 @@ record proves little.
 
 ```console run
 $ causeway evidence export chain.jsonl --store clinic.db --by records-office --reason "Audit 7"
-wrote 8 events to chain.jsonl, ending in sha256:304056b9287caa2abc89ee02c595bae8bafb75895b403ab76638b8cadee96e57
+wrote 8 events to chain.jsonl, ending in sha256:a174203c04fca5f7be6e93c42727d2a0ca9916340ea3aaf9be752be7fb61dd91
 check it anywhere with: causeway evidence verify chain.jsonl
 Give an anchor and its public key along with it, by another route. Without them the file only shows that it agrees with itself.
 ```
@@ -89,7 +101,7 @@ On another machine, with only Causeway installed and the three files:
 
 ```console run
 $ causeway evidence verify chain.jsonl --anchor anchor.json --public-key public.pem
-intact: 8 events, ending in sha256:304056b9287caa2abc89ee02c595bae8bafb75895b403ab76638b8cadee96e57
+intact: 8 events, ending in sha256:a174203c04fca5f7be6e93c42727d2a0ca9916340ea3aaf9be752be7fb61dd91
 it contains the history anchored at event 7
 ```
 
@@ -109,7 +121,7 @@ Path("cut.jsonl").write_text("\n".join([canonical_json(first), *kept]) + "\n")
 
 ```console run
 $ causeway evidence verify cut.jsonl
-intact: 3 events, ending in sha256:99731d8b1687e6fba52ba4c511cb5118f6552cbca24b50137a77bad9e34e4d65
+intact: 3 events, ending in sha256:ef07b23fa22541dd05745ec30eabaf119d085df20ee6556e312f84bf86299e9f
 No anchor was given. This shows the events agree with each other, not that none were cut off or that the whole chain was not rebuilt.
 $ causeway evidence verify cut.jsonl --anchor anchor.json --public-key public.pem
 BROKEN cut.jsonl: the chain ends before event 7, which an anchor proves existed

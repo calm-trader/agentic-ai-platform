@@ -17,6 +17,7 @@ import builtins
 import inspect
 import re
 import textwrap
+import tomllib
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
@@ -34,6 +35,7 @@ from _support import (
     release_id,
     run,
     sources_of,
+    statement_fields,
 )
 
 from causeway.contracts.action import ActionIntent
@@ -56,10 +58,11 @@ NEVER_USED = "causeway-probe-this-never-happened"
 
 
 def main() -> int:
-    """Lint, then registration, then the callbacks."""
+    """Register first, then check lint findings and callbacks."""
     options = parser("Check one capability.")
     options.add_argument("--app", required=True, help="module:function returning the AppSpec")
     options.add_argument("--capability", required=True)
+    options.add_argument("--intake", type=Path, help="the agreed intake.toml")
     options.add_argument("--source", action="append", default=[], help="file or folder to lint")
     options.add_argument("--probe", action="store_true", help="call verifier and reconciler")
     args = options.parse_args()
@@ -67,26 +70,64 @@ def main() -> int:
 
     try:
         spec = load_app(args.app)
-    except Refused as exc:
+        with Platform.build(spec) as platform:
+            registry = platform.registry
+    except (Refused, CausewayError) as exc:
         found = [Finding("REGISTRATION", args.app, str(exc), "Correct the declaration.")]
         return finish(title, found, as_json=args.json)
-    capability = next((c for c in spec.capabilities if c.id == args.capability), None)
-    if capability is None:
-        names = ", ".join(sorted(c.id for c in spec.capabilities))
+    if not registry.has(args.capability):
+        names = ", ".join(sorted(registry.ids()))
         raise CannotCheck(f"no capability {args.capability!r}; there is {names}")
 
+    capability = registry.get(args.capability)
     findings = [
         *linted(spec, capability, sources_of(spec, args.source), entry_of(args.app)),
-        *registration(spec),
-        *bindings(capability),
-        *callbacks(capability),
+        *agreed_effect(capability, args.intake, entry_of(args.app)),
     ]
     notes = [f"tier {capability.risk_tier.label}, irreversible: {capability.irreversible}"]
-    if args.probe:
-        findings += probe(spec, capability)
+    notes.append("touches: " + ", ".join(sorted(capability.touches)))
+    if capability.compiled or capability.id.startswith("memory."):
+        if args.probe:
+            raise CannotCheck("a built-in needs a real run. Test run.say, quote or remember.")
+        if capability.compiled:
+            fields = statement_fields(spec, capability)
+            notes.append(f"Statement {fields}" if fields else "Quotation needs a current review.")
+        else:
+            notes.append("Lasting memory binds the owner as resource. Check scope and case access.")
     else:
-        notes.append("verifier and reconciler were read, not called. --probe calls them.")
+        findings.extend(bindings(capability))
+        findings.extend(callbacks(capability))
+        if args.probe:
+            findings += probe(spec, capability)
+        else:
+            notes.append("verifier and reconciler were read, not called. --probe calls them.")
     return finish(title, findings, as_json=args.json, notes=notes, release=release_id(spec))
+
+
+def agreed_effect(
+    capability: Capability, path: Path | None, entry: Path | None
+) -> Iterator[Finding]:
+    """The effect that the owner agreed to, including every part of a combined effect."""
+    if path is None:
+        beside = entry.with_name("intake.toml") if entry else None
+        path = beside if beside and beside.exists() else Path("intake.toml")
+    try:
+        page = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CannotCheck(f"{path}: {exc}. Pass --intake with the agreed intake.toml") from exc
+    rows = page.get("capabilities")
+    matches = [
+        row.get("touches") for row in rows
+        if isinstance(row, dict) and row.get("id") == capability.id
+    ] if isinstance(rows, list) else []
+    agreed = matches[0] if len(matches) == 1 else None
+    actual = sorted(capability.touches)
+    if not (isinstance(agreed, list) and all(isinstance(t, str) for t in agreed)
+            and actual and sorted(agreed) == actual):
+        yield Finding(
+            "TOUCHES", capability.id, f"{path} says {agreed!r}, the code says {actual!r}",
+            "Check the handler with the owner and list every effect in touches in both places.",
+        )
 
 
 def linted(
@@ -116,14 +157,6 @@ def linted(
             "Decide whether the reason still holds.",
             blocks=False,
         )
-
-
-def registration(spec: AppSpec) -> Iterator[Finding]:
-    """Everything the platform checks when it starts."""
-    try:
-        Platform.build(spec)
-    except CausewayError as exc:
-        yield Finding("REGISTRATION", spec.name, str(exc), "The app cannot start until this holds.")
 
 
 def words_of(name: str) -> set[str]:
@@ -290,7 +323,7 @@ def probe(spec: AppSpec, capability: Capability) -> Iterator[Finding]:
             answer = ask()
         except Exception:  # an error is not a yes, and the guard reads it the same way
             continue
-        if answer is True:
+        if answer is True or (role == "reconciler" and isinstance(answer, CapabilityResult)):
             yield Finding(
                 "CONFIRMS-NOTHING",
                 f"{capability.id}.{role}",

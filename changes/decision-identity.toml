@@ -1,0 +1,70 @@
+never = "A second spelling of a person must never change who may decide or how many votes count."
+harm = "A manager could be refused a legitimate decision or a reviewer could be counted twice."
+strength = 3
+why_not_stronger = "The identity of the person opening the packet arrives after the action."
+attacked = "not yet"
+
+[honest]
+"a manager named solely as decider can vote" = "tests/test_security_team.py::test_an_argument_can_name_who_decides"
+"two alphabets in distinct words" = "tests/test_security_team.py::test_an_id_may_have_a_name_and_a_domain_in_two_alphabets"
+"different id spaces may overlap" = "tests/test_security_team.py::test_ids_that_are_the_same_by_accident_can_be_declared"
+
+[ways_in]
+act = "tests/test_security_team.py::test_nobody_decides_about_themselves"
+workflow = "tests/test_repeats.py::test_an_approved_read_finishes_from_a_helper_in_a_workflow"
+adapters = "tests/test_adapters_mcp.py::test_the_client_cannot_vote_or_reach_the_guard"
+other_run = "tests/test_people.py::test_a_new_run_shows_only_recent_noes_in_its_tenant"
+undo = "does not apply: a compensation that needs a decision gets its own ordinary packet"
+person = "tests/test_security_team.py::test_one_person_in_two_spellings_is_one_person"
+
+[later]
+repeated = "tests/test_people.py::test_one_person_who_renews_is_still_one_person"
+restarted = "tests/test_adapters_mcp.py::test_a_refund_waits_for_a_person_in_another_process_and_happens_once"
+stopped_half_way = "tests/test_guard_stuck.py::test_a_question_is_put_with_its_event_or_not_at_all"
+waits_for_a_person = "tests/test_people.py::test_two_leads_half_an_hour_apart_can_release_an_action"
+two_releases = "tests/test_guard_last_moment.py::test_an_old_yes_counts_only_under_todays_approval_rule"
+disposed = "tests/test_store_disposal.py::test_a_disposed_item_can_no_longer_be_decided"
+
+[silence]
+missing = "tests/test_guard_obligations.py::test_who_may_not_approve"
+unknown = "tests/test_people.py::test_unanswered_requests_are_not_noes"
+part = "tests/test_guard_obligations.py::test_two_people_means_two_people"
+
+[same]
+"is this the same person" = "causeway.contracts.identity:person_key"
+"does one word mix alphabets" = "causeway.contracts.identity:_mixes_alphabets"
+"who does the request name" = "causeway.contracts.action:named_ids"
+"who may vote" = "causeway.human.decisions:_authority"
+
+[settings]
+left_out = "tests/test_security_team.py::test_nobody_decides_about_themselves"
+cannot_work = "tests/test_security_team.py::test_an_argument_can_name_who_decides"
+
+[outside]
+real_form = "tests/test_security_team.py::test_an_argument_can_name_who_decides"
+odd_text = "tests/test_security_team.py::test_an_id_may_have_a_name_and_a_domain_in_two_alphabets"
+fewer_rights = "tests/test_guard_obligations.py::test_who_may_not_approve"
+large = "does not apply: one principal is checked at a time without a batch interface"
+unsigned = "tests/test_adapters_mcp.py::test_the_client_cannot_vote_or_reach_the_guard"
+who_pays = "tests/test_security_team.py::test_one_person_in_two_spellings_is_one_person"
+
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "besides=item.requirement.decider_arguments"
+without = "besides=frozenset()"
+red = ["tests/test_security_team.py::test_an_argument_can_name_who_decides"]
+green = ["tests/test_security_team.py::test_nobody_decides_about_themselves"]
+
+[[guard]]
+file = "src/causeway/contracts/identity.py"
+line = "for word in re.findall(r\"[^\\W\\d_]+\", value):"
+without = "for word in (value,):"
+red = ["tests/test_security_team.py::test_an_id_may_have_a_name_and_a_domain_in_two_alphabets"]
+green = ["tests/test_security_team.py::test_one_person_in_two_spellings_is_one_person"]
+
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "if who == person_key(requester):"
+without = "if approver.id == requester:"
+red = ["tests/test_security_team.py::test_one_person_in_two_spellings_is_one_person"]
+green = ["tests/test_security_team.py::test_an_argument_can_name_who_decides"]

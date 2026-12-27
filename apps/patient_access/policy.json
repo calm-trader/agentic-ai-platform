@@ -53,6 +53,18 @@
       "source": "hipaa.authorization"
     },
     {
+      "id": "pa-team-confirms-request",
+      "effect": "allow",
+      "capabilities": ["say.refill_asked"],
+      "principal_roles": ["nurse", "care_coordinator"],
+      "purposes": ["treatment"],
+      "facts": [
+        {"name": "relationship.treating", "max_age_seconds": 300},
+        {"name": "communication.channel_accepted", "max_age_seconds": 300}
+      ],
+      "description": "Confirm the request only on the patient's chosen portal."
+    },
+    {
       "id": "pa-team-requests-refill",
       "effect": "allow",
       "capabilities": ["medication.request_refill"],

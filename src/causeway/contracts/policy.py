@@ -118,6 +118,8 @@ class PolicyDecision:
     permitted_fields: frozenset[str] | None = None
     """Output fields minimum necessary allows. ``None`` means no rule limited them."""
     retention_class: str | None = None
+    waiver: str | None = None
+    waiver_ends_at: datetime | None = None
 
     @property
     def allows_execution(self) -> bool:

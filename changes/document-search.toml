@@ -1,0 +1,53 @@
+never = "A search must never return a document without accounting for the read on the run."
+harm = "The operator could not trace the pages that informed the work."
+strength = 3
+why_not_stronger = "Only the live search knows which documents matched and were returned."
+attacked = "not yet"
+
+[honest]
+"a normal search records each citation" = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+"search works again after a pause" = "tests/test_people.py::test_the_switches_stop_documents_and_notes"
+
+[ways_in]
+act = "does not apply: search uses run.retrieve and has no action receipt"
+workflow = "does not apply: a step searches through its own run"
+adapters = "does not apply: the tool adapter does not publish a separate document query"
+other_run = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+undo = "does not apply: a read cannot be compensated"
+person = "tests/test_people.py::test_the_switches_stop_documents_and_notes"
+
+[later]
+repeated = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+restarted = "tests/test_package1.py::test_packet_after_restart"
+stopped_half_way = "does not apply: a search records its result before returning and never resumes a partial result"
+waits_for_a_person = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
+two_releases = "does not apply: page tags identify citations independently of app releases"
+disposed = "tests/test_package1.py::test_receipt_disposal"
+
+[silence]
+missing = "tests/test_retrieval_gateway.py::test_no_tenant_no_chunk"
+unknown = "tests/test_retrieval_gateway.py::test_the_count_can_be_turned_off"
+part = "tests/test_retrieval_gateway.py::test_each_condition_alone_hides_a_chunk"
+
+[same]
+"which citations were returned" = "causeway.knowledge.retrieval:citations"
+"where is a read accounted for" = "causeway.sdk.run:retrieve"
+
+[settings]
+left_out = "tests/test_retrieval_gateway.py::test_a_labelled_chunk_needs_label_subject_and_purpose_together"
+cannot_work = "tests/test_retrieval_gateway.py::test_a_badly_described_record_is_refused_at_ingest"
+
+[outside]
+real_form = "tests/test_security_team.py::test_a_page_with_a_hidden_instruction_is_refused"
+odd_text = "tests/test_security_team.py::test_a_page_with_a_hidden_instruction_is_refused"
+fewer_rights = "tests/test_retrieval_gateway.py::test_each_condition_alone_hides_a_chunk"
+large = "tests/test_security_team.py::test_much_reading_cannot_push_a_page_out_of_the_packet"
+unsigned = "tests/test_retrieval_gateway.py::test_an_envelope_must_be_live_and_authentic"
+who_pays = "tests/test_retrieval_gateway.py::test_another_tenant_is_neither_returned_nor_counted"
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "for citation in result.citations"
+without = "for citation in ()"
+red = ["tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"]
+green = ["tests/test_security_team.py::test_a_page_with_a_hidden_instruction_is_refused"]

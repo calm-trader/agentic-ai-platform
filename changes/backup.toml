@@ -1,0 +1,135 @@
+never = "A copy acts before a person checks it, or a restore uses or removes another store's side files."
+harm = "A customer is paid twice, because the copy does not know the first payment."
+strength = 2
+why_not_stronger = "The backup command knows both destination names are new. After a manual copy a rollback journal could belong to the copy itself."
+attacked = "An independent reviewer who did not write the change found misleading advice for a running job. The check now follows exclusive creation. The last look found nothing serious."
+# One unexpected pass on the unlocked read remains unexplained. Test a second account separately.
+
+ways_in = "does not apply: no agent can reach it. A person or a night job runs the command, see later and honest"
+
+[honest]
+"a waiting copy recovers its own rollback journal" = "tests/test_backup.py::test_a_waiting_copy_recovers_its_own_journal"
+"a running backup keeps its journal" = "tests/test_backup.py::test_a_job_that_is_stopped_leaves_no_backup"
+"restore to a clean name" = "tests/test_backup.py::test_restore_leaves_old_side_files_alone"
+"a reader can check an unchanged file without a lock" = "tests/test_backup.py::test_what_was_read_without_a_lock_from_a_changed_file_is_worth_nothing"
+"a copy while the service works" = "tests/test_backup.py::test_a_restored_copy_waits_for_a_person"
+"the command of the night job" = "tests/test_backup.py::test_the_command_says_what_to_do"
+"a store that stopped goes on with its own log" = "tests/test_backup.py::test_a_backup_put_beside_the_log_of_a_dead_server_does_not_start"
+"a damaged store is set aside as evidence" = "tests/test_backup.py::test_a_damaged_store_is_copied_as_it_is"
+
+[later]
+repeated = "tests/test_backup.py::test_a_backup_never_writes_over_a_file"
+restarted = [
+    "tests/test_backup.py::test_a_waiting_copy_recovers_its_own_journal",
+    "tests/test_backup.py::test_a_waiting_copy_refuses_shared_memory",
+    "tests/test_backup.py::test_a_restored_copy_waits_for_a_person",
+    "tests/test_backup.py::test_a_backup_put_beside_the_log_of_a_dead_server_does_not_start",
+]
+stopped_half_way = "tests/test_backup.py::test_a_job_that_is_stopped_leaves_no_backup"
+waits_for_a_person = "does not apply: an approval in the copy waits behind the same switch as every action"
+two_releases = "tests/test_backup.py::test_the_original_is_not_changed"
+disposed = "does not apply: the copy keeps text that the original deletes later. The guide says to delete copies by the same dates"
+
+[silence]
+missing = "tests/test_backup.py::test_a_file_that_is_no_store_leaves_nothing_behind"
+unknown = "tests/test_backup.py::test_a_damaged_store_is_copied_as_it_is"
+part = ["tests/test_backup.py::test_a_job_that_is_stopped_leaves_no_backup",
+        "tests/test_backup.py::test_restore_checks_again_before_publishing"]
+
+[same]
+"which side file is already there" = "causeway.stores.sqlite:_side_file"
+"does this log belong to this store" = "causeway.stores.sqlite:check_log"
+"how is a store read while others write" = "causeway.stores.sqlite:open_to_read"
+
+[settings]
+left_out = "tests/test_backup.py::test_a_backup_never_writes_over_a_file"
+cannot_work = "tests/test_backup.py::test_the_original_is_not_changed"
+
+[outside]
+real_form = "tests/test_backup.py::test_a_backup_put_beside_the_log_of_a_dead_server_does_not_start"
+odd_text = "tests/test_backup.py::test_the_original_is_not_changed"
+fewer_rights = "tests/test_backup.py::test_an_account_that_may_only_read_can_make_a_backup"
+large = "does not apply: SQLite copies in one step while writers go on"
+unsigned = "does not apply: whoever can change the file can change the store. The guide compares it with a signed anchor"
+who_pays = "tests/test_backup.py::test_a_job_that_comes_and_goes_does_not_spoil_a_copy"
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "    if waits and in_use:"
+without = "    if False:"
+red = ["tests/test_backup.py::test_a_backup_put_beside_the_log_of_a_dead_server_does_not_start"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "    elif os.access(path, os.W_OK) and os.access(path.parent, os.W_OK):"
+without = "    elif False:"
+red = ["tests/test_backup.py::test_a_job_that_comes_and_goes_does_not_spoil_a_copy"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "        if not locked and ("
+without = "        if False and ("
+red = ["tests/test_backup.py::test_what_was_read_without_a_lock_from_a_changed_file_is_worth_nothing"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = '        how, locked = "mode=ro&immutable=1", False'
+without = '        how = "mode=ro"'
+red = ["tests/test_backup.py::test_an_account_that_may_only_read_can_make_a_backup"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "waits = application == BACKUP_ID and not self._released(db)"
+without = "waits = self._released(db) and False"
+red = ["tests/test_backup.py::test_a_backup_put_beside_the_log_of_a_dead_server_does_not_start"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "check_log(self._path.resolve(), for_work=True)"
+without = "check_log(self._path)"
+red = ["tests/test_backup.py::test_a_backup_put_beside_the_log_of_a_dead_server_does_not_start"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = '                store.set_switch("all", off=True, by=by, reason="A backup does not act")'
+without = "                pass"
+red = [
+    "tests/test_backup.py::test_a_restored_copy_waits_for_a_person",
+    "tests/test_backup.py::test_a_job_that_is_stopped_leaves_no_backup",
+]
+green = ["tests/test_backup.py::test_a_backup_never_writes_over_a_file"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = 'if left := _side_file(destination, ("-wal", "-shm", "-journal")):'
+without = "if left := None:"
+red = ["tests/test_backup.py::test_the_log_of_an_older_copy_cannot_switch_the_new_one_on",
+       "tests/test_backup.py::test_restore_leaves_old_side_files_alone"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = 'log = _side_file(path, ("-wal", "-shm"))'
+without = 'log = _side_file(path, ("-wal",))'
+red = ["tests/test_backup.py::test_a_waiting_copy_refuses_shared_memory"]
+green = ["tests/test_backup.py::test_a_waiting_copy_recovers_its_own_journal"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "            _check_destination(target)"
+without = "            pass"
+red = ["tests/test_backup.py::test_restore_checks_again_before_publishing"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "            os.close(os.open(part,"
+without = "            _check_destination(part)\n            os.close(os.open(part,"
+red = ["tests/test_backup.py::test_a_job_that_is_stopped_leaves_no_backup"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]

@@ -62,3 +62,8 @@ def test_a_guardrail_may_name_what_this_application_lacks_but_it_is_listed() -> 
 def test_a_capability_in_a_domain_nobody_owns_is_refused() -> None:
     with pytest.raises(ConfigurationError, match="no pack owns domain bank of capability pay"):
         compose(guardrail(), domain(allow())).validate_against(REGISTRY)
+
+
+def test_an_irreversible_change_needs_review_without_a_waiver() -> None:
+    case = Case(capability=capability(RiskTier.R3_CUSTOMER_IMPACT, irreversible=True))
+    assert case.decide(engine(guardrail(), domain(allow(facts=())))).effect is Effect.REVIEW

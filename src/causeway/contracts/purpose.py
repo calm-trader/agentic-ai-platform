@@ -43,7 +43,9 @@ class PurposeRegistry:
         try:
             return self._purposes[purpose_id]
         except KeyError:
-            raise ConfigurationError(f"unknown purpose {purpose_id!r}") from None
+            choices = ", ".join(self._purposes)
+            advice = f"choose one of {choices}" if choices else "register a purpose first"
+            raise ConfigurationError(f"unknown purpose {purpose_id!r}: {advice}") from None
 
     def all(self) -> tuple[Purpose, ...]:
         """Every registered purpose, in declaration order."""

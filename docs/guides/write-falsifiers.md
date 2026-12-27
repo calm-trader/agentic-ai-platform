@@ -1,5 +1,11 @@
 # Write falsifiers
 
+| Result | What to do |
+|---|---|
+| Survived | Keep checking the other conditions |
+| Refuted | Investigate the finding before continuing |
+| Inconclusive | Send the question to a person |
+
 **For:** the people who know how things go wrong in your field.
 [Up: all pages](../index.md) · Why it works this way:
 [decision 0003](../decisions/0003-falsification-over-confirmation.md) · Used in: [the sparring

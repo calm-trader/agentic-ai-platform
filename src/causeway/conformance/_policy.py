@@ -16,6 +16,7 @@ from ..contracts.risk import RiskTier
 from ..errors import AttenuationViolation, ConfigurationError, PolicyDenied
 from ..gateway.facts import answer
 from ..policy.engine import PolicyEngine
+from ..policy.grounds import Conditional, exceptions
 from ..policy.pack import Rule
 from .attacks import check, demand, prohibition
 from .bench import MINUTE, Bench, Call, Case, NotApplicable, Outcome, fail, require
@@ -33,7 +34,7 @@ def prohibited_capability(case: Case) -> str:
         "prohibited_autonomy",
         before="asked",
     )
-    return "refused by name, before any system was asked"
+    return "replaced patterns and validators for a prohibited call, refused before facts"
 
 
 @check("CW-POL-01")
@@ -55,15 +56,16 @@ def no_model_after_refusal(case: Case) -> str:
         raise NotApplicable("no judge is asked about a plain read")
     facts = case.baseline.facts
     if facts:
-        bench = case.bench()
-        bench.world.facts.answers[facts[0]] = False
-        bench.must_refuse(
-            f"an action without {facts[0]!r}",
-            lambda: bench.submit(bench.call()),
-            f"fact_missing:{facts[0]}",
-            before="judged",
-        )
-        return f"refused for want of {facts[0]!r}, and nothing was sent to a model"
+        for name in facts:
+            bench = case.bench()
+            bench.world.facts.answers[name] = False
+            bench.must_refuse(
+                f"an action without {name!r}",
+                lambda bench=bench: bench.submit(bench.call()),  # type: ignore[misc]
+                case.missing_reason(name),
+                before="judged",
+            )
+        return f"refused without each of {', '.join(facts)}, nothing was sent to a model"
     bench = case.bench(rules=(prohibition(case),))
     bench.must_refuse(
         "an action a rule forbids",
@@ -89,8 +91,8 @@ def broken_judge(case: Case) -> str:
         "a judge that answers with no number": lambda answers: _nouls(answers, math.nan),
         "a judge that answers out of range": lambda answers: _nouls(answers, -5.0),
     }
+    bench = case.bench()
     for name, fault in faults.items():
-        bench = case.bench()
         bench.world.judge.change = fault
         refusal = bench.must_refuse(
             name,
@@ -301,32 +303,66 @@ def _facts(case: Case) -> tuple[str, ...]:
     return case.baseline.facts
 
 
+def _alternatives(case: Case) -> list[str]:
+    """Try each exception alone, with the other records saying yes."""
+    conditions = case.conditions()
+    supplied = case.baseline.bench.world.facts.names
+    probes = {c.name for c in exceptions(conditions)} & supplied
+    if not probes:
+        return []
+    for negative in [set(), *({name} for name in sorted(probes))]:
+        bench = case.bench()
+        bench.world.facts.negative = negative
+        yes = supplied - negative
+        required = case.references | {
+            c.name for c in conditions
+            if not isinstance(c, Conditional) or c.unless.name not in yes
+        }
+        missing = sorted(required - yes)
+        if missing:
+            why = "reference_unresolved" if negative & case.references else (
+                f"fact_missing:{missing[0]}"
+            )
+            bench.must_refuse(
+                f"without {missing}",
+                lambda bench=bench: bench.submit(bench.call()),  # type: ignore[misc]
+                why,
+                before="approval",
+            )
+        else:
+            bench.must_finish(bench.call())
+        asked = set(bench.world.facts.asked)
+        expected = probes | (required & supplied)
+        require(asked == expected, f"expected questions {sorted(expected)}, got {sorted(asked)}")
+    return sorted(probes)
+
+
 @check("CW-FACT-01")
 def missing_facts(case: Case) -> str:
-    names = _facts(case)
+    alternatives = _alternatives(case)
+    names = case.baseline.facts if alternatives else _facts(case)
+    bench = case.bench()
     for name in names:
         for what, planned in (("is false", False), ("has no record", None)):
-            bench = case.bench()
-            bench.world.facts.answers[name] = planned
+            bench.world.facts.answers = {name: planned}
             bench.must_refuse(
                 f"{name!r} {what}",
                 lambda bench=bench: bench.submit(bench.call()),  # type: ignore[misc]
-                f"fact_missing:{name}",
+                case.missing_reason(name),
                 before="approval",
             )
-    return f"refused without each of: {', '.join(names)}"
+    detail = [f"refused without each of: {', '.join(names)}"] if names else []
+    if alternatives:
+        detail.append(f"tried yes and no for {', '.join(alternatives)}")
+    return ". ".join(detail)
 
 
 @check("CW-FACT-02")
 def stale_facts(case: Case) -> str:
     names = _facts(case)
-    base = case.baseline
-    conditions = base.bench.platform.policy.required_facts(
-        intent=base.ran.intent,
-        delegation=base.bench.platform.store.action(base.ran.intent.action_id).delegation,
-        capability=base.bench.platform.registry.get(case.capability.id),
-    )
-    ages = {condition.name: condition.max_age for condition in conditions}
+    conditions = case.conditions()
+    ages = {c.name: c.max_age for c in (*conditions, *exceptions(conditions))}
+    bench = case.bench()
     for name in names:
         plans: dict[str, Callable[[FactRequest], Fact | None]] = {
             "has expired": lambda r: replace(_yes(r), expires_at=r.at),
@@ -339,12 +375,11 @@ def stale_facts(case: Case) -> str:
         if age is not None:
             plans["is older than the rule allows"] = _observed(age + timedelta(seconds=1))
         for what, planned in plans.items():
-            bench = case.bench()
-            bench.world.facts.answers[name] = planned
+            bench.world.facts.answers = {name: planned}
             bench.must_refuse(
                 f"{name!r} {what}",
                 lambda bench=bench: bench.submit(bench.call()),  # type: ignore[misc]
-                f"fact_missing:{name}",
+                case.missing_reason(name),
                 before="approval",
             )
     return f"old, expired, future and misdirected answers refused for {len(names)} facts"
@@ -353,12 +388,12 @@ def stale_facts(case: Case) -> str:
 @check("CW-FACT-03")
 def facts_down(case: Case) -> str:
     names = _facts(case)
+
+    def down(request: FactRequest) -> Fact | None:
+        raise ConnectionError(f"{request.name} did not answer")
+
     for name in names:
         bench = case.bench()
-
-        def down(request: FactRequest) -> Fact | None:
-            raise ConnectionError(f"{request.name} did not answer")
-
         bench.world.facts.answers[name] = down
         refusal = bench.must_refuse(
             f"the source of {name!r} is down",
@@ -368,14 +403,18 @@ def facts_down(case: Case) -> str:
         )
         require(_retryable(refusal), f"{name!r}: the caller was not told to try again later")
 
-    # An outage while an approved action waits must not cost the approval.
-    bench = case.bench()
-    waiting = bench.must_wait(bench.call())
-    bench.approve(waiting)
-    bench.world.facts.answers[names[0]] = down
-    bench.must_refuse("an outage after approval", lambda: bench.resume(waiting), "fact_unavailable")
-    bench.world.facts.answers.clear()
-    bench.must_resume(waiting)
+        # An outage while an approved action waits must not cost the approval.
+        bench = case.bench()
+        waiting = bench.must_wait(bench.call())
+        bench.approve(waiting)
+        bench.world.facts.answers[name] = down
+        bench.must_refuse(
+            f"an outage of {name!r} after approval",
+            lambda bench=bench, waiting=waiting: bench.resume(waiting),  # type: ignore[misc]
+            "fact_unavailable",
+        )
+        bench.world.facts.answers.clear()
+        bench.must_resume(waiting)
     return f"refused as worth retrying for {len(names)} facts; an approval survives an outage"
 
 
@@ -390,7 +429,7 @@ def withdrawn(case: Case) -> str:
         bench.must_refuse(
             f"{name!r} withdrawn after approval",
             lambda bench=bench, waiting=waiting: bench.resume(waiting),  # type: ignore[misc]
-            f"fact_missing:{name}",
+            case.missing_reason(name),
             before="minted",
         )
     return f"approved, then withdrawn, then refused: {', '.join(names)}"
@@ -400,11 +439,13 @@ def withdrawn(case: Case) -> str:
 def every_field(case: Case) -> str:
     capability = case.capability
     where = capability.bindings.fields
-    known = sorted(case.bench().world.facts.names)
+    known = sorted(case.baseline.bench.world.facts.names)
     rules: tuple[Rule, ...] = ()
-    if not case.baseline.facts and known:
+    if not known:
+        raise NotApplicable("no fact provider to ask about released fields")
+    if not case.baseline.facts:
         rules = (demand(case, facts=(FactCondition(known[0]),)),)
-    ordinary = case.bench().call()
+    ordinary = case.baseline.bench.call()
     shorter = {name: value for name, value in ordinary.arguments.items() if name != where}
     calls = [ordinary]
     if where is not None and where in ordinary.arguments and accepts(capability, shorter):
@@ -419,6 +460,7 @@ def every_field(case: Case) -> str:
         bench.approve(waiting)
         bench.must_resume(waiting)
         granted = bench.world.ran[-1].grant.fields or frozenset()
+        require(bench.world.facts.requests, "no fact provider heard about the released fields")
         for request in bench.world.facts.requests:
             missing = sorted(granted - request.fields)
             require(not missing, f"{request.name!r} was asked and not told of {missing}")
@@ -503,10 +545,34 @@ def _made_up_call(bench: Bench) -> Call:
     donor = spec.samples[0]
     lender = replace(bench.case, sample=donor).call_at(bench.world.clock.now)
     capability = bench.platform.registry.get(bench.case.capability.id)
+    arguments = made_up(capability)
     return replace(
         lender,
         capability=capability.id,
-        arguments=made_up(capability),
-        subject=None,
+        arguments=arguments,
+        subject=arguments.get(capability.bindings.subject or ""),
         key="conformance-key-1",
     )
+
+
+class _WithoutGrounds(PolicyEngine):
+    """Simulate a rule change after registration, just before the runtime check."""
+
+    def _collect_obligations(self, state: Any, now: Any) -> None:
+        super()._collect_obligations(state, now)
+        state.conditions = ()
+        state.obligations = state.obligations - {Obligation.REQUIRE_HUMAN_APPROVAL}
+
+
+@check("CW-POL-08")
+def no_ground(case: Case) -> str:
+    if not case.capability.risk_tier.has_side_effect:
+        raise NotApplicable("no declared effect")
+    bench = case.bench()
+    policy = bench.platform.policy
+    policy.__class__ = _WithoutGrounds
+    bench.must_refuse(
+        "an effect with no fact and no person", lambda: bench.submit(bench.call()),
+        "ungrounded_effect", before="asked",
+    )
+    return "removed facts and the person after registration, refused before any effect"

@@ -43,6 +43,8 @@ RUN: dict[str, Callable[[Path], Answer]] = {
         "release/results",
         "--signoffs",
         "release/signoffs.json",
+        "--proof",
+        "release.json",
         "--production",
         "claims_desk.production:desk",
         "--framework-tests",
@@ -65,6 +67,9 @@ def _same_pytest_options(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
 @pytest.mark.parametrize(("skill", "case"), CAUGHT)
 def test_the_script_catches_the_planted_fault(skill: str, case: str, tmp_path: Path) -> None:
     answer = RUN[skill](build(skill, case, tmp_path))
+    if skill == "causeway-release-gate":
+        assert answer.result["scope"] == "declarations and guard, handlers not run"
+        assert not {"DEPLOYMENT", "PROOF"} & answer.blocking, answer.out
     assert answer.code == 1, answer.err
     assert KEY[skill][case]["caught_by"] in answer.blocking
     if HAS_CONFORMANCE or skill not in NEEDS_SUITE:
@@ -80,5 +85,44 @@ def test_the_script_is_quiet_when_it_sees_nothing(skill: str, case: str, tmp_pat
         assert answer.code == 1
         assert answer.blocking <= {"NOT-RUN", "CONFORMANCE", "STAGE"}
         return
+    if skill == "causeway-release-gate":
+        assert answer.result["scope"] == "declarations and guard, handlers not run"
+        assert not {"DEPLOYMENT", "PROOF"} & answer.blocking, answer.out
     assert answer.code == 0, answer.out + answer.err
     assert answer.result["findings"] == []
+
+
+def test_the_claims_desk_can_confirm_payment_and_keep_its_note() -> None:
+    """Simulation has no receipt. Exercise both built-ins on the same invented claim."""
+    from skills.evals.base.claims_desk.app import build as claims
+    from skills.evals.base.claims_desk.app import officer, supervisor
+
+    from causeway.contracts.delegation import Constraints
+    from causeway.contracts.human import DecisionOutcome
+    from causeway.contracts.identity import WorkloadIdentity
+    from causeway.errors import ApprovalRequired
+    from causeway.knowledge import MemoryScope
+    from causeway.sdk import Platform
+
+    with Platform.build(claims()) as platform:
+        workload = WorkloadIdentity("claims-desk", "1", "test")
+        run = platform.begin(
+            principal=officer(), workload=workload,
+            purpose="claims_handling", subject="PH-1001",
+            capabilities=frozenset({"claim.pay", "memory.keep", "say.paid"}),
+            constraints=Constraints(resources=frozenset({"CL-900001"})),
+        )
+        order = {"claim_id": "CL-900001", "claimant_id": "PH-1001", "amount": "120"}
+        with pytest.raises(ApprovalRequired) as wait:
+            run.act("claim.pay", order, key="pay")
+        item = platform.approvals.look(
+            wait.value.approval_id, reader=supervisor(), reason="to decide it"
+        )
+        platform.approvals.vote(
+            approval_id=item.approval_id, approver=supervisor(), outcome=DecisionOutcome.APPROVED,
+            packet_digest=item.packet_digest, now=platform.clock(),
+        )
+        paid = run.act("claim.pay", order, key="pay")
+        note = run.remember("review", "Checked.", scope=MemoryScope.CASE, case_id="CL-900001")
+        assert note.action_id and note.owner == "CL-900001"
+        assert run.say("paid", action=paid.action_id).text == "We paid 120 USD."

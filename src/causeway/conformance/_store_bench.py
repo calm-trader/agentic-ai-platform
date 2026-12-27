@@ -88,7 +88,7 @@ class Place:
         a file.
         """
         begun = time.perf_counter()
-        self.second().create_action(make.action(run_id="run-timing"), [])
+        make.proposed(self.second(), run_id="run-timing")
         return min(max(20 * (time.perf_counter() - begun), 0.15), 2.0)
 
 

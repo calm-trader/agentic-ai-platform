@@ -31,7 +31,7 @@ from ..contracts.judgment import (
     State,
     Usage,
 )
-from ..errors import ConfigurationError, JudgmentUnavailable
+from ..errors import ConfigurationError, JudgmentUnavailable, NotSent
 from .validation import in_our_words, validate_answers
 
 DEFAULT_MODEL = "jev"
@@ -59,9 +59,11 @@ def _distribution(key: str, raw: Any) -> dict[str, float]:
     return {str(option): _number(key, value, option) for option in value}
 
 
-def _count(raw: Any, name: str) -> int:
-    value = _get(raw, name, 0)
-    return value if isinstance(value, int) and value > 0 else 0
+def _count(raw: Any, name: str) -> int | None:
+    """What the provider counted, or ``None`` if it did not say. Never zero for that."""
+    value = _get(raw, name)
+    whole = isinstance(value, int) and not isinstance(value, bool)
+    return value if whole and value >= 0 else None
 
 
 def _parse_answer(key: str, raw: Any) -> Answer:
@@ -121,14 +123,18 @@ class HostedSystemOne:
         """
         wire = {key: question.to_wire() for key, question in questions.items()}
         fault = ""
+        failure = JudgmentUnavailable
         try:
             response = self._client.system_one(state=state, questions=wire)
         except Exception as exc:
             fault = type(exc).__name__
+            # A refusal on a retry tells us nothing about the first attempt.
+            if isinstance(exc, NotSent):
+                failure = NotSent
         if fault:
             # A provider's error text often quotes the request. Raised outside "except",
             # so that it does not reach a log through ``__context__`` either.
-            raise JudgmentUnavailable(f"the hosted judge call failed ({fault})")
+            raise failure(f"hosted judge: call failed ({fault}): check the endpoint and retry")
 
         raw_answers = _get(response, "answers")
         if not raw_answers:

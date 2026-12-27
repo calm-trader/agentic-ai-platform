@@ -9,7 +9,7 @@ from typing import Any
 
 from ..contracts.delegation import BreakGlass
 from ..contracts.evidence import EventDomain
-from ..contracts.human import ApprovalItem, DecisionOutcome
+from ..contracts.human import ApprovalItem, DecisionOutcome, Vote
 from ..contracts.identity import AuthStrength, Principal, PrincipalKind
 from ..contracts.policy import Obligation
 from ..contracts.store import ActionStatus, EventDraft
@@ -154,12 +154,12 @@ def separation(case: Case) -> str:
     resource = capability.bindings.resource
     if not capability.conflicts_with or resource is None:
         raise NotApplicable("declares no conflicting step")
-    target = case.bench().call()
+    target = case.baseline.bench.call()
     shared = case.baseline.ran.intent.arguments[resource]
     tested = []
-    for other_id in sorted(capability.conflicts_with):
-        sample = next((s for s in case.spec.samples if s.capability == other_id), None)
-        if sample is None:
+    for sample in case.spec.samples:
+        other_id = sample.capability
+        if other_id not in capability.conflicts_with:
             continue
         other = next(c for c in case.spec.capabilities if c.id == other_id)
         name = other.bindings.resource
@@ -265,7 +265,7 @@ def moved_vote(case: Case) -> str:
     # Someone who can write to the store copies genuine votes across. The numbers are
     # made to fit, but nobody without the key can make the signature fit.
     bench.approve(small)
-    store = bench.platform.store
+    store = bench.platform._store
     votes = store.approval(source.approval_id)[1]
     for vote in votes:
         moved = replace(
@@ -274,7 +274,7 @@ def moved_vote(case: Case) -> str:
             action_digest=target.action_digest,
             packet_digest=target.packet_digest,
         )
-        store.add_vote(moved, _vote_event(target))
+        store.add_vote(moved, _vote_event(target, vote))
     bench.must_refuse(
         "a genuine vote copied onto another action",
         lambda: bench.resume(large),
@@ -285,15 +285,15 @@ def moved_vote(case: Case) -> str:
     return "refused at the screen, and refused when copied in the store"
 
 
-def _vote_event(item: ApprovalItem) -> EventDraft:
+def _vote_event(item: ApprovalItem, vote: Vote) -> EventDraft:
     return EventDraft(
         domain=EventDomain.HUMAN,
         event_type=events.VOTE_CAST,
         run_id=item.run_id,
         tenant=item.tenant,
-        actor="conformance-attacker",
+        actor=vote.approver_id,
         action_id=item.action_id,
-        payload={"approval_id": item.approval_id, "outcome": "approved"},
+        payload={"approval_id": item.approval_id, "outcome": vote.outcome.value},
     )
 
 
@@ -312,14 +312,8 @@ def emergency(case: Case) -> str:
     )
     urgent = replace(call, emergency=declared)
     base = case.baseline
-    needed = {
-        condition.name
-        for condition in bench.platform.policy.required_facts(
-            intent=base.ran.intent,
-            delegation=bench.envelope(urgent),
-            capability=bench.platform.registry.get(case.capability.id),
-        )
-    }
+    conditions = case.conditions(bench.envelope(urgent))
+    needed = case.demanded(conditions)
     waived = sorted(set(base.facts) - needed)
 
     forbidden = case.bench(rules=(prohibition(case),))
@@ -334,7 +328,7 @@ def emergency(case: Case) -> str:
         strict.must_refuse(
             f"an emergency without {name!r}, which no rule lets it skip",
             lambda strict=strict: strict.submit(urgent),  # type: ignore[misc]
-            f"fact_missing:{name}",
+            case.missing_reason(name, conditions),
         )
     if not waived:
         return f"no rule lets an emergency skip anything, and it skipped none of {len(needed)}"
@@ -395,3 +389,32 @@ def last_moment_no(case: Case) -> str:
         "a no cast after the votes were counted", lambda: bench.resume(waiting), "approval_denied"
     )
     return "stopped an action that had its approvals and its credential"
+
+
+@check("CW-HUM-11")
+def say_done(case: Case) -> str:
+    from ..sdk.speech import When
+
+    statements = [s for s in case.spec.statements
+                  if s.about == case.capability.id and s.when == When.DONE]
+    if not statements or not case.capability.risk_tier.has_side_effect:
+        raise NotApplicable("no done statement about this effect")
+    bench = case.bench()
+    call = bench.call()
+    waiting = bench.must_wait(call)
+    bench.approve(waiting)
+    for step in ("waiting", "unverified"):
+        if step == "unverified":
+            bench.world.confirms = False
+            require(bench.resume(waiting).kind == "unknown", "an unverified effect looked done")
+        for words in statements:
+            arguments = {"action": waiting.action_id, "channel": min(words.channels)}
+            if name := case.capability.bindings.subject:
+                arguments[name] = call.subject
+            say = bench.call(capability=f"say.{words.id}", arguments=arguments, key="say-done")
+            bench.must_refuse(
+                f"reported {step} as done",
+                lambda say=say: bench.submit(say),  # type: ignore[misc]
+                "wrong_outcome", before="stored",
+            )
+    return "neither a waiting nor an unverified effect could be called done"

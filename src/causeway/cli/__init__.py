@@ -105,6 +105,12 @@ def build_parser() -> argparse.ArgumentParser:
     lint.add_argument("paths", nargs="*", help="what to read; the folder of --app if left out")
     lint.set_defaults(func=check.lint)
 
+    failures = commands.add_parser(
+        "failures", parents=[needs_app], help="try the reported failures with stand-ins"
+    )
+    failures.add_argument("--only", metavar="KF-ID")
+    failures.set_defaults(func=check.failures)
+
     attack = commands.add_parser(
         "conformance", parents=[needs_app], help="attack the app, one control at a time"
     )
@@ -142,6 +148,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["lint", "conformance", "controls", "policy", "evidence"],
         help="leave a part out, and say so in the verdict",
     )
+    gate.add_argument("--proof", metavar="FILE", help="write a build proof for production")
+    gate.add_argument("--adapters", action="store_true",
+                      help="run real handlers and providers on your test system")
+    gate.add_argument("--not-here", metavar="ID=WHY", action="append", default=[],
+                      help="explain why an open condition does not apply")
     gate.set_defaults(func=check.gate)
 
     evidence = commands.add_parser("evidence", help="take an evidence chain away, or check one")
@@ -166,6 +177,14 @@ def build_parser() -> argparse.ArgumentParser:
     _anchor_options(verify)
     verify.set_defaults(func=check.evidence_verify)
 
+    save = commands.add_parser(
+        "backup", parents=[both], help="copy a SQLite store while it is in use, and check the copy"
+    )
+    save.add_argument("store", metavar="STORE", help="the store to copy")
+    save.add_argument("out", metavar="OUT", help="the file to write; it must not exist yet")
+    save.add_argument("--by", required=True, metavar="WHO", help="who makes it; the copy keeps it")
+    save.set_defaults(func=act.backup)
+
     settle = commands.add_parser(
         "reconcile", parents=[needs_app], help="settle actions whose outcome is unknown"
     )
@@ -175,8 +194,17 @@ def build_parser() -> argparse.ArgumentParser:
     settle.add_argument(
         "--recover",
         action="store_true",
-        help="first close what a stopped process left open. Only when nothing else is running",
+        help="first close what a stopped process left open. Refused while anything else has the "
+        "store open",
     )
+    settle.add_argument(
+        "--mark-unknown",
+        action="store_true",
+        help="say that the one action named is stuck, so that its system can be asked. Works "
+        "while others run. Needs --by and --reason",
+    )
+    settle.add_argument("--by", metavar="ID", help="who decided that it is stuck")
+    settle.add_argument("--reason", metavar="TEXT", help="why; kept as protected detail")
     settle.set_defaults(func=act.reconcile)
 
     serve = commands.add_parser(

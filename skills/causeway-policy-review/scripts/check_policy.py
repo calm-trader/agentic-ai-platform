@@ -29,9 +29,11 @@ from _support import (
     possible_labels,
     reaches,
     release_id,
+    review_capabilities,
     run,
 )
 
+from causeway.contracts.delegation import Constraints
 from causeway.contracts.identity import (
     AuthStrength,
     Principal,
@@ -40,10 +42,12 @@ from causeway.contracts.identity import (
 )
 from causeway.contracts.risk import RiskTier
 from causeway.errors import CausewayError
+from causeway.gateway.facts import FactDirectory
 from causeway.policy import ChangeKind, PolicyChange, PolicyPack, RuleEffect, diff, load_pack
 from causeway.policy.engine import SIGNAL_RANGES
+from causeway.policy.grounds import reachable_facts, ungrounded
 from causeway.registry.capability import CapabilityRegistry
-from causeway.sdk.app import AppSpec
+from causeway.sdk.app import MANY, NOBODY, AppSpec
 from causeway.sdk.platform import Platform
 
 CLEAR = {"injection_probability": 0.0, "egress_probability": 0.0}
@@ -55,6 +59,8 @@ CASE_FIELDS = {
     "arguments",
     "purpose",
     "subject",
+    "resources",
+    "tenant",
     "roles",
     "auth",
     "attested",
@@ -76,7 +82,19 @@ def main() -> int:
     args = options.parse_args()
 
     spec = load_app(args.app)
-    findings = [*unreachable(spec), *facts(spec), *breadth(spec)]
+    grounds = list(bare_rules(spec))
+    findings = grounds.copy()
+    platform = None
+    try:
+        platform = Platform.build(spec)
+    except CausewayError as exc:
+        if not grounds:
+            findings.append(Finding("REGISTRATION", spec.name, str(exc), "Fix the app first."))
+    registry = platform.registry if platform else CapabilityRegistry(spec.capabilities)
+    findings.extend(facts(spec, registry))
+    if platform:
+        findings.extend(unreachable(spec, registry))
+    findings.extend(breadth(spec, registry))
     notes = ["packs: " + ", ".join(pack.label for pack in spec.domain_packs)]
     changes: tuple[PolicyChange, ...] = ()
     before = None
@@ -86,8 +104,27 @@ def main() -> int:
         notes.append(f"changes since {args.old}: {len(changes)}")
     else:
         notes.append("compared with the live pack: no. Give --old to see what a change widens.")
-    if args.cases:
-        findings += cases(spec, before, read_json(args.cases))
+    for statement in spec.statements:
+        if statement.about:
+            notes.append(
+                f"say.{statement.id} needs a recorded {statement.about} action. "
+                "Test delivery in a real run. Simulation checks the missing action only."
+            )
+    for pack in spec.domain_packs:
+        for waiver in pack.no_person:
+            notes.append(
+                f"no_person {waiver.id} for {waiver.capability} until {waiver.until}, "
+                f"{waiver.owner}: {waiver.reason}"
+            )
+            if datetime.now(UTC) >= waiver.ends_at:
+                findings.append(Finding(
+                    "ENDED", waiver.capability, f"{waiver.id} ended on {waiver.until}",
+                    "Remove the waiver and have a person decide.",
+                ))
+    if platform is None:
+        notes.append("Cases could not run because the app cannot start.")
+    elif args.cases:
+        findings += cases(platform, before, read_json(args.cases))
     else:
         findings.append(
             Finding("NO-CASES", "cases", "there is no table of cases", "Write policy_cases.json.")
@@ -159,6 +196,10 @@ def compared(spec: AppSpec, old: PolicyPack) -> tuple[AppSpec, tuple[PolicyChang
     return before, diff(old, new)
 
 
+def written(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
 def accepted(path: Path | None, spec: AppSpec, old: Path) -> dict[str, str]:
     """Widenings a person accepted, by path. They count for these two packs only."""
     if path is None:
@@ -171,9 +212,12 @@ def accepted(path: Path | None, spec: AppSpec, old: Path) -> dict[str, str]:
             f"{path} is about other packs. For these, write from={before.artifact_digest} "
             f"and to={after.artifact_digest}, after a person has looked"
         )
-    if not str(record.get("accepted_by", "")).strip():
-        raise CannotCheck(f"{path} does not say who accepted it")
-    return {item["path"]: str(item.get("reason", "")).strip() for item in record["widenings"]}
+    if not written(record.get("accepted_by")):
+        raise CannotCheck(f"{path} does not say who accepted it: write a name in accepted_by")
+    return {
+        item["path"]: item["reason"].strip() for item in record["widenings"]
+        if written(item.get("path")) and written(item.get("reason"))
+    }
 
 
 def widenings(
@@ -197,12 +241,20 @@ def widenings(
 # -- rules that do nothing, or too much ----------------------------------------
 
 
-def unreachable(spec: AppSpec) -> Iterator[Finding]:
+def unreachable(spec: AppSpec, registry: CapabilityRegistry) -> Iterator[Finding]:
     """Rules no registered capability can ever trigger. A misfiring deny protects nobody."""
-    registry = CapabilityRegistry(spec.capabilities)
     guardrails = spec.profile.guardrails
+    for cap in registry.all():
+        if cap.compiled and not any(
+            rule.effect is RuleEffect.ALLOW and reaches(rule, cap)
+            for pack in spec.domain_packs for rule in pack.rules
+        ):
+            yield Finding(
+                "NO-ALLOW", cap.id, "no domain rule permits this statement",
+                f"Allow {cap.id} for the intended role and purpose, or remove the statement.",
+            )
     prohibited = set(guardrails.hard_deny_capabilities) | {
-        c.id for c in spec.capabilities if c.risk_tier is RiskTier.R5_PROHIBITED
+        c.id for c in registry.all() if c.risk_tier is RiskTier.R5_PROHIBITED
     }
     for pack in spec.domain_packs:
         prohibited |= pack.hard_deny_capabilities
@@ -211,7 +263,7 @@ def unreachable(spec: AppSpec) -> Iterator[Finding]:
             yield Finding("UNKNOWN-NAME", name, "it is not registered", "Correct the name.")
         for rule in pack.rules:
             where = f"rules[{rule.id}]"
-            met = [c for c in spec.capabilities if reaches(rule, c)]
+            met = [c for c in registry.all() if reaches(rule, c)]
             if not met:
                 yield Finding(
                     "NEVER-MATCHES",
@@ -230,31 +282,49 @@ def unreachable(spec: AppSpec) -> Iterator[Finding]:
                 )
 
 
-def facts(spec: AppSpec) -> Iterator[Finding]:
+def facts(spec: AppSpec, registry: CapabilityRegistry) -> Iterator[Finding]:
     """Facts a rule needs and nobody supplies, and the other way round."""
     supplied = {name for provider in spec.fact_providers for name in provider.names}
     packs = (spec.profile.guardrails, *spec.domain_packs)
-    wanted = {name for pack in packs for name in pack.fact_names()}
-    for name in sorted(wanted - supplied):
+    wanted, missing = reachable_facts(
+        registry.all(), packs, spec.profile.labels, spec.profile.purposes.extended(spec.purposes),
+        frozenset(supplied),
+    )
+    for rule, problem in missing.items():
+        yield Finding("NO-SUPPLIER", f"rules[{rule}]", problem, "Connect the named records.")
+    references = {a.resolves for cap in registry.all() for a in cap.arguments if a.resolves}
+    for name in sorted(references - supplied):
         yield Finding(
             "NO-SUPPLIER",
             name,
-            "a rule needs this fact and no provider answers it",
+            "an argument needs this fact and no provider answers it",
             "Connect the system that knows, or the platform will not start.",
         )
-    for name in sorted(supplied - wanted):
+    for name in sorted(supplied - wanted - references):
         yield Finding(
             "UNUSED-FACT",
             name,
-            "a provider answers it and no rule asks",
+            "a provider answers it and no reachable rule or argument asks",
             "If something depends on it, the check is missing. Else remove it.",
             blocks=False,
         )
 
 
-def breadth(spec: AppSpec) -> Iterator[Finding]:
+def bare_rules(spec: AppSpec) -> Iterator[Finding]:
+    """Ask the platform's own test about the combined rules, including general facts."""
+    directory = FactDirectory(spec.fact_providers)
+    for problem in ungrounded(
+        spec.capabilities, (spec.profile.guardrails, *spec.domain_packs), spec.profile.labels,
+        general=directory.general_facts(spec.profile.general_facts),
+        covers_amount=directory.covers_amount(),
+        purposes=spec.profile.purposes.extended(spec.purposes),
+    ):
+        yield Finding("UNGROUNDED", spec.name, problem, "Add the named fact or ask a person.")
+
+
+def breadth(spec: AppSpec, registry: CapabilityRegistry) -> Iterator[Finding]:
     """Permissions without a purpose or without a role."""
-    by_id = {capability.id: capability for capability in spec.capabilities}
+    by_id = {capability.id: capability for capability in registry.all()}
     for pack in spec.domain_packs:
         for rule in pack.rules:
             if rule.effect is not RuleEffect.ALLOW:
@@ -275,13 +345,21 @@ def breadth(spec: AppSpec) -> Iterator[Finding]:
 # -- the table of cases --------------------------------------------------------
 
 
-def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding]:
+def cases(platform: Platform, before: AppSpec | None, table: Any) -> Iterator[Finding]:
     """Ask the real engine about every case, under the new pack and the old one."""
     if not isinstance(table, list) or not table:
         raise CannotCheck("the table of cases is empty")
-    platform = Platform.build(spec)
-    earlier = Platform.build(before) if before else None
+    spec = platform.spec
+    # The cases are independent simulations by the same invented person.
+    def room(app: AppSpec) -> Platform:
+        daily = replace(app.daily, runs=max(app.daily.runs, len(table)))
+        return Platform.build(replace(app, daily=daily))
+
+    if spec.daily.runs < len(table):
+        platform = room(spec)
+    earlier = room(before) if before else None
     outcomes: dict[str, set[str]] = {}
+    missing_action: set[str] = set()
     known_facts = platform.facts.names() | platform.policy.pack.fact_names()
     if earlier is not None:
         known_facts |= earlier.facts.names() | earlier.policy.pack.fact_names()
@@ -290,12 +368,22 @@ def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding
         where = f"case {case.get('name', index)!r}"
         if unknown or case.get("expect") not in ("allow", "review", "deny"):
             raise CannotCheck(f"{where}: unknown fields {sorted(unknown)} or no valid expect")
+        if case["expect"] == "deny" and "reason" not in case:
+            raise CannotCheck(f"{where}: no reason: write the exact reason for the refusal")
+        for field in ("name", "reason", "tenant", "auth", "purpose", "capability"):
+            if field in case and not written(case[field]):
+                raise CannotCheck(f"{where}: invalid {field}: write non-empty text")
+        roles = case.get("roles", [])
+        if not isinstance(roles, list) or not all(map(written, roles)):
+            raise CannotCheck(f"{where}: invalid roles: write a list of role names")
         assumed = set(case.get("facts", {})) - known_facts
         assumed |= set(case.get("signals", {})) - set(SIGNAL_RANGES)
         if assumed:
             raise CannotCheck(f"{where}: no provider or rule knows {sorted(assumed)}")
         effect, reason, shown = ask(platform, case)
         outcomes.setdefault(case["capability"], set()).add(effect)
+        if reason == "no_such_action":
+            missing_action.add(case["capability"])
         if effect != case["expect"]:
             yield Finding(
                 "CASE-FAILED",
@@ -303,7 +391,7 @@ def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding
                 f"expected {case['expect']}, got {effect} ({reason})",
                 "Decide which is right: the rule or the expectation. Never edit both at once.",
             )
-        elif case.get("reason") not in (None, reason):
+        elif "reason" in case and case["reason"] != reason:
             yield Finding(
                 "CASE-FAILED",
                 where,
@@ -335,9 +423,18 @@ def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding
                     "Say this change out loud to the policy owner.",
                     blocks=False,
                 )
-    for capability in spec.capabilities:
+    recorded = {f"say.{s.id}" for s in spec.statements if s.about}
+    for capability in review_capabilities(spec, platform.registry):
         seen = outcomes.get(capability.id, set())
         prohibited = capability.risk_tier is RiskTier.R5_PROHIBITED
+        # Simulation has no receipts. Only an app test can show a verified confirmation.
+        if capability.id in recorded:
+            if capability.id not in missing_action:
+                yield Finding(
+                    "CASE-MISSING", capability.id, "no case reaches no_such_action",
+                    "Cite a well-formed action id that is absent from the record.",
+                )
+            continue
         if "deny" not in seen or not (prohibited or seen & {"allow", "review"}):
             missing = "a refusal" if "deny" not in seen else "a permitted use"
             yield Finding(
@@ -351,22 +448,35 @@ def cases(spec: AppSpec, before: AppSpec | None, table: Any) -> Iterator[Finding
 def ask(platform: Platform, case: Mapping[str, Any]) -> tuple[str, str, set[str]]:
     """One case: the effect, the exact reason, and the fields that would come back."""
     now = datetime.now(UTC)
+    tenant = case.get("tenant")
+    if tenant is None:
+        tenants = platform.spec.tenants
+        if tenants is MANY or len(tenants) != 1:
+            raise CannotCheck("this app serves several tenants: give the case a tenant")
+        (tenant,) = tenants
     person = Principal(
         id="case.person",
         kind=PrincipalKind.HUMAN,
-        tenant="cases",
+        tenant=tenant,
         roles=frozenset(case.get("roles", ())),
         auth_strength=AuthStrength[case.get("auth", "multi_factor").upper()],
         authenticated_at=now,
     )
     workload = WorkloadIdentity("policy-cases", "1", "review", attested=case.get("attested", True))
+    resources = case.get("resources")
+    if resources is not None and (
+        not isinstance(resources, list) or not all(map(written, resources))
+    ):
+        raise CannotCheck("case resources: invalid ids: give a list of resource names")
+    bounds = Constraints(resources=frozenset(resources)) if resources is not None else None
     try:
         run_ = platform.begin(
             principal=person,
             workload=workload,
             purpose=case["purpose"],
             capabilities=frozenset({case["capability"]}),
-            subject=case.get("subject"),
+            subject=NOBODY if case.get("subject") is None else case["subject"],
+            constraints=bounds,
         )
         decision = platform.guard.simulate(
             capability_id=case["capability"],

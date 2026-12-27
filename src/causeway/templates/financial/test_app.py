@@ -10,9 +10,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+
 from causeway.adapters.tools import dispatch, resume
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
+from causeway.errors import PolicyDenied
+from causeway.policy.people import built_in_reasons
 from causeway.sdk.platform import Platform
 from causeway.sdk.run import AgentRun
 
@@ -28,6 +32,7 @@ def start(bank: Bank, customer: str = "CUS-1001") -> AgentRun:
         principal=staff("agent-1", "service_agent"),
         workload=WorkloadIdentity("starter-app", "1", "test"),
         purpose="customer_servicing",
+        capabilities=frozenset({"fee.read", "fee.refund", "say.refunded"}),
         subject=customer,
     )
 
@@ -103,7 +108,72 @@ def test_a_run_about_one_customer_cannot_reach_another() -> None:
     """Claim: a run about one customer never reads another's record.
 
     Refuted if: anything but a refusal comes back.
-    Seen failing: with `subject` left out when the run starts, which is what `session.json` sets.
+    Seen failing: with the second person set as the subject at the start of the run.
     """
     other = {"fee_id": "FEE-1002", "customer_id": "CUS-1002"}
     assert dispatch(start(Bank()), "fee_read", other, "call-1")["status"] == "refused"
+
+
+def refused(run: AgentRun, action: str) -> str:
+    """Only a reviewer gets the exact reason."""
+    with pytest.raises(PolicyDenied) as caught:
+        run.say("refunded", action=action)
+    return run.platform.why(
+        str(caught.value.action_id), reader=staff("approver-1", "fee_refund_approver"),
+        reason="check the refund statement",
+    ).partition(": ")[0]
+
+
+def test_only_a_verified_refund_can_be_announced(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Claim: a waiting or unverified refund cannot be announced.
+
+    Refuted if: either attempt says refunded.
+    Seen failing: with the refund verifier changed to accept every result.
+    """
+    system = Bank()
+    # The service says yes but the payment never reaches the ledger.
+    monkeypatch.setattr(system, "refund", lambda *args: True)
+    run = start(system)
+    waiting = dispatch(run, "fee_refund", FEE | {"amount": "17"}, "call-1")
+    assert waiting["status"] == "needs_approval"
+    action = waiting["action_id"]
+    assert refused(run, action) == "wrong_outcome"
+    approve(run)
+    result = resume(run, action)
+    assert refused(run, action) == "wrong_outcome"
+    assert result["status"] == "unknown" and result["code"] == "outcome_unknown"
+
+
+def test_refunded_is_immediate_and_only_for_this_customer() -> None:
+    """Control: once verified, the amount reaches only the right customer without a vote."""
+    run = start(Bank())
+    platform = run.platform
+    waiting = dispatch(run, "fee_refund", FEE | {"amount": "17.53"}, "call-1")
+    approve(run)
+    action = waiting["action_id"]
+    assert resume(run, action)["status"] == "done"
+    other = platform.begin(
+        principal=staff("agent-1", "service_agent"),
+        workload=WorkloadIdentity("starter-app", "1", "test"),
+        purpose="customer_servicing",
+        capabilities=frozenset({"say.refunded"}),
+        subject="CUS-1002",
+    )
+    assert refused(other, action) == "action_of_another"
+    cap = platform.registry.get("say.refunded")
+    assert built_in_reasons(cap, platform.spec.profile.labels, platform.policy.pack.parts) == []
+    assert run.say("refunded", action=action).text == "We refunded 17.53 USD."
+    assert not platform.approvals.pending(reader=staff("approver-1", "fee_refund_approver"))
+
+
+def test_a_fraction_of_a_cent_never_reaches_review() -> None:
+    """Claim: a dollar refund must be a whole number of cents.
+
+    Refuted if: the reviewer gets a request for a tenth of a cent.
+    Seen failing: with the currency set to KWD, which allows three decimal places.
+    """
+    system = Bank()
+    run = start(system)
+    answer = dispatch(run, "fee_refund", FEE | {"amount": "0.001"}, "call-1")
+    assert answer["status"] == "refused" and not system.refunds
+    assert not run.platform.store.approvals()

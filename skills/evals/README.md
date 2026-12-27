@@ -9,6 +9,10 @@ One clean app and small faults. `base/` is the claims desk of a fictional insure
 | fault the script cannot catch | 1 | the agent's judgement |
 | clean twin | 1 | false alarms |
 
+The desk also declares `say.paid` and `memory.keep`. Check the payment words against the
+receipt, and the case owner against the claim. The tests change the promised outcome
+and the effect of the note to check that both disagreements surface.
+
 ## The deterministic half
 
     python -m pytest tests/test_skills_*.py

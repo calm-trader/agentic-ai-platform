@@ -20,7 +20,7 @@ SOURCE = str(Path(__file__).parents[1] / "src")
 APP = """
 from datetime import date
 {imports}
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect
 from causeway.profiles import load_profile
 from causeway.registry.capability import (
@@ -32,7 +32,7 @@ from causeway.sdk.app import AppSpec, UseCase
 
 READ = Capability(
     id="fee.look_up", version="1", owner="Head of Fees", domain="fees",
-    summary="Look at one fee", risk_tier=RiskTier.R1_INTERNAL_READ,
+    touches=Touches.NOTHING, summary="Look at one fee", risk_tier=RiskTier.R1_INTERNAL_READ,
     arguments=(ArgumentSpec("fee_id", ArgumentType.STRING, "The fee", pattern="F-[0-9]+"),),
     bindings=ArgumentBindings(resource="fee_id"),
     handler={handler},
@@ -42,7 +42,8 @@ def build():
     allow = Rule("r", RuleEffect.ALLOW, capabilities=frozenset({{READ.id}}),
                  principal_roles=frozenset({{"clerk"}}))
     return AppSpec(
-        name="payer", profile=load_profile("general"),
+        tenants=frozenset({{"payer"}}), name="payer", profile=load_profile("general"),
+        version="1.0.0",
         use_case=UseCase("U-1", "Fees", "Head of Fees", "standard", date(2100, 1, 1)),
         capabilities=(READ,), extra_outbound={extra},
         domain_packs=(PolicyPack("fees", "1", PackKind.DOMAIN, rules=(allow,),

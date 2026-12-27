@@ -1,0 +1,44 @@
+never = "A restrictive domain rule must never name a role missing from the app."
+harm = "The rule owner could wait for a decision that never applies."
+strength = 2
+why_not_stronger = "The app and the domain pack can be written independently."
+attacked = "not yet"
+ways_in = "does not apply: the platform checks the configuration before it accepts any action"
+
+[honest]
+"a declared role can change the fields shown" = "tests/test_speech.py::test_delivery_after_role_change"
+
+[later]
+repeated = "does not apply: the same declaration is checked at every build"
+restarted = "does not apply: the new worker supplies its own role list at build time"
+stopped_half_way = "tests/test_second_look.py::test_a_start_that_fails_halfway_is_not_on_record"
+waits_for_a_person = "does not apply: no human decision is involved in platform setup"
+two_releases = "does not apply: one worker never inherits another worker's role list"
+disposed = "does not apply: this check does not read or write action text"
+
+[silence]
+missing = "tests/test_security_team.py::test_a_stricter_rule_for_an_unknown_role_does_not_start"
+unknown = "tests/test_security_team.py::test_a_stricter_rule_for_an_unknown_role_does_not_start"
+part = "does not apply: a role set is checked as a whole before publication"
+
+[same]
+"where are roles checked against the pack" = "causeway.sdk.platform:_spec_problems"
+
+[settings]
+left_out = "tests/test_security_team.py::test_a_stricter_rule_for_an_unknown_role_does_not_start"
+cannot_work = "tests/test_security_team.py::test_a_stricter_rule_for_an_unknown_role_does_not_start"
+
+[outside]
+real_form = "tests/test_speech.py::test_delivery_after_role_change"
+odd_text = "tests/test_security_team.py::test_a_stricter_rule_for_an_unknown_role_does_not_start"
+fewer_rights = "tests/test_speech.py::test_delivery_after_role_change"
+large = "does not apply: role declarations are finite sets without a paging interface"
+unsigned = "does not apply: this check compares declarations and consumes no identity assertion"
+who_pays = "tests/test_security_team.py::test_a_stricter_rule_for_an_unknown_role_does_not_start"
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "if rule.effect is not RuleEffect.ALLOW and rule.principal_roles - spec.roles:"
+without = "if False:"
+red = ["tests/test_security_team.py::test_a_stricter_rule_for_an_unknown_role_does_not_start"]
+green = ["tests/test_speech.py::test_delivery_after_role_change"]

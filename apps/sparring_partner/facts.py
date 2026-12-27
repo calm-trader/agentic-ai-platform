@@ -9,6 +9,7 @@ from causeway.gateway.facts import answer
 
 from .records import ReviewDesk
 
+PROPOSAL_ON_FILE: Final = "proposal_on_file"
 VALIDATION_STANDS: Final = "validation_stands"
 CASE_IS_YOURS: Final = "case_is_yours"
 
@@ -25,11 +26,15 @@ class ValidationRegister:
 
     @property
     def names(self) -> frozenset[str]:
-        """The one fact this register answers."""
-        return frozenset({VALIDATION_STANDS})
+        """A proposal can be reviewed before it has a validation."""
+        return frozenset({PROPOSAL_ON_FILE, VALIDATION_STANDS})
 
     def fetch(self, request: FactRequest) -> Fact | None:
         """Look the model up. No record means no answer, and policy then refuses."""
+        if request.name == PROPOSAL_ON_FILE:
+            if request.resource not in self._desk.proposals:
+                return None
+            return answer(request, holds=True, source="proposal register", ref=request.resource)
         record = self._desk.validations.get(request.resource or "")
         if record is None:
             return None
@@ -56,5 +61,5 @@ class CaseSystem:
         case = self._desk.cases.get(request.resource or "")
         if case is None:
             return None
-        yours = case.opened_by == request.principal_id
+        yours = case.opened_by_requester(request.principal_id)
         return answer(request, holds=yours, source="case system", ref=case.id)

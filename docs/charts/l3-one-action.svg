@@ -46,7 +46,7 @@
 <text x="46" y="341.2" font-size="15" fill="#1f2328" data-in="28,297,424,111">Tokens become real values. Amount, person</text>
 <text x="46" y="360.7" font-size="15" fill="#1f2328" data-in="28,297,424,111">and recipient are read from the arguments.</text>
 <text x="46" y="378.24" font-size="13" fill="#4b535d" data-in="28,297,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">resolve_tokens  normalise_arguments</text>
-<text x="46" y="395.14" font-size="13" fill="#4b535d" data-in="28,297,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">derive_intent  match_subject</text>
+<text x="46" y="395.14" font-size="13" fill="#4b535d" data-in="28,297,424,111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">derive_intent  match_subject  resolve_statement</text>
 <g data-shape="492,324.5,200,56" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="504,324.5 680,324.5 692,336.5 692,368.5 680,380.5 504,380.5 492,368.5 492,336.5"/></g>
 <text x="592" y="347.7" font-size="15" fill="#1f2328" data-in="492,324.5,200,56" text-anchor="middle">Unknown token,</text>
 <text x="592" y="367.2" font-size="15" fill="#1f2328" data-in="492,324.5,200,56" text-anchor="middle">or another patient</text>
@@ -114,7 +114,7 @@
 <g data-shape="28,1383,424,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="1383" width="424" height="74" rx="4"/><rect x="28" y="1383" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="46" y="1407.08" font-size="16" fill="#1f2328" data-in="28,1383,424,74" font-weight="650">10. Do it, then check that it landed</text>
 <text x="46" y="1426.9" font-size="15" fill="#1f2328" data-in="28,1383,424,74">Your handler runs once with a short-lived credential.</text>
-<text x="46" y="1444.44" font-size="13" fill="#4b535d" data-in="28,1383,424,74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">run_handler  verify_effect</text>
+<text x="46" y="1444.44" font-size="13" fill="#4b535d" data-in="28,1383,424,74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">run_handler  check_result  verify_effect</text>
 <g data-shape="28,1481,424,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="1481" width="424" height="74" rx="4"/><rect x="28" y="1481" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="46" y="1505.08" font-size="16" fill="#1f2328" data-in="28,1481,424,74" font-weight="650">11. Give back little, record all</text>
 <text x="46" y="1524.9" font-size="15" fill="#1f2328" data-in="28,1481,424,74">Only declared fields, with protected values masked.</text>

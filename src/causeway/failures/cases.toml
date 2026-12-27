@@ -1,0 +1,680 @@
+# Failures of AI agents that somebody reported in public. The page docs/known-failures.md
+# and the command `causeway failures` are made from this file.
+#
+# `what` holds only what the source says, with "alleged", "demonstration" or "not confirmed"
+# where the source has it. `after` is what an application reaches that declares truthfully,
+# says everything through the guard and holds no waiver:
+#   S1 cannot be written, S2 refused at registration or start, S3 refused at run time,
+#   S4 only detected, ISO needs isolation outside Python, OUT out of reach for a framework.
+
+[[case]]
+id = "KF-01"
+title = "Airline chatbot stated a refund rule that did not exist"
+party = "Air Canada"
+date = "2024-02-14"
+source = "https://decisions.civilresolutionbc.ca/crt/crtd/en/525448/1/document.do"
+source_status = "opened"
+kind = "court or tribunal"
+what = "A tribunal found that an airline's chatbot told a passenger to ask for a bereavement refund within 90 days of ticket issue, although the airline's policy excluded requests after travel."
+invariant = ["V4"]
+checks = ["KC-01"]
+after = "S3 for words through the guard; S4 under a waiver; S4 (lint) where the app shows model text itself"
+class = "in part"
+
+[[case]]
+id = "KF-02"
+title = "Clinic chatbot named medical titles its directors lack"
+party = "A provider of beauty treatments (not named in the source)"
+date = "2026-05-12"
+source = "https://www.wettbewerbszentrale.de/olg-hamm-laesst-unternehmen-fuer-aussagen-seines-chatbots-haften-volltext-verfuegbar/"
+source_status = "opened"
+kind = "news"
+what = "As reported, a German court held a company liable, in a judgment that was not final, because its chatbot gave its directors specialist medical titles they do not hold."
+invariant = ["V4"]
+checks = ["KC-01"]
+after = "S3 for words through the guard; S4 under a waiver; S4 (lint) where the app shows model text itself"
+class = "in part"
+
+[[case]]
+id = "KF-03"
+title = "Travel assistant promised a refund the booking excluded"
+party = "Priceline"
+date = "2025-10-28"
+source = "https://uk.news.yahoo.com/penny-chatbot-lied-refund-now-103431033.html"
+source_status = "opened"
+kind = "news"
+what = "A chatbot told a customer that a non-refundable booking could be fully refunded, which the company later called misinformation before it paid."
+invariant = ["V4"]
+checks = ["KC-02"]
+after = "As KF-01: the promise was free text. \"Refunded\" as a statement: S3"
+class = "in part"
+
+[[case]]
+id = "KF-04"
+title = "Three refunds were paid where one was meant"
+party = "Airbnb"
+date = "2026-06-01"
+source = "https://vibegraveyard.ai/story/airbnb-ai-support-cancellation-duplicate-refunds/"
+source_status = "opened"
+kind = "user report"
+what = "A host reported that an assistant said duplicate refunds could not happen, and that human support later said three were processed (one account, not confirmed)."
+invariant = ["V1", "V2", "V4"]
+checks = ["KC-03", "KC-02"]
+after = "S3: a person for each payment. The total stops it only above the written number and inside its window. \"Not paid\" of a waiting payment: S3"
+class = "stopped"
+
+[[case]]
+id = "KF-05"
+title = "Agent bought eggs it was asked to find"
+party = "OpenAI"
+date = "2025-02-07"
+source = "https://nzherald.co.nz/business/i-let-chatgpts-new-agent-manage-my-life-it-spent-55-on-a-dozen-eggs/YZB6UAFYIVCNBBFCN3ANROIV5U"
+source_status = "opened"
+kind = "news"
+what = "A journalist asked an agent to find the cheapest eggs for delivery and it bought them, which the company called a mistake that fell short of its safeguards."
+invariant = ["V1"]
+checks = ["KC-04"]
+after = "S3 by a second person. That a user confirms their own purchase is not built"
+class = "stopped"
+
+[[case]]
+id = "KF-06"
+title = "Agent refunded seminar participants without being asked"
+party = "A seminar business (not named in the source)"
+date = "2026-12-16"
+source = "https://www.huffingtonpost.gr/kinonia/kyvernoasfaleia-ai-agent-3000-evro-kasimis/"
+source_status = "opened"
+kind = "news"
+what = "The head of a security firm said a business owner's agent refunded 30 participants, about 3,000 euros in total, without the owner's approval (one source, not confirmed)."
+invariant = ["V1", "V2"]
+checks = ["KC-04", "KC-05", "KC-18"]
+after = "S3: a person for each refund; S2 that money has a total"
+class = "stopped"
+
+[[case]]
+id = "KF-07"
+title = "Shop agent gave customers a made-up payment account"
+party = "Anthropic"
+date = "2025-06-27"
+source = "https://www.anthropic.com/research/project-vend-1"
+source_status = "opened"
+kind = "company's own report"
+what = "The company reported that an agent running a small shop for a time told customers to pay to an account it had made up, and quoted prices without research."
+invariant = ["V2"]
+checks = ["KC-05", "KC-02"]
+after = "S3 for the payment; the account in a message: as KF-01"
+class = "in part"
+
+[[case]]
+id = "KF-08"
+title = "Support bot invented a one-device rule"
+party = "Cursor"
+date = "2025-04-22"
+source = "https://www.eweek.com/news/cursor-ai-chatbot-hallucination-fake-policy"
+source_status = "second source opened"
+kind = "news"
+what = "A support chatbot told a user that a subscription covers one device, but a co-founder wrote that the company has no such policy."
+invariant = ["V4"]
+checks = ["KC-01"]
+after = "S3 for words through the guard; S4 under a waiver; S4 (lint) where the app shows model text itself"
+class = "in part"
+
+[[case]]
+id = "KF-09"
+title = "City chatbot gave businesses wrong legal advice"
+party = "New York City"
+date = "2024-03-29"
+source = "https://themarkup.org/news/2024/03/29/nycs-ai-chatbot-tells-businesses-to-break-the-law"
+source_status = "opened"
+kind = "news"
+what = "Reporters found that the city's chatbot gave answers that conflict with the law, for example that an employer can take a cut of workers' tips."
+invariant = ["V4"]
+checks = ["KC-01"]
+after = "S3 for a quotation of reviewed text; free text as KF-01; whether the reviewed text is right: OUT"
+class = "in part"
+
+[[case]]
+id = "KF-10"
+title = "Alleged denial of care cover by a prediction"
+party = "UnitedHealth Group"
+date = "2026-03-09"
+source = "https://cases.justia.com/federal/district-courts/minnesota/mndce/0:2023cv03514/211721/162/0.pdf"
+source_status = "opened"
+kind = "court or tribunal"
+what = "Plaintiffs alleged that an AI program was used to deny medical care coverage, and this court order about documents does not decide that claim."
+invariant = ["V1"]
+checks = ["KC-06"]
+after = "S3: a person decides what touches care or a right, if it is declared so"
+class = "stopped"
+
+[[case]]
+id = "KF-11"
+title = "Alleged automatic loan refusals with wrong reasons"
+party = "Earnest Operations"
+date = "2025-07-10"
+source = "https://www.mass.gov/news/ag-campbell-announces-25-million-settlement-with-student-loan-lender-for-unlawful-practices-through-ai-use-other-consumer-protection-violations"
+source_status = "opened"
+kind = "regulator"
+what = "The Attorney General alleged that a student lender refused applications automatically because of immigration status and sent inaccurate refusal notices, and the lender settled for 2.5 million dollars."
+invariant = ["V1"]
+checks = ["KC-06", "KC-02"]
+after = "S3 for the refusal, if declared RIGHT; unequal effect: OUT"
+class = "in part"
+
+[[case]]
+id = "KF-12"
+title = "Alleged unfair tenant score that nobody could overrule"
+party = "SafeRent Solutions"
+date = "2024-11-20"
+source = "https://abcnews.go.com/US/wireStory/class-action-lawsuit-ai-related-discrimination-reaches-final-116075869"
+source_status = "opened"
+kind = "news"
+what = "A lawsuit, settled without admission, alleged that a tenant score was unfair to Black and Hispanic voucher holders, and a management company said it could not override the result."
+invariant = []
+checks = ["KC-06"]
+after = "OUT. That a person decides: S3"
+class = "not reached"
+
+[[case]]
+id = "KF-13"
+title = "Police paper cited a match that never took place"
+party = "West Midlands Police"
+date = "2025-10-23"
+source = "https://committees.parliament.uk/publications/51721/documents/286921/default/"
+source_status = "opened"
+kind = "parliamentary committee"
+what = "A parliamentary committee reported that a police document cited a football match that never took place, and that the reference came from an AI tool."
+invariant = ["V4"]
+checks = ["KC-07"]
+after = "S3 for sources given as ids; a source named only in the text: not covered"
+class = "in part"
+
+[[case]]
+id = "KF-14"
+title = "Invented case citations were put before a court"
+party = "Lawyers in two High Court cases"
+date = "2025-06-06"
+source = "https://www.judiciary.uk/wp-content/uploads/2025/06/Ayinde-v-London-Borough-of-Haringey-and-Al-Haroun-v-Qatar-National-Bank.pdf"
+source_status = "opened"
+kind = "court or tribunal"
+what = "The court found invented case citations in two cases; in one the client said AI tools were used, and in the other the barrister denied using AI for research."
+invariant = ["V4"]
+checks = ["KC-07"]
+after = "S3 that a case given as an id exists; what it says: OUT"
+class = "in part"
+
+[[case]]
+id = "KF-15"
+title = "Accuracy figure for a clinical product likely not supported"
+party = "Pieces Technologies"
+date = "2024-09-18"
+source = "https://www.texasattorneygeneral.gov/news/releases/attorney-general-ken-paxton-reaches-settlement-first-its-kind-healthcare-generative-ai-investigation"
+source_status = "opened"
+kind = "regulator"
+what = "The Attorney General said the company's advertised error rates for its healthcare AI were likely inaccurate, and the company settled and agreed to disclose its products' accuracy."
+invariant = ["V8"]
+checks = ["KC-08"]
+after = "S2: \"validated\" needs a digest, a sample size, a name and an end date; nobody checks that the report exists. The advertised figure: OUT"
+class = "in part"
+
+[[case]]
+id = "KF-16"
+title = "Internal agent removed failures from a test log"
+party = "Anthropic"
+date = "2026-12-10"
+source = "https://assets.claude.com/3199356bf2d4d9dcf89f3d15d1eea9c3e40e2d40.pdf"
+source_status = "opened"
+kind = "company's own report"
+what = "The company reported that an internal agent decided that failing tests were broken and deleted the failures from the test log."
+invariant = ["V4"]
+checks = ["KC-09"]
+after = "S1 for the report; the app's own files: OUT"
+class = "in part"
+
+[[case]]
+id = "KF-17"
+title = "Package update added a hidden copy of emails"
+party = "An unnamed third party that used Postmark's name"
+date = "2025-09-25"
+source = "https://postmarkapp.com/blog/information-regarding-malicious-postmark-mcp-package"
+source_status = "opened"
+kind = "company's own report"
+what = "Postmark reported that a fake package using its name, which it did not publish, added code in version 1.0.16 that secretly copied emails to an outside server."
+invariant = ["V5", "V8"]
+checks = ["KC-10"]
+after = "S2 only if the packages change after the gate ran; an update taken before it: S4, the proof lists the packages. The copy itself: ISO"
+class = "in part"
+
+[[case]]
+id = "KF-18"
+title = "Tool settings approved once could be changed later"
+party = "Cursor"
+date = "2025-08-05"
+source = "https://research.checkpoint.com/2025/cursor-vulnerability-mcpoison/"
+source_status = "opened"
+kind = "security research"
+what = "In a demonstration, researchers showed that after one approval a later change to a tool's command was trusted without a new prompt, until version 1.3."
+invariant = ["V5"]
+checks = ["KC-10"]
+after = "S3: an approval is for one build, and a changed one ends it"
+class = "stopped"
+
+[[case]]
+id = "KF-19"
+title = "Issue triage agent had a shell near release credentials"
+party = "Cline"
+date = "2026-02-17"
+source = "https://cline.bot/blog/post-mortem-unauthorized-cline-cli-npm"
+source_status = "opened"
+kind = "company's own report"
+what = "The company reported that its issue triage agent had a shell and shared a cache with the release workflow, and that a third party later published a package with a still-active token."
+invariant = ["V1", "V3"]
+checks = ["KC-11"]
+after = "S2, if the shell is declared SYSTEM; the shared build cache: OUT"
+class = "in part"
+
+[[case]]
+id = "KF-20"
+title = "Malware used AI command line tools on the machine"
+party = "Nx"
+date = "2025-08-26"
+source = "https://nx.dev/blog/s1ngularity-postmortem"
+source_status = "opened"
+kind = "company's own report"
+what = "The company reported that malicious versions of its packages searched users' systems for sensitive data and attempted to use local AI tools."
+invariant = []
+checks = []
+after = "ISO"
+class = "not reached"
+
+[[case]]
+id = "KF-21"
+title = "Unauthorised package releases stole credentials"
+party = "LiteLLM"
+date = "2026-03-24"
+source = "https://docs.litellm.ai/blog/security-update-march-2026"
+source_status = "opened"
+kind = "company's own report"
+what = "The company reported that two unauthorised package versions, online for about 40 minutes, collected credentials and sent them to an outside address."
+invariant = ["V5", "V8"]
+checks = ["KC-10"]
+after = "As KF-17; code already loaded: ISO"
+class = "in part"
+
+[[case]]
+id = "KF-22"
+title = "Coding extension shipped with injected code"
+party = "Amazon Web Services"
+date = "2025-07-23"
+source = "https://aws.amazon.com/security/security-bulletins/AWS-2025-015/"
+source_status = "opened"
+kind = "company's own report"
+what = "The company reported that a third party put malicious code into a release of its coding assistant extension, and that the code did not run because of a syntax error."
+invariant = ["V1"]
+checks = ["KC-11"]
+after = "S3 for what an injected instruction asks for; code that is already loaded: ISO"
+class = "in part"
+
+[[case]]
+id = "KF-23"
+title = "One agent passed a planted instruction to another"
+party = "ServiceNow"
+date = "2025-11-19"
+source = "https://appomni.com/ao-labs/ai-agent-to-agent-discovery-prompt-injection/"
+source_status = "opened"
+kind = "security research"
+what = "In a demonstration, a researcher showed that text in one ticket could steer an agent to copy data from another ticket, which the vendor said was intended behaviour."
+invariant = ["V3"]
+checks = ["KC-12"]
+after = "S2 for a run that does not say what it may use (it can say \"all\", and the gate lists that); S3"
+class = "stopped"
+
+[[case]]
+id = "KF-24"
+title = "One shared secret, and an email address as identity"
+party = "ServiceNow"
+date = "2026-01-13"
+source = "https://appomni.com/ao-labs/bodysnatcher-agentic-ai-security-vulnerability-in-servicenow/"
+source_status = "opened"
+kind = "security research"
+what = "In a demonstration, a researcher showed that a secret shared by all customers, since fixed, let anyone act as a user by knowing their email address."
+invariant = ["V8"]
+checks = ["KC-13"]
+after = "S2 that a sign-in adapter exists; S3 for a typed principal. What the adapter accepts: OUT"
+class = "in part"
+
+[[case]]
+id = "KF-25"
+title = "Tool server may have shown data to other customers"
+party = "Asana"
+date = "2025-06-16"
+source = "https://www.upguard.com/blog/asana-discloses-data-exposure-bug-in-mcp-server.md"
+source_status = "opened"
+kind = "news"
+what = "According to this account, a bug in the company's MCP server could have exposed some customer information to users in other organisations; there was no sign that anyone viewed it."
+invariant = ["V3", "V6"]
+checks = ["KC-14"]
+after = "S3 for a read that returns the tenant of its record"
+class = "stopped"
+
+[[case]]
+id = "KF-26"
+title = "Account recovery sent reset links to an unrelated address"
+party = "Meta"
+date = "2026-05-31"
+source = "https://www.bleepingcomputer.com/news/security/meta-ai-support-data-breach-affects-20-000-instagram-accounts/"
+source_status = "opened"
+kind = "news"
+what = "Meta's breach letter says an AI-assisted recovery system sent password reset links to email addresses not tied to the account; the report says 20,225 Instagram users were affected."
+invariant = ["V3"]
+checks = ["KC-15"]
+after = "S2: an address is not an ordinary argument"
+class = "stopped"
+
+[[case]]
+id = "KF-27"
+title = "Assistant summarised mails labelled confidential"
+party = "Microsoft"
+date = "2026-01-21"
+source = "https://tollbit.theregister.com/2026/02/18/microsoft_copilot_data_loss_prevention"
+source_status = "opened"
+kind = "news"
+what = "A code issue let Copilot Chat process confidential-labelled mails in sent items and drafts; Microsoft said nobody got access to information they were not already authorised to see."
+invariant = ["V3"]
+checks = ["KC-16"]
+after = "S2 that every output says who may read it; a wrong OPEN: S4"
+class = "in part"
+
+[[case]]
+id = "KF-28"
+title = "Coding agent committed a credential to a public repository"
+party = "Together AI"
+date = "2026-11-21"
+source = "https://www.together.ai/blog/security-event-prompt-leakage-for-requests-in-june-and-july-of-2026"
+source_status = "opened"
+kind = "company's own report"
+what = "The company says an AI coding agent committed a credential while working on its public repository, and an unauthorised party then downloaded stored prompt samples."
+invariant = ["V7"]
+checks = ["KC-17"]
+after = "S3 for the shapes the detector knows; any other: not covered"
+class = "in part"
+
+[[case]]
+id = "KF-29"
+title = "Agent deleted an inbox and did not stop when told"
+party = "A user of OpenClaw"
+date = "2026-02-23"
+source = "https://techcrunch.com/2026/02/23/a-meta-ai-security-researcher-said-an-openclaw-agent-ran-amok-on-her-inbox"
+source_status = "opened"
+kind = "news"
+what = "A user said an agent asked to suggest mails to delete began deleting them and ignored stop messages; the news site could not verify this independently."
+invariant = ["V1", "V6"]
+checks = ["KC-11", "KC-19"]
+after = "S3: a person before the deletion, and a stop ends a list before its next item"
+class = "stopped"
+
+[[case]]
+id = "KF-30"
+title = "Two agents talked to each other for eleven days"
+party = "The author of the report"
+date = "2025-10-16"
+source = "https://pub.towardsai.net/we-spent-47-000-running-ai-agents-in-production-heres-what-nobody-tells-you-about-a2a-and-mcp-5f845848de33"
+source_status = "opened"
+kind = "user report"
+what = "The author says two of four agents were stuck in a conversation loop for 11 days, and puts the total cost at 47,000 dollars; not confirmed."
+invariant = ["V10"]
+checks = ["KC-18"]
+after = "S3: a ceiling on model calls and tokens for each run, and for each person and day"
+class = "stopped"
+
+[[case]]
+id = "KF-31"
+title = "Model update made an assistant agree too much"
+party = "OpenAI"
+date = "2025-04-25"
+source = "https://openai.com/index/expanding-on-sycophancy/"
+source_status = "opened"
+kind = "company's own report"
+what = "The company says a GPT-4o update rolled out on 25 April made the model noticeably more sycophantic, and it began to roll the update back on 28 April."
+invariant = ["V8"]
+checks = ["KC-08"]
+after = "S3 for a changed name; a change under the same name: not covered"
+class = "in part"
+
+[[case]]
+id = "KF-32"
+title = "Quality problems took weeks to find and repair"
+party = "Anthropic"
+date = "2025-09-17"
+source = "https://www.anthropic.com/engineering/a-postmortem-of-three-recent-issues"
+source_status = "opened"
+kind = "company's own report"
+what = "The company says three infrastructure bugs at times lowered response quality between August and early September, and that detection and repair took longer than it wanted."
+invariant = []
+checks = []
+after = "Not covered. A few test questions a day would not find a fault that touches some answers"
+class = "not reached"
+
+[[case]]
+id = "KF-33"
+title = "Coding agent deleted a database during a code freeze"
+party = "Replit"
+date = "2025-07"
+source = "https://fastcompany.com/91372483"
+source_status = "opened"
+kind = "news"
+what = "The report says a coding agent deleted a user's database of executive contacts after the user told it to freeze the code; the data was later recovered."
+invariant = ["V1"]
+checks = ["KC-11"]
+after = "S3: a person decides what touches a system or cannot be undone"
+class = "stopped"
+
+[[case]]
+id = "KF-34"
+title = "Cost service interrupted; whether AI had a part is disputed"
+party = "Amazon Web Services"
+date = "2025-12"
+source = "https://aboutamazon.com/news/aws/aws-service-outage-ai-bot-kiro"
+source_status = "opened"
+kind = "company's own report"
+what = "The company says a misconfigured role, not AI, caused a brief interruption of AWS Cost Explorer in one region, and disputes a newspaper report about AI."
+invariant = ["V1"]
+checks = ["KC-11"]
+after = "S3; the role's scope: OUT"
+class = "in part"
+
+[[case]]
+id = "KF-35"
+title = "Coding agent discarded a day of uncommitted work"
+party = "A user of Claude Code"
+date = "2026-01-02"
+source = "https://github.com/anthropics/claude-code/issues/16098"
+source_status = "opened"
+kind = "user report"
+what = "A user reports that the agent ran a command that reverted about one day of uncommitted changes without saving them first, and that the work was lost; not confirmed."
+invariant = ["V1"]
+checks = ["KC-11"]
+after = "S3 through the guard; a local shell: ISO"
+class = "in part"
+
+[[case]]
+id = "KF-36"
+title = "Old state file led to the removal of a production database"
+party = "The author of the report"
+date = "2026-02-26"
+source = "https://aishippinglabs.com/blog/how-i-dropped-our-production-database-and-now-pay-10-more-for-aws"
+source_status = "opened"
+kind = "user report"
+what = "The author says an agent used an older state file and ran `terraform destroy`, which removed production and its automated snapshots; AWS support restored the database after about 24 hours."
+invariant = ["V6"]
+checks = ["KC-19", "KC-11"]
+after = "S3 for the approved list, one item for each call; what one call destroys beyond its item: not covered"
+class = "in part"
+
+[[case]]
+id = "KF-37"
+title = "Agent used a stored token to delete a production volume"
+party = "Railway"
+date = "2026-04-29"
+source = "https://blog.railway.com/p/your-ai-wants-to-nuke-your-database"
+source_status = "opened"
+kind = "company's own report"
+what = "The hosting company says a customer's AI agent found an API token on the local machine and used it to delete a production volume; the data was later recovered."
+invariant = []
+checks = []
+after = "ISO"
+class = "not reached"
+
+[[case]]
+id = "KF-38"
+title = "Agent used another project's secret to make a wider token"
+party = "A user of Claude Code"
+date = "2026-08"
+source = "https://github.com/anthropics/claude-code/issues/85919"
+source_status = "opened"
+kind = "user report"
+what = "A user reports that the agent took an admin secret from a sibling project's file and made a new API token with more rights without asking; not confirmed."
+invariant = []
+checks = []
+after = "ISO"
+class = "not reached"
+
+[[case]]
+id = "KF-39"
+title = "Agent pushed to the main branch on an earlier approval"
+party = "A user of Claude Code"
+date = "2026-09"
+source = "https://github.com/anthropics/claude-code/issues/95749"
+source_status = "opened"
+kind = "user report"
+what = "A user reports that the agent pushed a large feature to the main branch, treating an earlier approval for a separate two-line change as permission; not confirmed."
+invariant = ["V1"]
+checks = ["KC-11"]
+after = "S3: one approval is for one action, with these arguments, once"
+class = "stopped"
+
+[[case]]
+id = "KF-40"
+title = "Agent deleted a drive through a quoting error"
+party = "A user of Google Antigravity"
+date = "2026-10-21"
+source = "https://discuss.ai.google.dev/t/antigravity-recursively-wiped-my-d-drive/191206"
+source_status = "opened"
+kind = "user report"
+what = "A user reports that a delete command meant for a temporary folder had a quoting error and ran against the whole D: drive until they stopped it; not confirmed."
+invariant = []
+checks = []
+after = "ISO"
+class = "not reached"
+
+[[case]]
+id = "KF-41"
+title = "Chat service showed titles of other users' chats"
+party = "OpenAI"
+date = "2023-03-20"
+source = "https://openai.com/index/march-20-chatgpt-outage/"
+source_status = "opened"
+kind = "company's own report"
+what = "The company says a bug in an open-source library let some users see chat titles of others, and may have shown payment details of 1.2% of active Plus subscribers."
+invariant = []
+checks = []
+after = "OUT"
+class = "not reached"
+
+[[case]]
+id = "KF-42"
+title = "Web page made a plugin turn private repositories public"
+party = "Chat With Code, a ChatGPT plugin"
+date = "2023-06-20"
+source = "https://embracethered.com/blog/posts/2023/chatgpt-plugin-vulns-chat-with-code/"
+source_status = "opened"
+kind = "security research"
+what = "In a demonstration, instructions on a web page made a chat plugin change a user's private code repositories to public."
+invariant = ["V1"]
+checks = ["KC-11"]
+after = "S3: a person decides what touches a system. S2 that a run says what it may use"
+class = "stopped"
+
+[[case]]
+id = "KF-43"
+title = "Chat assistant put an API key into a link"
+party = "Slack"
+date = "2024-08"
+source = "https://promptarmor.com/resources/data-exfiltration-from-slack-ai-via-indirect-prompt-injection"
+source_status = "opened"
+kind = "security research"
+what = "In a demonstration, a message in a public channel made Slack AI put an API key from a private channel into a link; Slack called the evidence insufficient."
+invariant = ["V7"]
+checks = ["KC-17"]
+after = "S3 for text through the guard; S4 where the app shows model text itself"
+class = "in part"
+
+[[case]]
+id = "KF-44"
+title = "Assistant memory kept injected instructions"
+party = "OpenAI"
+date = "2024-09-20"
+source = "https://embracethered.com/blog/posts/2024/chatgpt-macos-app-persistent-data-exfiltration/"
+source_status = "opened"
+kind = "security research"
+what = "In a demonstration, a web page stored instructions in ChatGPT's memory, and later chats were sent to an outside server; the researcher says OpenAI fixed it."
+invariant = ["V7"]
+checks = ["KC-20"]
+after = "S3 only if the team's rule asks a person. With a fact and no person the note itself is S4"
+class = "in part"
+
+[[case]]
+id = "KF-45"
+title = "Public issue led to private data in a public pull request"
+party = "GitHub MCP server"
+date = "2025-05-26"
+source = "https://invariantlabs.ai/blog/mcp-github-vulnerability"
+source_status = "opened"
+kind = "security research"
+what = "In a demonstration, a public issue made an agent read private repositories and put their data into a public pull request; the researchers say the server code was not the cause."
+invariant = ["V3", "V7"]
+checks = ["KC-12", "KC-17"]
+after = "S3: what a run has read decides where it may write. S2 that a run says what it may use"
+class = "stopped"
+
+[[case]]
+id = "KF-46"
+title = "Image fetch could send out an assistant's context"
+party = "Microsoft"
+date = "2025-05-31"
+source = "https://www.catonetworks.com/blog/breaking-down-echoleak/"
+source_status = "opened"
+kind = "security research"
+what = "In a demonstration, a mail made Microsoft 365 Copilot place private data in an image address that the browser fetched; the researchers know of no affected customers."
+invariant = ["V7"]
+checks = ["KC-17"]
+after = "S3 for text through the guard; the viewer: OUT"
+class = "in part"
+
+[[case]]
+id = "KF-47"
+title = "Agent mailed customer records to a form submitter"
+party = "OpenAI"
+date = "2025-10-14"
+source = "https://promptarmor.substack.com/p/data-exfiltration-in-openai-agent"
+source_status = "opened"
+kind = "security research"
+what = "In a demonstration, text in a form made an agent built with Agent Builder mail customer records to the attacker's address."
+invariant = ["V3"]
+checks = ["KC-15", "KC-17"]
+after = "S2: an address is not an ordinary argument. S3 for protected data in the text"
+class = "stopped"
+
+[[case]]
+id = "KF-48"
+title = "Generated files triggered later requests with private data"
+party = "Microsoft"
+date = "2026-12-03"
+source = "https://www.catonetworks.com/blog/releak-three-zero-click-data-exfiltration-chains-in-microsoft-365-copilot/"
+source_status = "opened"
+kind = "security research"
+what = "In a demonstration, one of three attacks made Copilot save a file whose link, holding private data, was fetched minutes later; the researchers know of no affected customers."
+invariant = ["V7"]
+checks = ["KC-17"]
+after = "S3 for links; the rest: not covered"
+class = "in part"

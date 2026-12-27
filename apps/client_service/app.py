@@ -14,7 +14,7 @@ from causeway.profiles import load_profile
 from causeway.sdk.app import AppSpec, Sample, UseCase
 
 from .capabilities import CREDIT, DISPUTE, MESSAGE, PAYEE, RESEARCH, WIRE, capabilities
-from .facts import Bank, BankRecords, sample_bank
+from .facts import Bank, BankRecords, Payee, sample_bank
 from .workflow import DISPUTE_JOURNEY
 
 TENANT: Final = "larkfield-bank"
@@ -41,13 +41,21 @@ def person(
 def build(bank: Bank | None = None) -> AppSpec:
     """Declare the app. Pass a ``bank`` to look inside it afterwards."""
     records = bank or sample_bank()
+    if bank is None:
+        # The wire sample pays a different payee, already checked by phone.
+        records.payees["pye-yard"] = Payee(
+            "pye-yard", "cust-100", records.payee_requests["cust-100", "pye-yard"],
+            callback_ref="call:pye-yard",
+        )
     now = records.clock()
     dora = person("dora", ["dispute-agent"], at=now)
     pavel = person("pavel", ["payee-operator"], at=now)
     wanda = person("wanda", ["wire-operator"], strength=AuthStrength.STEP_UP, at=now)
     milo = person("milo", ["adviser"], at=now)
     return AppSpec(
+        tenants=frozenset({TENANT}),
         name="client-service",
+        version="1.0.0",
         profile=load_profile("financial"),
         use_case=UseCase(
             id="uc-client-service",
@@ -96,7 +104,7 @@ def build(bank: Bank | None = None) -> AppSpec:
                 WIRE,
                 {
                     "customer_id": "cust-100",
-                    "payee_id": "pye-mill",
+                    "payee_id": "pye-yard",
                     "payee_version": 1,
                     "amount": Decimal(20000),
                 },

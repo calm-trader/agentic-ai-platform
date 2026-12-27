@@ -7,11 +7,27 @@ from datetime import datetime
 
 from ..contracts.delegation import Delegation, SignedDelegation
 from ..contracts.identity import DataClass
+from ..contracts.store import Store
 from ..errors import DelegationExpired
 
 EnvelopeCheck = Callable[[SignedDelegation], None]
 """Verifies a signature and audience, raising if either is wrong. Pass one wherever an
 envelope can arrive from another process; inside one process the platform minted it."""
+
+
+def _read_mark(run_id: str) -> str:
+    # Parent and child share a run id. Like the model budget, this must also
+    # reach a worker that takes over the run or approves its pending note.
+    return f"{run_id}/subject-read"
+
+
+def mark_subject_read(store: Store, run_id: str) -> None:
+    """Only the presence of the key matters. Keep no subject or text here."""
+    store.swap_run(_read_mark(run_id), {}, was=None)
+
+
+def read_subject(store: Store, run_id: str) -> bool:
+    return store.load_run(_read_mark(run_id)) is not None
 
 
 def open_envelope(

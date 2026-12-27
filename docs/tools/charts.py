@@ -188,37 +188,37 @@ ENTRY_GROUPS: tuple[Group, ...] = (
         "Forged, expired or switched off",
     ),
     (
-        ENTRY_STEPS[3:7],
+        ENTRY_STEPS[3:8],
         "What exactly would happen?",
         "Tokens become real values. Amount, person and recipient are read from the arguments.",
         "Unknown token, or another patient",
     ),
     (
-        ENTRY_STEPS[7:8],
+        ENTRY_STEPS[8:9],
         "May this data go there?",
         "Labels are compared with what the action accepts.",
         "Protected data leaving",
     ),
     (
-        ENTRY_STEPS[8:11],
+        ENTRY_STEPS[9:12],
         "Has it been asked before?",
         "This person's key never acts twice. The proposal is stored.",
         "Key used for something else",
     ),
     (
-        ENTRY_STEPS[11:14],
+        ENTRY_STEPS[12:15],
         "Do the rules and the records agree?",
         "Prohibitions first. Then facts are fetched and the rules run.",
         "No rule, or no consent on file",
     ),
     (
-        ENTRY_STEPS[14:16],
+        ENTRY_STEPS[15:17],
         "Does a second model see trickery?",
         "Asked only now. It can tighten the answer, never loosen it.",
         "Hidden instructions, or no answer",
     ),
     (
-        ENTRY_STEPS[16:18],
+        ENTRY_STEPS[17:19],
         "Does a person have to agree?",
         "Other conditions are met first. Then it waits.",
         "A condition that is not met",
@@ -238,13 +238,13 @@ COMMIT_GROUPS: tuple[Group, ...] = (
         "Limit used up, or already spent",
     ),
     (
-        COMMIT_STEPS[7:9],
+        COMMIT_STEPS[7:10],
         "Do it, then check that it landed",
         "Your handler runs once with a short-lived credential.",
         "",
     ),
     (
-        COMMIT_STEPS[9:11],
+        COMMIT_STEPS[10:12],
         "Give back little, record all",
         "Only declared fields, with protected values masked.",
         "",
@@ -324,19 +324,19 @@ def states() -> Chart:
     c = Chart(
         "What states can an action be in?",
         "Proposed leads to waiting, started or denied. Waiting leads to started, denied or stale. "
-        "Started leads to succeeded, unverified, unknown or not executed. Unverified and unknown "
-        "are settled by asking the other system.",
+        "Started leads to succeeded, part done, unverified, unknown or not executed. Unverified "
+        "and unknown can be settled by a lookup or a person.",
     )
     c.guard(254, 74, 212, 62, "Proposed", "stored, not decided")
     c.refuse(28, 190, 184, 76, "Denied", "a rule, a fact or a person said no")
     c.person(254, 190, 212, 76, "Waiting", "for a person")
     c.refuse(508, 190, 170, 76, "Stale", "approved, then the world changed")
     c.guard(254, 336, 212, 70, "Started", "written before the effect")
-    c.paper(28, 494, 150, 84, "Succeeded", "yes, and any check agreed")
-    c.guard(194, 494, 158, 84, "Unverified", "said yes, check did not agree")
-    c.guard(368, 494, 158, 84, "Unknown", "broke off part way")
-    c.refuse(542, 494, 150, 84, "Not executed", "certain: nothing landed")
-    c.guard(194, 632, 332, 62, "Reconcile", "ask the other system by its key", align="middle")
+    c.paper(28, 494, 122, 104, "Succeeded", "yes, and any check agreed")
+    c.paper(164, 494, 122, 104, "Part done", "a list that was stopped")
+    c.guard(300, 494, 122, 104, "Unverified", "said yes, check did not agree")
+    c.guard(436, 494, 122, 104, "Unknown", "broke off part way")
+    c.refuse(572, 494, 122, 104, "Not executed", "certain: nothing landed")
 
     drawn |= {(s.PROPOSED, s.WAITING), (s.PROPOSED, s.DENIED), (s.PROPOSED, s.STARTED)}
     c.arrow((360, 138), (360, 188), label="needs a person", at=(372, 168), anchor="start")
@@ -349,22 +349,35 @@ def states() -> Chart:
     c.arrow((360, 268), (360, 334), label="approved, and\nchecked again", at=(372, 298),
             anchor="start")
     drawn |= {(s.STARTED, s.SUCCEEDED), (s.STARTED, s.UNVERIFIED), (s.STARTED, s.UNKNOWN)}
-    drawn |= {(s.STARTED, s.NOT_EXECUTED)}  # by hand, or this part would agree with any code
-    c.arrow((276, 408), (276, 440), (103, 440), (103, 492))
-    c.arrow((330, 408), (330, 466), (273, 466), (273, 492))
-    c.arrow((390, 408), (390, 466), (447, 466), (447, 492))
-    c.arrow((444, 408), (444, 440), (617, 440), (617, 492), kind="refuse")
-    # Reconciling settles either doubtful state either way.
-    drawn |= {(a, b) for a in (s.UNVERIFIED, s.UNKNOWN) for b in (s.SUCCEEDED, s.NOT_EXECUTED)}
-    c.arrow((273, 580), (273, 630))
-    c.arrow((447, 580), (447, 630))
-    c.arrow((192, 663), (103, 663), (103, 580), label="it landed", at=(113, 684), anchor="start")
-    c.arrow((528, 663), (617, 663), (617, 580), kind="refuse", label="it did not", at=(538, 684),
-            anchor="start")
+    # By hand, or this part would agree with any code.
+    drawn |= {(s.STARTED, s.NOT_EXECUTED), (s.STARTED, s.PART_DONE)}
+    c.arrow((276, 408), (276, 440), (89, 440), (89, 492))
+    c.arrow((310, 408), (310, 466), (225, 466), (225, 492))
+    c.arrow((361, 408), (361, 492))
+    c.arrow((410, 408), (410, 466), (497, 466), (497, 492))
+    c.arrow((444, 408), (444, 440), (633, 440), (633, 492), kind="refuse")
+    c.rule(624)
+    for x, heading in ((28, "From"), (168, "By reconcile"), (458, "By a person")):
+        c.text(x, 652, heading, bold=True)
+    # Write the table independently so a missing move fails the check.
+    by_person = (s.UNVERIFIED, s.PART_DONE, s.NOT_EXECUTED)
+    rows = (
+        (s.UNKNOWN, (s.SUCCEEDED, s.PART_DONE, s.UNVERIFIED, s.NOT_EXECUTED)),
+        (s.UNVERIFIED, (s.SUCCEEDED, s.PART_DONE, s.UNVERIFIED)),
+    )
+    for y, (before, lookup) in zip((692, 760), rows, strict=True):
+        c.rule(y - 25)
+        c.text(28, y, before.value.capitalize())
+        for x, width, moves in ((168, 270, lookup), (458, 234, by_person)):
+            drawn.update((before, after) for after in moves)
+            labels = ", ".join(after.value.replace("_", " ") for after in moves)
+            for i, line in enumerate(wrap(labels.capitalize(), width, BODY)):
+                c.text(x, y + 21 * i, line)
     real = {(a, b) for a, after in TRANSITIONS.items() for b in after}
     if drawn != real:
         raise ValueError(f"the chart and TRANSITIONS differ: {drawn ^ real}")
-    c.note(716, "Unknown is a real state with a way out. It is never quietly retried.")
+    c.note(812, "Only a missed check can be tried again. A person can confirm that it landed "
+                "but cannot verify it. Part done applies to lists.")
     return c
 
 

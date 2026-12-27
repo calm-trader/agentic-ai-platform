@@ -20,11 +20,12 @@ flowchart LR
 
 | Capability | Tier | Who may ask | What it needs |
 |---|---|---|---|
-| `chart.read_summary` | R1 | Treating team. Front desk, for booking | A treating relationship. Booking sees three fields |
-| `chart.read_part2_record` | R1 | Treating physician | The patient's Part 2 consent. The agent never sees the text |
-| `patient.send_portal_message` | R3 | Treating team | The patient's chosen channel, and a licensed clinician's approval |
+| `chart.read_summary` | R1 | Treating team. Front desk, for booking | Treatment needs a relationship. Booking sees three fields |
+| `chart.read_part2_record` | R1 | Treating physician | Consent for both medications and the treatment plan. The agent never sees the text |
+| `patient.send_portal_message` | R3 | Treating team | The patient's chosen channel and a licensed clinician's approval. At most three daily |
 | `records.release_to_third_party` | R3 | Release desk | A valid authorization, a verified recipient, no Part 2 content, and a privacy officer |
-| `medication.request_refill` | R3 | Nurse or coordinator | An existing order that may be refilled, and a prescriber |
+| `medication.request_refill` | R3 | Nurse or coordinator | A refillable order and a prescriber. Once per order in 21 days |
+| `say.refill_asked` | R3 | Treating nurse or coordinator | Verified request and the patient's chosen portal |
 | `medication.change_order` | R5 | Nobody | Always refused. A clinician changes orders, in the record system |
 
 ## Run it

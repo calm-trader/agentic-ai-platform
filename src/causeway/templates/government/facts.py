@@ -17,6 +17,7 @@ from causeway.gateway.facts import answer
 class Claimant:
     """One claimant, who works their case, and how they want to be reached."""
 
+    id: str
     name: str
     missing: str
     due: str
@@ -39,6 +40,7 @@ class Agency:
     claimants: dict[str, Claimant] = field(
         default_factory=lambda: {
             "CL-1001": Claimant(
+                "CL-1001",
                 "Robin Vale",
                 "Proof of income",
                 "12 March",
@@ -46,6 +48,7 @@ class Agency:
                 frozenset({"portal"}),
             ),
             "CL-1002": Claimant(
+                "CL-1002",
                 "Sam Moss", "Proof of address", "14 March", frozenset(), frozenset()
             ),
         }
@@ -64,21 +67,7 @@ class Agency:
 class AgencyFacts:
     """Answers policy's questions from the agency's own records."""
 
-    connected = frozenset({"ai_use_authorized", "case.assigned", "claimant.accepts_channel"})
-    not_connected = frozenset(
-        {
-            "match_contest_period_closed",
-            "match_independently_verified",
-            "notice_states_appeal_rights",
-            "notice_states_reasons",
-            "privacy_act_condition_met",
-            "recipient_address_on_file",
-            "tax_authority_on_file",
-        }
-    )
-    """The profile asks these when such data or purposes come up. Nothing answers them
-    yet, so an action that needs one is refused."""
-    names = connected | not_connected
+    names = frozenset({"ai_use_authorized", "case.assigned", "claimant.accepts_channel"})
 
     def __init__(self, agency: Agency) -> None:
         self._agency = agency
@@ -86,7 +75,7 @@ class AgencyFacts:
     def fetch(self, request: FactRequest) -> Fact | None:
         """Yes or no with the record that proves it. ``None`` means no record, and denies."""
         claimant = self._agency.claimants.get(request.subject or "")
-        if claimant is None or request.name in self.not_connected:
+        if claimant is None or request.name not in self.names:
             return None
         if request.name == "ai_use_authorized":
             use = self._agency.ai_uses.get("AI-001")  # the id in app.py and intake.toml

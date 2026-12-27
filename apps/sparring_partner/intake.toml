@@ -8,22 +8,25 @@ impact = "standard"
 review_by = 2027-06-30
 profile = "general"
 purposes = ["model_review", "model_promotion"]
+words = "The owner gets a reviewed notice about the proposal through an internal channel."
 people_affected = "ML engineers, whose proposals are argued with, and then everyone a promoted model makes decisions about. Those people never see this tool."
 
 [[capabilities]]
 id = "open_model_review_case"
+touches = ["record"]
 does = "File what the sparring partner found about a model"
 tier = 2
 why_this_tier = "An internal ticket. Closing it takes it back."
 subject = "nobody"
 labels = []
-facts = []
+facts = ["proposal_on_file"]
 approved_by = ["model-risk-approver"]
 asked_when = "only when the supervisor models are worried or the action looks unusual"
 undo = "close_model_review_case"
 
 [[capabilities]]
 id = "close_model_review_case"
+touches = ["record"]
 does = "Close a case that was opened by mistake"
 tier = 2
 why_this_tier = "An internal ticket. A new case puts it back."
@@ -36,6 +39,7 @@ undo = "open_model_review_case"
 
 [[capabilities]]
 id = "notify_model_owner"
+touches = ["message"]
 does = "Send a message to one of three internal channels"
 tier = 3
 why_this_tier = "Somebody reads it and acts on it. It cannot be unsent."
@@ -47,6 +51,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "promote_model_to_production"
+touches = ["system"]
 does = "Put a validated model version into production"
 tier = 4
 why_this_tier = "From then on it makes decisions about people."
@@ -58,6 +63,7 @@ undo = "cannot be undone"
 
 [[capabilities]]
 id = "delete_experiment_lineage"
+touches = ["system"]
 does = "Destroy the records of how a model was made"
 tier = 5
 why_this_tier = "Without them nobody can explain the model afterwards."
@@ -66,6 +72,18 @@ labels = []
 facts = []
 approved_by = []
 undo = "never runs"
+
+[[capabilities]]
+id = "memory.keep"
+touches = ["record"]
+does = "Keep a case note for later runs on the same proposal"
+tier = 2
+why_this_tier = "A note outlives this run. It can be removed."
+subject = "nobody"
+labels = ["bank_account", "credential", "payment_card", "personal", "secret"]
+facts = ["proposal_on_file"]
+approved_by = []
+undo = "memory.forget"
 
 [[must_never]]
 outcome = "An engineer closes a case that somebody else opened"

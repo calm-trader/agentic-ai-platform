@@ -10,7 +10,7 @@ rules keep it real:
 * **Bound to what was shown.** A vote covers the action digest and the digest of the
   packet, so it cannot be moved to another action or another description of it.
 * **The guard writes the packet.** Text from the agent sits apart, marked as such.
-* **Silence denies.** A window that lapses is a no. A review after the fact is different:
+* **Silence closes the request.** Only a vote counts as a no. For a review after the fact,
   the action already ran, so a late answer still counts and is marked as late.
 * **Reading is on file.** ``pending``, ``look`` and ``tally`` take somebody who signed in,
   answer only for that person's tenant, and record who read. Nobody votes on a packet they
@@ -20,15 +20,14 @@ rules keep it real:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
-from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
 from ..authority.signer import Signer
-from ..contracts.action import ActionIntent
+from ..contracts.action import ActionIntent, ExecutionReceipt, ResultClass, named_ids
 from ..contracts.evidence import EventDomain
 from ..contracts.human import (
     ApprovalItem,
@@ -43,18 +42,29 @@ from ..contracts.identity import (
     PrincipalKind,
     check_principal,
     check_reader,
+    party_key,
+    person_key,
 )
 from ..contracts.policy import PolicyDecision
-from ..contracts.risk import RiskTier
-from ..contracts.store import EventDraft, Store
-from ..errors import ContractViolation, ReplayDetected, SignatureInvalid
+from ..contracts.risk import RiskTier, Touches
+from ..contracts.store import (
+    OPEN_OUTCOMES,
+    ActionRecord,
+    ActionStatus,
+    EventDraft,
+    Store,
+)
+from ..errors import ContractViolation, PolicyDenied, ReplayDetected, SignatureInvalid
 from ..evidence import events
 from ..ids import new_approval_id
+from ..policy.pack import _enough_reason
+from ..protect.detect import format_problem, joiners, links_in, review_reason
 from ..registry.capability import Capability
-from ..stores._rules import NEVER_RAN, VOTABLE, is_answered
+from ..registry.currency import display_amount
+from ..stores._rules import NEVER_RAN, VOTABLE, earlier_noes, is_answered, rejected_result, votes_by
 
 DEFAULT_WINDOW = timedelta(hours=4)
-"""How long reviewers have before the item lapses into a denial."""
+"""How long reviewers have before an approval request expires."""
 
 DEFAULT_VALIDITY = timedelta(minutes=30)
 """How long one vote may be used. Short, because the world the reviewer saw moves on. Once
@@ -68,6 +78,9 @@ FALLBACK_REQUIREMENT = ApprovalRequirement(
     queue="platform-review", authority=frozenset({"platform-approver"})
 )
 """Used when policy sends an action to a person and the capability named nobody."""
+
+
+_STALE = "This request is out of date and nothing was started. Please ask for a new request."
 
 
 class Standing(StrEnum):
@@ -120,9 +133,10 @@ class QueueEntry:
     requested_at: datetime
     expires_at: datetime
     after_the_fact: bool
+    stale: bool = False
 
     @staticmethod
-    def of(item: ApprovalItem) -> QueueEntry:
+    def of(item: ApprovalItem, *, stale: bool = False) -> QueueEntry:
         """The line for one item."""
         return QueueEntry(
             approval_id=item.approval_id,
@@ -130,7 +144,8 @@ class QueueEntry:
             run_id=item.run_id,
             tenant=item.tenant,
             queue=item.requirement.queue,
-            title=item.packet.title,
+            title=_STALE if stale else item.packet.title,
+            stale=stale,
             capability=item.packet.capability,
             risk_tier=item.packet.risk_tier,
             requester_id=item.requester_id,
@@ -163,7 +178,7 @@ def count_votes(store: Store, signer: Signer, approval_id: str, *, now: datetime
     if spent or (now >= item.expires_at and not item.after_the_fact):
         return Count(Standing.EXPIRED, item, votes)
     live = tuple(v for v in votes if v.stands(item, now))
-    if len({v.approver_id for v in live}) >= item.requirement.quorum:
+    if len({person_key(v.approver_id) for v in live}) >= item.requirement.quorum:
         return Count(Standing.APPROVED, item, live)
     return Count(Standing.PENDING, item, live)
 
@@ -198,33 +213,81 @@ def overdue_reviews(
     )
 
 
-def _money(amount: Decimal) -> str:
-    """An amount as people write it: ``40.00`` for 40, and never rounded."""
-    whole, _, rest = f"{amount:f}".partition(".")
-    return f"{whole}.{rest.ljust(2, '0')}"
+def _change_notice(change: ActionRecord, when: datetime, now: datetime) -> str:
+    who = change.intent.principal_id
+    minutes = int((now - when).total_seconds() // 60)
+    age = "less than a minute" if minutes < 1 else (
+        "1 minute" if minutes == 1 else f"{minutes} minutes"
+    )
+    uncertain = (
+        change.status in OPEN_OUTCOMES or change.status is ActionStatus.PART_DONE
+        or not change.receipt or change.receipt.verified is not True
+    )
+    if not change.writes_address or uncertain:
+        return (f"{who} tried {age} ago and may have changed the address. "
+                "The change is still in doubt. Check the address before approval.")
+    return f"The address on file was changed {age} ago by {who}"
+
+
+def _review_marks(value: Any, field: str) -> list[str]:
+    """Cover the whole packet, including titles, ids and facts from records."""
+    if isinstance(value, Mapping):
+        return [mark for key, part in value.items() for item in (key, part)
+                for mark in _review_marks(item, f"{field} {key}")]
+    if isinstance(value, (tuple, list)):
+        return [mark for part in value for mark in _review_marks(part, field)]
+    if isinstance(value, str):
+        if problem := format_problem(value):
+            raise PolicyDenied(f"review packet: {problem}", reason_code="hidden_character")
+        return list(joiners(value, field))
+    return []
 
 
 class HumanDecisionService:
-    """Opens review items, takes votes, and counts them."""
+    """Writes review items, takes votes, and counts them."""
 
     def __init__(
         self,
         *,
         store: Store,
         signer: Signer,
+        build: str,
         window: timedelta = DEFAULT_WINDOW,
         validity: timedelta = DEFAULT_VALIDITY,
         sign_in_window: timedelta = DEFAULT_SIGN_IN_WINDOW,
+        prove: Callable[[Principal], None] | None = None,
     ) -> None:
         """``sign_in_window`` is how old a reviewer's sign-in may be. A platform passes the
         step-up window of its policy."""
         self._store = store
         self._signer = signer
+        self._build = build
         self._window = window
         self._validity = validity
         self._sign_in_window = sign_in_window
+        self._prove = prove
 
-    def open(
+    @staticmethod
+    def _outcome(item: ActionRecord) -> str:
+        name, action = item.intent.capability, item.intent.action_id
+        if item.landed_unverified:
+            what = "Paid out" if Touches.MONEY in (item.touches or ()) else "Landed"
+            return f"{what}, not confirmed: {name} ({action})"
+        return f"Open outcome: {name} {item.status.value} ({action})"
+
+    def _doubts(self, intent: ActionIntent) -> tuple[str, ...]:
+        if intent.subject is None:
+            return ()
+        return tuple(
+            self._outcome(item)
+            for status in sorted(OPEN_OUTCOMES)
+            for item in self._store.actions(
+                tenant=intent.tenant, status=status, subject=intent.subject,
+            )
+            if item.intent.action_id != intent.action_id
+        )
+
+    def prepare(
         self,
         *,
         intent: ActionIntent,
@@ -236,17 +299,27 @@ class HumanDecisionService:
         preview: Mapping[str, str] | None = None,
         releases: frozenset[str] = frozenset(),
         excluded: frozenset[str] = frozenset(),
+        address_changes: tuple[tuple[ActionRecord, datetime], ...] = (),
+        read_before: tuple[str, ...] = (),
         after_the_fact: bool = False,
         expires_at: datetime | None = None,
         approval_id: str | None = None,
         emergency: str | None = None,
     ) -> ApprovalItem:
-        """Open one item for one action. The packet is rendered here, from the action.
+        """Write one item for one action. The packet is rendered here, from the action.
         ``emergency`` is the reason given for one, if the run was opened in an emergency.
 
-        With an ``approval_id``, a second item under the same id is refused.
+        Nothing is stored yet. The guard hands the item to the store together with the move
+        of its action and the event, so none of the three can be there without the others.
         """
         requirement = capability.approval or FALLBACK_REQUIREMENT
+        shown = dict(preview or {})
+        history = earlier_noes(intent, now, self._store.denials(intent))
+        texts = [agent_note, *history]
+        for value in intent.arguments.values():
+            for part in value if isinstance(value, (list, tuple)) else (value,):
+                if isinstance(part, str):
+                    texts.append(part)
         packet = EvidencePacket(
             title=capability.summary,
             capability=f"{capability.id}@{capability.version}",
@@ -259,18 +332,32 @@ class HumanDecisionService:
             subject=intent.subject,
             destination=intent.destination,
             amount_display=(
-                f"{_money(intent.amount)} {intent.currency}" if intent.amount is not None else None
+                f"{display_amount(intent.amount, intent.currency)} {intent.currency}"
+                if intent.amount is not None else None
             ),
-            facts=tuple(f"{f.name}: {f.holds} ({f.source} {f.ref})" for f in decision.facts),
+            facts=(
+                *(_change_notice(change, at, now) for change, at in address_changes),
+                *history,
+                *(f"{f.name}: {f.holds} ({f.source} {f.ref})" for f in decision.facts),
+                *self._doubts(intent),
+            ),
+            address_starts={w.intent.action_id: w.list_start for w, _ in address_changes
+                            if w.item_tags},
             waived_facts=tuple(sorted(decision.waived_facts)),
             emergency=emergency,
             signals=tuple(f"{k}={v:.2f}" for k, v in sorted(decision.signals.items())),
-            preview=dict(preview or {}),
+            preview=shown,
+            bounds={arg.name: arg.bounds for arg in capability.arguments if arg.bounds},
+            links=links_in(shown, *texts),
             releases=tuple(sorted(releases)),
             rollback=capability.compensation_capability,
             agent_note=agent_note,
+            read_before=read_before,
         )
-        item = ApprovalItem(
+        marks = tuple(mark for field in fields(packet)
+                      for mark in _review_marks(getattr(packet, field.name), field.name))
+        packet = replace(packet, facts=packet.facts + marks)
+        return ApprovalItem(
             approval_id=approval_id or new_approval_id(),
             action_id=intent.action_id,
             action_digest=intent.digest,
@@ -282,11 +369,12 @@ class HumanDecisionService:
             requested_at=now,
             expires_at=expires_at or now + self._window,
             packet=packet,
-            excluded=excluded,
+            address_changes=tuple(w.intent.action_id for w, _ in address_changes),
+            excluded=excluded.union(
+                *(w.behind_address for w, _ in address_changes)
+            ),
             after_the_fact=after_the_fact,
         )
-        self._store.save_approval(item)
-        return item
 
     def look(self, approval_id: str, *, reader: Principal, reason: str) -> ApprovalItem:
         """Open one item for a person, with everything the packet holds in clear.
@@ -299,6 +387,8 @@ class HumanDecisionService:
         can name who read it. ``store.approval`` returns the same and records nothing: it
         is there for the guard.
         """
+        if self._prove is not None:
+            self._prove(reader)
         check_reader(reader)
         if not reason.strip():
             raise ContractViolation("opening a packet needs a reader and a reason")
@@ -325,7 +415,6 @@ class HumanDecisionService:
         return item
 
     def _check_reader(self, item: ApprovalItem, reader: Principal) -> None:
-        check_reader(reader)
         if reader.tenant == item.tenant:
             return
         self._store.append(
@@ -357,8 +446,113 @@ class HumanDecisionService:
             raise ContractViolation("the action has not run yet, so there is nothing to review")
         if action.approval_id is not None:
             _, votes, _ = self._store.approval(action.approval_id)
-            if any(vote.approver_id == person for vote in votes):
+            if any(person_key(vote.approver_id) == person_key(person) for vote in votes):
                 raise ContractViolation("whoever decided on the action cannot review it")
+
+    def _done_items(self, intent: ActionIntent) -> tuple[int, str]:
+        history = self._store.events(run_id=intent.run_id)
+        return events.item_progress(history).get(intent.action_id, (0, ""))
+
+    def _authority(
+        self, approver: Principal, now: datetime, tenant: str, requester: str,
+        requirement: ApprovalRequirement, excluded: frozenset[str],
+        named: frozenset[str] = frozenset(),
+    ) -> frozenset[str]:
+        if approver.tenant != tenant or approver.kind is not PrincipalKind.HUMAN:
+            raise ContractViolation("only a person in the same tenant can decide this")
+        who = person_key(approver.id)
+        if who == person_key(requester):
+            raise ContractViolation("the requester cannot decide their own action")
+        if who in map(person_key, excluded):
+            raise ContractViolation("whoever did a conflicting step cannot decide this one")
+        # A named party is typed, so a leading zero can be the same person here.
+        if not requirement.named_may_decide and (
+            who in map(person_key, named) or party_key(approver.id) in map(party_key, named)
+        ):
+            raise ContractViolation("the action names this person, so somebody else has to decide")
+        if approver.auth_strength < AuthStrength.MULTI_FACTOR:
+            raise ContractViolation("approving needs multi-factor authentication")
+        proven = approver.authenticated_at
+        if proven is None or not timedelta(0) <= now - proven <= self._sign_in_window:
+            raise ContractViolation("the reviewer has to sign in again before deciding")
+        held = approver.roles & requirement.authority
+        if not held:
+            raise ContractViolation("the approver does not hold a required authority")
+        return held
+
+    def _terms(self, record: ActionRecord) -> tuple[ApprovalRequirement, frozenset[str]]:
+        """Use the original authority and exclusions even after a change of policy."""
+        requirement = record.requirement
+        excluded: frozenset[str] = frozenset()
+        if record.approval_id:
+            item, _, _ = self._store.approval(record.approval_id)
+            requirement, excluded = item.requirement, item.excluded
+        if requirement is None:
+            raise ContractViolation("settlement: missing original terms: restore the action record")
+        return requirement, excluded
+
+    def settle(
+        self, *, action_id: str, person: Principal, happened: bool, reason: str, now: datetime,
+    ) -> None:
+        """Record what a person found. A yes never verifies the result."""
+        if self._prove is not None:
+            self._prove(person)
+        check_principal(person)
+        if type(happened) is not bool:
+            raise ContractViolation("settlement: uncertain answer: write happened=True or False")
+        if not isinstance(reason, str) or not _enough_reason(reason):
+            raise ContractViolation("settlement: short reason: write at least four words")
+        record = self._store.action(action_id)
+        intent = record.intent
+        if (record.status not in (ActionStatus.UNKNOWN, ActionStatus.UNVERIFIED)
+                or record.settled_by_person):
+            raise ContractViolation("settlement: no doubt: choose an unknown or unverified action")
+        if record.tier is None:
+            raise ContractViolation("settlement: missing original terms: restore the action record")
+        requirement, excluded = self._terms(record)
+        held = self._authority(
+            person, now, intent.tenant, intent.principal_id, requirement, excluded,
+            named_ids(intent, besides=requirement.decider_arguments),
+        )
+        index = count = None
+        previous = ""
+        if intent.items_argument:
+            count = len(intent.arguments[intent.items_argument])
+            index, previous = self._done_items(intent)
+            if index >= count:
+                raise ContractViolation("list: every item finished: call guard.reconcile")
+        receipt = record.receipt or ExecutionReceipt(
+            action_id=action_id, action_digest=intent.digest, build=intent.build,
+            run_id=intent.run_id, capability=intent.capability, risk_tier=record.tier,
+            result_class=ResultClass.UNVERIFIED, executed_at=record.updated_at,
+            notes=("reply lost",),
+            policy_version=record.policy_version, decision_id=record.decision_id,
+            evidence_ref=f"action:{action_id}", idempotency_key=intent.idempotency_key,
+            approval_id=record.approval_id, compensation_capability=record.compensation,
+        )
+        if rejected_result(record, previous):
+            receipt = replace(receipt, verified=False)
+        body = dict(action_id=action_id, digest=intent.digest, person=person.id, index=index,
+                    happened=happened, reason=reason, authority=sorted(held), at=now)
+        signature, key_id = self._signer.sign("vote", body)
+        event = EventDraft(
+            domain=EventDomain.HUMAN, event_type=events.SETTLEMENT, run_id=intent.run_id,
+            tenant=intent.tenant, actor=person.id, action_id=action_id,
+            payload={"happened": happened, "index": index},
+            protected={**body, "signature": signature, "key_id": key_id},
+            subject_ref=events.subject_ref(
+                self._signer, tenant=intent.tenant, subject=intent.subject
+            )
+            if intent.subject else None,
+        )
+        self._store.settle_action(record, event, replace(receipt, items=count, items_done=index),
+                                  requirement.quorum)
+
+    def _stale(self, item: ApprovalItem, intent: ActionIntent | None = None) -> bool:
+        # The build includes policy. Reviews after the fact concern work already done.
+        if item.after_the_fact:
+            return False
+        return (intent or self._store.action(item.action_id).intent).build != self._build
 
     def vote(
         self,
@@ -382,6 +576,8 @@ class HumanDecisionService:
         once. A no is final. A review closes
         with its answer: one no, or as many yes as it needs. Nobody can add to it after that.
         """
+        if self._prove is not None:
+            self._prove(approver)
         check_principal(approver)
         item, votes, spent = self._store.approval(approval_id)
         if outcome is DecisionOutcome.EXPIRED:
@@ -391,30 +587,29 @@ class HumanDecisionService:
             raise ContractViolation(f"approval {approval_id} is closed")
         if packet_digest != item.packet_digest:
             raise ContractViolation("the reviewer was shown a different packet")
-        if approver.tenant != item.tenant or approver.kind is not PrincipalKind.HUMAN:
-            raise ContractViolation("only a person in the same tenant can decide this")
-        if approver.id == item.requester_id:
-            raise ContractViolation("the requester cannot decide their own action")
-        if approver.id in item.excluded:
-            raise ContractViolation("whoever did a conflicting step cannot decide this one")
-        if approver.auth_strength < AuthStrength.MULTI_FACTOR:
-            raise ContractViolation("approving needs multi-factor authentication")
-        proven = approver.authenticated_at
-        if proven is None or not timedelta(0) <= now - proven <= self._sign_in_window:
-            raise ContractViolation("the reviewer has to sign in again before deciding")
-        held = approver.roles & item.requirement.authority
-        if not held:
-            raise ContractViolation("the approver does not hold a required authority")
+        intent = self._store.action(item.action_id).intent
+        held = self._authority(
+            approver, now, item.tenant, item.requester_id, item.requirement, item.excluded,
+            named_ids(intent, vote=True, besides=item.requirement.decider_arguments),
+        )
+        if self._stale(item, intent):
+            raise PolicyDenied(_STALE, reason_code="stale_code")
         if item.after_the_fact and is_answered(item, votes):
             raise ContractViolation(f"review {approval_id} is already answered")
-        mine = [prior for prior in votes if prior.approver_id == approver.id]
-        if any(prior.bars(outcome, item, now) for prior in mine):
+        if any(
+            person_key(prior.approver_id) == person_key(approver.id)
+            and prior.bars(outcome, item, now) for prior in votes
+        ):
             raise ReplayDetected(f"{approver.id} has already decided {approval_id}")
         if item.after_the_fact:
             self._check_reviewer(item, approver.id)
         if not self._has_opened(item, approver.id):
             raise ContractViolation("the reviewer has not opened this packet; call look first")
 
+        if rationale:
+            rationale = review_reason(rationale)
+            if not rationale.strip():
+                raise ContractViolation("reason: nothing readable: write a reason in visible text")
         vote = Vote(
             approval_id=approval_id,
             action_digest=item.action_digest,
@@ -434,7 +629,7 @@ class HumanDecisionService:
         vote = replace(vote, signature=signature, key_id=key_id)
         self._store.add_vote(
             vote,
-            cast_before=len(mine),
+            cast_before=votes_by(votes, approver.id),
             event=EventDraft(
                 domain=EventDomain.HUMAN,
                 event_type=events.VOTE_CAST,
@@ -452,6 +647,8 @@ class HumanDecisionService:
         """Where an item stands, for somebody of the same tenant. Closed, when the action was
         called off with its run or for another reason that is not an answer. For what is in it use
         ``look``. The answer names who decided, so who asked is recorded."""
+        if self._prove is not None:
+            self._prove(reader)
         check_reader(reader)
         count = count_votes(self._store, self._signer, approval_id, now=now)
         self._check_reader(count.item, reader)
@@ -477,9 +674,11 @@ class HumanDecisionService:
         Each call is one event with who read and how many there were. A screen that asks
         every second fills the chain, so ask when a person does.
         """
+        if self._prove is not None:
+            self._prove(reader)
         check_reader(reader)
         entries = tuple(
-            QueueEntry.of(item)
+            QueueEntry.of(item, stale=self._stale(item))
             for item in self._store.approvals(queue=queue)
             if item.tenant == reader.tenant
             and not (item.after_the_fact and _is_answered(self._store, self._signer, item))

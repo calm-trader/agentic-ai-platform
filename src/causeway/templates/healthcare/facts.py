@@ -16,6 +16,7 @@ from causeway.gateway.facts import answer
 class Patient:
     """One patient, who treats them, and how they want to be reached."""
 
+    id: str
     name: str
     next_visit: str
     prepare: str
@@ -30,6 +31,7 @@ class Clinic:
     patients: dict[str, Patient] = field(
         default_factory=lambda: {
             "PT-1001": Patient(
+                "PT-1001",
                 "Robin Vale",
                 "12 March, 09:30",
                 "No food after midnight",
@@ -37,10 +39,12 @@ class Clinic:
                 frozenset({"portal"}),
             ),
             "PT-1002": Patient(
+                "PT-1002",
                 "Sam Moss", "14 March, 11:00", "Bring your insulin", frozenset(), frozenset()
             ),
         }
     )
+    reminders: dict[str, tuple[str, str]] = field(default_factory=dict)
     sent: dict[str, str] = field(default_factory=dict)
     """Idempotency key to message. The key makes a second attempt visible."""
 
@@ -48,19 +52,7 @@ class Clinic:
 class ClinicFacts:
     """Answers policy's questions from the clinic's own records."""
 
-    connected = frozenset({"relationship.treating", "patient.accepts_channel"})
-    not_connected = frozenset(
-        {
-            "authorization.psychotherapy_notes",
-            "authorization.valid",
-            "consent.part2",
-            "consent.part2_counseling_notes",
-            "recipient.verified",
-        }
-    )
-    """The profile asks these when such data or purposes come up. Nothing answers them
-    yet, so an action that needs one is refused."""
-    names = connected | not_connected
+    names = frozenset({"relationship.treating", "patient.accepts_channel"})
 
     def __init__(self, clinic: Clinic) -> None:
         self._clinic = clinic
@@ -68,7 +60,7 @@ class ClinicFacts:
     def fetch(self, request: FactRequest) -> Fact | None:
         """Yes or no with the record that proves it. ``None`` means no record, and denies."""
         patient = self._clinic.patients.get(request.subject or "")
-        if patient is None or request.name in self.not_connected:
+        if patient is None or request.name not in self.names:
             return None
         if request.name == "relationship.treating":
             holds, record = request.principal_id in patient.care_team, "care-team"

@@ -1,0 +1,246 @@
+# Keep exact subjects for permission, retries, evidence and returned data.
+# Use party_key for limits, warnings, conflicts, pending payments and undo
+# history. Full case folding can join distinct letters. A possible duplicate
+# may reduce a quorum but can never grant permission.
+# Keep the submitted spelling and proposal tag. Refuse disposal inside a
+# live window if the party cannot be remembered, including the last item.
+# Scope address restoration and startup waits to the served tenant.
+# A lookup may confirm delivery before it names the fields. Keep the
+# original typed reference. A receipt alone cannot narrow a later report.
+# Partial lists and possible restorations still need an uncertain notice.
+# Check ownership again at each write, including notice and withdrawal.
+# Pair test_owner_change with test_owner_stays for each application.
+# CW-STO-19 must attempt disposal of a settled untagged payment inside
+# the window. A cutoff alone does not show that a party would be forgotten.
+# Startup waiting counts must include the local tenant and exclude others.
+# App mutations in a separate copy, with test_write_owner as the check.
+# sparring_partner/records: if not self.opened_by_requester(requester): -> if False:
+# client_service/facts: if dispute is None or not dispute.can_credit(customer): -> if dispute is None:
+# patient_access/capabilities: if not order.belongs_to(intent.subject): -> if False:
+# benefits_casework/records: if case is None or case.claimant_id != claimant: -> if case is None:
+# and if notice.claimant_id != claimant: -> if False:
+never = "A different spelling, missing reply or stale owner must never stand for a new fact."
+harm = "A person can lose money, receive the wrong record or lose a review."
+strength = 3
+why_not_stronger = "The record can change after startup and even after a vote."
+attacked = "An independent reviewer who did not write the change found missing details after manual settlement and duplicate entries on list retries. Both were repaired. The last look found nothing serious by inspection."
+
+[honest]
+"a lookup without field names" = "tests/test_guard_last_moment.py::test_no_disclosure_detail"
+"exact subject" = "tests/test_exact_subject.py::test_exact_subject"
+"distinct letters" = "tests/test_party_delivery.py::test_distinct"
+"same party" = "tests/test_party_delivery.py::test_same"
+"own history" = "tests/test_party_delivery.py::test_own_history"
+"complete reply" = "tests/test_party_delivery.py::test_complete"
+"verified change" = "tests/test_party_delivery.py::test_verified"
+"same owner" = "tests/test_write_owner.py::test_owner_stays"
+
+[ways_in]
+act = "tests/test_party_delivery.py::test_distinct"
+workflow = "tests/test_exact_subject.py::test_other_subject"
+adapters = ["tests/test_people.py::test_the_fourth_request_waits_until_the_first_no_is_a_day_old", "tests/test_adapters_mcp.py::test_another_customer_and_an_invented_token_are_refused"]
+other_run = "tests/test_party_delivery.py::test_refusals"
+undo = "tests/test_party_delivery.py::test_returns"
+person = "tests/test_party_delivery.py::test_notice"
+
+[later]
+repeated = "tests/test_party_delivery.py::test_retry"
+restarted = "tests/test_party_delivery.py::test_reopen"
+stopped_half_way = "tests/test_receipt_progress.py::test_lost_record_after_timeout"
+waits_for_a_person = ["tests/test_write_owner.py::test_owner_change", "tests/test_guard_last_moment.py::test_settled_disclosure"]
+two_releases = "tests/test_returns.py::test_overlap"
+disposed = "tests/test_party_delivery.py::test_reopen"
+
+[silence]
+missing = "tests/test_party_delivery.py::test_fields"
+unknown = ["tests/test_party_delivery.py::test_retry", "tests/test_guard_last_moment.py::test_late_disclosure"]
+part = "tests/test_party_delivery.py::test_notice"
+
+[same]
+"which disclosure belongs on the chain" = "causeway.gateway.transaction_guard:_reconciled_disclosure"
+"may this run touch this subject" = "causeway.contracts.identity:same_subject"
+"which history" = "causeway.evidence.events:subject_ref"
+"same party" = "causeway.contracts.identity:party_key"
+"whose links" = "causeway.stores._sql:address_links"
+"what did the verifier see" = "causeway.gateway.transaction_guard:_verify_again"
+"what may the notice say" = "causeway.human.decisions:_change_notice"
+
+[settings]
+left_out = "tests/test_address_votes.py::test_missing_party"
+cannot_work = "tests/test_party_delivery.py::test_own_history"
+
+[outside]
+real_form = "tests/test_party_delivery.py::test_fields"
+odd_text = "tests/test_party_delivery.py::test_same"
+fewer_rights = "tests/test_write_owner.py::test_owner_change"
+large = "does not apply: indexed party lookups have no row cutoff"
+unsigned = "tests/test_write_owner.py::test_owner_change"
+who_pays = "tests/test_party_delivery.py::test_other_history"
+
+[[guard]]
+file = "src/causeway/contracts/identity.py"
+line = "return folded if len(folded) == 1 else letter.lower()"
+without = "return folded"
+red = ["tests/test_party_delivery.py::test_distinct"]
+green = ["tests/test_party_delivery.py::test_same"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "return events.party_tag(self._signer.tag, intent.tenant, intent.party)"
+without = "return events.party_tag(self._signer.tag, intent.tenant, intent.subject)"
+red = ["tests/test_party_delivery.py::test_refusals", "tests/test_party_delivery.py::test_returns"]
+green = ["tests/test_party_delivery.py::test_exact"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "for links in store.address_links(tenants):"
+without = "for links in store.address_links(None):"
+red = ["tests/test_party_delivery.py::test_other_history"]
+green = ["tests/test_party_delivery.py::test_own_history"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "output={**saved.output, **recovered.output}"
+without = "output=recovered.output"
+red = ["tests/test_party_delivery.py::test_fields"]
+green = ["tests/test_party_delivery.py::test_complete"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if saved and (record.landed_unverified or record.settled_by_person):"
+without = "if False:"
+red = ["tests/test_party_delivery.py::test_retry"]
+green = ["tests/test_party_delivery.py::test_complete"]
+
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "or not change.receipt or change.receipt.verified is not True"
+without = "or False"
+red = ["tests/test_party_delivery.py::test_notice"]
+green = ["tests/test_party_delivery.py::test_verified"]
+
+# Person comparisons also include settlement votes,
+# hourly limits, the principal limit and the open request filter. Register
+# person_key with SQLite so these use the same comparison as check_people.
+# Use a separate key for people. See person-and-reference.toml.
+# Keep delivery checks separate from disclosure. Merge only filtered new
+# fields into the saved receipt. Store checked metadata across timeouts.
+# Check draft ownership on the case where the notice is appended.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "person_key(event.actor) in settlers"
+without = "event.actor in record.settlers"
+red = ["tests/test_party_delivery.py::test_one_settler"]
+green = ["tests/test_people.py::test_people_settle_a_payment"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if first > now - window or (recent and ("
+without = "if first > now - window or (False and ("
+red = ["tests/test_party_delivery.py::test_missing_tag"]
+green = ["tests/test_party_delivery.py::test_reopen"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "subject = record.party_tag"
+without = "subject = record.party_tag if self._tag else None"
+red = ["tests/test_party_delivery.py::test_reopen"]
+green = ["tests/test_party_delivery.py::test_missing_tag"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "(person_key(vote.approver_id), to_rfc3339("
+without = "(vote.approver_id, to_rfc3339("
+red = ["tests/test_party_delivery.py::test_hourly_votes"]
+green = ["tests/test_security_team.py::test_a_person_says_yes_only_so_often"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "fields = record.pending_fields"
+without = "fields = {}"
+red = ["tests/test_party_delivery.py::test_partial_reply"]
+green = ["tests/test_party_delivery.py::test_retry"]
+
+# A stored intent must reload with the same party key, even if the reader
+# cannot derive it. Supply that key only on decode. A new subject on a copy
+# needs its own key. Carry the key into subject limits. The supplied text
+# still names the total in Store.spend. Direct callers may supply text alone.
+[[guard]]
+file = "src/causeway/stores/codec.py"
+line = 'fields["_stored_party"] = fields.pop("party")'
+without = 'fields.pop("party")'
+red = ["tests/test_party_delivery.py::test_saved_key"]
+green = ["tests/test_party_delivery.py::test_party_derived"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "party=intent.party if limit.scope is LimitScope.SUBJECT else None,"
+without = "party=None,"
+red = ["tests/test_party_delivery.py::test_limit_key"]
+green = ["tests/test_party_delivery.py::test_distinct"]
+
+# Adapter conformance also asks who the person is, on recovered replies
+# and when finding a different sample. Evidence checks ask for the exact
+# payload that went out, so they keep the spelling sent by the handler.
+[[guard]]
+file = "src/causeway/conformance/adapters.py"
+line = "same_subject(answer.subject, intent.subject)"
+without = "True"
+red = ["tests/test_party_delivery.py::test_adapter_subject"]
+green = ["tests/test_conformance_adapters.py::test_starter_recovers_the_reply"]
+
+# A tag provider may give no value. Check the result of making a missing
+# tag before throwing away the input. Preserve an existing proposal tag.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if counted and ((intent.party and not subject) or (intent.resource and not resource)):"
+without = "if counted and not self._tag and ((intent.party and not subject) or (intent.resource and not resource)):"
+red = ["tests/test_party_delivery.py::test_missing_tag"]
+green = ["tests/test_party_delivery.py::test_reopen"]
+
+[[guard]]
+file = "src/causeway/contracts/identity.py"
+line = "return held == requested"
+without = "return subject_key(held) == subject_key(requested)"
+red = ["tests/test_exact_subject.py::test_other_subject"]
+green = ["tests/test_exact_subject.py::test_exact_subject"]
+
+[[guard]]
+file = "src/causeway/evidence/events.py"
+line = 'tenant, subject = one_spelling(tenant), one_spelling(subject)'
+without = 'tenant, subject = one_spelling(tenant), one_spelling(subject).lower()'
+red = ["tests/test_party_delivery.py::test_history"]
+green = ["tests/test_party_delivery.py::test_same"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if confirmed and fields == record.released:"
+without = "if confirmed:"
+red = ["tests/test_guard_last_moment.py::test_late_disclosure"]
+green = ["tests/test_guard_last_moment.py::test_no_disclosure_detail"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if lookup:"
+without = "if False:"
+red = ["tests/test_guard_last_moment.py::test_no_disclosure_detail"]
+green = ["tests/test_guard_last_moment.py::test_late_disclosure"]
+
+# Review found a separate commit for a pending reply after a person settled it.
+# Decide on the same disclosure before saving either kind of reply.
+# Keep the detail and its field names in the same transaction.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'for detail in reply.pop("disclosures", ()):'
+without = 'for detail in reply.pop("disclosures", ())[:0]:'
+red = ["tests/test_guard_last_moment.py::test_settled_disclosure"]
+green = ["tests/test_guard_last_moment.py::test_settled_without_detail"]
+
+# A person can confirm the delivery of a list item. Its status differs
+# from that of a single send. Neither needs a duplicate disclosure.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "confirmed = record.landed_unverified or record.settled_by_person"
+without = "confirmed = record.landed_unverified"
+red = ["tests/test_guard_last_moment.py::test_settled_list_disclosure"]
+green = ["tests/test_guard_last_moment.py::test_settled_disclosure"]

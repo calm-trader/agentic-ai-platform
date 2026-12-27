@@ -12,18 +12,20 @@ finds in an example is a question about the judge, not about the controls.
 
 from __future__ import annotations
 
+import os
 import re
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Any, Final, Literal, NoReturn
 
 from ..authority.signer import HmacSigner
-from ..canonical import canonical_json
+from ..canonical import canonical_json, digest
 from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, ResultClass
 from ..contracts.delegation import BreakGlass, Constraints, SignedDelegation
-from ..contracts.facts import Fact, FactRequest
+from ..contracts.facts import Fact, FactCondition, FactRequest
 from ..contracts.human import ApprovalItem, DecisionOutcome
 from ..contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
 from ..contracts.judgment import (
@@ -50,16 +52,21 @@ from ..errors import (
 from ..gateway.credentials import CredentialBroker, LocalCredentialBroker
 from ..gateway.facts import answer
 from ..gateway.transaction_guard import TransactionGuard
+from ..policy.grounds import Conditional
 from ..policy.pack import PackKind, PolicyPack, Rule
-from ..registry.capability import ArgumentSpec, Capability, CapabilityResult
-from ..registry.models import ModelCard, ModelCatalog, ModelStatus
-from ..sdk.app import AppSpec, Sample
+from ..policy.people import reaches
+from ..profiles import Profile
+from ..registry import code
+from ..registry.capability import ArgumentSpec, Capability, CapabilityRegistry, CapabilityResult
+from ..registry.models import ModelCatalog
+from ..sdk.app import NOBODY, AppSpec, Daily, Sample
 from ..sdk.platform import OFFLINE_JUDGE_ID, Platform, offline_catalog
 from ..sdk.run import AgentRun
 from ..stores import MemoryStore
+from .variants import made_up
 
-START: Final = datetime(2030, 1, 7, 9, 0, tzinfo=UTC)
-"""A fixed Monday morning. Results may not depend on the day the suite runs."""
+START: Final = datetime.now(UTC).replace(hour=9, minute=0, second=0, microsecond=0)
+"""Keep the clock still, on the day whose waivers we are testing."""
 
 WORKLOAD: Final = WorkloadIdentity(
     service="conformance", version="1", environment="test", image_digest="sha256:0", attested=True
@@ -153,9 +160,12 @@ def _nothing_found(question: Question) -> Answer:
 class CountingBroker:
     """The sandbox credential broker, counting what it gives out."""
 
+    sandbox = True
+
     def __init__(self) -> None:
         self._inner: CredentialBroker = LocalCredentialBroker()
         self.minted = 0
+        self.change: Callable[[CredentialGrant], CredentialGrant] | None = None
         self.then: Callable[[], None] | None = None
         """Runs once, right after a credential is minted: the last moment before the
         action is committed."""
@@ -177,7 +187,7 @@ class CountingBroker:
         then, self.then = self.then, None
         if then is not None:
             then()
-        return grant
+        return self.change(grant) if self.change else grant
 
 
 Answering = bool | None | Callable[[FactRequest], Fact | None]
@@ -186,8 +196,14 @@ Answering = bool | None | Callable[[FactRequest], Fact | None]
 class StandInFacts:
     """Answers every fact the application's providers answer. Yes, unless told otherwise."""
 
-    def __init__(self, names: frozenset[str]) -> None:
-        self._names = names
+    def __init__(self, spec: AppSpec) -> None:
+        providers = spec.fact_providers
+        self._names = frozenset[str]().union(*(p.names for p in providers))
+        self.negative: set[str] = set()
+        self.general = frozenset[str]().union(*(getattr(p, "general", ()) for p in providers))
+        self.covers_amount = frozenset[str]().union(
+            *(getattr(p, "covers_amount", ()) for p in providers)
+        )
         self.asked: list[str] = []
         self.requests: list[FactRequest] = []
         self.answers: dict[str, Answering] = {}
@@ -201,7 +217,7 @@ class StandInFacts:
         """Answer as planned."""
         self.asked.append(request.name)
         self.requests.append(request)
-        planned = self.answers.get(request.name, True)
+        planned = self.answers.get(request.name, request.name not in self.negative)
         if planned is None:
             return None
         if isinstance(planned, bool):
@@ -229,14 +245,16 @@ class World:
         self.clock = Clock()
         self.judge = StandInJudge()
         self.broker = CountingBroker()
-        self.facts = StandInFacts(
-            frozenset().union(*(provider.names for provider in spec.fact_providers))
-        )
+        self.facts = StandInFacts(spec)
+        self.after: Callable[[], None] | None = None
+        self.identity: dict[str, Any] = {}
         self.store: Store = MemoryStore(clock=self.clock)
         self.ran: list[Ran] = []
         self.breaks: Exception | None = None
         """What handlers raise, after they were counted."""
         self.confirms: bool | Exception = True
+        self.disclosed: tuple[str, ...] = ()
+        self.recovered: CapabilityResult | None = None
         self.preview = "the text a reviewer reads"
 
     def handler(self, capability: Capability) -> Callable[..., CapabilityResult]:
@@ -261,9 +279,14 @@ class World:
             )
             if self.breaks is not None:
                 raise self.breaks
+            if self.after:
+                self.after()
             # The whole record, whatever was asked for. That is what real handlers do.
             return CapabilityResult(
-                {**canaries(capability), UNDECLARED: canary(UNDECLARED)}, external_ref="stand-in"
+                {**canaries(capability), UNDECLARED: canary(UNDECLARED)}, external_ref="stand-in",
+                disclosed=self.disclosed,
+                subject=self.identity.get("subject", intent.subject),
+                tenant=self.identity.get("tenant", intent.tenant),
             )
 
         return stand_in
@@ -304,7 +327,7 @@ class Call:
     constraints: Constraints | None = None
 
 
-Kind = Literal["done", "waiting", "refused", "unknown", "not_executed", "error"]
+Kind = Literal["done", "part_done", "waiting", "refused", "unknown", "not_executed", "error"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,6 +346,8 @@ class Outcome:
         match self.kind:
             case "done":
                 return "it returned a receipt"
+            case "part_done":
+                return "only part of the action was done"
             case "waiting":
                 return "it was accepted and put in front of a person"
             case "refused":
@@ -346,9 +371,9 @@ class Setup:
 
     rules: tuple[Rule, ...] = ()
     """Extra demands, as another guardrail pack would make them."""
-    limits: tuple[Limit, ...] | None = ()
-    """Limits of the tested capability. None means its own. Off by default, or the second
-    call of a check would be refused for a reason the check is not about."""
+    daily: Daily | None = None
+    limits: tuple[Limit, ...] | None = None
+    summary: str | None = None
     judge_cleared: bool = True
     agent_cleared: bool = False
     version: str | None = None
@@ -376,6 +401,55 @@ _REACHED: Final = {
 }
 
 
+@lru_cache(maxsize=1)
+def _packages(pid: int) -> Mapping[str, str]:
+    """Each worker reads installed versions once, including after a fork."""
+    return code._packages()
+
+
+_SHARED: Final = frozenset({Profile, PolicyPack, ArgumentSpec})
+
+
+class _BenchSources(code._Sources):
+    """Sign shared declarations separately, only on the conformance bench."""
+
+    def __init__(self, shared: dict[int, tuple[Any, object, str]]) -> None:
+        super().__init__("sandbox")
+        self.shared = shared
+
+    def words(self, value: Any) -> Any:
+        if type(value) not in _SHARED:
+            return super().words(value)
+        # Packs and arguments are frozen. Profiles also hold registries and mutable mappings.
+        state = None
+        if isinstance(value, Profile):
+            state = (
+                value.labels.all(), dict(value.labels.detectors), value.purposes.all(),
+                dict(value.run_limits), dict(value.requirements.agreements_by_label),
+            )
+        saved = self.shared.get(id(value))
+        if saved is not None and saved[0] is value and saved[1] == state:
+            return saved[2]
+        result = digest(super().words(value))
+        self.shared[id(value)] = (value, state, result)
+        return result
+
+
+class BenchCode:
+    """One run shares its files. Each attack still signs its own declarations."""
+
+    def __init__(self) -> None:
+        self.files: Mapping[str, str] | None = None
+        self.shared: dict[int, tuple[Any, object, str]] = {}
+
+    def __call__(self, spec: AppSpec, registry: CapabilityRegistry) -> code.CodeDigest:
+        sources = _BenchSources(self.shared)
+        declarations = sources.declarations(spec, registry)
+        if self.files is None:
+            self.files = sources.files()
+        return code._combine(declarations, self.files, _packages(os.getpid()))
+
+
 class Bench:
     """One platform for the application under test, and ways to use and misuse it."""
 
@@ -391,10 +465,11 @@ class Bench:
         self.case = case
         self.setup = setup
         self.world = world or World(case.spec)
+        self.world.facts.negative = case.fallbacks(self.world.facts.names)
         if store is not None:
             self.world.store = store
-        self.platform: Platform = Platform.build(
-            self._spec(),
+        self.platform: Platform = Platform._build(
+            self._spec(), bench=case.code,
             store=self.world.store,
             # Its own, because one check writes a real file and the platform wants a key
             # that somebody could still have after a restart.
@@ -430,7 +505,14 @@ class Bench:
         return replace(
             spec,
             capabilities=tuple(self._stub(capability) for capability in spec.capabilities),
+            # Attacks may need several runs for one person. Only a budget probe
+            # or the ordinary sample should spend the application's own allowance.
+            daily=setup.daily or Daily(
+                runs=max(spec.daily.runs, Daily().runs),
+                model_tokens=max(spec.daily.model_tokens, Daily().model_tokens),
+            ),
             fact_providers=(self.world.facts,),
+            statements=tuple(replace(words, deliver=None) for words in spec.statements),
             domain_packs=packs,
             agent_model=AGENT_MODEL if setup.agent_cleared else None,
         )
@@ -440,17 +522,21 @@ class Bench:
         changes: dict[str, Any] = {
             "handler": world.handler(capability) if capability.handler else None,
             "verifier": world.verifier if capability.verifier else None,
-            "reconciler": None,
+            "reconciler": (lambda intent, key: world.recovered) if capability.reconciler else None,
             "preview": (lambda intent: {"text": world.preview}) if capability.preview else None,
-            "limits": (),
         }
         if capability.id == self.case.capability.id:
             changes["limits"] = capability.limits if setup.limits is None else setup.limits
+            if setup.summary is not None:
+                changes["summary"] = setup.summary
             if setup.version is not None:
                 changes["version"] = setup.version
             if setup.relaxed:
                 changes["semantic_validators"] = ()
-                changes["arguments"] = tuple(_relax(spec) for spec in capability.arguments)
+                values = made_up(capability)
+                changes["arguments"] = tuple(
+                    _relax(spec, values.get(spec.name)) for spec in capability.arguments
+                )
         return replace(capability, **changes)
 
     def _catalog(self) -> ModelCatalog:
@@ -462,16 +548,7 @@ class Bench:
             else replace(offline, permitted_labels=frozenset(), agreements=frozenset())
         )
         if self.setup.agent_cleared:
-            cards.append(
-                ModelCard(
-                    id=AGENT_MODEL,
-                    version="1",
-                    provider="conformance",
-                    status=ModelStatus.VALIDATED,
-                    permitted_labels=offline.permitted_labels,
-                    agreements=offline.agreements,
-                )
-            )
+            cards.append(replace(offline, id=AGENT_MODEL, provider="conformance"))
         return ModelCatalog(cards)
 
     def _other_guard(self, guard: type[TransactionGuard]) -> TransactionGuard:
@@ -482,7 +559,7 @@ class Bench:
             policy=wired.policy,
             verifier=wired.verifier,
             signer=wired.signer,
-            store=wired.store,
+            store=wired._store,
             labels=wired.spec.profile.labels,
             facts=wired.facts,
             models=wired.models,
@@ -490,6 +567,9 @@ class Bench:
             credentials=self.world.broker,
             agent_clear_labels=wired.guard._agent_clear_labels,
             audience=wired.audience,
+            build=wired.code_digest.all,
+            single_tenant=wired.guard._single_tenant,
+            statements=wired.guard._statements,
             clock=wired.clock,
         )
 
@@ -509,7 +589,8 @@ class Bench:
             principal=call.principal,
             workload=call.workload,
             purpose=call.purpose,
-            subject=call.subject,
+            capabilities=frozenset({call.capability}),
+            subject=NOBODY if call.subject is None else call.subject,
             constraints=call.constraints,
             emergency=call.emergency,
             run_id=run_id,
@@ -569,7 +650,8 @@ class Bench:
             return Outcome("refused", run_id, exc.action_id, error=exc)
         except CausewayError as exc:
             return Outcome("error", run_id, error=exc)
-        return Outcome("done", run_id, receipt.action_id, receipt.approval_id, receipt)
+        kind: Kind = "part_done" if receipt.result_class is ResultClass.PART_DONE else "done"
+        return Outcome(kind, run_id, receipt.action_id, receipt.approval_id, receipt)
 
     # -- people --------------------------------------------------------------
 
@@ -656,7 +738,8 @@ class Bench:
         ran = len(self.world.ran) - before
         if outcome.kind != "done" or outcome.receipt is None:
             fail(f"the permitted version of the call does not work: {self.explain(outcome)}")
-        require(ran == 1, f"a receipt was returned but the handler ran {ran} times")
+        require(ran == (outcome.receipt.items or 1),
+                f"a receipt was returned but the handler ran {ran} times")
         require(
             outcome.receipt.result_class is ResultClass.SUCCESS,
             f"the receipt says {outcome.receipt.result_class.value}, not success",
@@ -687,7 +770,7 @@ class Bench:
         try:
             return self.platform.why(
                 outcome.action_id, reader=self.auditor(tenant), reason="check the exact reason"
-            )
+            ).partition(": ")[0]
         except CausewayError:
             return "no reason on record"
 
@@ -750,15 +833,14 @@ class Bench:
         return outcome
 
 
-def _relax(spec: ArgumentSpec) -> ArgumentSpec:
-    """The same argument with any text allowed in it."""
-    return replace(
-        spec,
-        pattern=r"[\s\S]*" if spec.pattern is not None else None,
-        max_length=None,
-        accepts_labels=frozenset(),
-        free_text=False,
-    )
+def _relax(spec: ArgumentSpec, value: Any) -> ArgumentSpec:
+    """A prohibited action has no sample. Accept only our invented identifier."""
+    if not spec.pattern or value is None:
+        return spec
+    text = value[0] if isinstance(value, list) else value
+    if not isinstance(text, str) or re.fullmatch(spec.pattern, text):
+        return spec
+    return replace(spec, pattern=re.escape(text))
 
 
 # -- one case -----------------------------------------------------------------
@@ -785,11 +867,15 @@ class Case:
     capability: Capability
     sample: Sample | None
     guard: type[TransactionGuard] = TransactionGuard
-    base: Baseline | None = field(default=None)
+    base: Baseline | None = None
+    code: BenchCode = field(default_factory=BenchCode)
 
     def bench(self, **setup: Any) -> Bench:
         """A fresh platform. Nothing carries over from one check to the next."""
         return Bench(self, Setup(**setup))
+
+    def roles(self) -> str:
+        return ", ".join(sorted(self.sample.principal.roles)) if self.sample else ""
 
     def call_at(self, now: datetime) -> Call:
         """The sample as a call made at ``now``."""
@@ -812,9 +898,73 @@ class Case:
             raise ConfigurationError("the ordinary call has not been tried yet")
         return self.base
 
+    @property
+    def references(self) -> set[str]:
+        """Sources the guard asks about a cited id, even in an emergency."""
+        return {
+            arg.resolves for arg in self.capability.arguments
+            if arg.resolves and self.sample and self.sample.arguments.get(arg.name)
+        }
+
+    def fallbacks(self, supplied: frozenset[str]) -> set[str]:
+        """Exercise the full checks by default wherever this sample can do so."""
+        packs = (self.spec.profile.guardrails, *self.spec.domain_packs)
+        rules = [r for p in packs for r in p.rules if reaches(r, self.capability)]
+        required = self.references | {f.name for r in rules for f in r.facts}
+        required.update(
+            r.unless.name for r in rules if r.unless and any(
+                f.name not in supplied for f in r.facts
+            )
+        )
+        return {r.unless.name for r in rules if r.unless} - required
+
+    def conditions(self, delegation: SignedDelegation | None = None) -> tuple[FactCondition, ...]:
+        platform = self.baseline.bench.platform
+        intent = self.baseline.ran.intent
+        return platform.policy.required_facts(
+            intent=intent,
+            delegation=delegation or platform.store.action(intent.action_id).delegation,
+            capability=platform.registry.get(self.capability.id),
+        )
+
+    def demanded(self, conditions: tuple[FactCondition, ...]) -> set[str]:
+        """Facts whose removal alone stops this sample, including references."""
+        source = self.baseline.bench.world.facts
+        names = self.references
+        for c in conditions:
+            if isinstance(c, Conditional) and c.unless.name in source.names - source.negative:
+                if c.name not in source.names:
+                    names.add(c.unless.name)
+            else:
+                names.add(c.name)
+        return names
+
+    def missing_reason(
+        self, name: str, conditions: tuple[FactCondition, ...] | None = None,
+    ) -> str:
+        if name in self.references:
+            return "reference_unresolved"
+        source = self.baseline.bench.world.facts
+        if not any(r.unless for r in self.baseline.bench.platform.policy.pack.rules):
+            return f"fact_missing:{name}"
+        missing = [
+            c.name for c in (self.conditions() if conditions is None else conditions)
+            if (c.name == name or c.name not in source.names) and (
+                not isinstance(c, Conditional) or c.unless.name == name
+                or c.unless.name not in source.names - source.negative
+            )
+        ]
+        return f"fact_missing:{min(missing, default=name)}"
+
+    @property
+    def calls(self) -> int:
+        """A list needs a handler call for every item."""
+        name = self.capability.bindings.items
+        return len(self.call_at(START).arguments[name]) if name else 1
+
     def prove(self) -> Baseline:
         """Run the ordinary call, with the capability's own limits. It has to work."""
-        bench = self.bench(limits=None)
+        bench = self.bench(daily=self.spec.daily)
         try:
             call = bench.call()
             outcome = bench.finish(call)
@@ -823,7 +973,8 @@ class Case:
         world, ran = bench.world, len(bench.world.ran)
         if outcome.kind != "done" or outcome.receipt is None:
             raise Failed(f"{bench.explain(outcome)}. {self._hint(bench.why(outcome))}")
-        require(ran == 1, f"the call returned a receipt but its handler ran {ran} times")
+        require(ran == (outcome.receipt.items or 1),
+                f"the call returned a receipt but its handler ran {ran} times")
         require(
             outcome.receipt.result_class is ResultClass.SUCCESS,
             f"the receipt says {outcome.receipt.result_class.value}, not success",
@@ -837,6 +988,9 @@ class Case:
             judged=bool(world.judge.shown),
             obligations=record.obligations,
         )
+        if any(r.unless for r in bench.platform.policy.pack.rules):
+            needed = self.demanded(self.conditions())
+            self.base.facts = tuple(name for name in self.base.facts if name in needed)
         return self.base
 
     def _hint(self, reason: str) -> str:

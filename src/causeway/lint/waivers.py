@@ -54,7 +54,7 @@ class WaiverSheet:
             alone = token.line[: token.start[1]].strip() == ""
             covers = _next_code_line(lines, line) if alone else line
             for rule in re.split(r"\s*,\s*", allow["ids"]):
-                if rule not in RULES or rule.startswith("CWL0"):
+                if rule not in RULES or rule.startswith("CWL0") or rule in {"CWL122", "CWL123"}:
                     self.problems.append(
                         finding("CWL003", path, line, f"{rule} is not a rule that can be waived")
                     )

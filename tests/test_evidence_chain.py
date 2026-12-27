@@ -13,7 +13,7 @@ import pytest
 
 from causeway.authority import HmacSigner
 from causeway.contracts.evidence import EventDomain
-from causeway.contracts.store import ActionStatus
+from causeway.contracts.store import ActionRecord, ActionStatus
 from causeway.errors import ContractViolation, EvidenceChainBroken, SignatureInvalid
 from causeway.evidence import (
     anchor,
@@ -31,8 +31,10 @@ from store_helpers import (
     SIGNER,
     SUBJECT,
     approval_for,
+    asked,
     begin,
     draft,
+    move,
     proposed,
     reader,
     record,
@@ -194,23 +196,45 @@ def about(event_type: str, item: Any, **changes: Any) -> Any:
     )
 
 
+def payment() -> ActionRecord:
+    return record(build="payments-1")
+
+
+def settle(store: MemoryStore, item: Any, landed: bool) -> None:
+    """Start ``item``, lose sight of it, and learn what became of it."""
+    start = draft(events.ACTION_STARTED, action_id=item.intent.action_id)
+    begin(store, item, event=start)
+    move(store, item, ActionStatus.UNKNOWN, was=ActionStatus.STARTED)
+    store.move_action(
+        item.intent.action_id,
+        expected=ActionStatus.UNKNOWN,
+        to=ActionStatus.SUCCEEDED if landed else ActionStatus.NOT_EXECUTED,
+        events=[about(events.ACTION_RECONCILED, item, payload={"landed": landed})],
+    )
+
+
 @pytest.fixture
 def lived(store: MemoryStore) -> Any:
     """One run: an approved payment that succeeded, and one that broke off."""
     store.append(
         draft(events.RUN_STARTED, actor="agent-service", payload={"workflow": "w"})
     )
-    paid, broken = record(), record()
+    paid, broken = payment(), payment()
     for item in (paid, broken):
         store.create_action(item, proposed(item))
     approval = approval_for(paid)
-    store.save_approval(approval)
     store.move_action(
         paid.intent.action_id,
         expected=ActionStatus.PROPOSED,
         to=ActionStatus.WAITING,
-        approval_id=approval.approval_id,
-        events=[about(events.APPROVAL_REQUESTED, paid, payload={"queue": "payments"})],
+        approval=approval,
+        events=[
+            about(
+                events.APPROVAL_REQUESTED,
+                paid,
+                payload={"queue": "payments", "approval_id": approval.approval_id},
+            )
+        ],
     )
     store.add_vote(vote_on(approval), vote_event(approval))
     begin(store, paid, expected=ActionStatus.WAITING, approval_id=approval.approval_id)
@@ -259,7 +283,13 @@ def test_reconciliation_settles_the_story(
     store: MemoryStore, lived: Any, landed: bool, status: str
 ) -> None:
     broken = lived[1]
-    store.append(about(events.ACTION_RECONCILED, broken, payload={"landed": landed}))
+    move(store, broken, ActionStatus.UNKNOWN, was=ActionStatus.STARTED)
+    store.move_action(
+        broken.intent.action_id,
+        expected=ActionStatus.UNKNOWN,
+        to=ActionStatus.SUCCEEDED if landed else ActionStatus.NOT_EXECUTED,
+        events=[about(events.ACTION_RECONCILED, broken, payload={"landed": landed})],
+    )
     run = reconstruct(store, "run-1")
     assert run.actions[broken.intent.action_id]["status"] == status
     assert run.to_reconcile == ()
@@ -345,16 +375,16 @@ def test_who_saw_this_persons_data(store: MemoryStore, lived: Any) -> None:
 
 @pytest.mark.parametrize(
     ("landed", "kinds"),
-    [(None, ["may_have_been_disclosed"]), (True, ["disclosed"]), (False, [])],
+    [(None, ["may_have_been_disclosed"]), (True, ["may_have_been_disclosed"]), (False, [])],
 )
 def test_an_uncertain_disclosure_says_so_until_it_is_settled(
     store: MemoryStore, landed: bool | None, kinds: list[str]
 ) -> None:
-    item = record()
-    store.create_action(item, [])
+    item = payment()
+    store.create_action(item, asked(item))
     store.append(about(events.DISCLOSURE_RECORDED, item, payload={"certain": False}))
     if landed is not None:
-        store.append(about(events.ACTION_RECONCILED, item, payload={"landed": landed}))
+        settle(store, item, landed)
     assert [e.kind for e in history_for(store, SUBJECT)] == kinds
 
 
@@ -363,12 +393,12 @@ def test_one_release_is_one_line_after_it_was_reconciled(
     store: MemoryStore, first_was_certain: bool
 ) -> None:
     """Settling an unclear release writes a second record of the same release."""
-    item = record()
-    store.create_action(item, [])
+    item = payment()
+    store.create_action(item, asked(item))
     first = store.append(
         about(events.DISCLOSURE_RECORDED, item, payload={"certain": first_was_certain})
     )
-    store.append(about(events.ACTION_RECONCILED, item, payload={"landed": True}))
+    settle(store, item, True)
     store.append(about(events.DISCLOSURE_RECORDED, item, payload={"certain": True}))
     (told,) = history_for(store, SUBJECT)
     assert (told.kind, told.sequence) == ("disclosed", first.sequence)

@@ -49,10 +49,23 @@ class ApprovalRequirement:
     authority: frozenset[str] = frozenset()
     """The approver must hold one of these. Empty is refused at registration for R4."""
     quorum: int = 1
+    max_per_hour: int = 60
+    """How often one person may say yes in an hour, over all queues. Somebody who says yes
+    every few seconds is not reading. A no is never limited."""
+    named_may_decide: bool = False
+    """Whether a person whose id the action names may decide it. Only for ids that are the
+    same by accident, such as customer 1001 and employee 1001."""
+    decider_arguments: frozenset[str] = frozenset()
+    """Arguments that name who should decide, such as ``manager_id``. Whom the action is
+    about still cannot decide it, also when both arguments hold the same id."""
 
     def __post_init__(self) -> None:
         if self.quorum < 1:
             raise ContractViolation("an approval needs at least one person")
+        if type(self.max_per_hour) is not int or self.max_per_hour < 1:
+            raise ContractViolation("max_per_hour is how often one person may say yes: 1 or more")
+        if not isinstance(self.decider_arguments, frozenset):
+            raise ContractViolation("decider_arguments is a frozenset of argument names")
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +90,7 @@ class EvidencePacket:
     subject: str | None = field(default=None, repr=False)
     destination: str | None = field(default=None, repr=False)
     amount_display: str | None = field(default=None, repr=False)
-    facts: tuple[str, ...] = ()
+    facts: tuple[str, ...] = field(default=(), repr=False)
     waived_facts: tuple[str, ...] = ()
     """Facts the rules ask for and nobody looked up, because of the emergency."""
     emergency: str | None = field(default=None, repr=False)
@@ -94,6 +107,18 @@ class EvidencePacket:
     """Written by the agent. Shown separately and marked as unverified."""
     salt: str = field(default_factory=_salt)
     """Random. The digest outlives the packet, and must not be guessable from it."""
+    links: tuple[str, ...] = field(default=(), repr=False)
+    read_before: tuple[str, ...] = field(
+        default=(), repr=False, metadata={"omit_empty_map": True}
+    )
+    """The pages and records that the run had read, from the platform's own record. The
+    agent's note says why. This says where its words can come from."""
+    bounds: Mapping[str, str] = field(default_factory=dict, metadata={"omit_empty_map": True})
+    """Numeric limits by argument. A packet without limits keeps its old digest."""
+    address_starts: Mapping[str, tuple[int, datetime | None]] = field(
+        default_factory=dict, metadata={"omit_empty_map": True},
+    )
+    """List starts in this review, including the time kept by earlier releases."""
 
     @property
     def digest(self) -> str:
@@ -121,6 +146,8 @@ class ApprovalItem:
     decide this one, or two people could each do both halves."""
     after_the_fact: bool = False
     """True for a break-glass review: the action already ran and must be examined."""
+    address_changes: tuple[str, ...] = ()
+    """Ids of the address changes shown to the people deciding this action."""
 
 
 @dataclass(frozen=True, slots=True)

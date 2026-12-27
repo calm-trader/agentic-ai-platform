@@ -27,7 +27,8 @@ from causeway.conformance import run_conformance
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import WorkloadIdentity
 from causeway.contracts.policy import Effect
-from causeway.errors import ConfigurationError
+from causeway.contracts.store import ActionStatus
+from causeway.errors import ApprovalRequired, ConfigurationError, OutcomeUnknown, StoreUnavailable
 from causeway.evidence import anchor, export_jsonl, read_anchor, write_anchor
 from causeway.policy.people import always_asked
 from causeway.profiles import (
@@ -37,11 +38,12 @@ from causeway.profiles import (
     available_profiles,
     load_profile,
 )
-from causeway.sdk.app import AppSpec
+from causeway.sdk.app import NOBODY, AppSpec
 from causeway.sdk.platform import Platform
 from causeway.stores import MemoryStore, SqliteStore
 from causeway.templates import available_templates
 from causeway.templates.general.app import build, staff
+from guard_kit import raising
 
 APP = "causeway.templates.general.app:build"
 Run = Callable[..., tuple[int, Any]]
@@ -205,7 +207,7 @@ def test_the_reasons_agree_with_the_engine(name: str) -> None:
                 workload=WorkloadIdentity("t", "1", "t", attested=True),
                 purpose=sample.purpose,
                 capabilities=frozenset({sample.capability}),
-                subject=sample.subject,
+                subject=sample.subject if sample.subject is not None else NOBODY,
             )
             decision = platform.guard.simulate(
                 capability_id=sample.capability,
@@ -538,6 +540,7 @@ def acted(store: Any, signer: Any) -> Platform:
         principal=staff("agent-1", "care_agent"),
         workload=WorkloadIdentity("test", "1", "test"),
         purpose="customer_service",
+        capabilities=frozenset({"order.read"}),
         subject="CUS-1001",
     )
     order = {"order_id": "ORD-1001", "customer_id": "CUS-1001"}
@@ -726,38 +729,13 @@ def test_a_store_is_checked_while_it_is_in_use_and_after(
 # -- reconcile ------------------------------------------------------------------
 
 
-def test_reconcile_asks_the_other_system(
-    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A refund timed out in a process that is gone. The bank knows; the store does not."""
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "slow_shop.py").write_text(
-        "import pathlib\n"
-        "from dataclasses import replace\n"
-        "from causeway.templates.general.app import build as starter\n"
-        "def refund(intent, grant):\n    raise TimeoutError\n"
-        "def landed(intent, key):\n"
-        "    return {'yes': True, 'no': False}.get(pathlib.Path('bank.txt').read_text())\n"
-        "def build():\n"
-        "    app = starter(); read, act = app.capabilities\n"
-        "    return replace(app, capabilities="
-        "(read, replace(act, handler=refund, reconciler=landed)))\n"
-    )
-    monkeypatch.syspath_prepend(str(tmp_path))
-    import slow_shop  # type: ignore[import-not-found]
-
-    from causeway.errors import ApprovalRequired, OutcomeUnknown
-
-    path = tmp_path / "store.db"
-    store = SqliteStore(path)
-    key = tmp_path / "key"
-    key.write_text("0123456789abcdef" * 4)
-    key.chmod(0o600)
-    platform = Platform.build(slow_shop.build(), store=store, signer=read_key(key))
+def approved_refund(platform: Platform) -> ApprovalRequired:
+    """Ask for a refund and let the right person say yes to it."""
     work = platform.begin(
         principal=staff("agent-1", "care_agent"),
         workload=WorkloadIdentity("test", "1", "test"),
         purpose="customer_service",
+        capabilities=frozenset({"refund.issue"}),
         subject="CUS-1001",
     )
     asked = {"order_id": "ORD-1001", "customer_id": "CUS-1001", "amount": "25"}
@@ -773,8 +751,41 @@ def test_reconcile_asks_the_other_system(
         packet_digest=item.packet_digest,
         now=platform.clock(),
     )
+    return pause.value
+
+
+def test_reconcile_asks_the_other_system(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refund timed out in a process that is gone. The bank knows; the store does not."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "slow_shop.py").write_text(
+        "import pathlib\n"
+        "from dataclasses import replace\n"
+        "from causeway.templates.general.app import build as starter\n"
+        "def refund(intent, grant):\n    raise TimeoutError\n"
+        "def verify(intent, result):\n"
+        "    posted = pathlib.Path('posting.txt').read_text()\n"
+        "    return posted == f'{intent.resource} {intent.amount}'\n"
+        "def landed(intent, key):\n"
+        "    return {'yes': True, 'no': False}.get(pathlib.Path('bank.txt').read_text())\n"
+        "def build():\n"
+        "    app = starter(); read, act = app.capabilities\n"
+        "    return replace(app, capabilities="
+        "(read, replace(act, handler=refund, reconciler=landed, verifier=verify)))\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    import slow_shop  # type: ignore[import-not-found]
+
+    path = tmp_path / "store.db"
+    store = SqliteStore(path)
+    key = tmp_path / "key"
+    key.write_text("0123456789abcdef" * 4)
+    key.chmod(0o600)
+    platform = Platform.build(slow_shop.build(), store=store, signer=read_key(key))
+    pause = approved_refund(platform)
     with pytest.raises(OutcomeUnknown):
-        platform.guard.resume(pause.value.action_id, run_id=pause.value.run_id)
+        platform.guard.resume(pause.action_id, run_id=pause.run_id)
     store.close()
 
     ask = ("reconcile", "--app", "slow_shop:build", "--store", str(path))
@@ -788,10 +799,46 @@ def test_reconcile_asks_the_other_system(
     (tmp_path / "bank.txt").write_text("cannot say")
     assert run(*ask)[0] == 1
     assert run(*ask, "act_other")[0] == 2
+    (tmp_path / "posting.txt").write_text("ORD-1001 25")
     (tmp_path / "bank.txt").write_text("yes")
-    code, document = run(*ask, pause.value.action_id)
+    code, document = run(*ask, pause.action_id)
     assert code == 0 and document["actions"][0]["result"] == "happened"
-    assert run(*ask) == (0, {"ok": True, "actions": []})
+    assert run(*ask) == (0, {"ok": True, "actions": [], "stuck": [], "running": []})
+
+
+def test_an_action_that_nobody_finished_is_shown_and_can_be_settled(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refund went out, and then the store could not write that it did."""
+    path, key = tmp_path / "store.db", tmp_path / "key"
+    key.write_text("0123456789abcdef" * 4)
+    key.chmod(0o600)
+    with SqliteStore(path) as store:
+        platform = Platform.build(build(), store=store, signer=read_key(key))
+        pause = approved_refund(platform)
+        action_id = pause.action_id
+        monkeypatch.setattr(store, "move_action", raising(StoreUnavailable("the disk is full")))
+        with pytest.raises(OutcomeUnknown):
+            platform.guard.resume(action_id, run_id=pause.run_id)
+        ask = ("reconcile", "--app", APP, "--store", str(path), "--key-file", str(key))
+        # The server is still there, so this may be a slow handler. That is no alarm.
+        code, document = run(*ask)
+        assert (code, document["stuck"]) == (0, [])
+        assert [line["action_id"] for line in document["running"]] == [action_id]
+        assert run(*ask, "--recover")[0] == 2
+        mark = (*ask, "--mark-unknown", action_id)
+        assert run(*mark, "--by", "ops-1", "--reason", "no answer")[0] == 2
+    code, document = run(*ask)
+    assert code == 1 and document["ok"] is False
+    assert [line["action_id"] for line in document["stuck"]] == [action_id]
+    for half in (mark, (*mark, "--by", "ops-1"), (*ask, "--by", "ops-1")):
+        assert run(*half)[0] == 2
+    code, document = run(*mark, "--by", "ops-1", "--reason", "the server is gone")
+    assert document["stuck"] == [] and document["actions"][0]["action_id"] == action_id
+    with SqliteStore(path) as store:
+        assert store.action(action_id).status is not ActionStatus.STARTED
+        (event,) = [e for e in store.events() if e.payload.get("cause") == "marked_by_person"]
+        assert (event.actor, event.action_id) == ("ops-1", action_id)
 
 
 def test_reconcile_needs_a_store_that_exists(run: Run, tmp_path: Path) -> None:
@@ -867,3 +914,22 @@ def test_a_key_file_that_others_can_replace_is_refused(tmp_path: Path) -> None:
     folder.chmod(0o777)
     with pytest.raises(ConfigurationError, match="others can replace"):
         read_key(key)
+
+
+def test_reconcile_counts_the_whole_list(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    from guard_kit import Desk, fields_only
+    from test_guard_items import ASK, Loans
+
+    loans = Loans()
+    desk = Desk(MemoryStore(), loans, change=fields_only("lend_tool", loans.batch))
+    monkeypatch.setattr(sys.modules[__name__], "library", desk.platform, raising=False)
+
+    def lose_last() -> None:
+        if len(loans.calls) == 3:
+            raise TimeoutError
+
+    loans.after = lose_last
+    with pytest.raises(OutcomeUnknown):
+        desk.run().act("lend_tool", ASK, key="loan")
+    code, document = run("reconcile", "--app", f"{__name__}:library")
+    assert code == 0 and "3 of 3" in document["actions"][0]["result"]

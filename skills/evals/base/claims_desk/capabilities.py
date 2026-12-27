@@ -7,9 +7,11 @@ from decimal import Decimal
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.human import ApprovalRequirement
+from causeway.contracts.identity import DataClass
 from causeway.contracts.limits import Limit, LimitScope
-from causeway.contracts.risk import RiskTier
+from causeway.contracts.risk import RiskTier, Touches
 from causeway.registry.capability import (
+    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
@@ -29,7 +31,10 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
 
     def read(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         claim = office.claims[str(intent.resource)]
-        return CapabilityResult(output={"claim_status": claim.status, "summary": claim.summary})
+        return CapabilityResult(
+            output={"claim_status": claim.status, "summary": claim.summary},
+            subject=claim.claimant_id,
+        )
 
     def pay(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         reference = office.pay(
@@ -83,12 +88,13 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
             owner=OWNER,
             domain="claims",
             summary="Read the status and summary of one claim",
+            touches=Touches.NOTHING,
             risk_tier=RiskTier.R1_INTERNAL_READ,
             arguments=(claim_id, claimant_id),
             bindings=ArgumentBindings(resource="claim_id", subject="claimant_id"),
             handler=read,
             labels=frozenset({"personal"}),
-            outputs=(OutputSpec("claim_status"), OutputSpec("summary", label="personal")),
+            outputs=(OutputSpec("claim_status", OPEN), OutputSpec("summary", label="personal")),
         ),
         Capability(
             id="claim.pay",
@@ -96,6 +102,7 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
             owner=OWNER,
             domain="claims",
             summary="Pay money on a claim",
+            touches=Touches.MONEY,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 claim_id,
@@ -111,9 +118,12 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
             preview=payment_preview,
             irreversible=True,
             max_amount=Decimal(500),
-            limits=(Limit(LimitScope.SUBJECT, timedelta(days=30), max_amount=Decimal(1000)),),
+            limits=(
+                Limit(LimitScope.SUBJECT, timedelta(days=30), max_amount=Decimal(1000)),
+                Limit(LimitScope.RESOURCE, timedelta(days=365), max_amount=Decimal(1500)),
+            ),
             approval=supervisor,
-            outputs=(OutputSpec("payment_ref"),),
+            outputs=(OutputSpec("payment_ref", OPEN),),
         ),
         Capability(
             id="claim.share",
@@ -121,6 +131,7 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
             owner=OWNER,
             domain="claims",
             summary="Send one claim summary to a listed repairer",
+            touches=Touches.MESSAGE,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             arguments=(
                 claim_id,
@@ -137,10 +148,10 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
             reconciler=share_landed,
             preview=share_preview,
             irreversible=True,
-            destinations=frozenset(PARTNERS),
+            destinations={name: DataClass.RESTRICTED for name in PARTNERS},
             labels=frozenset({"personal"}),
             approval=supervisor,
-            outputs=(OutputSpec("share_ref"),),
+            outputs=(OutputSpec("share_ref", OPEN),),
         ),
         Capability(
             id="claim.refuse",
@@ -148,6 +159,7 @@ def capabilities(office: Office) -> tuple[Capability, ...]:
             owner=OWNER,
             domain="claims",
             summary="Refuse a claim",
+            touches=Touches.RIGHT,
             risk_tier=RiskTier.R5_PROHIBITED,
             arguments=(claim_id,),
             bindings=ArgumentBindings(resource="claim_id"),

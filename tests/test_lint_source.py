@@ -146,3 +146,71 @@ def test_names_that_refer_to_themselves_do_not_hang() -> None:
         started = time.perf_counter()
         assert lint_paths([file]).ok
         assert time.perf_counter() - started < 10
+
+
+def test_text_follows_its_handler(tmp_path: Path) -> None:
+    file = tmp_path / "queries.py"
+    file.write_text("""
+from causeway.contracts.risk import Touches
+from causeway.registry import ArgumentSpec, ArgumentType, Capability, Text
+
+def lookup(intent, grant):
+    cursor.execute(intent.arguments["query"])
+    lookup_query(intent)
+    shared(intent)
+
+def lookup_query(intent):
+    cursor.execute(intent.arguments["query"])
+
+def search(intent, grant):
+    cursor.execute(intent.arguments["query"])  # expect: CWL123
+    search_query(intent)
+    shared(intent)
+
+def search_query(intent):
+    cursor.execute(intent.arguments.get("query"))  # expect: CWL123
+
+def shared(intent):
+    cursor.execute(intent.arguments["query"])  # expect: CWL123
+
+def file_note(intent, grant):
+    cursor.execute(intent.arguments["note"])  # expect: CWL123
+
+def unknown(intent):
+    cursor.execute(intent.arguments["query"])  # expect: CWL123
+
+KIND = ArgumentSpec("query", ArgumentType.ENUM, "Query", choices=("list", "count"))
+WORDS = ArgumentSpec("query", ArgumentType.STRING, "Words", text=Text.SEARCH_WORDS, max_length=9)
+NOTE = ArgumentSpec("note", ArgumentType.STRING, "Note", text=Text.FOR_A_PERSON, max_length=90)
+Capability(id="file_note", handler=file_note, arguments=(NOTE,), touches=Touches.RECORD)
+Capability(id="lookup", handler=lookup, arguments=(KIND,), touches=Touches.NOTHING)
+Capability(id="search", handler=search, arguments=(WORDS,), touches=Touches.NOTHING)
+""")
+    assert reported(file) == expected(file)
+
+
+@pytest.mark.parametrize("expr", [
+    'reply.text == ""', "len(reply.text)", "bool(reply.text)", "not reply.text",
+    "isinstance(reply.text, str)", "hash(reply.text)",
+    "hashlib.sha256(reply.text.encode()).hexdigest()",
+])
+def test_only_a_measurement_leaves(tmp_path: Path, expr: str) -> None:
+    file = tmp_path / "show.py"
+    file.write_text(f"import hashlib\nreply = run.complete()\nprint({expr})\n")
+    assert reported(file) == set()
+
+
+@pytest.mark.parametrize("expr", [
+    'f"{reply.text}"', '"a" + reply.text', '"%s" % reply.text', '"{}".format(reply.text)',
+    "str(reply.text)", "reply.text.strip()", "json.dumps(reply.text)", "reply.text[:3]",
+    "[reply.text]", '{"words": reply.text}',
+])
+def test_text_still_leaves(tmp_path: Path, expr: str) -> None:
+    file = tmp_path / "show.py"
+    file.write_text(f"import json\nreply = run.complete()\nprint({expr})  # expect: CWL122\n")
+    assert reported(file) == expected(file)
+
+
+def test_dynamic_import_names_code_roots() -> None:
+    findings = lint_paths([CASES / "cwl109_bad.py"]).findings
+    assert any(f.rule == "CWL109" and "code_roots" in f.message + f.fix for f in findings)

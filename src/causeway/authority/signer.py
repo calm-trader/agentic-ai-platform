@@ -14,14 +14,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Final, Protocol, runtime_checkable
 
 from ..canonical import canonical_bytes
 from ..errors import ConfigurationError
 
-SIGN_CONTEXTS: Final = frozenset({"delegation", "vote", "anchor"})
-TAG_CONTEXTS: Final = frozenset({"subject", "token", "idempotency"})
+SIGN_CONTEXTS: Final = frozenset({"delegation", "vote", "anchor", "sign_in"})
+TAG_CONTEXTS: Final = frozenset({"subject", "party", "token", "idempotency"})
 MIN_KEY_BYTES: Final = 32
 """HMAC-SHA256 is only as strong as its key. A pass phrase is not a key."""
 
@@ -64,6 +64,12 @@ class Signer(Protocol):
         repeat looks new, and the effect happens twice.
         """
         ...
+
+
+def mac_matches(secret: bytes, message: bytes, given: Sequence[bytes]) -> bool:
+    """Whether one of ``given`` is the HMAC-SHA256 of a message that another system signed."""
+    own = hmac.new(secret, message, hashlib.sha256).digest()
+    return any([hmac.compare_digest(own, one) for one in given])
 
 
 def signing_input(context: str, body: Any) -> bytes:

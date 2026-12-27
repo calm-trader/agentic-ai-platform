@@ -151,10 +151,11 @@ Answer = NoulAnswer | ChoiceAnswer | ScoreAnswer
 
 @dataclass(frozen=True, slots=True)
 class Usage:
-    """Token accounting for one judgment call, carried into cost budgets."""
+    """What one judgment call used, as far as the provider said. ``None`` is unknown, which
+    is not zero: the run is then charged the most that the call could have used."""
 
-    input_tokens: int = 0
-    output_tokens: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

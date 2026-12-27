@@ -20,8 +20,10 @@ A decision has four inputs. For each one we say who may supply it and what it ca
 | Fact | A system of record | Meet a condition that a rule names |
 | Approval | A person who did not ask | Release this action, once |
 
-A fact has a date, a source and a record number. The question to the system has no free text, so nothing
-that a model wrote can reach it. Missing, stale or false is a no.
+A fact has a date, a source and a record number. A question can contain an id or amount
+chosen by the agent. Check it against the record. A missing, stale or false answer
+cannot satisfy a demand. For a rule with `unless`, only a fresh yes to that
+question replaces the rule's usual facts.
 
 ## Rejected
 

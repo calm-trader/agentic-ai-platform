@@ -37,8 +37,9 @@ In the owner's own words:
 | Security team | Ten Claude Fable agents, nine to attack and check, and four Codex agents. They changed nothing, and others wrote the fixes |
 
 In the git history, version 0.1 is one commit of 18 September 2026. The commits of 0.2 begin on 22 December
-2026, and most of them name Claude Opus 5.6 as co-author. The history does not show how long the agents
-worked or what it cost.
+2026, and most of them name Claude Opus 5.6 as co-author. Version 0.3 was built in a private repository and
+came here in one piece, so its steps are on these pages and not in the history. The history does not show how
+long the agents worked or what it cost.
 
 The shared types were written first, and a builder who needed a change to them had to ask. No two builders
 wrote the same file at the same time. Each tried to break its own part before reporting it, and said what
@@ -54,6 +55,8 @@ it had tried.
 | [Reviewer agents and Codex](what-the-second-attack-found.md), on the finished code | About 30 holes, while every test passed. Also a guide that paid a refund to the wrong person |
 | [A third attack](what-the-second-attack-found.md#the-third-attack), by one more agent, after the fixes | 11 findings, none critical. In four of them the guard blocked honest work or gave a wrong answer |
 | [A security team](what-the-security-team-found.md) from two vendors, after that | About 75 problems, fourteen of them serious. A second look at the fixes found 41 smaller ones |
+| [Round 1 of the self-improvement loop](what-the-self-improvement-loop-found.md) | 28 findings, including a payment that landed but failed verification |
+| [The reviews before this version](what-the-security-team-found.md#the-reviews-before-this-version) | Something serious in most rounds. The last look at the whole found nothing serious, and 13 of the 26 change cards have had no look of their own yet. Three clever parts were taken out |
 | The newcomer | Guides that left out what a real application needs, and claims on these pages that were not true |
 | The comparison of citations | Wrong or outdated entries in the profiles. An agent did this and not a lawyer |
 
