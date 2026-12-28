@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="651" viewBox="0 0 720 651" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Why does this refund need a different reviewer?</title>
+<desc>The member ids differ. A supplier on an address change matches the supplier on the refund. A reviewer who approved the change cannot approve the refund.</desc>
+<rect x="1" y="1" width="718" height="649" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 602h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M184.0 160.0L184.0 197.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="184.0,204.0 188.5,194.0 179.5,194.0" fill="#1f2328"/>
+<path data-arrow="1" d="M536.0 160.0L536.0 197.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="536.0,204.0 540.5,194.0 531.5,194.0" fill="#1f2328"/>
+<path data-arrow="1" d="M184.0 304.0L184.0 341.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="184.0,348.0 188.5,338.0 179.5,338.0" fill="#1f2328"/>
+<path data-arrow="1" d="M536.0 304.0L536.0 341.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="536.0,348.0 540.5,338.0 531.5,338.0" fill="#1f2328"/>
+<path data-arrow="1" d="M184.0 436.0L184.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="184.0,480.0 188.5,470.0 179.5,470.0" fill="#1f2328"/>
+<path data-arrow="1" d="M536.0 436.0L536.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="536.0,480.0 540.5,470.0 531.5,470.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Why does this refund need a different reviewer?</text>
+<g data-shape="28,68,312,92" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 68h298l14 14v78h-312z"/><path d="M326 68v14h14" fill="none"/></g>
+<text x="184" y="99.78" font-size="16" fill="#1f2328" data-in="28,68,312,92" font-weight="650" text-anchor="middle">Address change</text>
+<text x="184" y="119.6" font-size="15" fill="#1f2328" data-in="28,68,312,92" text-anchor="middle">Member M-2002. Supplier</text>
+<text x="184" y="139.1" font-size="15" fill="#1f2328" data-in="28,68,312,92" text-anchor="middle">list includes S-7001.</text>
+<g data-shape="380,68,312,92" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M380 68h298l14 14v78h-312z"/><path d="M678 68v14h14" fill="none"/></g>
+<text x="536" y="109.53" font-size="16" fill="#1f2328" data-in="380,68,312,92" font-weight="650" text-anchor="middle">Later refund</text>
+<text x="536" y="129.35" font-size="15" fill="#1f2328" data-in="380,68,312,92" text-anchor="middle">Member M-1001. Supplier is s-07001.</text>
+<g data-shape="28,206,312,98" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 214v82a156 8 0 0 0 312 0v-82a156 8 0 0 0 -312 0a156 8 0 0 0 312 0"/></g>
+<text x="184" y="248.78" font-size="16" fill="#1f2328" data-in="28,206,312,98" font-weight="650" text-anchor="middle">Index at the start</text>
+<text x="184" y="268.6" font-size="15" fill="#1f2328" data-in="28,206,312,98" text-anchor="middle">The list has names_party=True.</text>
+<text x="184" y="288.1" font-size="15" fill="#1f2328" data-in="28,206,312,98" text-anchor="middle">Save each supplier for comparison.</text>
+<g data-shape="380,206,312,98" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="380" y="206" width="312" height="98" rx="4"/><rect x="380" y="206" width="7" height="98" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="398" y="240.78" font-size="16" fill="#1f2328" data-in="380,206,312,98" font-weight="650">Check the refund</text>
+<text x="398" y="260.6" font-size="15" fill="#1f2328" data-in="380,206,312,98">The supplier field omits names_party.</text>
+<text x="398" y="280.1" font-size="15" fill="#1f2328" data-in="380,206,312,98">Its value still counts here.</text>
+<g data-shape="28,350,664,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="350" width="664" height="86" rx="4"/><rect x="28" y="350" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="388.53" font-size="16" fill="#1f2328" data-in="28,350,664,86" font-weight="650">Both name s-7001</text>
+<text x="46" y="408.35" font-size="15" fill="#1f2328" data-in="28,350,664,86">Same tenant and inside the warning window. Put the change in the review packet.</text>
+<g data-shape="28,482,312,94" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,482 328,482 340,494 340,564 328,576 40,576 28,564 28,494"/></g>
+<text x="184" y="514.78" font-size="16" fill="#1f2328" data-in="28,482,312,94" font-weight="650" text-anchor="middle">Vote refused</text>
+<text x="184" y="534.6" font-size="15" fill="#1f2328" data-in="28,482,312,94" text-anchor="middle">This reviewer approved</text>
+<text x="184" y="554.1" font-size="15" fill="#1f2328" data-in="28,482,312,94" text-anchor="middle">the address change.</text>
+<g data-shape="380,482,312,94" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="380" y="482" width="312" height="94" rx="28"/><circle cx="405" cy="522" r="5.5" fill="#a8690f" stroke="none"/><path d="M395 542a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="420" y="514.78" font-size="16" fill="#1f2328" data-in="410,482,278,94" font-weight="650">Independent reviewer</text>
+<text x="420" y="534.6" font-size="15" fill="#1f2328" data-in="410,482,278,94">Check the account and vote.</text>
+<text x="420" y="554.1" font-size="15" fill="#1f2328" data-in="410,482,278,94">The store checks again at start.</text>
+<text x="28" y="630" font-size="16" fill="#1f2328" font-weight="650">A different supplier can avoid this warning. Other approval rules still apply.</text>
+</svg>

@@ -75,7 +75,7 @@ people who decide, and what the agent reads. They reported 16 problems. Seven we
 |---|---|
 | **Serious.** Somebody changed an account to their own and at once to a third, then undid the last step. The next payment went to them without a warning | A possible restoration warns for 72 hours. The earlier warning still stands |
 | **Serious, honest work.** A release could not go back after a new capability had been added | It can, under a new version, as long as nothing was counted under a new name |
-| **Serious.** Workers of an old release went on with the old limits | They get `stale_code`, or the time that `overlap` gives them |
+| **Serious.** Workers of an old release went on with the old limits | Once the [overlap](guides/releases.md#choose-the-cutoff) ends, the store blocks new effects under old rules. The protected reason is `stale_code`. |
 | **Serious.** A sandbox with the real broker acted on real records without the production checks | It does not start |
 | **Serious.** A clerk could approve a payment to themselves that a colleague had asked for | The guard checks [who the action names](how-it-works/decision.md). Use `names_party=False` only for data such as a count |
 | **Serious.** A direct search passed by the rules and the stop switches | There is one way to search, and it asks both |

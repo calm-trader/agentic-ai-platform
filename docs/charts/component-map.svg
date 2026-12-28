@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="595" viewBox="0 0 720 595" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Where do build, execution and inspection meet?</title>
+<desc>The application specification feeds both the platform and CLI checks. Runs call the guard. The guard writes to the shared store, which supplies evidence to inspectors. The table lists every direct package.</desc>
+<rect x="1" y="1" width="718" height="593" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 356h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 392h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 428h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 464h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 500h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 546h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M210.0 111.0L261.0 111.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="268.0,111.0 258.0,106.5 258.0,115.5" fill="#1f2328"/>
+<path data-arrow="1" d="M452.0 111.0L503.0 111.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="510.0,111.0 500.0,106.5 500.0,115.5" fill="#1f2328"/>
+<path data-arrow="1" d="M118.0 150.0L118.0 201.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="118.0,208.0 122.5,198.0 113.5,198.0" fill="#1f2328"/>
+<path data-arrow="1" d="M602.0 150.0L602.0 201.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="602.0,208.0 606.5,198.0 597.5,198.0" fill="#1f2328"/>
+<path data-arrow="1" d="M510.0 253.0L459.0 253.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="452.0,253.0 462.0,257.5 462.0,248.5" fill="#1f2328"/>
+<path data-arrow="1" d="M268.0 253.0L217.0 253.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="210.0,253.0 220.0,257.5 220.0,248.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Where do build, execution and inspection meet?</text>
+<g data-shape="28,74,180,74" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 74h166l14 14v60h-180z"/><path d="M194 74v14h14" fill="none"/></g>
+<text x="118" y="106.53" font-size="16" fill="#1f2328" data-in="28,74,180,74" font-weight="650" text-anchor="middle">AppSpec</text>
+<text x="118" y="126.35" font-size="15" fill="#1f2328" data-in="28,74,180,74" text-anchor="middle">declarations</text>
+<g data-shape="270,74,180,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="270" y="74" width="180" height="74" rx="4"/><rect x="270" y="74" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="360" y="106.53" font-size="16" fill="#1f2328" data-in="270,74,180,74" font-weight="650" text-anchor="middle">Platform.build</text>
+<text x="360" y="126.35" font-size="15" fill="#1f2328" data-in="270,74,180,74" text-anchor="middle">builds the platform</text>
+<g data-shape="512,74,180,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="512" y="74" width="180" height="74" rx="4"/><rect x="512" y="74" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="602" y="106.53" font-size="16" fill="#1f2328" data-in="512,74,180,74" font-weight="650" text-anchor="middle">Run</text>
+<text x="602" y="126.35" font-size="15" fill="#1f2328" data-in="512,74,180,74" text-anchor="middle">requests work</text>
+<g data-shape="28,210,180,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="210" width="180" height="86" rx="4"/><rect x="28" y="210" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="118" y="248.53" font-size="16" fill="#1f2328" data-in="28,210,180,86" font-weight="650" text-anchor="middle">CLI checks</text>
+<text x="118" y="268.35" font-size="15" fill="#1f2328" data-in="28,210,180,86" text-anchor="middle">inspect and test</text>
+<g data-shape="270,210,180,86" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M270 218v70a90 8 0 0 0 180 0v-70a90 8 0 0 0 -180 0a90 8 0 0 0 180 0"/></g>
+<text x="360" y="256.53" font-size="16" fill="#1f2328" data-in="270,210,180,86" font-weight="650" text-anchor="middle">Store</text>
+<text x="360" y="276.35" font-size="15" fill="#1f2328" data-in="270,210,180,86" text-anchor="middle">state and events</text>
+<g data-shape="512,210,180,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="512" y="210" width="180" height="86" rx="4"/><rect x="512" y="210" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="602" y="248.53" font-size="16" fill="#1f2328" data-in="512,210,180,86" font-weight="650" text-anchor="middle">Guard</text>
+<text x="602" y="268.35" font-size="15" fill="#1f2328" data-in="512,210,180,86" text-anchor="middle">starts actions</text>
+<text x="481" y="100" font-size="15" fill="#4b535d" text-anchor="middle">begin</text>
+<text x="239" y="243" font-size="15" fill="#1f2328" text-anchor="middle">events</text>
+<text x="36" y="343" font-size="15" fill="#4b535d" data-in="28,320,208,36" font-weight="650">Responsibility</text>
+<text x="244" y="343" font-size="15" fill="#4b535d" data-in="236,320,456,36" font-weight="650">Packages</text>
+<text x="36" y="379" font-size="15" fill="#1f2328" data-in="28,356,208,36">Entry and assembly</text>
+<text x="244" y="379" font-size="15" fill="#1f2328" data-in="236,356,456,36">sdk adapters runtime registry profiles templates</text>
+<text x="36" y="415" font-size="15" fill="#1f2328" data-in="28,392,208,36">Decisions and calls</text>
+<text x="244" y="415" font-size="15" fill="#1f2328" data-in="236,392,456,36">contracts authority policy human gateway protect</text>
+<text x="36" y="451" font-size="15" fill="#1f2328" data-in="28,428,208,36">Knowledge and advice</text>
+<text x="244" y="451" font-size="15" fill="#1f2328" data-in="236,428,456,36">knowledge judgment verify</text>
+<text x="36" y="487" font-size="15" fill="#1f2328" data-in="28,464,208,36">History</text>
+<text x="244" y="487" font-size="15" fill="#1f2328" data-in="236,464,456,36">stores evidence</text>
+<text x="36" y="523" font-size="15" fill="#1f2328" data-in="28,500,208,36">Inspection and release</text>
+<text x="244" y="523" font-size="15" fill="#1f2328" data-in="236,500,456,36">cli lint conformance failures</text>
+<text x="28" y="574" font-size="16" fill="#1f2328" font-weight="650">These are Python packages. Your deployment chooses where they run.</text>
+</svg>

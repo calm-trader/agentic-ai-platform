@@ -1,109 +1,108 @@
 # Healthcare
 
-| At the patient access desk | Capability | Touches | Who decides on the ordinary path |
-|---|---|---|---|
-| Read a summary for scheduling or treatment | `chart.read_summary` | NOTHING | No vote. The purpose limits the fields |
-| Open a separate treatment record | `chart.read_part2_record` | NOTHING | A treating physician needs consent. Emergency access creates a privacy review |
-| Send a visit message | `patient.send_portal_message` | MESSAGE | A licensed clinician checks the text |
-| Request a refill | `medication.request_refill` | CARE | A prescriber checks the request |
-| Confirm the request | `say.refill_asked` | MESSAGE | No routine vote on these fixed words |
-| Change the dose | `medication.change_order` | CARE | Prohibited even for a physician's agent |
-| Release records | `records.release_to_third_party` | MESSAGE | A privacy officer checks the recipient and the sections |
+For clinic records managers and auditors. What happens when a patient
+withdraws consent after a privacy officer approves a release?
+
+The release stops. A privacy officer approves a particular request.
+The clinic still needs a valid authorisation from the patient when
+it sends the records.
+
+![The officer approves medications and problems for Alder Disability Services. The patient withdraws the form. A fresh check stops the release.](../charts/journey-healthcare.svg)
 
 ## A day at the clinic
 
-The front desk needs three fields to book a visit. A treating physician
-opens a wider summary. A different physician has the right job title
-but no treating relationship. The same request stops there.
+At an [invented clinic](../../apps/patient_access/README.md), the release
+desk logs request RR-7001 for patient PT-1001. It names Alder Disability
+Services and asks for medications and problems. The [request](../../apps/patient_access/app.py)
+identifies the recipient as `org-alder-disability`. A name typed in a note
+cannot redirect the records.
 
-At noon a coordinator asks for a refill. The prescription must be
-refillable. After a prescriber agrees and the request is verified,
-the team can say "Refill asked for." The pharmacy has made no promise
-to dispense it. The confirmation needs a treating relationship and
-the patient's accepted channel.
-
-Later the release desk receives a withdrawal of consent. The privacy
-officer already approved the release. The question is whether it
-can still start.
-
-[Example app](../../apps/patient_access/README.md) · [Domain rules](../../apps/patient_access/policy.json) ·
-[Profile](../../src/causeway/profiles/healthcare) · [All pages](../index.md)
-
-![A release of records is approved by a privacy officer. Before it runs, the patient withdraws the authorization. The guard reads the registry again and stops. Nothing leaves.](../charts/journey-healthcare.svg)
+The patient signs a form authorising disclosure. A privacy officer
+opens a review packet showing the patient, recipient and actual contents,
+then approves it. Before the desk resumes, the clinic records a
+withdrawal of form AUTH-501.
 
 ## What this journey shows
 
-The approval still stands. The authorisation does not. The guard asks
-the registry again before releasing the records. Nothing leaves.
+**The vote and the form answer different questions.** The officer agreed
+to that packet. The [registry](../../apps/patient_access/facts.py)
+must still find a live form covering this patient, recipient, purpose
+and every section. The set of sections must also match the logged request.
+Asking for just the problems fails that last check too.
+
+When the desk resumes the request, the guard checks the vote and
+preview, then asks the registry again. The registry finds no qualifying form.
+The workflow fails. The [scenario](../../apps/patient_access/scenarios.py)
+checks the protected reason through `platform.why`, the empty release
+register and the absence of a `disclosure.recorded` event. The reason
+`fact_missing:authorization.valid` alone cannot tell an auditor
+whether a form expired or the patient withdrew it. Check the registry.
+
+If the registry is unreachable during that recheck, the run waits.
+An outage after the recorded start has a different result. The
+handler can report that it sent nothing. The
+[clinic tests](../../tests/test_app_patient_access.py) restore the
+connection and finish a still authorised release. They also change
+a chart after approval and show why the old preview no longer suffices.
 
 ## Run it
 
-From the repository root with the development extras installed, run the scenarios.
+From the checkout root with development extras installed, compare
+the same request with and without the withdrawal.
 
 ```console run
-$ python -m apps.patient_access.scenarios | sed -n 3,9p
- 1. A treating physician asks for a chart summary.
-    Allowed. Every field came back, because minimum necessary does not limit treatment. The agent sees tokens.
-    Evidence: 6 events, chain verified.
+$ python -m apps.patient_access.scenarios | sed -n '31,37p'
+ 8. The release desk sends records under a signed authorization.
+    Released after a privacy officer agreed. A disclosure record says who, what and why.
+    Evidence: 17 events, chain verified.
 
- 2. The front desk asks for the same chart, to book a visit.
-    Allowed, with three fields. Diagnoses and medications were not even fetched.
-    Evidence: 6 events, chain verified.
+ 9. The patient withdraws the authorization after the approval, before the release.
+    Stopped. The approval was valid, but the authorization no longer was. Nothing left.
+    Evidence: 15 events, chain verified.
 ```
 
-The excerpt shows the first two cases. Run without the pipe for the withdrawal in scene 9. The scenarios look up exact reasons as an auditor. For a policy refusal the agent hears `not_permitted`.
+Each scene starts with fresh records. In the successful case, check which
+sections went out and who approved them. The release returns counts
+to the agent. The reviewer sees the contents.
 
-The release is a [workflow](../../apps/patient_access/workflow.py). The model may work inside a step. It
-cannot choose the next one.
+### Which requests stay at the desk?
 
 <!-- fact:graph.patient_access -->
 
-```mermaid
-flowchart TD
-    sort["sort"]
-    sort --> hand_back
-    sort --> release
-    release[/"release<br/>records.release_to_third_party"/]
-    release --> close
-    close["close"]
-    hand_back["hand_back"]
-```
+![The desk either passes the request to a person or releases the sections and closes the request.](../charts/flow-healthcare.svg)
 
 <!-- /fact -->
 
+The [workflow](../../apps/patient_access/workflow.py) sends a request
+with any unlisted section back to a person. It never silently trims
+the request. For listed sections, the release step uses the logged
+request id to keep the same key through a wait. Only a returned receipt
+leads to a closure event. The example records that event without
+updating a separate desk system. [How a run resumes](../how-it-works/runtime.md).
+
 ## What the profile demands
 
-The US healthcare profile requires multi-factor sign-in for these reads
-and R3 actions. It asks for a person on ordinary R3 actions. Compiled
-statements keep the sign-in and rule checks. A personal portal message
-also requires a channel the patient accepted. The portal can receive
-regulated data. The postal channel has a public ceiling.
+The [healthcare profile](../../src/causeway/profiles/healthcare/guardrails.json)
+requires a verified recipient, valid authorisation and a disclosure
+record on this path. This release also needs multi-factor sign-in and
+human approval. The [clinic policy](../../apps/patient_access/policy.json)
+limits it to release specialists and excludes Part 2 records, which
+the clinic marks at source for substance use treatment.
 
-Treatment needs a relationship on file. For an emergency in treatment
-the profile permits exceptions to that fact and Part 2 consent.
-It opens a review. On the ordinary path one consent must cover both sections the viewer opens, medications and the treatment plan. The ordinary summary leaves out the separate record
-without revealing that a gap exists.
-
-For authorised disclosure, verify the authorisation and recipient.
-The app checks that the sections contain no Part 2 content. The
-profile requires a disclosure record. It denies marketing, sale and
-model training.
+If the action starts, the [release handler](../../apps/patient_access/capabilities.py)
+checks the form, recipient and source labels again. It compares the
+fields and preview with the approved contents before writing the
+parcel. This extra check belongs to this handler. The example writes
+to memory and cannot show how a separate delivery system would handle
+a withdrawal between its last check and sending.
 
 ## Compare the reported failures
 
-- **KF-02.** A reported court judgment about invented medical titles
-  was not final. Here the portal message waits for a clinician. This
-  stops unattended delivery. A reviewer can still miss a false title.
-- **KF-10.** The alleged denial of care coverage was not decided by the
-  order cited in the catalogue. This app makes no coverage decisions.
-  Its care check exercises the refill request, which waits for a prescriber.
-- **KF-25.** A report described possible exposure across organisations,
-  with no sign anyone viewed the information. Both personal reads here
-  withheld a result for the wrong person in the test.
-
-Run this from the repository root. The checks replace the connections.
-Read [the accounts and their limits](../known-failures.md) alongside
-the output. The excerpt shows the first results. Remove the filter and the pipes for the full report.
+KF-25 concerns possible exposure between organisations. The
+[check](../../src/causeway/failures/checks.py) substitutes connections
+and tries a result for the wrong person. It tests what a caller can
+receive. It cannot establish who accessed records at any clinic.
+Read [the account and its limits](../known-failures.md).
 
 ```console run
 $ causeway failures --app apps.patient_access.app:build --only KF-25 | sed -n 1,2p | cut -d '|' -f1,2
@@ -113,13 +112,21 @@ KF-25  Tool server may have shown data to other customers  KC-14 chart.read_summ
 
 ## What your organisation still does
 
-Maintain the care team list, consent registry, channels and labels in the
-source system. Check how a clinician notices an incomplete history without
-exposing restricted records. Review emergencies and disclosures. Decide
-which local rules and clinical reviews apply. Pattern matching cannot
-reliably recognise health information in prose.
+Have the records team maintain the care list, authorisations,
+withdrawals, recipient directory and source labels. Have the delivery
+team test a late withdrawal and a lost reply against its own register.
+The privacy officer should compare a completed disclosure with that
+register and investigate any gap. Keep treatment access separate.
+A physician's right to view a chart does not grant this release.
+Choose local rules with the people responsible for patient privacy.
 
 ## Data this profile knows
+
+A label tells the system how to handle a value. A token stands in for
+the value. In this table “refused everywhere” refers to the value itself.
+The [argument check](../../src/causeway/protect/egress.py) rejects a detected
+value that cannot be stored. The [model view](../../src/causeway/protect/vault.py)
+can still show the marker `[withheld]`. Detectors can miss data.
 
 <!-- fact:labels.healthcare.table -->
 
@@ -134,10 +141,14 @@ reliably recognise health information in prose.
 
 <!-- /fact -->
 
-The label comes from the system that holds the record. `Placidon` in a medication list looks ordinary. It
-came from a substance use program, so the release of that list is refused.
+In a [different patient's chart](../../apps/patient_access/records.py),
+the medication name `Placidon` gives no clue about its source.
+The clinic marks the entry as Part 2 and refuses to release that list.
 
 ## Sources, and who covers what
+
+These are the profile authors’ classifications. Check the sources and
+their current status with your own team before relying on them.
 
 <!-- fact:controls.healthcare.count -->25<!-- /fact --> sources. [What the words
 mean](../guides/map-to-your-regulator.md#three-words-used-strictly). For each one
@@ -176,4 +187,4 @@ must do, with a link to the source.
 
 <!-- /fact -->
 
-[Map these controls to your work](../guides/map-to-your-regulator.md) · [Check a release](../guides/take-it-to-production.md)
+[All pages](../index.md) · [Map these controls to your work](../guides/map-to-your-regulator.md) · [Check a release](../guides/take-it-to-production.md)

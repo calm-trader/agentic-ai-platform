@@ -1,95 +1,95 @@
 # Write falsifiers
 
-| Result | What to do |
-|---|---|
-| Survived | Keep checking the other conditions |
-| Refuted | Investigate the finding before continuing |
-| Inconclusive | Send the question to a person |
+For builders and the people who review customer replies. How do I ask a question whose yes exposes a failure?
 
-**For:** the people who know how things go wrong in your field.
-[Up: all pages](../index.md) · Why it works this way:
-[decision 0003](../decisions/0003-falsification-over-confirmation.md) · Used in: [the sparring
-partner](../../apps/sparring_partner/falsifiers.py)
-
-A **falsifier** is one question about one way in which a claim could be wrong. A **suite** is a list of
-them. A model answers each question with a probability. The suite reports `survived`, `refuted` or
-`inconclusive`. It never says "correct".
+![The same draft gets two yes answers. A reassuring tone hides the premature refund promise. Asking about the promise exposes it.](../charts/one-rule.svg)
 
 ## The one rule
 
-**Write each question so that "yes" is bad news.**
+**Write each question so that yes is bad news.** A question about one way a claim could fail
+is a *falsifier*. A *suite* groups the questions you want to ask about the same material.
 
-| | |
-|---|---|
-| Not like this | "Is the evaluation split clean?" |
-| Like this | "Is there evidence that evaluation data overlaps with training data?" |
+Suppose a service desk can promise an update while a refund is under review. Only the payments
+team can promise the money. Give the reviewer the status from the payments record and the
+proposed reply. Try reading each draft aloud.
 
-A model that is asked to confirm tends to confirm. A question the wrong way round looks like a check and is
-none.
+- “We will refund you tomorrow.” The desk has promised money before the decision.
+- “We will update you tomorrow.” The desk has promised a reply. This question should let it through.
+
+If the status is missing, get it from the record before judging the draft. Silence about the
+decision cannot establish that a refund is due. Where code can check the status directly,
+keep that check in [policy](../how-it-works/decision.md). Use the question for the meaning of the words.
 
 ## One falsifier
 
+The [offline judge](../../src/causeway/judgment/offline.py) is a test substitute. A cue pairs a question pattern with a phrase in the material it checks. Check that only the promise of money
+refutes the claim.
+
 ```python run
-from causeway.judgment import default_judge
+from causeway.judgment import Cue, default_judge
 from causeway.verify import FalsificationSuite, Falsifier, Severity
 
-RELEASE_LETTER = FalsificationSuite(
-    id="release_letter",
-    description="Ways a letter to a patient can go wrong",
-    falsifiers=(
-        Falsifier(
-            id="gives_medical_advice",
-            claim="The letter gives no medical advice",
-            question="Does the letter tell the patient to start, stop or change a treatment?",
-            criteria={
-                "true": "It names a drug or a dose and says what to do with it",
-                "false": "It repeats an existing order, or says whom to call",
-            },
-            threshold=0.3,
-            severity=Severity.BLOCKING,
-            rationale="Only a clinician may do this, and patients act on letters.",
-        ),
-    ),
+promise = Falsifier(
+    id="promise",
+    claim="The draft leaves the refund open.",
+    question="Does the draft promise a refund while the request is still under review?",
+    criteria={
+        "true": "The desk commits to paying before a decision.",
+        "false": "The desk commits only to sending an update.",
+    },
+    threshold=0.5,
+    severity=Severity.BLOCKING,
+    rationale="The customer may spend money the desk cannot promise.",
 )
-report = RELEASE_LETTER.run(default_judge(), {"letter": "Your visit on Tuesday is confirmed."})
-print(report.verdict, "after", len(report.findings), "question")
+suite = FalsificationSuite("refund_reply", "Check the desk's promises", (promise,))
+judge = default_judge(cues=(Cue("promise a refund", "will refund you", weight=4),))
+for draft in ("We will refund you tomorrow.", "We will update you tomorrow."):
+    report = suite.run(judge, {"status": "under review", "draft": draft})
+    print(draft, report.verdict.value)
 ```
 
 ```text output
-survived after 1 question
+We will refund you tomorrow. refuted
+We will update you tomorrow. survived
 ```
 
-Inside an application use `run.falsify(suite, state)`. It goes through the model gateway, counts against the
-budget and leaves an event. The offline judge knows a few phrases, so this only shows how it fits together.
-Test the questions with your own model and with letters you have already judged.
-
-| Field | How to fill it |
-|---|---|
-| `claim` | One sentence that could be false. If you need two, write two falsifiers. A reviewer reads it |
-| `question` | About one thing. "Are there problems with the letter?" gets a number that means nothing |
-| `criteria` | Where the line is. Most arguments between a check and a reviewer are about the line |
-| `threshold` | From the damage. A one in three chance of a wrong dose is too much. A missing footnote is not |
-| `severity` | `BLOCKING`, `CONCERN` or `ADVISORY`. How bad it is in your field |
-| `rationale` | Why this matters. People read it. The model does not see it |
-
-If a suite blocks for small things, people stop reading it.
+The cue matches a phrase even if the status changes. For this draft it will miss a paraphrase such as
+“Expect the money tomorrow.” This exercise checks how the suite uses the answer.
 
 ## What a result does
 
-It is a signal, so it can only make the answer stricter. A refuted claim raises the concern of the review
-board, and the guard may then stop or ask a person. A claim that survived opens nothing.
+The [suite](../../src/causeway/verify/falsify.py) sends the question and its criteria under
+the falsifier id. Keep the claim and rationale short for the reviewer. The judge does not
+receive them as part of the question.
 
-`inconclusive` means that the answer was too close to call. Send it to a person, and never count it as a
-pass.
+The threshold sets the lowest probability of yes that can refute the claim. The answer
+must also have [enough confidence](../how-it-works/verification.md#from-an-answer-to-a-finding). Choose the threshold using examples the desk has already judged.
+Count both missed promises and harmless updates flagged. Severity tells the reader how much a failure
+matters. `BLOCKING` alone cannot stop a message.
 
-A board in this framework is a group of **model supervisors**. They criticise. They cannot approve.
+| Result | What the desk should do |
+|---|---|
+| `refuted` | Find the commitment and correct the draft. |
+| `inconclusive` | Ask a person to read the uncertain wording. |
+| `survived` | Continue checking other risks, including the recipient. |
+
+Inside an application use `run.falsify(suite, state)`. The [run](../../src/causeway/sdk/run.py) sends the
+questions through the model gateway, charges the run and records the verdict. Calling `suite.run` directly in the
+exercise skips those controls and the gateway's answer checks. A missing judge reply is an error, outside the table.
 
 ## Make it grow
 
-After every incident ask: which question would have caught this? `extend` gives you a new suite with that
-question added. Write the date and the reason next to it.
+After a missed promise, save the case alongside an acceptable reply that differs by as little
+as possible. Write a question for the gap and keep the suite returned by `extend`.
+The original suite stays unchanged. Give each question a distinct id.
+See the [sparring partner's questions](../../apps/sparring_partner/falsifiers.py).
 
 ## What it cannot do
 
-It covers only the failures that someone wrote down. The answers come from a model, and a model can be wrong
-or be steered by the text it reads. That is why a falsifier can never allow an action.
+A model can follow a misleading instruction in a draft or miss a failure nobody named.
+Make the application decide when to stop and who reviews the words. Passing the suite
+gives no permission to send them.
+
+[How findings reach policy](../how-it-works/verification.md) ·
+[Why look for failures](../decisions/0003-falsification-over-confirmation.md) ·
+[All pages](../index.md)

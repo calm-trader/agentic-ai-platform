@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="777" viewBox="0 0 720 777" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Which answers survive validation?</title>
+<desc>The judge answers a batch. A missing key, wrong type or bad number loses the whole batch. Valid scores get the supplied rubric before the gateway checks the model.</desc>
+<rect x="1" y="1" width="718" height="775" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 728h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M130.0 142.0L130.0 171.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="130.0,178.0 134.5,168.0 125.5,168.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 142.0L360.0 171.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,178.0 364.5,168.0 355.5,168.0" fill="#1f2328"/>
+<path data-arrow="1" d="M590.0 142.0L590.0 171.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="590.0,178.0 594.5,168.0 585.5,168.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 250.0L360.0 275.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,282.0 364.5,272.0 355.5,272.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 356.0L360.0 381.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="360.0,388.0 364.5,378.0 355.5,378.0" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 464.0L178.0 491.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="178.0,498.0 182.5,488.0 173.5,488.0" fill="#1f2328"/>
+<path data-arrow="1" d="M542.0 464.0L542.0 491.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="542.0,498.0 546.5,488.0 537.5,488.0" fill="#1f2328"/>
+<path data-arrow="1" d="M542.0 592.0L542.0 617.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="542.0,624.0 546.5,614.0 537.5,614.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Which answers survive validation?</text>
+<g data-shape="28,66,204,74" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 66h190l14 14v60h-204z"/><path d="M218 66v14h14" fill="none"/></g>
+<text x="130" y="98.53" font-size="16" fill="#1f2328" data-in="28,66,204,74" font-weight="650" text-anchor="middle">Noul</text>
+<text x="130" y="118.35" font-size="15" fill="#1f2328" data-in="28,66,204,74" text-anchor="middle">chance of yes</text>
+<g data-shape="258,66,204,74" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M258 66h190l14 14v60h-204z"/><path d="M448 66v14h14" fill="none"/></g>
+<text x="360" y="98.53" font-size="16" fill="#1f2328" data-in="258,66,204,74" font-weight="650" text-anchor="middle">Choice</text>
+<text x="360" y="118.35" font-size="15" fill="#1f2328" data-in="258,66,204,74" text-anchor="middle">one option</text>
+<g data-shape="488,66,204,74" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M488 66h190l14 14v60h-204z"/><path d="M678 66v14h14" fill="none"/></g>
+<text x="590" y="98.53" font-size="16" fill="#1f2328" data-in="488,66,204,74" font-weight="650" text-anchor="middle">Score</text>
+<text x="590" y="118.35" font-size="15" fill="#1f2328" data-in="488,66,204,74" text-anchor="middle">position on a scale</text>
+<g data-shape="28,180,664,68" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="180" width="664" height="68" rx="4"/><rect x="28" y="180" width="7" height="68" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="209.53" font-size="16" fill="#1f2328" data-in="28,180,664,68" font-weight="650">Prepare a batch</text>
+<text x="46" y="229.35" font-size="15" fill="#1f2328" data-in="28,180,664,68">Mask the state and wording. Reserve the call.</text>
+<g data-shape="172,284,376,70" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="186,284 534,284 548,319 534,354 186,354 172,319"/></g>
+<text x="360" y="314.53" font-size="16" fill="#1f2328" data-in="172,284,376,70" font-weight="650" text-anchor="middle">Judge</text>
+<text x="360" y="334.35" font-size="15" fill="#1f2328" data-in="172,284,376,70" text-anchor="middle">Answers by question key</text>
+<g data-shape="28,390,664,72" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="390" width="664" height="72" rx="4"/><rect x="28" y="390" width="7" height="72" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="421.53" font-size="16" fill="#1f2328" data-in="28,390,664,72" font-weight="650">Check each answer</text>
+<text x="46" y="441.35" font-size="15" fill="#1f2328" data-in="28,390,664,72">Keys, answer types, options, distributions and numbers must fit.</text>
+<g data-shape="28,500,300,90" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 500h286l14 14v76h-300z"/><path d="M314 500v14h14" fill="none"/></g>
+<text x="178" y="532.08" font-size="16" fill="#1f2328" data-in="28,500,300,90" font-weight="650" text-anchor="middle">A score is missing</text>
+<text x="178" y="551.9" font-size="15" fill="#1f2328" data-in="28,500,300,90" text-anchor="middle">No answers can be used.</text>
+<text x="178" y="569.44" font-size="13" fill="#4b535d" data-in="28,500,300,90" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">JudgmentUnavailable</text>
+<g data-shape="392,500,300,90" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="392" y="500" width="300" height="90" rx="4"/><rect x="392" y="500" width="7" height="90" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="410" y="530.78" font-size="16" fill="#1f2328" data-in="392,500,300,90" font-weight="650">All answers fit</text>
+<text x="410" y="550.6" font-size="15" fill="#1f2328" data-in="392,500,300,90">Restore the scale from the questions.</text>
+<text x="410" y="570.1" font-size="15" fill="#1f2328" data-in="392,500,300,90">Check the reported name.</text>
+<g data-shape="392,626,300,78" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M392 626h286l14 14v64h-300z"/><path d="M678 626v14h14" fill="none"/></g>
+<text x="542" y="660.53" font-size="16" fill="#1f2328" data-in="392,626,300,78" font-weight="650" text-anchor="middle">Model name allowed</text>
+<text x="542" y="680.35" font-size="15" fill="#1f2328" data-in="392,626,300,78" text-anchor="middle">Return the batch under the card id.</text>
+<text x="28" y="756" font-size="16" fill="#1f2328" font-weight="650">A valid answer still needs evidence before anyone relies on it.</text>
+</svg>

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="769" viewBox="0 0 720 769" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What evidence reaches the startup check?</title>
+<desc>The gate reports scope and can write an unsigned proof even with open conditions. Startup compares required results and the build. People must inspect omissions.</desc>
+<rect x="1" y="1" width="718" height="767" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 720h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M188.0 160.0L188.0 189.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="188.0,196.0 192.5,186.0 183.5,186.0" fill="#1f2328"/>
+<path data-arrow="1" d="M532.0 160.0L532.0 189.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="532.0,196.0 536.5,186.0 527.5,186.0" fill="#1f2328"/>
+<path data-arrow="1" d="M188.0 274.0L188.0 323.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="188.0,330.0 192.5,320.0 183.5,320.0" fill="#1f2328"/>
+<path data-arrow="1" d="M532.0 274.0L532.0 323.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="532.0,330.0 536.5,320.0 527.5,320.0" fill="#1f2328"/>
+<path data-arrow="1" d="M532.0 426.0L532.0 463.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="532.0,470.0 536.5,460.0 527.5,460.0" fill="#1f2328"/>
+<path data-arrow="1" d="M370.0 521.0L357.0 521.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="350.0,521.0 360.0,525.5 360.0,516.5" fill="#b3261e"/>
+<path data-arrow="1" d="M532.0 572.0L532.0 607.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="532.0,614.0 536.5,604.0 527.5,604.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What evidence reaches the startup check?</text>
+<g data-shape="28,68,320,90" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 68h306l14 14v76h-320z"/><path d="M334 68v14h14" fill="none"/></g>
+<text x="188" y="108.53" font-size="16" fill="#1f2328" data-in="28,68,320,90" font-weight="650" text-anchor="middle">Required passes at startup</text>
+<text x="188" y="128.35" font-size="15" fill="#1f2328" data-in="28,68,320,90" text-anchor="middle">lint, conformance, controls</text>
+<g data-shape="372,68,320,90" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M372 68h306l14 14v76h-320z"/><path d="M678 68v14h14" fill="none"/></g>
+<text x="532" y="98.78" font-size="16" fill="#1f2328" data-in="372,68,320,90" font-weight="650" text-anchor="middle">Check the scope</text>
+<text x="532" y="118.6" font-size="15" fill="#1f2328" data-in="372,68,320,90" text-anchor="middle">policy and evidence can be</text>
+<text x="532" y="138.1" font-size="15" fill="#1f2328" data-in="372,68,320,90" text-anchor="middle">skipped. Opt in to adapters.</text>
+<g data-shape="28,198,664,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="198" width="664" height="74" rx="4"/><rect x="28" y="198" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="360" y="230.53" font-size="16" fill="#1f2328" data-in="28,198,664,74" font-weight="650" text-anchor="middle">Run the gate</text>
+<text x="360" y="250.35" font-size="15" fill="#1f2328" data-in="28,198,664,74" text-anchor="middle">Read the report even on a pass.</text>
+<text x="200" y="307" font-size="15" fill="#4b535d">Fail or cannot run</text>
+<text x="544" y="307" font-size="15" fill="#4b535d">Pass with --proof</text>
+<g data-shape="28,332,320,92" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,332 336,332 348,344 348,412 336,424 40,424 28,412 28,344"/></g>
+<text x="188" y="373.53" font-size="16" fill="#1f2328" data-in="28,332,320,92" font-weight="650" text-anchor="middle">No new proof</text>
+<text x="188" y="393.35" font-size="15" fill="#1f2328" data-in="28,332,320,92" text-anchor="middle">Resolve findings and missing checks.</text>
+<g data-shape="372,332,320,92" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M372 332h306l14 14v78h-320z"/><path d="M678 332v14h14" fill="none"/></g>
+<text x="532" y="363.78" font-size="16" fill="#1f2328" data-in="372,332,320,92" font-weight="650" text-anchor="middle">Unsigned proof</text>
+<text x="532" y="383.6" font-size="15" fill="#1f2328" data-in="372,332,320,92" text-anchor="middle">Build, policy digest,</text>
+<text x="532" y="403.1" font-size="15" fill="#1f2328" data-in="372,332,320,92" text-anchor="middle">results and exclusions</text>
+<g data-shape="372,472,320,98" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="372" y="472" width="320" height="98" rx="4"/><rect x="372" y="472" width="7" height="98" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="532" y="506.78" font-size="16" fill="#1f2328" data-in="372,472,320,98" font-weight="650" text-anchor="middle">Production startup</text>
+<text x="532" y="526.6" font-size="15" fill="#1f2328" data-in="372,472,320,98" text-anchor="middle">Build inputs match? Required</text>
+<text x="532" y="546.1" font-size="15" fill="#1f2328" data-in="372,472,320,98" text-anchor="middle">passes? No open results?</text>
+<g data-shape="28,472,320,98" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,472 336,472 348,484 348,558 336,570 40,570 28,558 28,484"/></g>
+<text x="188" y="506.78" font-size="16" fill="#1f2328" data-in="28,472,320,98" font-weight="650" text-anchor="middle">Stop</text>
+<text x="188" y="526.6" font-size="15" fill="#1f2328" data-in="28,472,320,98" text-anchor="middle">Different build, missing required</text>
+<text x="188" y="546.1" font-size="15" fill="#1f2328" data-in="28,472,320,98" text-anchor="middle">pass or open condition</text>
+<text x="546" y="598" font-size="15" fill="#4b535d">Yes to all</text>
+<g data-shape="372,616,320,80" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="372" y="616" width="320" height="80" rx="4"/><rect x="372" y="616" width="7" height="80" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="532" y="651.53" font-size="16" fill="#1f2328" data-in="372,616,320,80" font-weight="650" text-anchor="middle">Proof accepted</text>
+<text x="532" y="671.35" font-size="15" fill="#1f2328" data-in="372,616,320,80" text-anchor="middle">Site checks must also pass.</text>
+<text x="28" y="748" font-size="16" fill="#1f2328" font-weight="650">Read the report to see which handlers the gate exercised.</text>
+</svg>

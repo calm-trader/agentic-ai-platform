@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="847" viewBox="0 0 720 847" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>How can one finding affect the next request?</title>
+<desc>A supervisor runs a suite on the case. The run records the board outcome. The application can stop or pass the board to a new action, where policy sees concern and confidence.</desc>
+<rect x="1" y="1" width="718" height="845" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 798h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M178.0 148.0L178.0 173.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="178.0,180.0 182.5,170.0 173.5,170.0" fill="#1f2328"/>
+<path data-arrow="1" d="M330.0 226.0L383.0 226.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="390.0,226.0 380.0,221.5 380.0,230.5" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 272.0L178.0 299.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="178.0,306.0 182.5,296.0 173.5,296.0" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 398.0L178.0 425.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="178.0,432.0 182.5,422.0 173.5,422.0" fill="#1f2328"/>
+<path data-arrow="1" d="M542.0 398.0L542.0 425.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="542.0,432.0 546.5,422.0 537.5,422.0" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 516.0L178.0 543.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="178.0,550.0 182.5,540.0 173.5,540.0" fill="#1f2328"/>
+<path data-arrow="1" d="M330.0 599.0L383.0 599.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="390.0,599.0 380.0,594.5 380.0,603.5" fill="#1f2328"/>
+<path data-arrow="1" d="M542.0 648.0L542.0 673.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="542.0,680.0 546.5,670.0 537.5,670.0" fill="#1f2328"/>
+<path data-arrow="1" d="M390.0 728.0L337.0 728.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="330.0,728.0 340.0,732.5 340.0,723.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">How can one finding affect the next request?</text>
+<g data-shape="28,68,300,78" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="42,68 314,68 328,107 314,146 42,146 28,107"/></g>
+<text x="178" y="102.53" font-size="16" fill="#1f2328" data-in="28,68,300,78" font-weight="650" text-anchor="middle">Judge</text>
+<text x="178" y="122.35" font-size="15" fill="#1f2328" data-in="28,68,300,78" text-anchor="middle">Chance of yes for each failure</text>
+<g data-shape="28,182,300,88" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="182" width="300" height="88" rx="4"/><rect x="28" y="182" width="7" height="88" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="211.78" font-size="16" fill="#1f2328" data-in="28,182,300,88" font-weight="650">Suite findings</text>
+<text x="46" y="231.6" font-size="15" fill="#1f2328" data-in="28,182,300,88">Check threshold and</text>
+<text x="46" y="251.1" font-size="15" fill="#1f2328" data-in="28,182,300,88">confidence. Weight concern.</text>
+<g data-shape="392,182,300,88" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M392 182h286l14 14v74h-300z"/><path d="M678 182v14h14" fill="none"/></g>
+<text x="542" y="221.53" font-size="16" fill="#1f2328" data-in="392,182,300,88" font-weight="650" text-anchor="middle">Suite verdict</text>
+<text x="542" y="241.35" font-size="15" fill="#1f2328" data-in="392,182,300,88" text-anchor="middle">survived, refuted, inconclusive</text>
+<g data-shape="28,308,300,88" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="308" width="300" height="88" rx="4"/><rect x="28" y="308" width="7" height="88" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="337.78" font-size="16" fill="#1f2328" data-in="28,308,300,88" font-weight="650">Suite supervisor</text>
+<text x="46" y="357.6" font-size="15" fill="#1f2328" data-in="28,308,300,88">Reports refutations,</text>
+<text x="46" y="377.1" font-size="15" fill="#1f2328" data-in="28,308,300,88">concern and confidence.</text>
+<g data-shape="392,308,300,88" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M392 308h286l14 14v74h-300z"/><path d="M678 308v14h14" fill="none"/></g>
+<text x="542" y="337.78" font-size="16" fill="#1f2328" data-in="392,308,300,88" font-weight="650" text-anchor="middle">Other verdicts</text>
+<text x="542" y="357.6" font-size="15" fill="#1f2328" data-in="392,308,300,88" text-anchor="middle">Each supervisor</text>
+<text x="542" y="377.1" font-size="15" fill="#1f2328" data-in="392,308,300,88" text-anchor="middle">examines the same case.</text>
+<g data-shape="28,434,664,80" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="434" width="664" height="80" rx="4"/><rect x="28" y="434" width="7" height="80" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="469.53" font-size="16" fill="#1f2328" data-in="28,434,664,80" font-weight="650">Combine the verdicts</text>
+<text x="46" y="489.35" font-size="15" fill="#1f2328" data-in="28,434,664,80">Check vetoes, concern with a floor, confidence and disagreement.</text>
+<g data-shape="28,552,300,94" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 560v78a150 8 0 0 0 300 0v-78a150 8 0 0 0 -300 0a150 8 0 0 0 300 0"/></g>
+<text x="178" y="602.53" font-size="16" fill="#1f2328" data-in="28,552,300,94" font-weight="650" text-anchor="middle">Recorded board outcome</text>
+<text x="178" y="622.35" font-size="15" fill="#1f2328" data-in="28,552,300,94" text-anchor="middle">clear, review, block</text>
+<g data-shape="392,552,300,94" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="392" y="552" width="300" height="94" rx="4"/><rect x="392" y="552" width="7" height="94" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="410" y="584.78" font-size="16" fill="#1f2328" data-in="392,552,300,94" font-weight="650">Application chooses</text>
+<text x="410" y="604.6" font-size="15" fill="#1f2328" data-in="392,552,300,94">Stop or propose an action,</text>
+<text x="410" y="624.1" font-size="15" fill="#1f2328" data-in="392,552,300,94">with or without the board.</text>
+<g data-shape="392,682,300,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="392" y="682" width="300" height="92" rx="4"/><rect x="392" y="682" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="410" y="716.38" font-size="16" fill="#1f2328" data-in="392,682,300,92" font-weight="650">Advice if attached</text>
+<text x="410" y="734.24" font-size="13" fill="#4b535d" data-in="392,682,300,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">board_concern</text>
+<text x="410" y="751.14" font-size="13" fill="#4b535d" data-in="392,682,300,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">board_confidence</text>
+<g data-shape="28,682,300,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="682" width="300" height="92" rx="4"/><rect x="28" y="682" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="713.78" font-size="16" fill="#1f2328" data-in="28,682,300,92" font-weight="650">Policy decides</text>
+<text x="46" y="733.6" font-size="15" fill="#1f2328" data-in="28,682,300,92">Advice may add human</text>
+<text x="46" y="753.1" font-size="15" fill="#1f2328" data-in="28,682,300,92">review. It grants nothing.</text>
+<text x="28" y="826" font-size="16" fill="#1f2328" font-weight="650">A board block alone cannot stop a handler. The application must act on it.</text>
+</svg>

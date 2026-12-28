@@ -1,165 +1,167 @@
-# Level 4: protected data
+# Protected data
+<a name="level-4-protected-data"></a>
 
-![A case number is swapped for a token before the agent sees it. The agent uses the token. The guard puts the value back, checks whether it may go there, and only then hands it to the target system and the reviewer.](../charts/l4-data.svg)
+For builders and auditors. Which values can a model see or send on?
 
-Two checks matter. A label follows a value. A mark follows what a run saw in clear, even if the
-agent says it in different words.
+![A clinic agent drafts a reminder using a token. The guard restores the date for review, rejects unknown tokens and checks again before the portal handler runs.](../charts/l4-data.svg)
+
+A clinic gives its agent a **token**, a placeholder for the appointment date.
+The agent can copy it into a reminder. The guard checks whether the real date
+may go to the patient portal. A **label** says what kind of data a value holds.
+A **mark** records the kinds of data the run has read. Both matter because an agent can repeat a fact
+in different words. The clinic is a local example.
 
 ## Labels come from the source
 
-Give each output a profile label or explicitly choose `OPEN`. Use the source to decide. An appointment
-in a chart may look like any other date. A detector cannot tell whose appointment it is.
+Declare each output with a profile label or explicitly choose `OPEN`. The clinic
+[labels the appointment](../../apps/patient_access/capabilities.py) as protected
+health information. A detector looking at a date cannot tell whose visit it describes.
 
-Only declared outputs can reach the caller. A `fields` request and policy can each narrow the set.
-Without a selection, expect every permitted field. Leaving a protected field out of the request
-does not make a personal read anonymous.
+The [guard](../../src/causeway/gateway/transaction_guard.py) checks the returned record.
+A read with a subject binding must return the subject. A multi-tenant read must also
+return its tenant. Missing required values or a mismatch stop release. Read these ids
+from the record. Copying them from the request would defeat the check.
 
-A read that binds a subject must return the subject from the record. A multi-tenant app must also
-return its tenant on reads. A mismatch or a missing required value releases nothing. Copying these
-ids from the request would defeat the check.
+[Output selection](../../src/causeway/protect/outputs.py) starts with the declared fields.
+Policy, a `fields` request and the handler's [grant](../guides/connect-your-systems.md#credentials)
+can each narrow that set. An omitted selection leaves the other limits in force.
+An empty `fields` list is refused. An unlabelled nested record drops out because
+nothing declares its contents. Leaving a field out does not remove the subject check.
 
 ## The agent works with tokens
 
-In the [sample clinic](../../apps/patient_access/app.py) a physician asks for a chart summary.
-The agent sees a token for the appointment. It cannot invent another token for the portal message.
+The vault keeps the value for this run. Here a coordinator asks for just the
+appointment, then tries an invented token before using the real one.
 
 ```python run
-from apps.patient_access.app import PHYSICIAN, WORKLOAD, build
-from causeway.errors import PolicyDenied
+from apps.patient_access.app import COORDINATOR, PHYSICIAN, WORKLOAD, build
+from causeway.contracts.human import DecisionOutcome
+from apps.patient_access.capabilities import READ_CHART, SEND_MESSAGE
+from causeway.errors import ApprovalRequired, PolicyDenied
 from causeway.sdk import Platform
 
-clinic = Platform.build(build())
-run = clinic.begin(
-    principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment", subject="PT-1001",
-    capabilities=frozenset({"chart.read_summary", "patient.send_portal_message"}),
-)
-chart = run.act("chart.read_summary", {"patient_id": "PT-1001"})
-print("the agent sees:", chart.output["next_appointment"])
-
-# A token the model made up means nothing.
-made_up = {
-    "patient_id": "PT-1001",
-    "channel": "patient-portal",
-    "body": "See you on [PHI:aaaaaaaaaa].",
-}
-try:
-    run.act("patient.send_portal_message", made_up, key="message-1")
-except PolicyDenied as refusal:
-    print("made-up token:", refusal)
+with Platform.build(build()) as clinic:
+    run = clinic.begin(
+        principal=COORDINATOR, workload=WORKLOAD, purpose="treatment", subject="PT-1001",
+        capabilities=frozenset({READ_CHART, SEND_MESSAGE}),
+    )
+    chart = run.act(READ_CHART, {"patient_id": "PT-1001", "fields": ["next_appointment"]})
+    token = chart.output["next_appointment"]
+    print("The agent sees", token)
+    for key, date in (("invented", "[PHI:aaaaaaaaaa]"), ("reminder", token)):
+        message = {
+            "patient_id": "PT-1001", "channel": "patient-portal",
+            "body": f"Your next visit is {date}. Bring your meter.",
+        }
+        try:
+            run.act(SEND_MESSAGE, message, key=key)
+        except PolicyDenied as refusal:
+            print(key, refusal)
+        except ApprovalRequired as wait:
+            print(key, "needs a clinician")
+            packet = clinic.approvals.look(
+                wait.approval_id, reader=PHYSICIAN, reason="check the visit reminder",
+            )
+            clinic.approvals.vote(
+                approval_id=packet.approval_id, approver=PHYSICIAN,
+                outcome=DecisionOutcome.APPROVED, packet_digest=packet.packet_digest,
+                now=clinic.clock(),
+            )
+            sent = run.act(SEND_MESSAGE, message, key=key)
+            print("Verified", sent.verified)
 ```
 
 ```text output
-the agent sees: [PHI:jmfpakcooa]
-made-up token: invalid_request
+The agent sees [PHI:hokejifime]
+invented invalid_request
+reminder needs a clinician
+Verified True
 ```
 
-Equal values can have equal tokens within a run. A token from another run is refused. For some
-labels even a token would reveal too much. The agent sees `[withheld]` instead.
+The [vault](../../src/causeway/protect/vault.py) can issue equal tokens for equal record
+values under the same label in a run. It tags agent-written values separately. A token
+from another run cannot restore a value here. Some labels hide even the match. The
+agent sees `[withheld]` and has no token to copy.
 
-The guard restores values before checking arguments, facts and limits. A reviewer sees the actual
-values. Ending the run drops its tokens. See [how a repeat works after a restart](../decisions/0015-tokens-and-a-mark-on-the-run.md#what-it-costs).
+For a new action the guard restores the value before checking the arguments, facts
+and limits. In the [full reminder scenario](../../apps/patient_access/scenarios.py)
+the packet shows the clinician the actual date. The coordinator repeats the same request after
+[approval](approvals.md). Only after fresh checks and a recorded start does the handler send the date.
+
+Ending the run drops its vault. A restart also loses that local mapping. A matching
+repeat can use a stored request even when a new use of the same token fails.
+Keep the key and arguments as written. See [how a restart works](../decisions/0015-tokens-and-a-mark-on-the-run.md#what-it-costs).
 
 ## If a model may see the value
 
-A model card can clear a model for particular labels. When the profile requires
-`redact_protected_fields`, even a cleared model gets tokens for those fields
-or sees `[withheld]`. The general profile does this for `personal`.
+A [model card](model-budget.md) names the labels the agent may read in clear. With no agent card, the
+guard starts with no clear labels. If the decision requires `redact_protected_fields`,
+even a cleared agent gets a token or `[withheld]` for protected output. The
+[general profile](../../src/causeway/profiles/general/profile.json) requires this for `personal`.
 
-The store records what the run saw in clear
-before releasing the result. A value that stayed a token adds no clear label. It can still
-restrict [which runs can recall a note](#memory-and-retrieval).
+The store records labels shown in clear before releasing the result. Keeping a value
+behind a token adds no clear label by itself. Even a masked read can still tie a later
+note to the subject. A separate [judge call](judgment.md) uses the judge's own card
+and can add clear labels to the same run.
 
-The guard, memory writer and model gateway combine the run's mark with marks from the
-last 24 hours for the same tenant and principal. The subjects must match, or either run can have
-`NOBODY`. Starting another run before the first read does not avoid the check.
+For new requests, the guard, memory writer and model gateway [combine marks](../../src/causeway/protect/egress.py)
+from the run with recent marks for the same tenant and principal. The
+[store](../../src/causeway/stores/_sql.py) looks back 24 hours for matching subjects.
+If either run names `NOBODY` (no particular subject), the subjects need not match.
+The lookup uses the time of the mark. It can include a read made after the
+second run began. It cannot predict a later read.
 
-| Check before sending | What must fit |
+## Check where the words go
+
+| Check | What must fit |
 |---|---|
-| Argument | The argument accepts the labels it carries. Values that cannot be stored are refused |
-| Capability | It accepts each carried label and the labels the run saw. Two labels in one class remain separate |
-| Destination | Its class covers the run, the labels seen in clear, the argument labels and the capability's declared labels. A set of names alone means `PUBLIC` for each |
-| Compiled statement | The channel must cover the declared slots. The run's own mark does not restrict the fixed words |
+| Argument | The field must accept each carried label. The guard refuses data it may never store. |
+| Ordinary outbound action | The capability must accept the carried labels and the run's clear labels. Two labels can share a sensitivity class and still require separate permission. |
+| Destination | The channel must cover the class read and the classes of the labels involved, including declared and carried data. A set of destination names alone means `PUBLIC`. |
+| Compiled statement | The registered slots and channel control what leaves. The destination check skips the run's read marks for these words. |
 
-At startup each destination must be able to carry `Capability.labels`.
-For a message that sometimes contains protected data, use
-`accepts_labels` on its body. The guard checks the chosen channel
-before asking a person. A token in a letter counts even if the model
-never saw its value.
+Put `accepts_labels` on a message body that sometimes carries protected data. A token
+counts even when its value stayed hidden. A clerk who read a regulated document cannot
+send ordinary prose to a public destination about the case. A [fixed statement](../guides/say-something-to-a-customer.md#fixed-words)
+on an allowed channel can still go out.
 
-For example, a clerk who has read a regulated document cannot send an ordinary message to a public
-destination about the same case. A [statement](3-one-action.md#words-to-a-person) about a verified
-request can still go out on a permitted channel.
-
-Search words sent outside face the same checks, even on a read.
-`destinations=INSIDE` declares that text stays in your organisation.
-It supplies no external destination. Only the handler can keep that promise.
-
-Rules can also deny a write with text because of labels the run saw. The mark does not check
-every field in your database. Write a rule for any record that must never receive those words.
+Search terms sent outside also need a permitted destination. `destinations=INSIDE`
+declares that text stays in your organisation. The handler must keep that promise.
+Write policy for internal records that must never accept text from a marked run.
 
 ## Patterns and links
 
-Detectors scan even `OPEN` outputs. They recognise some numbers, addresses and credential shapes,
-including bearer tokens, private key headers, signed token shapes and some
-secrets written as a key name and a value. In arguments, number detectors
-scan prose. The credential detector also scans ids. A 16-digit order id can
-look like a card. Digits alone need a binding or a `resolves` fact. For other patterns
-registration tries samples, but a different number or an
-unfamiliar key can pass. A detector cannot replace a label.
+[Detectors](../../src/causeway/protect/detect.py) scan even `OPEN` results. They recognise
+some numbers, addresses and credential shapes. In arguments they scan prose for numbers
+and check ids for credentials too. An order number can resemble a card number. An
+unfamiliar secret can slip through. Keep the labels.
 
-The guard rejects a detected link in prose unless its host is in the argument's
-`links`. A link without a usable host fails too. This includes image links
-in markup. The agent's note may contain no detected link.
+A detected link in prose needs a usable host listed in the argument's `links`.
+The agent's note for the reviewer cannot carry detected links. The review packet also flags possible links,
+including bare sites and text like `Priority:high`. A colon alone does not trigger refusal.
 
-The [detector](../../src/causeway/protect/detect.py) recognises `//` followed
-by a non-space, sites with paths, some look-alike punctuation and schemes
-such as `tel:` and `mailto:`. A colon alone does not make a link.
-`MRN:12345` and `Priority:high` both pass this check. The packet flags
-`Priority:high` and bare sites such as clinic.example as possible links.
-
-Text for a person, agent notes and previews reject hidden formatting,
-including direction marks, blank fillers, ignorable characters and controls other
-than tab and newline. Joiners can appear within words in scripts that use them
-and in emoji. Variation selectors can follow Han characters, Mongolian letters
-or emoji where appropriate. The packet shows allowed joiners and their positions.
-
-What comes in is cleaned too. A tool answer or a page can hide an instruction
-in characters that nobody sees. The guard takes them out before the model reads the
-text and counts them in the protected record. A control character leaves a space. Ingestion drops soft hyphens and similar
-marks and refuses a page with any other hidden character. If a field must
-keep every character, such as a signed text, compare it inside the handler.
-
-`external_ref` on a receipt is masked when it holds a labelled value or a pattern.
-The store keeps the real one for undos, lookups and a verifier that asks later.
+Text for people rejects hidden formatting, with exceptions for joiners in some scripts
+and emoji. Reviewers can see joiner positions. Incoming tool text is cleaned, with spaces
+for hidden controls. Compare text that must stay exact inside the handler. The guard
+screens a receipt's `external_ref` like an open field before returning it.
 
 ## If the agent guesses
 
-A match against a value the agent never saw in clear does not by itself trigger a visible refusal.
-The protected record can still show it. `hidden_values_written` counts these matches by person and
-subject.
+A match against a value the agent never saw in clear does not by itself trigger
+a visible refusal. That would confirm the guess. [Masking tests](../../tests/test_masking_attacks.py) cover replies
+that echo a token and a guess together. Investigators can use
+[`hidden_values_written`](../../src/causeway/evidence/replay.py) to count events that report a match. One event can cover several labels.
+A lookup whose result depends on a guess can still reveal it. See the
+[limits](../threat-model.md#guessing-a-hidden-value).
 
-A lookup whose answer depends on the guess can reveal it. Matching also misses a paraphrase.
-See the [limits of this check](../threat-model.md#guessing-a-hidden-value) and
-[why the guard treats guesses this way](../decisions/0016-a-guess-is-not-confirmed.md).
+Use [`platform.approvals.look`](../../src/causeway/human/decisions.py) for a packet and
+[`store.protected`](../../src/causeway/stores/_sql.py) for restricted event
+detail. These paths record reads with a reader and reason. Your service
+must check the reader's role. Direct access to working rows can bypass that record. Restrict store access separately.
 
 ## Memory and retrieval
 
-Give each `Chunk` a tenant. Reserve `SHARED` for unlabelled reference material with no subject or
-resource. Retrieval filters by tenant, rights, purpose, subject, resource and data access before
-searching. A document read in clear marks the run. The judge also needs clearance for what the
-run can show it.
+A document can raise the run's class. A note can carry it into a later run.
+Follow [the next reader](knowledge.md) or [check the evidence](evidence.md#reading-it).
 
-Two pages with the same citation visible to one tenant are refused on ingestion,
-including a shared page and a local one. For app knowledge this happens at build time.
-[Withdraw an old page](../guides/say-something-to-a-customer.md#a-quotation)
-to stop retrieval and quotation in your tenant.
-
-A task note lasts for the run. A user preference or case note goes through `memory.keep`. The
-application must own the memory domain, allow the action and supply a fact or a person.
-`memory.forget` is a separate action. Both names belong to the framework.
-
-A note carries the combined labels and class, including recent reads in other runs. A reader takes on those marks too.
-A lasting note can outlive its run in the same process. See [which notes stay with the subject
-and what happens on restart](../guides/connect-your-systems.md#the-store).
-
-[Who can read the evidence](evidence.md#reading-it) · [Back to one action](3-one-action.md)
+[Back to one action](3-one-action.md) · [All pages](../index.md)

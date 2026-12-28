@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="541" viewBox="0 0 720 541" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Which case routes reach an official?</title>
+<desc>Missing evidence leads to a letter. A favourable draft goes back to the worker. Only an adverse draft goes to the issue step for a decision.</desc>
+<rect x="1" y="1" width="718" height="539" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 492h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M322.0 114.0L391.0 114.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="398.0,114.0 388.0,109.5 388.0,118.5" fill="#1f2328"/>
+<path data-arrow="1" d="M174.0 162.0L174.0 213.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="174.0,220.0 178.5,210.0 169.5,210.0" fill="#1f2328"/>
+<path data-arrow="1" d="M174.0 316.0L174.0 367.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="174.0,374.0 178.5,364.0 169.5,364.0" fill="#1f2328"/>
+<path data-arrow="1" d="M322.0 268.0L391.0 268.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="398.0,268.0 388.0,263.5 388.0,272.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Which case routes reach an official?</text>
+<g data-shape="28,68,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="68" width="292" height="92" rx="4"/><rect x="28" y="68" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="174" y="101.08" font-size="16" fill="#1f2328" data-in="28,68,292,92" font-weight="650" text-anchor="middle">Read the case</text>
+<text x="174" y="120.9" font-size="15" fill="#1f2328" data-in="28,68,292,92" text-anchor="middle">Start · read_case</text>
+<text x="174" y="138.44" font-size="13" fill="#4b535d" data-in="28,68,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">case.read</text>
+<g data-shape="400,68,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="400" y="68" width="292" height="92" rx="4"/><rect x="400" y="68" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="546" y="101.08" font-size="16" fill="#1f2328" data-in="400,68,292,92" font-weight="650" text-anchor="middle">Request evidence</text>
+<text x="546" y="120.9" font-size="15" fill="#1f2328" data-in="400,68,292,92" text-anchor="middle">End · ask_for_evidence</text>
+<text x="546" y="138.44" font-size="13" fill="#4b535d" data-in="400,68,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">evidence.request</text>
+<g data-shape="28,222,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="222" width="292" height="92" rx="4"/><rect x="28" y="222" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="174" y="255.08" font-size="16" fill="#1f2328" data-in="28,222,292,92" font-weight="650" text-anchor="middle">File the draft</text>
+<text x="174" y="274.9" font-size="15" fill="#1f2328" data-in="28,222,292,92" text-anchor="middle">Step · draft</text>
+<text x="174" y="292.44" font-size="13" fill="#4b535d" data-in="28,222,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">determination.draft</text>
+<g data-shape="28,376,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="376" width="292" height="92" rx="4"/><rect x="28" y="376" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="174" y="409.08" font-size="16" fill="#1f2328" data-in="28,376,292,92" font-weight="650" text-anchor="middle">Seek a decision and issue</text>
+<text x="174" y="428.9" font-size="15" fill="#1f2328" data-in="28,376,292,92" text-anchor="middle">End · issue</text>
+<text x="174" y="446.44" font-size="13" fill="#4b535d" data-in="28,376,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">determination.issue_adverse</text>
+<g data-shape="400,222,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="400" y="222" width="292" height="92" rx="4"/><rect x="400" y="222" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="546" y="263.53" font-size="16" fill="#1f2328" data-in="400,222,292,92" font-weight="650" text-anchor="middle">Return to the caseworker</text>
+<text x="546" y="283.35" font-size="15" fill="#1f2328" data-in="400,222,292,92" text-anchor="middle">End · hand_over</text>
+<text x="360" y="102" font-size="15" fill="#4b535d" text-anchor="middle">Missing</text>
+<text x="188" y="196" font-size="15" fill="#4b535d">Complete</text>
+<text x="188" y="350" font-size="15" fill="#4b535d">Adverse</text>
+<text x="360" y="256" font-size="15" fill="#4b535d" text-anchor="middle">In favour</text>
+<text x="28" y="520" font-size="16" fill="#1f2328" font-weight="650">The issue step can wait for a vote. End marks a step with no onward route.</text>
+</svg>

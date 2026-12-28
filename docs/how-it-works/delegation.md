@@ -1,131 +1,166 @@
-# Level 4: delegation
+# Delegation
+<a name="level-4-delegation"></a>
 
-![Four boxes inside each other: what a nurse may do, what this run may do, what a helper agent may do, and one action. Each is smaller than the one around it.](../charts/l4-delegation.svg)
+For builders and auditors. Whose authority reaches a handler?
 
-A **delegation** is a signed description of what a run may ask for. A helper can ask for less.
-It cannot use that delegation to give itself more.
+The application sets the scope for a requester's run. A helper works within that scope.
+Each tool call still needs [permission](decision.md).
+
+![A physician delegates the same patient and chart read for a narrower purpose. The helper shares the budget and still lacks permission for that purpose.](../charts/l4-delegation.svg)
+
+A **delegation** is a signed statement of what a run may ask for.
+The signed document is called an **envelope**.
+The sample uses a physician with a simulated sign-in. A helper can carry the physician's
+request, but the clinic must still allow that use of the chart.
+This is a sandbox example.
 
 ## The envelope
 
-In production, start with a principal from `platform.sign_in`. The platform checks the sign-in
-proof and whether the app serves the tenant. The app lists its tenants or chooses `MANY`.
+The **principal** is the person or service asking. The **tenant** identifies
+whose records the application may use. A **capability** is a registered tool.
 
-Give `platform.begin` the workload, principal, purpose, set of capabilities and subject. The
-platform signs those limits into the run's envelope. Its default lifetime is ten minutes.
-Changing a field invalidates the signature.
+| Question | Who supplies the answer? |
+|---|---|
+| Who is asking? | Your sign-in service verifies a token and returns a `Principal` with a permanent id, tenant, roles and strength of authentication. |
+| What software is asking? | Your deployment supplies a `WorkloadIdentity` with the service, version and environment. It must establish whether that software is attested, meaning the deployment has checked what is running. |
+| What task may it try? | Your application chooses a purpose, subject, capabilities and limits for `Platform.begin`. Policy still has to allow each call. |
 
-For a tool session, `session.json` also needs `capabilities` and `subject`. An explicit `null`
-there means `NOBODY`. Omitting the field is an error.
+In production mode, use `platform.sign_in`. The platform calls your
+verifier, checks the identity and seals it with a proof local to that
+platform instance. A fresh instance needs a fresh sign-in.
+[Platform.begin](../../src/causeway/sdk/platform.py) checks the proof,
+the tenant against the app's list or `MANY`, the workload service and version
+and the capability names. Your deployment must confirm the environment and
+image digest. Policy checks the workload's `attested` flag when required. Keep control of that input.
+
+The [issuer](../../src/causeway/authority/issuer.py) checks the purpose
+and signs the envelope body. It includes both identities, the run id,
+scope, intended gateway or **audience**, issue and expiry times and a
+digest of the policy version. A digest is a fingerprint of the encoded
+values. The [signer](../../src/causeway/authority/signer.py) signs
+the body specifically for use as a delegation. Changing a role invalidates
+the signature. The policy version in the body cannot freeze a rule for
+later use.
+
+Keep the issuer, credentials and store away from untrusted code.
+A process that can issue new delegations can choose its own identity
+and scope. Policy still applies on the guarded path.
+[Where to put the process boundary](../threat-model.md)
 
 ## It only shrinks
 
-For each proposal the platform makes a smaller envelope for one capability, once. In the sample
-clinic the helper can narrow the purpose. It cannot add the right to request medication.
+The [issuer](../../src/causeway/authority/issuer.py) verifies the parent's
+signature before deriving a child. The child links to the parent's body
+digest and gets a fresh id and nonce, a value meant for one use. It
+keeps the principal, tenant, workload, audience, run and subject.
+
+A helper can keep equal scope. The [run](../../src/causeway/sdk/run.py)
+also limits helpers to capabilities declared by the current workflow
+step. It shares its budget and [data marks](data.md) with them. Starting
+a helper cannot buy extra calls or erase what the run has read.
+
+Try this with the [sample physician](../../apps/patient_access/app.py).
 
 ```python run
 from apps.patient_access.app import PHYSICIAN, WORKLOAD, build
-from causeway.errors import AttenuationViolation
+from causeway.errors import AttenuationViolation, PolicyDenied
 from causeway.sdk import Platform
 
 clinic = Platform.build(build())
+read = "chart.read_summary"
+scope = frozenset({read})
 run = clinic.begin(
-    principal=PHYSICIAN,
-    workload=WORKLOAD,
-    purpose="treatment",
-    subject="PT-1001",
-    capabilities=frozenset({"chart.read_summary"}),
+    principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment",
+    subject="PT-1001", capabilities=scope,
 )
-helper = run.spawn(
-    capabilities=frozenset({"chart.read_summary"}), purpose="treatment.care_coordination"
-)
-print("helper works for:", helper.delegation.body.purpose)
+helper = run.spawn(capabilities=scope, purpose="treatment.care_coordination")
+print(helper.delegation.body.purpose)
+patient = {"patient_id": "PT-1001"}
+print("Original purpose", run.act(read, patient).result_class)
+try:
+    helper.act(read, patient)
+except PolicyDenied as no:
+    print("Narrower purpose", no.public_code)
 
 for wish in (
     {"capabilities": frozenset({"medication.request_refill"})},
-    {"capabilities": frozenset({"chart.read_summary"}), "purpose": "marketing"},
+    {"capabilities": scope, "purpose": "marketing"},
 ):
     try:
         run.spawn(**wish)
-    except AttenuationViolation as no:
-        print("refused:", no)
+    except AttenuationViolation:
+        print("Refused before policy", wish.get("purpose", "refill"))
 ```
 
 ```text output
-helper works for: treatment.care_coordination
-refused: delegation: the parent does not hold 'medication.request_refill' and no policy was asked: if needed, add 'medication.request_refill' to capabilities= in Platform.begin and each parent run.spawn
-refused: purpose 'marketing' is not a narrowing of 'treatment'
+treatment.care_coordination
+Original purpose success
+Narrower purpose not_permitted
+Refused before policy refill
+Refused before policy marketing
 ```
-
-Give `platform.begin` constraints for the resources, destinations and data classes the run
-needs. A helper cannot widen them. It shares the run's budget and [data marks](data.md).
 
 ## Purposes form a tree
 
-A purpose can narrow to one below it. Treatment may become care coordination. Switching to
-payment requires a new run. A narrower purpose still needs its own permission.
-[How allow and deny rules use the tree](../guides/write-a-policy-pack.md#a-purpose-reads-differently-for-yes-and-for-no)
+The [healthcare profile](../../src/causeway/profiles/healthcare/profile.json)
+puts care coordination under treatment. That is why the first helper
+can exist. The [clinic rule](../../apps/patient_access/policy.json)
+allows this physician to read for treatment. It grants no read for the
+child purpose. A [ban on treatment](../guides/write-a-policy-pack.md#a-purpose-reads-differently-for-yes-and-for-no)
+would cover both.
 
-A workflow step can also name the capabilities it may use. A helper it starts gets at most those.
-A refused delegation is recorded as `delegation.rejected`.
+The last requests fail earlier. The parent lacks the refill capability
+and marketing sits outside treatment. There is no policy question to
+answer. The run records a `delegation.rejected` event.
+
+### How limits combine
+
+`run.spawn` combines constraints with [Constraints.meet](../../src/causeway/contracts/delegation.py).
+It takes the lower amount and risk ceilings. If both name a set of
+allowed values, only the shared values survive. A
+requested longer lifetime ends at the parent's expiry. Directly offering
+a wider child to the issuer [fails](../../tests/test_delegation_attenuation.py).
+
+- A parent with no amount ceiling can give a child one. A missing currency
+  restriction also leaves room to narrow.
+- A helper cannot introduce a nonempty list of resources, destinations
+  or data classes its parent left unspecified. Name them at the start if a helper
+  will need to select some.
+- When policy checks an action, `Constraints.under` combines run limits
+  with the registered capability. If the run omitted destinations, the
+  capability's own list can still apply. A run cannot add an unregistered
+  destination.
 
 ## One run, one person
 
-The **principal** is the person doing the work. The **subject** is the patient, customer or
-claimant it concerns. A tool that binds a subject cannot act for another patient in this run.
+The **subject** is the person the work concerns. Here the physician
+is the principal and the patient is the subject. A patient-bound run
+must identify that patient for a write or a protected read. Asking for
+fewer fields cannot avoid the check. An unlabelled public read can name nobody if the tool has no subject binding.
+Compiled statements without a subject argument and built-in memory
+actions inherit the run's subject.
 
-In a run about a patient, an ordinary write or protected read must identify that patient.
-Leaving the protected field out of a request does not remove the check. A count alone can
-reveal something. Compiled messages without a subject argument and built-in memory actions
-take the run's subject.
-
-Choose `NOBODY` for work about no particular person. Such a run cannot call a tool that binds
-a subject. It does not get to choose any patient.
+Use `NOBODY` for work about nobody in particular. It gives no access to
+a subject-bound tool. In a [tool session](../../src/causeway/adapters/session.py)
+supply both `capabilities` and `subject`. Explicit `null` means nobody.
+Omitting the field is an error.
 
 ## The wait is longer than the envelope
 
-The envelope must have been valid when the action was proposed. A later vote can carry that
-one proposal forward. The guard checks the [build](../decisions/0022-approval-for-one-build.md),
-votes, preview, facts and policy again. The store checks expiry, switches and whether the run
-is still open as it records the start.
+A new proposal gets a signed envelope for exactly one capability.
+The [verifier](../../src/causeway/authority/verifier.py) checks algorithm
+and signature, time, audience, capability and any required subject.
+It tolerates clock skew. [Policy](../../src/causeway/policy/engine.py)
+also checks the proposal time against the exact validity interval.
+[Creating the action](../../src/causeway/stores/_sql.py) spends its
+nonce in the same transaction. Checking the signature alone spends nothing.
 
-| Clock | Default lifetime | When it runs out |
-|---|---|---|
-| Approval request | Four hours | Propose again for a new decision |
-| One yes | Thirty minutes, at most until the request ends | The vote stops counting. The person may renew it while the request is open |
+The [default envelope](../../src/causeway/authority/issuer.py) lasts ten minutes.
+Without approval the envelope must still be live at start.
+For a [waiting action](approvals.md), the guard
+can check the original authority at proposal time. That exception lets
+the same run finish a particular request. It gives no extra time for
+new work. Only after a recorded start does the handler receive the
+[grant for its call](contracts.md#what-the-handler-receives).
 
-To renew, open the packet and vote again. Both votes stay on record. The person counts once.
-A yes may become a no before the action starts. A [no is final for that request](states.md#after-a-person-says-no). A separate
-[emergency review](decision.md#emergencies) closes on one no or enough yes votes.
-
-For a run without a workflow, save its state if you will need to rejoin.
-Call `run.keep_budget()` immediately after `begin`. Keep the run id.
-After a restart, use the same durable store and signing keys.
-The original principal signs in again.
-
-```python
-run = platform.begin(principal=person, workload=work, purpose="treatment",
-                     subject="PT-1001", capabilities=frozenset({"chart.read_summary"}))
-run.keep_budget()
-run_id = run.run_id
-
-# Later, with the original person's fresh sign-in.
-run = platform.rejoin(run_id, principal=signed_in_again, workload=work)
-run.keep_budget()
-```
-
-Saving is optional because each saved run needs to end before disposal.
-Call `run.end()` when finished. Without saved state, check waiting and
-open actions before starting again. The evidence of earlier calls still exists.
-
-`platform.rejoin` restores the
-purpose, subject, capabilities and constraints from the store. The store keeps the lowest ceilings and the usage
-for steps, tools, subagents, retrieved chunks, model calls, tokens and active time.
-Opening the same run in another process draws on the same allowance.
-The caller can lower the budget. An emergency does not carry over.
-
-Active time counts time inside a run call or tool adapter, including MCP.
-The workflow runner counts time while it runs steps. Waiting between calls
-for a reviewer or a client costs no active time. Approval and session lifetimes
-still run.
-
-[Back to one action](3-one-action.md) · [Where Python permissions end](../threat-model.md)
+[All pages](../index.md) · [Resume or rejoin a run](runtime.md) · [Back to one action](3-one-action.md)

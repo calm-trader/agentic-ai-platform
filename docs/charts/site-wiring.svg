@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="876" viewBox="0 0 720 876" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Which service supplies each dependency?</title>
+<desc>The application connects identity, record, key, grant, model and storage services. A sandbox can start with local substitutes and invented records.</desc>
+<rect x="1" y="1" width="718" height="874" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 806h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M282.0 111.0L323.0 111.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="330.0,111.0 320.0,106.5 320.0,115.5" fill="#1f2328"/>
+<path data-arrow="1" d="M282.0 235.0L323.0 235.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="330.0,235.0 320.0,230.5 320.0,239.5" fill="#1f2328"/>
+<path data-arrow="1" d="M282.0 359.0L323.0 359.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="330.0,359.0 320.0,354.5 320.0,363.5" fill="#1f2328"/>
+<path data-arrow="1" d="M282.0 483.0L323.0 483.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="330.0,483.0 320.0,478.5 320.0,487.5" fill="#1f2328"/>
+<path data-arrow="1" d="M282.0 596.0L323.0 596.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="330.0,596.0 320.0,591.5 320.0,600.5" fill="#1f2328"/>
+<path data-arrow="1" d="M330.0 630.0L289.0 630.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="282.0,630.0 292.0,634.5 292.0,625.5" fill="#1f2328"/>
+<path data-arrow="1" d="M282.0 741.0L323.0 741.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="330.0,741.0 320.0,736.5 320.0,745.5" fill="#1f2328"/>
+<path data-arrow="1" d="M512.0 156.0L512.0 183.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="512.0,190.0 516.5,180.0 507.5,180.0" fill="#1f2328"/>
+<path data-arrow="1" d="M512.0 280.0L512.0 307.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="512.0,314.0 516.5,304.0 507.5,304.0" fill="#1f2328"/>
+<path data-arrow="1" d="M512.0 404.0L512.0 431.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="512.0,438.0 516.5,428.0 507.5,428.0" fill="#1f2328"/>
+<path data-arrow="1" d="M512.0 528.0L512.0 555.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="512.0,562.0 516.5,552.0 507.5,552.0" fill="#1f2328"/>
+<path data-arrow="1" d="M512.0 662.0L512.0 689.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="512.0,696.0 516.5,686.0 507.5,686.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Which service supplies each dependency?</text>
+<g data-shape="28,68,252,86" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="68" width="252" height="86" rx="4"/><path d="M28 79h252"/><circle cx="37" cy="73.7" r="1.3"/><circle cx="44" cy="73.7" r="1.3"/></g>
+<text x="154" y="112.03" font-size="16" fill="#1f2328" data-in="28,68,252,86" font-weight="650" text-anchor="middle">Identity service</text>
+<text x="154" y="131.85" font-size="15" fill="#1f2328" data-in="28,68,252,86" text-anchor="middle">Person, tenant and roles</text>
+<g data-shape="332,68,360,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="332" y="68" width="360" height="86" rx="4"/><rect x="332" y="68" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="350" y="107.83" font-size="16" fill="#1f2328" data-in="332,68,360,86" font-weight="650">Sign in the caller</text>
+<text x="350" y="125.69" font-size="13" fill="#4b535d" data-in="332,68,360,86" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Platform.build · sign_in</text>
+<g data-shape="28,192,252,86" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="192" width="252" height="86" rx="4"/><path d="M28 203h252"/><circle cx="37" cy="197.7" r="1.3"/><circle cx="44" cy="197.7" r="1.3"/></g>
+<text x="154" y="236.03" font-size="16" fill="#1f2328" data-in="28,192,252,86" font-weight="650" text-anchor="middle">Key service</text>
+<text x="154" y="255.85" font-size="15" fill="#1f2328" data-in="28,192,252,86" text-anchor="middle">Signatures and stable tags</text>
+<g data-shape="332,192,360,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="332" y="192" width="360" height="86" rx="4"/><rect x="332" y="192" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="350" y="231.83" font-size="16" fill="#1f2328" data-in="332,192,360,86" font-weight="650">Sign the delegation</text>
+<text x="350" y="249.69" font-size="13" fill="#4b535d" data-in="332,192,360,86" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Platform.build · signer</text>
+<g data-shape="28,316,252,86" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="316" width="252" height="86" rx="4"/><path d="M28 327h252"/><circle cx="37" cy="321.7" r="1.3"/><circle cx="44" cy="321.7" r="1.3"/></g>
+<text x="154" y="360.03" font-size="16" fill="#1f2328" data-in="28,316,252,86" font-weight="650" text-anchor="middle">Order system</text>
+<text x="154" y="379.85" font-size="15" fill="#1f2328" data-in="28,316,252,86" text-anchor="middle">Return window and owner</text>
+<g data-shape="332,316,360,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="332" y="316" width="360" height="86" rx="4"/><rect x="332" y="316" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="350" y="355.83" font-size="16" fill="#1f2328" data-in="332,316,360,86" font-weight="650">Check the order for a refund</text>
+<text x="350" y="373.69" font-size="13" fill="#4b535d" data-in="332,316,360,86" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">AppSpec · fact_providers</text>
+<g data-shape="28,440,252,86" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="42,440 266,440 280,483 266,526 42,526 28,483"/></g>
+<text x="154" y="478.53" font-size="16" fill="#1f2328" data-in="28,440,252,86" font-weight="650" text-anchor="middle">Judge</text>
+<text x="154" y="498.35" font-size="15" fill="#1f2328" data-in="28,440,252,86" text-anchor="middle">Answers about risk</text>
+<g data-shape="332,440,360,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="332" y="440" width="360" height="86" rx="4"/><rect x="332" y="440" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="350" y="479.83" font-size="16" fill="#1f2328" data-in="332,440,360,86" font-weight="650">Check answers and apply policy</text>
+<text x="350" y="497.69" font-size="13" fill="#4b535d" data-in="332,440,360,86" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Platform.build · judge</text>
+<g data-shape="28,564,252,96" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 572v80a126 8 0 0 0 252 0v-80a126 8 0 0 0 -252 0a126 8 0 0 0 252 0"/></g>
+<text x="154" y="615.53" font-size="16" fill="#1f2328" data-in="28,564,252,96" font-weight="650" text-anchor="middle">Durable store</text>
+<text x="154" y="635.35" font-size="15" fill="#1f2328" data-in="28,564,252,96" text-anchor="middle">Action, packet and votes</text>
+<g data-shape="332,564,360,96" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="332" y="564" width="360" height="96" rx="4"/><rect x="332" y="564" width="7" height="96" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="350" y="589.33" font-size="16" fill="#1f2328" data-in="332,564,360,96" font-weight="650">Wait for approval</text>
+<text x="350" y="609.15" font-size="15" fill="#1f2328" data-in="332,564,360,96">Recheck votes. Once</text>
+<text x="350" y="628.65" font-size="15" fill="#1f2328" data-in="332,564,360,96">approved, recheck facts.</text>
+<text x="350" y="646.19" font-size="13" fill="#4b535d" data-in="332,564,360,96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Platform.build · store</text>
+<g data-shape="28,698,252,86" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="698" width="252" height="86" rx="4"/><path d="M28 709h252"/><circle cx="37" cy="703.7" r="1.3"/><circle cx="44" cy="703.7" r="1.3"/></g>
+<text x="154" y="742.03" font-size="16" fill="#1f2328" data-in="28,698,252,86" font-weight="650" text-anchor="middle">Credential service</text>
+<text x="154" y="761.85" font-size="15" fill="#1f2328" data-in="28,698,252,86" text-anchor="middle">Limited grant for the handler</text>
+<g data-shape="332,698,360,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="332" y="698" width="360" height="86" rx="4"/><rect x="332" y="698" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="350" y="737.83" font-size="16" fill="#1f2328" data-in="332,698,360,86" font-weight="650">Check grant before recording start</text>
+<text x="350" y="755.69" font-size="13" fill="#4b535d" data-in="332,698,360,86" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">Platform.build · credentials</text>
+<text x="28" y="834" font-size="16" fill="#1f2328" font-weight="650">The handler can ask the shop to pay only after the store</text>
+<text x="28" y="855" font-size="16" fill="#1f2328" font-weight="650">records the start. A sandbox can use local substitutes.</text>
+</svg>

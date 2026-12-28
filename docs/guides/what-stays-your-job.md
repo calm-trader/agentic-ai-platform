@@ -1,59 +1,73 @@
 # What Causeway covers, and what stays your job
 
-**For:** whoever decides that an application may go live. No code needed.
-[Up: all pages](../index.md) · Next: [Take it to production](take-it-to-production.md)
+For managers deciding whether to run a service. What must my organisation supply and run?
 
-A working demo is not a service. This page goes through what a service needs and says who does it.
-Causeway has never run in production, so read "covered" as "built and tested", not as "proven in use".
+Causeway checks requests against the rules and services you supply.
+Your organisation owns those services and the results in its records.
+Causeway has never run in production.
 
-| Mark | Means |
-|---|---|
-| **Covered** | The framework does it, and a test attacks it |
-| **Shared** | The framework does a part and refuses to start, or tells you, without yours |
-| **Yours** | The framework does nothing here |
+Before enabling refunds, compare the production checks for the general
+profile with the evidence each owner must supply.
+
+| Owner | What Causeway checks | What only your site can show |
+|---|---|---|
+| Identity team | The [platform](../../src/causeway/sdk/platform.py) requires a sign-in verifier and checks proof of sign-in. | A current session works and a revoked session fails at sign-in. |
+| Record owner | A site broker is required. The guard checks its [grant](../../src/causeway/gateway/credentials.py) against the order, request key and operation. | Your payment service accepts the grant for that order and refuses it for another customer’s order. |
+| Model owner | The [general profile](../../src/causeway/profiles/general/profile.json) rules out the offline judge. The platform checks model cards against the profile. | Which local cases the judge gets wrong and how the app handles a timeout. |
+| Operator | The store must report that it survives a restart. The [SQLite backup tool](../../src/causeway/stores/sqlite.py) checks the copy and stops work in it. | A restored copy stays stopped while you account for payments made since the backup. |
+| Release reviewer | The [proof check](../../src/causeway/sdk/release.py) compares the build and requires passing results for lint, conformance and controls. | Who ran the checks, which they skipped and who accepted each gap. |
+
+The [sample handler](../../src/causeway/templates/general/capabilities.py)
+accepts a grant but does not enforce it. Test that limit at your payment service.
+Rehearse a lost reply with the [sample refund](quickstart.md).
+Compare the approved amount with the shop’s posting. If delivery is
+uncertain, keep that payment on hold.
+
+**Covered** names a check the framework performs. **Shared** means a
+team must also supply a service or enforce part of the rule. **Yours**
+means your organisation owns the work. Assign a person to each shared
+or site task before enabling a real handler.
 
 ## Access
 
-| Topic | Who | What that means |
+| Job | Responsibility | What to demonstrate |
 |---|---|---|
-| API keys | Shared | The agent never gets one. The guard asks [your broker](connect-your-systems.md#credentials) for a grant per action. Keep the keys in a key service |
-| Sign-in | Shared | Production does not start without your [sign-in check](take-it-to-production.md#verify-the-person) |
-| Roles and approvals | Covered | A [policy pack](write-a-policy-pack.md) says who may do what. Nobody approves their own request |
-| Separate tenants | Shared | The store and the guard keep them apart in code. There is no row-level security, because the store is one SQLite file. If you write a store on a database server, turn it on there |
-| SQL injection | Shared | Our store passes values as parameters. Your handlers have to do the same |
-| Signed webhooks | Covered | [Take in a webhook](connect-your-systems.md#take-in-a-webhook) |
+| Sign-in | Shared | The identity team [checks sessions](take-it-to-production.md#verify-the-person) and supplies current roles. Only readers from the same tenant (customer organisation) can open the review packet. The review screen restricts readers within the tenant. |
+| Decision | Covered | The [approval service](../../src/causeway/human/decisions.py) checks the reviewer against the requirement and excludes the requester. A supervisor with the right role can still make a poor decision. |
+| Credentials | Shared | Your [broker](connect-your-systems.md#credentials) issues a grant of limited rights. The guard checks it before passing it to the handler. The service owner keeps keys and direct access to the payment system away from the agent. |
+| Tenant records | Shared | The record owner tests an order from another customer. The shop must check ownership at the write and use safe database queries. A file shared by tenants needs restricted access. |
+| Incoming events | Shared | The integration team verifies [signed deliveries](signed-webhook.md) and checks the underlying record. A valid delivery can arrive again. |
 
 ## The AI part
 
-| Topic | Who | What that means |
+| Job | Responsibility | What to demonstrate |
 |---|---|---|
-| Prompt injection | Covered, for actions | Text can ask for an action. The rules, the facts and a person decide. A detector helps, and nothing depends on it. [What can still happen](../threat-model.md#what-is-left) |
-| Token budgets | Covered | Per run, and per person and day |
-| Cost in money | Yours | We count tokens. Multiply by the price list of that day, and set a ceiling with the provider too |
-| A provider that fails | Covered, if declared | [The next model answers](connect-your-systems.md#when-a-provider-fails), under the same rules. The judge has no stand-in: without it the guard refuses |
-| Streaming | Yours | A reply comes in one piece, because it is checked as a whole |
+| Instructions inside documents | Shared | The guard checks actions routed through it. The app team tests misleading text and [isolates untrusted code](../threat-model.md) from privileged services. |
+| Model failure | Shared | For text generation, the [gateway](../../src/causeway/gateway/model_gateway.py) can try an approved substitute listed in the requested model’s [`fallbacks`](../../src/causeway/registry/models.py). Test the substitute on your data. The judge has no automatic substitute. |
+| Token use | Covered | The [budget](../how-it-works/model-budget.md) limits calls in a run and charges tokens against run and daily allowances. It can charge the whole reservation when usage is unknown. A provider that uses more than promised can exceed the limit. |
+| Cost and response time | Yours | The model owner sets provider spending limits and timeouts, checks invoices and measures delays. Test the judge on real kinds of requests with known answers. |
 
 ## Running it
 
-| Topic | Who | What that means |
+| Job | Responsibility | What to demonstrate |
 |---|---|---|
-| Limits per minute | Yours | We limit runs and tokens per day, and actions per record or person. Put a limit on requests in front of your web server |
-| Telemetry | Shared | The [record](../how-it-works/evidence.md) has the time, tokens and outcome of every call. There is no export to OpenTelemetry |
-| Error tracking | Yours | Send the logger `causeway.store` to whoever is on duty. The errors are written so that they hold no personal text |
-| Backups | Shared | [`causeway backup`](operate-and-handle-incidents.md#back-up-and-restore) makes and checks a copy. You run it, encrypt it and practise the way back |
-| Going back a release | Covered | [Under a new version](operate-and-handle-incidents.md#old-and-new-workers-at-the-same-time). There is no way back for the framework itself on the same store |
-| More than one machine | Yours | [What breaks beyond one](../decisions/0018-one-machine.md) |
+| Traffic and alerts | Yours | Operators set request rates, watch failures and practise [stopping work](operate-and-handle-incidents.md). Decide who responds when a payment stays uncertain. |
+| Recovery | Shared | The [SQLite store](../../src/causeway/stores/sqlite.py) checks a backup and sets the global stop switch in the copy. Operators protect copies, [restore one](backup.md) and account for later payments. |
+| Release | Shared | The [startup checks](../../src/causeway/sdk/platform.py) compare the production build and its proof. The release owner examines omissions and plans for [older workers](releases.md). |
+| More machines | Yours | The supplied store runs on [one machine](../decisions/0018-one-machine.md). Test any replacement under concurrent writes and restarts. |
 
 ## Money and personal data
 
-| Topic | Who | What that means |
+| Job | Responsibility | What to demonstrate |
 |---|---|---|
-| No payment twice | Covered | One key, one payment, also after a timeout. Your payment system has to accept the key |
-| Privacy | Shared | Masking, purposes, holds and [deleting on time](operate-and-handle-incidents.md#deleting-on-time) are here. Backups and your own systems are yours. The profiles map laws of the United States. Nobody has mapped the GDPR |
+| Repeated payment | Shared | A [request key](../how-it-works/states.md#the-key) connects retries. The payment system must recognise that key and support lookup. A new key can mean new work. |
+| Audit | Shared | The auditor compares the [event chain](hand-evidence-to-an-auditor.md) with a signed checkpoint kept elsewhere and the shop's own register. |
+| Retention | Shared | The records team sets retention and holds, runs [disposal](disposal.md) and manages separate exports and backups. Map each [profile obligation](map-to-your-regulator.md) to a local owner. |
 
 ## Not here at all
 
-Search engine optimisation, web analytics, the layout on a phone, and SPF, DKIM and DMARC for your
-mail belong to the application and its domain. The same goes for load tests, a status page and support.
+Your team provides the review screen, customer support, incident
+communications and service monitoring. Ask the service owner to walk
+through a refusal and show how a customer reaches someone who can help.
 
-[Take it to production](take-it-to-production.md) · [Map to your regulator](map-to-your-regulator.md)
+[Take it to production](take-it-to-production.md) · [All pages](../index.md)

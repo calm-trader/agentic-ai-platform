@@ -1,17 +1,22 @@
 # Take it to production
 
-| Before serving anyone | Evidence to keep |
-|---|---|
-| Test the guard | Gate report with each part and every open condition |
-| Test your connections | Adapter results and independent checks in the other system |
-| Verify the person | Tests for expired sessions, wrong tenants and changed roles |
-| Start this build | Release proof, startup event and a review of what they omit |
-| Rehearse a failure | A switch drill, a reconciled timeout and an anchor checked elsewhere |
+For builders and operators. Which evidence must a team examine before enabling real handlers?
+
+Collect the release checks (the gate report), the file that summarises
+them (the proof) and a posting from a test system. A handler is the code
+that makes the change. The gate can pass without calling it.
+
+![A passing gate can write an unsigned proof with open conditions. Startup checks the build and required results. The team must review omissions.](../charts/release-proof.svg)
+
+Causeway has never run in production. Rehearse one refund with the
+payments team. Check that an approved refund reaches the right order
+and an expired return leaves no posting.
 
 ## The release gate
 
-Start in an empty folder. This first release has no earlier policy or evidence.
-Run the gate on the invented shop. Keep the full report beside the proof.
+Use the [quickstart environment](quickstart.md) and a new empty
+folder. This invented shop has no earlier policy or evidence. Keep
+the full report beside the proof. Check the exit status of each gate command before reading its files.
 
 ```console run
 $ causeway init trial | sed -n 1p
@@ -23,25 +28,35 @@ PASS trial: declarations and guard; handlers not run
   profile general; left out: policy, evidence
 ```
 
-The first line says what ran. Conformance replaces the handlers, previews,
-verifiers, reconcilers, fact sources, judge and broker. Read the tool descriptions,
-effects, limits beside sample amounts, labels, destinations, slots, exceptions
-and lint comments. Inspect each `INSIDE` claim, unbound id and slot
-that could carry outside text. Check them against the actual handler.
+Read the scope above the results. The [gate](../../src/causeway/cli/check.py)
+runs several different checks.
 
-For later releases give `--against` the deployed revision and supply
-`--evidence` or `--store`. Include an independently held anchor and public key.
-A wider policy needs recorded acceptance with `--accept-widening`.
-The diff compares packs. Review changes to Python limits separately.
+| Part | What the reviewer should look for |
+|---|---|
+| Lint | Unread source, waivers and clients that could bypass the guard. List in-house clients in `AppSpec.extra_outbound` so [lint](../../src/causeway/lint/catalogue.py) can see them. |
+| Conformance | Which [checks](../../src/causeway/conformance/catalogue.py) reached a verdict on each sample? The [test bench](../../src/causeway/conformance/bench.py) uses copies with substitutes for handlers, verifiers, previews, reconcilers, facts, judge and broker. Ordinary samples still run your semantic validators. |
+| Controls | Which enforced profile claims had no applicable sample or were only partly tested? Check the named tests and the facts actually requested. |
+| Policy | For a later release, give `--against` the deployed revision. Review each wider permission before recording who agreed and why with `--accept-widening`. Compare limits in Python separately. |
+| Evidence | Supply `--evidence` for an export or `--store` for the database. Check against an independently held [anchor and public key](hand-evidence-to-an-auditor.md). Without that checkpoint an internally consistent chain could be missing its end. |
 
-Exit 1 means a finding. Exit 2 means the check could not run.
-Stop on either. A failed gate may leave an older proof on disk.
-Use a fresh output path and check the exit code before using the file.
+**Check the omissions.** With `--proof`, leaving out the comparison
+revision skips policy automatically. Leaving out both evidence inputs
+skips evidence. Without `--proof`, give the inputs or explicitly skip
+those parts. The gate refuses a request to skip every standard part.
+
+Exit 1 means a check failed. [Exit 2](../../src/causeway/cli/__init__.py)
+means a check could not run or the command could not finish. Even if
+every check passes, writing the proof can fail. Stop on either code.
+
+When the gate starts it [moves an existing proof aside](../../src/causeway/cli/proof.py)
+before checking the app. It writes a new proof through a temporary
+file only on success. Keep the last accepted build and proof elsewhere.
 
 ## Run the handlers on a test system
 
 **These calls can change records.** Use only a disposable test system.
-The starter uses invented data in memory.
+The starter uses invented data in memory. The refund handler is the code
+that changes the shop. It is one of the adapters under test.
 
 ```console run
 $ causeway gate --app trial.app:build --skip policy --skip evidence --adapters --proof checked.json > adapters.txt
@@ -51,25 +66,33 @@ PASS trial: declarations and guard; handlers run on your test system
   profile general; left out: policy, evidence
 ```
 
-| Probe | Check the result for each applicable sample |
-|---|---|
-| Ordinary call | Handler, preview, verifier and any reconciler agree |
-| General fact | The provider gives a current yes for the sample |
-| Record fact | The provider refuses invented ids |
-| Payment fact | Before any handler runs, the provider accepts the sample and refuses a thousand times the largest sample amount |
-| Another person's record | The handler refuses. For a write, reconciliation confirms no change |
-| Open outputs | Detectors find nothing in returned open fields before masking |
+Inspect the [adapter results](../../src/causeway/conformance/adapters.py)
+for each capability. A headline saying handlers ran tells you that
+at least one ordinary sample passed.
 
-If the sample payment gets no current yes, the amount check is inconclusive.
-Restore the test balance or supply a payable sample and run the gate again.
-For a record swap, supply two people with different records in the same tenant.
-A subject-only lookup has no separate record to swap. Check the returned
-subject and test access by someone without permission.
+- For an ordinary call, compare the handler's result with the outside
+  record. A verifier checks the result. A reconciler looks up the
+  effect by key when a reply goes missing. The test exercises both
+  when declared. Review the preview a person will see.
+- For facts, check current answers to general questions. For record
+  questions, the probe tries invented ids. Check real records separately.
+  An amount check needs a payable sample and refusal of an
+  excessive amount. The test asks before handlers can consume a balance.
+  Restore the test balance and rerun an inconclusive check.
+- For ownership, supply different customers with different records in
+  the same tenant. A refusal of an invented customer alone leaves
+  ownership untested. A lookup by customer alone has no separate
+  record to swap. Verify the returned customer and test access by a
+  person without permission.
+- For fields marked open, inspect the raw output. Detectors run before
+  masking and can miss sensitive text.
 
-Read the notes for probes that never reached a handler. A passing sample
-says little about another input. The bench uses local grants. Test the
-site broker, sign-in and downstream permissions separately. Check the
-other system's record after a timeout, a duplicate and a wrong owner.
+For the sample call the guard uses substitute facts. The handler gets
+the checked request and a local grant, a credential for that request.
+Test the site broker, identity service and
+downstream permissions separately. Make the shop lose a reply after
+it pays. The operator should find the payment by key and confirm the
+amount without sending another refund.
 
 ## Read the proof
 
@@ -87,57 +110,64 @@ print(proof["adapters"], proof["not_here"])
 pass {}
 ```
 
-**PASS can leave a condition open.** For example, the government starter
-does not exercise GOV-PA-01. Controls are recorded as open in the proof.
-Production refuses it. If a reviewer establishes that the condition
-does not apply, record why with
+**A pass can leave a condition open.** The [government starter test](../../tests/test_cli_gate.py)
+gets a passing verdict with controls marked open because GOV-PA-01
+was untested. Production startup refuses that proof. If the control applies,
+exercise the missing path. If it does not, record why with
 `--not-here GOV-PA-01="This starter sends no records to third parties"`.
-Use only an open id. If the control applies, test the missing path.
+Only an open control id qualifies. If an untested adapter leaves
+an open condition, supply a working sample and run the check again.
+Other gaps can appear only in the report. For example, missing ownership
+coverage can leave adapters marked as passed. An expired `no_person`
+exception to default review fails the gate.
 
-Pass the resulting file as `release=` to the
+Pass the file as `release=` to the
 [production factory](connect-your-systems.md#start-the-production-configuration-in-a-test).
-Lint, conformance and controls must pass. Policy, evidence and adapters
-may be absent or skipped. Review each omission. An expired `no_person`
-exception fails the gate.
+The [startup reader](../../src/causeway/sdk/release.py) requires passing
+lint, conformance and controls. Policy, evidence and adapters can be
+absent from the parts list or skipped. The separate adapters field
+must say pass or skipped. An open result blocks startup.
 
-Startup compares the app, version, profile, policy, framework, Python,
-declarations, source files and installed distributions. Each production
-package must match. Extra test packages in the proof are allowed.
-The [digest](../decisions/0022-approval-for-one-build.md) follows
-imports in source, including editable installs. Put directories loaded
-dynamically in `code_roots`. List prompt and template files in
-`AppSpec.prompts`, for example `prompts=(Path("prompts/reply.md"),)`.
-Their bytes count in the build. The gate lists unlisted `.md`, `.txt`,
-`.j2`, `.jinja` and `.prompt` files under `code_roots` for review.
-Settings read at runtime need a separate review.
+Read the sample results in the report to see which handlers the gate exercised.
 
-The proof is unsigned and has no expiry. Store it with the reviewed build
-under access control. It cannot establish who wrote it. Inspect
-`platform.started` for the proof details and waiting work from other builds.
+### Compare the build
+
+Startup compares the app and version, profile, policy digest, Causeway
+and Python versions, declarations and files. Installed packages must
+match their recorded versions. The proof may list extra packages of any kind.
+When it does, startup compares the individual inputs but skips the
+combined digest comparison. See the [extra package test](../../tests/test_platform_start.py).
+
+A digest is a value computed from the contents. The [build digest](../../src/causeway/registry/code.py) follows source
+imports. Include folders of dynamically loaded code in `code_roots`.
+List prompt and template files in `AppSpec.prompts` to include their
+bytes. Review text files the gate lists outside the build. Check runtime
+settings and the systems behind callbacks separately.
+
+**The proof is unsigned and has no expiry.** Protect it with the
+reviewed build. Keep the report for details such as who accepted wider
+permissions. Record the release decision separately. Compare the proof
+digest and part results in [the startup event](../../src/causeway/sdk/platform.py)
+with the approved copy.
 
 ## Verify the person
 
-Supply `sign_in=` with a verifier that checks the token at the given time.
-For a signed token check authenticity, issuer, intended audience and validity
-window. For an opaque session look it up at the trusted service. Reject
-revoked sessions and inactive accounts. Reject uncertainty if the service is down.
+Supply `sign_in=` with a verifier that checks a session at the given
+time. For signed tokens check the signature, issuer, audience and time
+window. For an opaque session ask the identity service. Test revoked,
+expired and inactive accounts, a wrong tenant and an unavailable service.
 
-Return the permanent person id, tenant, current roles, sign-in time and
-actual authentication strength from trusted records. Keep one id per person
-across requests and reviews. Never accept these values from the agent.
-Reserve the platform tenant for operators. Check workload attestation
-against the deployed image before asserting it.
-
-Use `platform.sign_in(token)` for each caller, including approvers and
-readers. Production checks the resulting proof on begin, rejoin, reasons
-and approvals. The seal says what your verifier returned. It cannot
-discover a later role change. Enforce session expiry and revocation in
-your service and restrict access to the review screen.
+Return a stable person id, tenant, current roles, sign-in time and
+actual authentication strength. Use `platform.sign_in(token)` for
+requesters, reviewers and readers. The proof covers the identity your verifier
+returned for this platform. Sign in again after restart. Your service
+must detect later role changes and revocations. Verify the deployed
+workload before asserting its identity.
 
 ## What the platform refuses by itself
 
-Every production site also needs a durable store, persistent keys, its
-own broker with `sandbox = False` and a judge with a current validation
+With any of the supplied profiles, production also needs a durable
+store, persistent keys, a site broker with `sandbox = False` and a judge with a current validation
 and explicit serving names. These are the profile settings.
 
 <!-- fact:production.table -->
@@ -154,88 +184,72 @@ and explicit serving names. These are the profile settings.
 
 <!-- /fact -->
 
-- **`general` accepts a shared signing key.** Whoever can check a vote could then make one. If votes or
-  anchors have to convince somebody outside your team, use `EcdsaSigner` there too.
-- **Startup checks every active card.** Each call checks the selected
-  model. An unused retired card may stay in the catalogue for the record.
-- **`healthcare` names its agreements by label.** A model needs all of them to start. In the sandbox a model
-  without one gets a token in place of each value with that label.
-- **Every version has to be a real one.** Production does not start while the app, a workflow or
-  an active model has the version `unknown`, `latest`, `dev` or something like it, or while a model has no
-  `max_call_tokens`. A run checks its workload version at `begin`.
+A model card describes a model and where it can run. An agreement in
+the table means one required by that profile. The site must check the
+actual agreement behind each declaration.
+
+The [profile requirements](../../src/causeway/profiles/__init__.py)
+apply to model cards. Startup checks active cards and the cards named for
+the judge and agent. An unused retired card can stay in the catalogue. Supply explicit serving names,
+a maximum token count per call and real versions for models, app and
+workflows. A workload version is checked at the start of a run.
+
+With a shared signing secret, someone able to verify can also sign.
+Choose asymmetric signing if outsiders must verify evidence without
+that power. Check the [startup tests](../../tests/test_platform_start.py)
+for rejected configurations.
 
 ## What you decide
 
-Start with reads and drafts. Give reviewers time to read the whole packet.
-Keep untrusted code away from keys, stores and downstream services.
-The [threat model](../threat-model.md) explains the process boundary.
-Keep signed anchors somewhere the database administrator cannot write.
+Have the record owner compare declared effects with the handler. Trace
+each unbound id, destination, output labelled open and message slot
+that carries outside words. Confirm what stays inside your organisation.
+Start with reads and drafts. Give the service owner authority to stop.
 
 ## Before the first real person is affected
 
-- [ ] The [threat model](../threat-model.md) was read by someone who can say no
-- [ ] Each line marked "yours" or "shared" in [what stays your job](what-stays-your-job.md) has a name beside it
-- [ ] A [backup](operate-and-handle-incidents.md#back-up-and-restore) was restored once, by the people on duty
-- [ ] The guard has its own operating system user, or somebody accepted in writing that it does not
-- [ ] The network lets only the guard reach the systems it acts on
-- [ ] The signing key is in a key service, and there is a date for the next rotation
-- [ ] The judge was tested on **your** texts. Our tests say nothing about its quality
-- [ ] Each `you_must` line of your profile has a responsible team
-- [ ] Each reconciler was tried against the real system, with a timeout
-- [ ] Somebody turned a switch off and on again, at night, without help
-- [ ] An anchor is taken on a schedule, and one was checked
-- [ ] No customer can get the tenant name `platform`. It is for your operators, who read the reason for a
-      switch with it
-- [ ] Approvers were trained, and one of them has already said no
-- [ ] The people affected know how to reach a person
+- [ ] Each team has named an owner for every [shared or site duty](what-stays-your-job.md) and each profile obligation.
+- [ ] The [deployment boundary](../threat-model.md) keeps agent code away from keys, stores and downstream access. The operator has rehearsed key rotation.
+- [ ] Reviewers have refused a request. Customers can reach a person. The identity service keeps the reserved tenant name `platform` out of application runs.
+- [ ] The model owner has measured the judge on local cases. The operator has tested each reconciler after a timeout.
+- [ ] On-call staff have stopped work, [restored a copy](backup.md), compared later postings and checked an anchor held elsewhere.
 
 ## When you take a newer version
 
-Two releases of your app can [share a store](operate-and-handle-incidents.md#old-and-new-workers-at-the-same-time)
-on the same Causeway. Check [waiting approvals](operate-and-handle-incidents.md#approvals-from-an-old-build)
-before switching builds.
+For app changes on the same store, plan [how releases overlap](releases.md).
+On a passing gate, `--store` gives a count of waiting actions under other builds.
+A failed gate can report the count as unknown.
+In a shared file the [count](../../src/causeway/stores/_sql.py) can
+include other apps. Review the queue before switching.
 
-**A new store format needs a new, empty file.** This Causeway writes
-SQLite form 10. It refuses older stores and backups for work. You can still
-check forms 7, 8 and 9. In the folder containing the old store, run
-`causeway evidence verify --store desk.db` with its file name.
-To count waiting approvals, include `--store desk.db` in the gate command for your app.
+**A new store format needs a new, empty file.** This version uses
+[SQLite form 10](../../src/causeway/stores/_sql.py). The
+[evidence reader](../../src/causeway/cli/reading.py) also recognises
+forms 7, 8 and 9. That does not make them writable by this release.
 
-1. Stop taking new work. With the Causeway that made the file, settle or
-   cancel open work. Check uncertain deliveries with the system that sent
-   them. Do this for every app and tenant that shares the file.
-2. Export the evidence with that Causeway. Check it against the last anchor.
-   Stop the workers and scheduled jobs. Keep the old file, its logs, keys
-   and the old Causeway so you can still look things up. Follow your
-   retention rules for the file and its [backups](operate-and-handle-incidents.md#back-up-and-restore).
-3. Start the new Causeway on a new file. **Spending totals start at zero.**
-   Wait out the longest limit window since the last old payment, or lower
-   the limits for the first days to allow for spending still in that window.
-4. **Address warnings and earlier noes start empty.** The new store has no
-   history for separation of duties. Check the old file for refusals and
-   recent address changes. Check the subject, resource and any other
-   [declared parties](build-a-capability.md#which-values-need-protection)
-   with `names_party=True`. Keep anyone who requested or approved a change
-   out of the decision on that payment.
-5. **The new store forgets what was sent under each key.** Before sending
-   or reversing a payment, look it up in the old store. Check for a
-   previous reversal too. Reusing a key can send the payment again.
-
-**To go back**, stop the new workers. Use the old file with the old
-Causeway. Everything the new one did is missing there. Check the new
-store and the outside systems before retrying work or trusting a total.
+1. Stop new work for every app sharing the file. With the old version,
+   settle or cancel outstanding work. Confirm uncertain deliveries in
+   the outside system. Export evidence, check the anchor and stop workers
+   and scheduled jobs. Keep the old version, file, logs and keys under
+   your retention rules.
+2. Account for history absent from the new file. Spending totals start
+   empty. Wait out the longest limit window or reduce limits to allow
+   for recent payments. Check prior refusals, [address changes and parties](../how-it-works/parties.md)
+   and keep the people behind a change out of the payment decision.
+3. Look up prior payments and reversals before reusing any key. A new
+   store cannot recognise what the old one sent. To go back, stop the
+   new workers and account for their work before trusting the old file.
 
 ## What does not scale yet
 
-- The store is SQLite, which means one machine. [What breaks beyond that](../decisions/0018-one-machine.md).
-- Memory and the document search are simple versions that live in the process.
-- Checking the chain and the anchor reads all events. On a large store, do it on a copy or for an exported
-  file.
-- There is no screen for approvers. Build one in the tool that your people already use.
-  `platform.approvals.pending(reader=...)` lists the queue without its content. `platform.approvals.look(...)`
-  opens one packet. Both take the person who signed in, answer for that person's tenant only, and record who
-  read. **Your screen decides which roles may read**: the platform does not know who your auditors and
-  operators are. The same goes for `tally`, `platform.why` and `store.protected`. Never read packets from the
-  store, because that leaves no record.
+The [SQLite store](../../src/causeway/stores/sqlite.py) suits one machine.
+The live [note collection](../../src/causeway/knowledge/memory.py) and document
+index live in the process. Records of guarded writes can survive a restart. Measure delays
+with your workload. No production throughput has been established.
+
+Build a review screen. Use `platform.approvals.pending(reader=...)`
+to list the queue and `platform.approvals.look(...)` to open a packet.
+The [service](../../src/causeway/human/decisions.py) checks tenant
+and records reads. Your screen must decide which roles may read.
 
 [Operate the service](operate-and-handle-incidents.md) · [All pages](../index.md)

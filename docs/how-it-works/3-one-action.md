@@ -1,131 +1,168 @@
-# Level 3: one action, from proposal to receipt
+# One action, from proposal to receipt
+<a name="level-3-one-action-from-proposal-to-receipt"></a>
 
-![One action goes down through the entry steps, may wait for a person, and then goes through the commit steps to a receipt. Each step can stop it.](../charts/l3-one-action.svg)
+For evaluators and builders. How does a proposal reach a result?
 
-The names on the chart are the names in the code. There are
-<!-- fact:steps.entry.count -->19<!-- /fact --> steps on the way in and
-<!-- fact:steps.commit.count -->12<!-- /fact --> around the effect. [Each step in one
-line](../reference/guard-steps.md).
+A yes lets the guard check the refill again. The guard records a start
+before calling the handler, the function that changes the clinic record.
+
+![A new refill reaches a prescriber only after the guard checks authority, the order and model signals. A repeat can leave the sequence early.](../charts/l3-one-action.svg)
+
+A care coordinator asks for a refill of an existing prescription. The
+prescriber decides whether to approve the request. The clinic still
+has to check the order when it acts. This example runs against
+[synthetic clinic records](../../apps/patient_access/records.py).
 
 ## Before anyone votes
 
-The guard verifies the [delegation](delegation.md) and checks the stop switches.
-It can recognise an [exact repeat with tokens](../decisions/0015-tokens-and-a-mark-on-the-run.md#what-it-costs)
-before restoring values. For a new proposal it restores tokens and checks the arguments.
-Bindings tell it where to read the subject, resource, amount, currency and destination. A caller cannot give the guard one amount and the handler another.
+**Identify the request.** The agent supplies a tool name, arguments and
+a key to use again if the call repeats. The run supplies the
+[signed authority](delegation.md). A run groups work for one requester.
+The guard verifies the signature and scope, finds the tool and checks
+whether an operator has stopped work.
 
-After matching the subject, `resolve_statement` looks up any cited action. The guard then checks
-[what may leave](data.md), the key and whether this is a repeat. Some refusals happen before
-there is a stored proposal.
+For a new call it restores hidden values, validates the arguments and
+builds the [intent](contracts.md), the record of what the agent wants to
+do. The [refill declaration](../../apps/patient_access/capabilities.py)
+binds the patient, prescription and pharmacy to specific arguments.
+A different patient fails the subject check. The guard also checks what
+[data may leave](data.md).
 
-The guard checks the rules before asking for facts. For an argument with `resolves` it asks the
-named provider about each reference. An unresolved reference stops the request. If the facts
-already rule it out, the judge sees nothing.
+**Check for a repeat.** The guard can recognise an exact repeat
+with [tokens for hidden values](data.md) in the same run before restoring them. A held key with different arguments
+can stop here. A matching call may pick up a wait or return an earlier
+result. Only a new proposal needs a new action record.
 
-The [decision](decision.md) may call for a person. The packet shows the actual values, preview,
-number bounds, links, open outcomes for the subject, [earlier noes](states.md#after-a-person-says-no)
-and any emergency exceptions.
-The agent's note is separate.
+**Ask the clinic.** The [rules](../../apps/patient_access/policy.json)
+let a coordinator request a refill for treatment. The guard checks the rules
+before it asks for facts. Is the coordinator on the care team? Does the
+prescription still qualify? The [clinic provider](../../apps/patient_access/facts.py)
+answers from its records. If policy already refuses, the guard skips the judge.
 
-While an action waits its step can read and reply. It cannot queue or start
-another effect. A statement with a delivery callback has to wait too.
+For this write, a [judge](judgment.md) scores the risk of hidden
+instructions and disclosure. The example uses an offline judge.
+The guard applies the [decision](decision.md),
+checks the run and limits, then saves a packet for a prescriber.
+The packet shows the patient, drug, dose and refills left.
+`ApprovalRequired` means the action is waiting. A refusal and an
+expired request have [different histories](states.md#after-a-person-says-no).
 
 ## What happens after a yes
 
-| Point | What the guard checks |
-|---|---|
-| Resume | The envelope was valid at proposal time. The capability version and build still match |
-| Votes | Enough current votes, no conflict, the same action and the same release or preview |
-| Fresh decision | Resolve statements again, fetch facts again and apply current policy. Reuse the earlier judge signals |
-| Credential | Check audience, environment, resource, key, invocation scope, allowed fields and expiry within 15 minutes |
-| Start transaction | Check the run, open payments, later undo, switches, conflicts, limits, votes, build and expiry of facts, grant and any waiver. Spend approval and record `started` |
-| Handler | Call the other system. For a list, check for a stop and use a separate grant and key per item |
-| Result | `check_result` compares record ids. Verify the effect, restrict the output and record the outcome |
+![The guard obtains a grant before the store spends approval. The handler works outside that transaction, so a lost reply can leave the refill in doubt.](../charts/commit-action.svg)
 
-Only the start is atomic. The remote call can succeed while its reply is lost.
-[Crash and recovery](crash-and-recovery.md) shows why that needs a separate state.
+While this step waits, it can still read or return a reply locally.
+A new write or [statement with delivery](../../src/causeway/sdk/speech.py)
+must wait.
+A vote alone sends nothing. Repeat the call in the same run with the
+same key and arguments. [The run](../../src/causeway/sdk/run.py)
+recognises the pending call. The guard resumes the stored action.
+
+- **Before the start**, it checks for a stop and verifies the original
+  authority. It compares the build, checks the [votes and preview](approvals.md)
+  and looks for conflicts.
+  It reads facts again, applies policy with the earlier signals and
+  checks the switches. A credential broker issues a short-lived grant
+  to use this tool on this prescription.
+- **At the start**, the [store](../../src/causeway/stores/_sql.py)
+  checks the run, votes, limits and deadlines under lock. It spends
+  approval and records `started` in one transaction. A stop recorded
+  while the broker was working can still win.
+- **After the start**, the guard checks grant expiry once more.
+  The [handler](../../apps/patient_access/capabilities.py)
+  compares the order with the approved preview and checks that it still
+  qualifies. It subtracts one refill and records the request by key.
+  The verifier checks that the key is present. The guard filters the
+  output and saves the outcome.
+
+If the order has changed, this handler can report `NotExecuted` before
+it writes. If it writes and the reply is lost, the caller may have no
+receipt. **Check the external record before doing anything more.**
+A failed verification also needs [investigation](crash-and-recovery.md).
+
+The [guard reference](../reference/guard-steps.md) lists the
+<!-- fact:steps.entry.count -->19<!-- /fact --> entry steps and
+<!-- fact:steps.commit.count -->12<!-- /fact --> commit steps, including
+checks for [lists](lists.md) and statements.
 
 ## Words to a person
 
-| Route | Where the words come from |
-|---|---|
-| `run.say` | A registered statement, either fixed or about one stored action |
-| `run.quote` | One current, reviewed public passage for this tenant or shared with all tenants |
-| A message capability | Text for a person, normally reviewed on each call |
-
-A domain rule must allow the compiled capability. For a statement about an action, the tenant,
-subject, capability and [outcome](states.md) must match. A read more than five minutes old is
-too old. A completed effect needs a verified receipt.
-
-The agent supplies no slot values. The source binds the resource, amount
-and currency. They must fit the run. A confirmation spends no money.
-The proposed list gives the number requested. Only a receipt can say how
-many finished. A named output needs a matching pattern and a done result.
-Check [what an undo changes](states.md#what-an-undo-changes) before citing the action.
-
-The guard checks permission to return `text` before delivery. The preview
-and sender get the rendered words. Show `Said.text` to the intended reader.
-A repeat may confirm delivery with the words withheld. Give the agent
-`Said.for_agent` so protected slots stay masked.
-
-An explicit `Statement.approval` asks for review. An inherited approval names who can vote if
-needed. With no delivery callback, success means the words were returned. With one, the built-in
-check requires an external reference. Neither proves a person read the message.
-
-A quotation goes to the reply channel. The citation must identify one unlabelled public passage
-with a current `reviewed_until` date. It must fit the purpose and have no subject, resource or
-entitlement restriction. A review date cannot establish that the passage is true.
+The verifier finds the request key. The sample saves the prescription id,
+without contacting a pharmacy. It proves neither delivery to the pharmacy
+nor dispensing. A registered statement can say exactly what
+the record supports. Sending it to the portal is another action.
+[How to choose the words](../guides/say-something-to-a-customer.md)
 
 ## Follow a refill request
 
-The sample clinic's `waits` helper proposes the action and catches the request for approval.
-Its `decide` helper opens the packet and casts a vote. A coordinator can then report a request
-to the pharmacy. There is no evidence of dispensing.
+The [clinic helpers](../../apps/patient_access/scenarios.py) catch the
+pause, open the packet and cast the vote. Try this from the checkout.
 
 ```python run
 from apps.patient_access.app import COORDINATOR, PHYSICIAN, REFILL
 from apps.patient_access.scenarios import Clinic
+from causeway.errors import PolicyDenied
 
 clinic = Clinic()
 run = clinic.run(COORDINATOR, "treatment", "PT-1001")
 ask = {"patient_id": "PT-1001", "prescription_id": "RX-3001", "pharmacy": "pharmacy-harbor"}
 pause = clinic.waits(run, REFILL, ask, "refill-1")
-print(run.report().lines[0].outcome)
+print(run.report().lines[0].outcome, len(clinic.records.refills))
 clinic.decide(pause.approval_id, PHYSICIAN)
+print("After the vote", len(clinic.records.refills))
 receipt = run.act(REFILL, ask, key="refill-1")
+print("After resume", len(clinic.records.refills), receipt.verified)
 print(run.say("refill_asked", action=receipt.action_id, channel="patient-portal").text)
 print([line.outcome.value for line in run.report().lines])
+
+try:
+    run.act(REFILL, ask | {"patient_id": "PT-1002"}, key="refill-2")
+except PolicyDenied as refusal:
+    print("Different patient", refusal.public_code, len(clinic.records.refills))
+else:
+    raise AssertionError("the run is for one patient")
 ```
 
 ```text output
-waiting
+waiting 0
+After the vote 0
+After resume 1 True
 Refill asked for.
 ['done', 'done']
+Different patient not_permitted 1
 ```
 
-The report has two lines because sending the confirmation was itself an action. `run.report()`
-takes no text. It uses each proposal's stored summary and version. A recorded policy
-or delegation refusal before proposal gets a line without the submitted values.
-Look in the [evidence](evidence.md) for the reason.
+The [report](reports.md) shows the refill request and its confirmation
+separately. A portal delivery cannot tell you who read it. The last
+request changes the patient. The run still covers only the original
+patient, so the clinic records no second refill.
 
 ## What the agent is told
 
-| Code | Meaning |
+The [tool adapter](../../src/causeway/adapters/tools.py) gives short
+answers. An uncertain write needs special care.
+
+| Code | What to do |
 |---|---|
-| `not_permitted` | Stop. If the tool says the request is stale, follow its instructions for a new request |
-| `denied` | A person said no. Do not ask again. Tell the person you work for |
-| `invalid_request` | Check the arguments against the tool's schema |
-| `token_expired` | The tool adapter could not restore a token. Read the record again, then make the same call |
-| `needs_approval` | A person has to decide. Nothing has happened yet |
-| `limit_reached` | Too much or too often in this period |
-| `unavailable` | A system could not answer. Later may work |
-| `duplicate` | A request already holds this key |
-| `outcome_unknown` | Tool status `unknown`. It may have happened. A person has to find out |
+| `not_permitted` | Stop. Follow any specific instruction about a stale request. |
+| `denied` | A person refused. Tell the requester. |
+| `invalid_request` | Check the arguments and the tool schema. |
+| `token_expired` | Read the record again and repeat with the new token. |
+| `needs_approval` | Wait for a reviewer. |
+| `limit_reached` | Check the limit or run budget. |
+| `unavailable` | Check the system and the action record before retrying. |
+| `duplicate` | Check the original action id. No second effect ran. [Another run](../../tests/test_guard_failures.py) gets no output from the first. |
+| `outcome_unknown` | The adapter says `unknown`. Stop and investigate. |
 
-For `token_expired`, `run.act` raises `PolicyDenied` with that `reason_code` and
-`invalid_request` as the public code. A workflow stays `blocked` and can resume.
+The reply status can differ from the [stored state](states.md). A call
+still in progress can give `outcome_unknown`. A person can confirm delivery
+of a single action and get `done` with `verified=False` or `None`.
+Check `verified` and `next` before claiming success. For `part_done`,
+report the counts and stop.
 
-A more precise refusal can disclose private information. `platform.why` gives the recorded reason
-to a reader who supplies a reason for looking. That look is recorded too.
+For an expired token, `run.act` raises `PolicyDenied` with the specific
+reason and public code `invalid_request`. A [workflow](runtime.md)
+can resume from `blocked`. An authorised operator can look up a recorded
+reason with [Platform.why](contracts.md#who-may-read-the-reason).
 
-[The parts](2-the-parts.md) · [States and keys](states.md) · [The ten rules](what-cannot-go-wrong.md)
+[All pages](../index.md) · [The parts](2-the-parts.md) · [States and keys](states.md) · [The ten rules](what-cannot-go-wrong.md)

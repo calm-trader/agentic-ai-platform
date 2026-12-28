@@ -1,42 +1,56 @@
-# Level 0: the idea
+# The idea
+<a name="level-0-the-idea"></a>
 
-![Four inputs go into the guard: a proposal from the agent, a signal from a second model, a fact from your records, and an approval from a person. The guard allows, waits or refuses.](../charts/l0-idea.svg)
+For engineering leads evaluating an agent. Where does a suggestion become
+an authorised request to act?
 
-An agent can ask for a refund. It cannot supply the decision that lets the refund go through.
-Causeway puts a piece of ordinary Python code, the **guard**, between the request and the system
-that moves the money.
+![An agent supplies a name and arguments. The guard derives a typed request and checks permission. Only after a recorded start does the handler get that request and a grant.](../charts/proposal-boundary.svg)
+
+The **guard** is the code that decides whether the work can start.
+A vote alone moves no money. A [**grant**](../../src/causeway/gateway/credentials.py)
+is short-lived permission for this one action. After recording the start,
+the guard passes the request and grant to the **handler**, your code
+that asks the shop to issue the refund.
+
+In the [sample shop](../../src/causeway/templates/general/test_app.py), the desk
+refunds 25 dollars on an order worth 40. A second approved refund of 25
+fails. Only the [shop](../../src/causeway/templates/general/facts.py) can check
+the remaining balance and change it in one operation.
 
 ## One request, four kinds of input
 
-| Input | Where it comes from | What it can establish |
-|---|---|---|
-| Proposal | The agent | Which order, how much and in which currency |
-| Fact | Your records | Whether this order exists and what can still be refunded |
-| Signal | A judge model | A warning that can stop the request or send it for review |
-| Approval | Another person | Agreement to this action under this build, once |
+![The agent proposes. Records, judge and reviewer supply different inputs when needed. The guard can refuse, wait or record a start. A start leaves the result open.](../charts/l0-idea.svg)
 
-The application declares what each tool touches. A refund touches money. That sets a minimum
-risk tier, requires a total over time and normally puts a person between the request and the payment.
-Calling the tool “update order” changes none of those rules.
+- **Proposal.** The [tool adapter](../../src/causeway/adapters/tools.py) takes a name
+  and arguments. The application declares which argument is the amount.
+  The [review packet](../../src/causeway/human/decisions.py) shows that amount. Treat any amount in the agent’s note as a claim.
+- **Fact.** The guard asks a [provider](../../src/causeway/gateway/facts.py)
+  about the record. Here it checks the return window. Without a required yes, the request cannot start.
+- **Signal.** A [judge](judgment.md) can raise a concern. A favourable score
+  cannot replace a missing fact. A plain read without a destination can skip the judge.
+- **Approval.** A reviewer sees this request and its supporting facts together.
+  The guard [checks again](approvals.md) after the wait. Even an approved
+  payment can exceed the remaining limit by then.
 
-A policy must allow the request. The guard gets the facts itself. If the required answer is missing,
-a confident model cannot fill the gap. A written [exception to review](decision.md#when-a-person-decides)
-still needs a fact that covers the amount for an unattended payment.
+The [start transaction](../../src/causeway/stores/_sql.py) checks the configured
+spending limits, spends any required approval and records the start
+together. The shop’s own balance check still has to follow.
 
 ## What can the agent tell the customer?
 
-“Your refund is waiting for approval” and “Your refund went through” describe different records.
-The application can register both statements. The agent chooses one and cites an action. The guard
-checks the outcome and fills in the amount. A completed payment needs a verified receipt.
-
-If the payment system lost the reply, the honest answer is **unknown**. The guard holds the key
-so a repeat cannot pay again. A reconciler asks the system what happened. If a list stopped
-part way, the receipt says how far it got.
+If the reply is lost, the payment might have landed. Keep the request key and
+[look up the result](crash-and-recovery.md). Tie the [confirmation](../guides/say-something-to-a-customer.md) to that
+refund and its successful outcome. Then [Causeway checks verification](../../src/causeway/sdk/speech.py)
+before returning the words. It cannot tell if a fixed sentence makes a
+false promise.
+A [run report](reports.md) can also show a later undo.
 
 ## Where the promise ends
 
-The guard knows what the application declares. It cannot tell that a tool described as a read
-actually sends money. Python code can call a payment system or display a model's words directly.
-[The ten rules](what-cannot-go-wrong.md) separate what the guard refuses from what a review might find.
+Causeway has never run in production. Someone must compare the declaration
+with the handler. If a tool described as a search sends money, the guard
+applies the wrong rules. Review
+[what each check can stop](what-cannot-go-wrong.md) before giving the
+application access to records.
 
 [All pages](../index.md) · [Next, who talks to whom](1-who-talks-to-whom.md)

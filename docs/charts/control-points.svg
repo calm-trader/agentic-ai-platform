@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="842" viewBox="0 0 720 842" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Where can one refund go wrong?</title>
+<desc>Follow a refund from writing the tool to checking the shop record. Each side path shows a different mistake. A failed check stops confirmation but cannot reverse the payment.</desc>
+<rect x="1" y="1" width="718" height="840" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 772h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M354.0 121.0L397.0 121.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="404.0,121.0 394.0,116.5 394.0,125.5" fill="#b3261e"/>
+<path data-arrow="1" d="M190.0 178.0L190.0 199.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="190.0,206.0 194.5,196.0 185.5,196.0" fill="#1f2328"/>
+<path data-arrow="1" d="M354.0 263.0L397.0 263.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="404.0,263.0 394.0,258.5 394.0,267.5" fill="#b3261e"/>
+<path data-arrow="1" d="M190.0 320.0L190.0 341.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="190.0,348.0 194.5,338.0 185.5,338.0" fill="#1f2328"/>
+<path data-arrow="1" d="M354.0 405.0L397.0 405.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="404.0,405.0 394.0,400.5 394.0,409.5" fill="#b3261e"/>
+<path data-arrow="1" d="M190.0 462.0L190.0 483.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="190.0,490.0 194.5,480.0 185.5,480.0" fill="#1f2328"/>
+<path data-arrow="1" d="M354.0 547.0L397.0 547.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="404.0,547.0 394.0,542.5 394.0,551.5" fill="#b3261e"/>
+<path data-arrow="1" d="M190.0 604.0L190.0 625.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="190.0,632.0 194.5,622.0 185.5,622.0" fill="#1f2328"/>
+<path data-arrow="1" d="M354.0 689.0L397.0 689.0" fill="none" stroke="#3d444d" stroke-width="2.2" stroke-linejoin="round"/><polygon points="404.0,689.0 394.0,684.5 394.0,693.5" fill="#3d444d"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Where can one refund go wrong?</text>
+<g data-shape="28,66,324,110" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="66" width="324" height="110" rx="4"/><rect x="28" y="66" width="7" height="110" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="106.78" font-size="16" fill="#1f2328" data-in="28,66,324,110" font-weight="650">Written</text>
+<text x="46" y="126.6" font-size="15" fill="#1f2328" data-in="28,66,324,110">The tool takes an amount. Policy</text>
+<text x="46" y="146.1" font-size="15" fill="#1f2328" data-in="28,66,324,110">reads that same argument.</text>
+<g data-shape="406,66,286,110" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="418,66 680,66 692,78 692,164 680,176 418,176 406,164 406,78"/></g>
+<text x="549" y="106.78" font-size="16" fill="#1f2328" data-in="406,66,286,110" font-weight="650" text-anchor="middle">Two amounts</text>
+<text x="549" y="126.6" font-size="15" fill="#1f2328" data-in="406,66,286,110" text-anchor="middle">There is no second</text>
+<text x="549" y="146.1" font-size="15" fill="#1f2328" data-in="406,66,286,110" text-anchor="middle">amount to give policy.</text>
+<g data-shape="28,208,324,110" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="208" width="324" height="110" rx="4"/><rect x="28" y="208" width="7" height="110" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="248.78" font-size="16" fill="#1f2328" data-in="28,208,324,110" font-weight="650">Registered</text>
+<text x="46" y="268.6" font-size="15" fill="#1f2328" data-in="28,208,324,110">The tool declares MONEY.</text>
+<text x="46" y="288.1" font-size="15" fill="#1f2328" data-in="28,208,324,110">The minimum tier is R3.</text>
+<g data-shape="406,208,286,110" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="418,208 680,208 692,220 692,306 680,318 418,318 406,306 406,220"/></g>
+<text x="549" y="258.53" font-size="16" fill="#1f2328" data-in="406,208,286,110" font-weight="650" text-anchor="middle">Risk set too low</text>
+<text x="549" y="278.35" font-size="15" fill="#1f2328" data-in="406,208,286,110" text-anchor="middle">Registration rejects a lower tier.</text>
+<g data-shape="28,350,324,110" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="350" width="324" height="110" rx="4"/><rect x="28" y="350" width="7" height="110" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="390.78" font-size="16" fill="#1f2328" data-in="28,350,324,110" font-weight="650">Started up</text>
+<text x="46" y="410.6" font-size="15" fill="#1f2328" data-in="28,350,324,110">In production mode the app</text>
+<text x="46" y="430.1" font-size="15" fill="#1f2328" data-in="28,350,324,110">needs proof for its build.</text>
+<g data-shape="406,350,286,110" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="418,350 680,350 692,362 692,448 680,460 418,460 406,448 406,362"/></g>
+<text x="549" y="400.53" font-size="16" fill="#1f2328" data-in="406,350,286,110" font-weight="650" text-anchor="middle">Proof lists different files</text>
+<text x="549" y="420.35" font-size="15" fill="#1f2328" data-in="406,350,286,110" text-anchor="middle">The service refuses to start.</text>
+<g data-shape="28,492,324,110" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="492" width="324" height="110" rx="4"/><rect x="28" y="492" width="7" height="110" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="523.03" font-size="16" fill="#1f2328" data-in="28,492,324,110" font-weight="650">Before the call</text>
+<text x="46" y="542.85" font-size="15" fill="#1f2328" data-in="28,492,324,110">Ask for 25 USD on ORD-1001.</text>
+<text x="46" y="562.35" font-size="15" fill="#1f2328" data-in="28,492,324,110">Check the vote and the order</text>
+<text x="46" y="581.85" font-size="15" fill="#1f2328" data-in="28,492,324,110">again before recording the start.</text>
+<g data-shape="406,492,286,110" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="418,492 680,492 692,504 692,590 680,602 418,602 406,590 406,504"/></g>
+<text x="549" y="532.78" font-size="16" fill="#1f2328" data-in="406,492,286,110" font-weight="650" text-anchor="middle">Return window closed</text>
+<text x="549" y="552.6" font-size="15" fill="#1f2328" data-in="406,492,286,110" text-anchor="middle">If the recheck finds it closed,</text>
+<text x="549" y="572.1" font-size="15" fill="#1f2328" data-in="406,492,286,110" text-anchor="middle">the handler never runs.</text>
+<g data-shape="28,634,324,110" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="634" width="324" height="110" rx="4"/><rect x="28" y="634" width="7" height="110" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="665.03" font-size="16" fill="#1f2328" data-in="28,634,324,110" font-weight="650">After the call</text>
+<text x="46" y="684.85" font-size="15" fill="#1f2328" data-in="28,634,324,110">The shop records the refund.</text>
+<text x="46" y="704.35" font-size="15" fill="#1f2328" data-in="28,634,324,110">The verifier looks up the key and</text>
+<text x="46" y="723.85" font-size="15" fill="#1f2328" data-in="28,634,324,110">compares order and amount.</text>
+<g data-shape="406,634,286,110" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M406 634h272l14 14v96h-286z"/><path d="M678 634v14h14" fill="none"/></g>
+<text x="549" y="674.78" font-size="16" fill="#1f2328" data-in="406,634,286,110" font-weight="650" text-anchor="middle">Wrong amount on file</text>
+<text x="549" y="694.6" font-size="15" fill="#1f2328" data-in="406,634,286,110" text-anchor="middle">The result is unverified. Withhold</text>
+<text x="549" y="714.1" font-size="15" fill="#1f2328" data-in="406,634,286,110" text-anchor="middle">confirmation and investigate.</text>
+<text x="28" y="800" font-size="16" fill="#1f2328" font-weight="650">Follow the left path down. Each turn to the right shows a</text>
+<text x="28" y="821" font-size="16" fill="#1f2328" font-weight="650">separate mistake. A failed check cannot reverse a payment.</text>
+</svg>

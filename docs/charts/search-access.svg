@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="729" viewBox="0 0 720 729" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Which pages can reach the matcher?</title>
+<desc>Other tenants and withdrawals drop out first. Only permitted pages are scored. An optional count of excluded local pages is independent of the search words.</desc>
+<rect x="1" y="1" width="718" height="727" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 680h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M178.0 144.0L178.0 169.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="178.0,176.0 182.5,166.0 173.5,166.0" fill="#1f2328"/>
+<path data-arrow="1" d="M330.0 221.0L383.0 221.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="390.0,221.0 380.0,216.5 380.0,225.5" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 266.0L178.0 291.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="178.0,298.0 182.5,288.0 173.5,288.0" fill="#1f2328"/>
+<path data-arrow="1" d="M330.0 356.0L383.0 356.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="390.0,356.0 380.0,351.5 380.0,360.5" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 414.0L178.0 439.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="178.0,446.0 182.5,436.0 173.5,436.0" fill="#1f2328"/>
+<path data-arrow="1" d="M390.0 490.0L337.0 490.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="330.0,490.0 340.0,494.5 340.0,485.5" fill="#1f2328"/>
+<path data-arrow="1" d="M178.0 534.0L178.0 559.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="178.0,566.0 182.5,556.0 173.5,556.0" fill="#1f2328"/>
+<path data-arrow="1" d="M330.0 612.0L383.0 612.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="390.0,612.0 380.0,607.5 380.0,616.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Which pages can reach the matcher?</text>
+<g data-shape="28,68,300,74" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 68h286l14 14v60h-300z"/><path d="M314 68v14h14" fill="none"/></g>
+<text x="178" y="100.53" font-size="16" fill="#1f2328" data-in="28,68,300,74" font-weight="650" text-anchor="middle">Loaded pages</text>
+<text x="178" y="120.35" font-size="15" fill="#1f2328" data-in="28,68,300,74" text-anchor="middle">Text and source details</text>
+<g data-shape="28,178,300,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="178" width="300" height="86" rx="4"/><rect x="28" y="178" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="206.78" font-size="16" fill="#1f2328" data-in="28,178,300,86" font-weight="650">In scope here?</text>
+<text x="46" y="226.6" font-size="15" fill="#1f2328" data-in="28,178,300,86">This tenant or shared</text>
+<text x="46" y="246.1" font-size="15" fill="#1f2328" data-in="28,178,300,86">(*), still in use here</text>
+<g data-shape="392,178,300,86" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M392 178h286l14 14v72h-300z"/><path d="M678 178v14h14" fill="none"/></g>
+<text x="542" y="216.53" font-size="16" fill="#1f2328" data-in="392,178,300,86" font-weight="650" text-anchor="middle">Outside or withdrawn</text>
+<text x="542" y="236.35" font-size="15" fill="#1f2328" data-in="392,178,300,86" text-anchor="middle">Never scored or counted</text>
+<g data-shape="28,300,300,112" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="300" width="300" height="112" rx="4"/><rect x="28" y="300" width="7" height="112" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="332.03" font-size="16" fill="#1f2328" data-in="28,300,300,112" font-weight="650">May this run read it?</text>
+<text x="46" y="351.85" font-size="15" fill="#1f2328" data-in="28,300,300,112">All rights, purpose, subject,</text>
+<text x="46" y="371.35" font-size="15" fill="#1f2328" data-in="28,300,300,112">resource, label and class</text>
+<text x="46" y="390.85" font-size="15" fill="#1f2328" data-in="28,300,300,112">must fit the run and reader.</text>
+<g data-shape="392,300,300,112" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M392 300h286l14 14v98h-300z"/><path d="M678 300v14h14" fill="none"/></g>
+<text x="542" y="332.03" font-size="16" fill="#1f2328" data-in="392,300,300,112" font-weight="650" text-anchor="middle">No access</text>
+<text x="542" y="351.85" font-size="15" fill="#1f2328" data-in="392,300,300,112" text-anchor="middle">Only local pages whose</text>
+<text x="542" y="371.35" font-size="15" fill="#1f2328" data-in="392,300,300,112" text-anchor="middle">existence may be disclosed</text>
+<text x="542" y="390.85" font-size="15" fill="#1f2328" data-in="392,300,300,112" text-anchor="middle">can add to the optional count.</text>
+<g data-shape="28,448,300,84" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="448" width="300" height="84" rx="4"/><rect x="28" y="448" width="7" height="84" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="485.53" font-size="16" fill="#1f2328" data-in="28,448,300,84" font-weight="650">Score permitted pages</text>
+<text x="46" y="505.35" font-size="15" fill="#1f2328" data-in="28,448,300,84">Keep matches up to the limit.</text>
+<g data-shape="392,448,300,84" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M392 448h286l14 14v70h-300z"/><path d="M678 448v14h14" fill="none"/></g>
+<text x="542" y="485.53" font-size="16" fill="#1f2328" data-in="392,448,300,84" font-weight="650" text-anchor="middle">Search words</text>
+<text x="542" y="505.35" font-size="15" fill="#1f2328" data-in="392,448,300,84" text-anchor="middle">Used only for scoring here</text>
+<g data-shape="28,568,300,88" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="568" width="300" height="88" rx="4"/><rect x="28" y="568" width="7" height="88" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="597.78" font-size="16" fill="#1f2328" data-in="28,568,300,88" font-weight="650">Charge for matches</text>
+<text x="46" y="617.6" font-size="15" fill="#1f2328" data-in="28,568,300,88">Over budget? Raise an error.</text>
+<text x="46" y="637.1" font-size="15" fill="#1f2328" data-in="28,568,300,88">Otherwise mark the run.</text>
+<g data-shape="392,568,300,88" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M392 568h286l14 14v74h-300z"/><path d="M678 568v14h14" fill="none"/></g>
+<text x="542" y="597.78" font-size="16" fill="#1f2328" data-in="392,568,300,88" font-weight="650" text-anchor="middle">Successful read</text>
+<text x="542" y="617.6" font-size="15" fill="#1f2328" data-in="392,568,300,88" text-anchor="middle">Text and citations for</text>
+<text x="542" y="637.1" font-size="15" fill="#1f2328" data-in="392,568,300,88" text-anchor="middle">the returned pages</text>
+<text x="28" y="708" font-size="16" fill="#1f2328" font-weight="650">A different query can change the matches without changing the withheld count.</text>
+</svg>

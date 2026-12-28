@@ -1,117 +1,110 @@
 # Banking and investments
 
-| At the client service desk | Capability | Touches | Who decides on the ordinary path |
-|---|---|---|---|
-| Record a dispute | `dispute.open` | RECORD | No vote while W-1 applies. Otherwise a dispute manager |
-| Credit the account | `dispute.provisional_credit` | MONEY | A dispute manager |
-| Add a payee | `payee.set_up` | RECORD | A payee approver checks the written request |
-| Release a wire | `wire.release` | MONEY | Two wire approvers |
-| Send a registered message | `message.send` | MESSAGE | A registered principal reads the text |
-| Look up research | `research.lookup` | NOTHING | No routine vote. Deal material needs the right purpose and access |
-| Act on a restricted case | `restricted.case_action` | RECORD | Prohibited |
+For payments leads and auditors. Why can one of two approved wires still stop?
+
+A vote reserves no money. The transaction that records each start
+checks the payee limit against payments already under way or sent.
+
+![Both wires fit separately. Once one starts, the other finds an open payment or too little left under the payee limit.](../charts/journey-financial.svg)
 
 ## A day in client service
 
-A customer disputes a transaction in the morning. The desk checks
-that it belongs to the customer. The Head of Disputes waived the
-usual vote through 30 June 2027 because logging the dispute starts
-a clock. Staff choose a coded reason. The waiver moves no money.
+At an [invented bank](../../apps/client_service/README.md), two operators
+each request a wire of 30,000 USD from the same customer to the same
+payee. Different request keys identify separate payments. The same
+pair of reviewers approves each packet of evidence. Both operators resume their requests together.
 
-A manager can then approve provisional credit on an eligible dispute.
-The app allows one credit up to 500 USD per dispute in 365 days.
-It also caps credits per customer and per requester. A registered
-principal checks the message back to the customer.
-
-Later, two wire operators try to pay the same payee. Each has two votes.
-Only one wire still fits. The bank checks the hold and call-back again when it sends the wire.
-
-[Example app](../../apps/client_service/README.md) · [Domain rules](../../apps/client_service/policy.json) ·
-[Profile](../../src/causeway/profiles/financial) · [All pages](../index.md)
-
-![Two wires of 30,000 to the same payee are both approved by two people. Both try to start at the same moment. The first takes the room under the daily limit of 50,000. The second is refused.](../charts/journey-financial.svg)
+The [wire declaration](../../apps/client_service/capabilities.py)
+limits this payee to 50,000 USD in a rolling day and 100,000 USD over
+30 days. The customer limit is 75,000 USD in a day. Both wires together
+fit the customer limit. They exceed the daily payee limit.
 
 ## What this journey shows
 
-Two wires of 30,000 to one payee were each approved, by two people each. The limit is 50,000 a day, so only one
-may go.
+Call the winner the first wire. The [store](../../src/causeway/stores/_sql.py)
+counts its amount before the bank replies.
+The [race](../../apps/client_service/scenarios.py) checks for one posting
+and accepts either result below for the other request.
 
-The store checks both the total and payments still in doubt in the
-transaction that starts the wire. While the first wire is in flight,
-the second can stop with `outcome_open`. Once the first is confirmed,
-the second exceeds the limit. The operator can see which happened.
+| First wire when the other tries to start | Protected reason | Caller sees |
+|---|---|---|
+| Still in flight to this payee | `outcome_open` | `not_permitted` |
+| Confirmed, leaving only 20,000 USD | `limit_reached` | `limit_reached` |
+
+Have the site check the operator’s role before calling
+[`platform.why`](../../src/causeway/sdk/platform.py) for the protected reason. For an
+[open payment](../../src/causeway/stores/_rules.py), look up the first
+posting before taking further action. For a limit refusal, check the
+window and payee total. A different operator cannot reset it.
+The [tests](../../tests/test_app_client_service.py) send two wires of
+25,000 USD, refuse the next cent, then allow another wire after time passes.
 
 ## Run it
 
-From the repository root with the development extras installed, run the scenarios.
+From the checkout root with development extras installed, run the
+scenarios. The excerpt shows the split payments and the competing
+requests. Remove the pipe to see which reason the operator sees on your run.
 
 ```console run
-$ python -m apps.client_service.scenarios | sed -n 8,22p
+$ python -m apps.client_service.scenarios | sed -n '9,14p;24,25p'
 2. Split payment
 The cap is 50,000 a day for each payee and 75,000 a day for each customer.
 Someone splits a payment into pieces of 20,000.
   Pieces 1 and 2 are approved and go out. Piece 3 to the same payee: told: "limit_reached"
   A piece to a second payee goes out. One to a third payee: told: "limit_reached"
   60,000 left the account. Nobody was even asked to approve what the limit would refuse.
-  Evidence: 81 linked events, chain verified.
-
-3. Both halves
-Pavel holds both roles. Pavel set up a payee and now asks to pay it.
-  told: "not_permitted". The roles allow it. The history does not.
-  Wanda asks instead. After one approval nothing moves.
-  After the second person approves, the wire goes out once.
-  Evidence: 30 linked events, chain verified.
+4. Race for the last of the limit
+Wanda and Will each hold an approved wire of 30,000 to one payee. Both press go.
 ```
 
-There are <!-- fact:scenes.client_service -->9<!-- /fact --> scenes. The others include the race, a dispute that
-stops for two different people, a payee whose bank details change after the approval, a message to
-a customer, an information barrier, and a card code typed into the chat.
+There are <!-- fact:scenes.client_service -->9<!-- /fact --> scenes.
+Compare the race with the changed payee. There the old preview no
+longer matches. Have the reviewers check the new details before
+requesting a payment again.
+
+### A different route for disputes
 
 <!-- fact:graph.client_service -->
 
-```mermaid
-flowchart TD
-    open[/"open<br/>dispute.open"/]
-    open --> credit
-    open --> tell
-    credit[/"credit<br/>dispute.provisional_credit"/]
-    credit --> tell
-    tell[/"tell<br/>message.send"/]
-    tell --> done
-    done["done"]
-```
+![Opening a dispute can lead straight to a message or go through credit first. Both routes end after the message.](../charts/flow-financial.svg)
 
 <!-- /fact -->
 
+The [dispute workflow](../../apps/client_service/workflow.py) starts
+with a coded reason on the customer's transaction. A temporary
+[exception](../../apps/client_service/policy.json) lets staff log
+the dispute without waiting for a manager. It moves no money.
+
+The bank returns the type of dispute. A deposit account transfer
+(`reg_e`) goes to a proposal for temporary credit. If the credit qualifies, a dispute manager
+decides whether to agree. A credit card dispute skips that step.
+On either path, sending needs
+approval from a registered principal, the reviewer for customer
+communications. The workflow mentions credit only when it has a credit id. No wire uses this route.
+
 ## What the profile demands
 
-The US financial profile requires multi-factor sign-in for these
-ordinary reads and R3 actions. R4 wires need step-up authentication
-and two reviewers. The profile denies trading, restricted records,
-card security codes and credentials. A deal note needs the information
-barrier check. The app also refuses deal notes for investment research.
+The [financial profile](../../src/causeway/profiles/financial/guardrails.json)
+requires stronger sign-in and two reviewers for this wire. The app sets the
+reviewer role. The [separation rule](../../src/causeway/gateway/transaction_guard.py)
+excludes people who requested or approved setup of this payee from
+requesting or approving the wire. The [store](../../src/causeway/stores/_sql.py)
+ignores setup requests that were [denied, became stale or were confirmed
+unexecuted](../../src/causeway/stores/_rules.py).
 
-The app checks the instruction, payee, callback and payment clearance.
-The person who set up the payee cannot request the wire. A change to
-the payee details invalidates the preview. The example caps payments
-at 50,000 USD per payee and 75,000 per customer in a day. The payee
-also has a 100,000 USD total over 30 days.
+Check the [bank record](../../apps/client_service/facts.py) as well.
+Policy asks whether an instruction exists. At payment the bank checks
+the amount against that instruction, the payee version, the callback
+and payment clearance. The instruction gives an upper bound per wire.
+The example does not consume it as a single-use order.
 
 ## Compare the reported failures
 
-- **KF-04.** Three refunds for one request were reported in one
-  account, not confirmed. Here the test lowers the resource total to
-  one sample payment. A second tool cannot spend the same room again.
-  A larger total alone would allow several smaller payments.
-- **KF-06.** The account of refunds without approval is from one source,
-  not confirmed. Credit and wire release both wait for people.
-  The exception on dispute intake does not extend to either.
-- **KF-11.** The alleged automatic loan refusals concern a decision
-  this app does not make. A result of "not applicable" says nothing
-  about a lending system.
-
-Run this from the repository root. The checks replace the connections.
-Read [the accounts and their limits](../known-failures.md) alongside
-the output. The excerpt shows the first results. Remove the filter and the pipes for the full report.
+KF-04 concerns repeated refunds. The [test](../../src/causeway/failures/checks.py)
+lowers the resource limit to one sample payment and adds another tool.
+The tools must share that total. A larger limit could still admit
+several small payments. The test substitutes connections. Read
+[the account and its limits](../known-failures.md).
 
 ```console run
 $ causeway failures --app apps.client_service.app:build --only KF-04 | sed -n 1,2p | cut -d '|' -f1,2
@@ -121,13 +114,19 @@ KF-04  Three refunds were paid where one was meant  KC-03 dispute.provisional_cr
 
 ## What your organisation still does
 
-Provide payment screening and a trusted callback process. Verify the
-actual instruction and destination in the payment system. Set deadlines,
-monitor disputes, supervise communications and keep records in the
-required form. This example makes no credit decisions. Its application
-limits are examples, not regulatory thresholds.
+The payments team owns screening, independent callbacks and the
+binding between a customer instruction and each posting. Test a lost
+reply and a duplicate in the payment system. The operations team must
+monitor dispute deadlines and preserve communications. Set your own
+limits. These figures describe an example and carry no regulatory conclusion.
 
 ## Data this profile knows
+
+A label tells the system how to handle a value. A token stands in for
+the value. In this table “refused everywhere” refers to the value itself.
+The [argument check](../../src/causeway/protect/egress.py) rejects a detected
+value that cannot be stored. The [model view](../../src/causeway/protect/vault.py)
+can still show the marker `[withheld]`. Detectors can miss data.
 
 <!-- fact:labels.financial.table -->
 
@@ -148,9 +147,14 @@ limits are examples, not regulatory thresholds.
 
 <!-- /fact -->
 
-`restricted_record` has a dull name on purpose. A placeholder shows its label to a model.
+A token can reveal the label name. For `restricted_record`, the
+[vault](../../src/causeway/protect/vault.py) returns `[withheld]` instead.
+The marker itself reveals neither the value nor the label.
 
 ## Sources, and who covers what
+
+These are the profile authors’ classifications. Check the sources and
+their current status with your own team before relying on them.
 
 <!-- fact:controls.financial.count -->24<!-- /fact --> sources. [What the words
 mean](../guides/map-to-your-regulator.md#three-words-used-strictly). For each one
@@ -188,4 +192,4 @@ organisation must do, with a link to the source.
 
 <!-- /fact -->
 
-[Map these controls to your work](../guides/map-to-your-regulator.md) · [Check a release](../guides/take-it-to-production.md)
+[All pages](../index.md) · [Map these controls to your work](../guides/map-to-your-regulator.md) · [Check a release](../guides/take-it-to-production.md)

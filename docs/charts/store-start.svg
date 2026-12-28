@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="751" viewBox="0 0 720 751" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Which tables point to an action?</title>
+<desc>Foreign keys point to actions, approvals and events. Code matches events to actions by action_id. Some events have no action.</desc>
+<rect x="1" y="1" width="718" height="749" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 702h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M72.0 202.0L72.0 257.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="72.0,264.0 76.5,254.0 67.5,254.0" fill="#1f2328"/>
+<path data-arrow="1" d="M288.0 202.0L288.0 257.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="288.0,264.0 292.5,254.0 283.5,254.0" fill="#1f2328"/>
+<path data-arrow="1" d="M520.0 202.0L520.0 257.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="520.0,264.0 524.5,254.0 515.5,254.0" fill="#1f2328"/>
+<path data-arrow="1" d="M74.0 428.0L74.0 362.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="74.0,355.0 69.5,365.0 78.5,365.0" fill="#1f2328"/>
+<path data-arrow="1" d="M434.0 428.0L434.0 362.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="434.0,355.0 429.5,365.0 438.5,365.0" fill="#1f2328"/>
+<path data-arrow="1" d="M74.0 594.0L74.0 530.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="74.0,523.0 69.5,533.0 78.5,533.0" fill="#1f2328"/>
+<path data-arrow="1" d="M434.0 594.0L434.0 530.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="434.0,523.0 429.5,533.0 438.5,533.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Which tables point to an action?</text>
+<text x="28" y="79" font-size="16" fill="#1f2328">Arrows point to the referenced row. Each table shows its primary key.</text>
+<g data-shape="28,98,200,104" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 106v88a100 8 0 0 0 200 0v-88a100 8 0 0 0 -200 0a100 8 0 0 0 200 0"/></g>
+<text x="128" y="153.53" font-size="16" fill="#1f2328" data-in="28,98,200,104" font-weight="650" text-anchor="middle">nonces</text>
+<text x="128" y="173.35" font-size="15" fill="#1f2328" data-in="28,98,200,104" text-anchor="middle">Key nonce</text>
+<text x="86" y="239" font-size="15" fill="#4b535d">action_id</text>
+<g data-shape="244,98,216,104" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M244 106v88a108 8 0 0 0 216 0v-88a108 8 0 0 0 -216 0a108 8 0 0 0 216 0"/></g>
+<text x="352" y="143.78" font-size="16" fill="#1f2328" data-in="244,98,216,104" font-weight="650" text-anchor="middle">former_keys</text>
+<text x="352" y="163.6" font-size="15" fill="#1f2328" data-in="244,98,216,104" text-anchor="middle">Key tag, capability,</text>
+<text x="352" y="183.1" font-size="15" fill="#1f2328" data-in="244,98,216,104" text-anchor="middle">action_id</text>
+<text x="302" y="239" font-size="15" fill="#4b535d">action_id</text>
+<g data-shape="476,98,200,104" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M476 106v88a100 8 0 0 0 200 0v-88a100 8 0 0 0 -200 0a100 8 0 0 0 200 0"/></g>
+<text x="576" y="153.53" font-size="16" fill="#1f2328" data-in="476,98,200,104" font-weight="650" text-anchor="middle">action_parties</text>
+<text x="576" y="173.35" font-size="15" fill="#1f2328" data-in="476,98,200,104" text-anchor="middle">No primary key</text>
+<text x="534" y="239" font-size="15" fill="#4b535d">action_id</text>
+<g data-shape="28,266,664,88" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 274v72a332 8 0 0 0 664 0v-72a332 8 0 0 0 -664 0a332 8 0 0 0 664 0"/></g>
+<text x="360" y="313.53" font-size="16" fill="#1f2328" data-in="28,266,664,88" font-weight="650" text-anchor="middle">actions</text>
+<text x="360" y="333.35" font-size="15" fill="#1f2328" data-in="28,266,664,88" text-anchor="middle">Key n. Unique action_id</text>
+<g data-shape="28,428,304,94" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 436v78a152 8 0 0 0 304 0v-78a152 8 0 0 0 -304 0a152 8 0 0 0 304 0"/></g>
+<text x="180" y="478.53" font-size="16" fill="#1f2328" data-in="28,428,304,94" font-weight="650" text-anchor="middle">approvals</text>
+<text x="180" y="498.35" font-size="15" fill="#1f2328" data-in="28,428,304,94" text-anchor="middle">Key n. Unique approval_id</text>
+<text x="90" y="397" font-size="15" fill="#4b535d">action_id</text>
+<g data-shape="388,428,304,94" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M388 436v78a152 8 0 0 0 304 0v-78a152 8 0 0 0 -304 0a152 8 0 0 0 304 0"/></g>
+<text x="540" y="478.53" font-size="16" fill="#1f2328" data-in="388,428,304,94" font-weight="650" text-anchor="middle">events</text>
+<text x="540" y="498.35" font-size="15" fill="#1f2328" data-in="388,428,304,94" text-anchor="middle">Key sequence. Unique protected_ref</text>
+<text x="450" y="397" font-size="15" fill="#4b535d">action_id by code only</text>
+<g data-shape="28,594,304,88" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 602v72a152 8 0 0 0 304 0v-72a152 8 0 0 0 -304 0a152 8 0 0 0 304 0"/></g>
+<text x="180" y="641.53" font-size="16" fill="#1f2328" data-in="28,594,304,88" font-weight="650" text-anchor="middle">votes</text>
+<text x="180" y="661.35" font-size="15" fill="#1f2328" data-in="28,594,304,88" text-anchor="middle">Key n</text>
+<text x="90" y="564" font-size="15" fill="#4b535d">approval_id</text>
+<g data-shape="388,594,304,88" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M388 602v72a152 8 0 0 0 304 0v-72a152 8 0 0 0 -304 0a152 8 0 0 0 304 0"/></g>
+<text x="540" y="641.53" font-size="16" fill="#1f2328" data-in="388,594,304,88" font-weight="650" text-anchor="middle">protected</text>
+<text x="540" y="661.35" font-size="15" fill="#1f2328" data-in="388,594,304,88" text-anchor="middle">Key ref</text>
+<text x="450" y="564" font-size="15" fill="#4b535d">ref to protected_ref</text>
+<text x="28" y="730" font-size="16" fill="#1f2328" font-weight="650">SQLite enforces each arrow except the one marked “by code only”.</text>
+</svg>

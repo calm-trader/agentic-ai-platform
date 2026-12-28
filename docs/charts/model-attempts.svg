@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="889" viewBox="0 0 720 889" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Who pays if the first model fails?</title>
+<desc>A completion times out. Both budgets keep the full charge. An explicit NotSent would release the tokens. The stand-in needs fresh checks and a new reservation.</desc>
+<rect x="1" y="1" width="718" height="887" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M133.333 120V824" stroke="#cfccc3" stroke-width="2"/>
+<path d="M360 120V824" stroke="#cfccc3" stroke-width="2"/>
+<path d="M586.667 120V824" stroke="#cfccc3" stroke-width="2"/>
+<path d="M28 840h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M360.0 266.0L140.3 266.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,266.0 143.4,270.5 143.4,261.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 311.0L579.7 311.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,311.0 576.6,306.5 576.6,315.5" fill="#1f2328"/>
+<path data-arrow="1" d="M586.7 356.0L367.0 356.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="360.0,356.0 370.0,360.5 370.0,351.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 420.0L140.3 420.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,420.0 143.4,424.5 143.4,415.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 652.0L140.3 652.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,652.0 143.4,656.5 143.4,647.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 697.0L579.7 697.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,697.0 576.6,692.5 576.6,701.5" fill="#1f2328"/>
+<path data-arrow="1" d="M586.7 742.0L367.0 742.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="360.0,742.0 370.0,746.5 370.0,737.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 806.0L140.3 806.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,806.0 143.4,810.5 143.4,801.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Who pays if the first model fails?</text>
+<g data-shape="26,66,214.667,54" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M26 74v38a107.333 8 0 0 0 214.667 0v-38a107.333 8 0 0 0 -214.667 0a107.333 8 0 0 0 214.667 0"/></g>
+<text x="133.333" y="106.28" font-size="16" fill="#1f2328" data-in="26,66,214.667,54" font-weight="650" text-anchor="middle">Run and UTC day</text>
+<g data-shape="252.667,66,214.667,54" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="252.667" y="66" width="214.667" height="54" rx="4"/><rect x="252.667" y="66" width="7" height="54" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="360" y="98.28" font-size="16" fill="#1f2328" data-in="252.667,66,214.667,54" font-weight="650" text-anchor="middle">Model gateway</text>
+<g data-shape="479.333,66,214.667,54" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="493.333,66 680,66 694,93 680,120 493.333,120 479.333,93"/></g>
+<text x="586.667" y="98.28" font-size="16" fill="#1f2328" data-in="479.333,66,214.667,54" font-weight="650" text-anchor="middle">Model clients</text>
+<g data-shape="190.333,148,339.333,60" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="190.333" y="148" width="339.333" height="60" rx="4"/><rect x="190.333" y="148" width="7" height="60" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="208.333" y="173.53" font-size="16" fill="#1f2328" data-in="190.333,148,339.333,60" font-weight="650">Check the first model</text>
+<text x="208.333" y="193.35" font-size="15" fill="#1f2328" data-in="190.333,148,339.333,60">Check clearance and limits. Mask the draft.</text>
+<text x="246.667" y="236" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Reserve for the first call.</text>
+<text x="246.667" y="255" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Record model.called.</text>
+<text x="473.333" y="300" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Send the masked request.</text>
+<text x="473.333" y="345" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Timeout</text>
+<text x="246.667" y="390" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Keep the full charge.</text>
+<text x="246.667" y="409" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Record model.refused.</text>
+<g data-shape="14,440,287.2,60" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M14 440h273.2l14 14v46h-287.2z"/><path d="M287.2 440v14h14" fill="none"/></g>
+<text x="157.6" y="465.53" font-size="16" fill="#1f2328" data-in="14,440,287.2,60" font-weight="650" text-anchor="middle">If the client said NotSent</text>
+<text x="157.6" y="485.35" font-size="15" fill="#1f2328" data-in="14,440,287.2,60" text-anchor="middle">Release tokens. The call still counts.</text>
+<g data-shape="190.333,514,339.333,80" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="190.333" y="514" width="339.333" height="80" rx="4"/><rect x="190.333" y="514" width="7" height="80" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="208.333" y="539.78" font-size="16" fill="#1f2328" data-in="190.333,514,339.333,80" font-weight="650">Check the stand-in</text>
+<text x="208.333" y="559.6" font-size="15" fill="#1f2328" data-in="190.333,514,339.333,80">Check terms, marks and</text>
+<text x="208.333" y="579.1" font-size="15" fill="#1f2328" data-in="190.333,514,339.333,80">remaining limits. Mask again.</text>
+<text x="246.667" y="622" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Reserve again.</text>
+<text x="246.667" y="641" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Record model.called.</text>
+<text x="473.333" y="686" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Ask the stand-in.</text>
+<text x="473.333" y="731" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Reply with name and usage</text>
+<text x="246.667" y="776" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Name fits. Charge measured</text>
+<text x="246.667" y="795" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">use. Record model.answered.</text>
+<text x="28" y="868" font-size="16" fill="#1f2328" font-weight="650">Each attempt needs room in both budgets. The judge has no stand-in.</text>
+</svg>

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="863" viewBox="0 0 720 863" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What should the independent reader compare?</title>
+<desc>Obtain the public key and signed anchor independently of the open export. A consistent shorter file fails if it ends before the signed position.</desc>
+<rect x="1" y="1" width="718" height="861" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 343h198.651" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M493.349 343h198.651" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M133.333 122V798" stroke="#cfccc3" stroke-width="2"/>
+<path d="M360 122V798" stroke="#cfccc3" stroke-width="2"/>
+<path d="M586.667 122V798" stroke="#cfccc3" stroke-width="2"/>
+<path d="M28 814h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M133.3 175.0L579.7 175.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,175.0 576.6,170.5 576.6,179.5" fill="#1f2328"/>
+<path data-arrow="1" d="M133.3 220.0L353.0 220.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,220.0 350.0,215.5 350.0,224.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 265.0L140.3 265.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,265.0 143.4,269.5 143.4,260.5" fill="#1f2328"/>
+<path data-arrow="1" d="M133.3 310.0L579.7 310.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,310.0 576.6,305.5 576.6,314.5" fill="#1f2328"/>
+<path data-arrow="1" d="M133.3 408.0L353.0 408.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,408.0 350.0,403.5 350.0,412.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 547.0L579.7 547.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="586.7,547.0 576.6,542.5 576.6,551.5" fill="#1f2328"/>
+<path data-arrow="1" d="M586.7 780.0L140.3 780.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,780.0 143.4,784.5 143.4,775.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What should the independent reader compare?</text>
+<g data-shape="26,68,214.667,54" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="26" y="68" width="214.667" height="54" rx="27"/><circle cx="51" cy="88" r="5.5" fill="#a8690f" stroke="none"/><path d="M41 108a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="66" y="100.28" font-size="16" fill="#1f2328" data-in="56,68,180.667,54" font-weight="650">Custodian</text>
+<g data-shape="252.667,68,214.667,54" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="252.667" y="68" width="214.667" height="54" rx="4"/><rect x="252.667" y="68" width="7" height="54" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="360" y="100.28" font-size="16" fill="#1f2328" data-in="252.667,68,214.667,54" font-weight="650" text-anchor="middle">Evidence tools</text>
+<g data-shape="479.333,68,214.667,54" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="479.333" y="68" width="214.667" height="54" rx="27"/><circle cx="504.333" cy="88" r="5.5" fill="#a8690f" stroke="none"/><path d="M494.333 108a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="519.333" y="100.28" font-size="16" fill="#1f2328" data-in="509.333,68,180.667,54" font-weight="650">Auditor</text>
+<text x="360" y="164" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Establish the public key through a trusted route.</text>
+<text x="246.667" y="209" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Request an anchor.</text>
+<text x="246.667" y="254" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Return a signed head.</text>
+<text x="360" y="299" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Supply the anchor from separate custody.</text>
+<text x="360" y="348" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">Later, the chain may have grown</text>
+<text x="246.667" y="378" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Request the export with</text>
+<text x="246.667" y="397" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">a name and reason.</text>
+<g data-shape="207.333,428,305.333,80" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="207.333" y="428" width="305.333" height="80" rx="4"/><rect x="207.333" y="428" width="7" height="80" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="225.333" y="453.78" font-size="16" fill="#1f2328" data-in="207.333,428,305.333,80" font-weight="650">Check the store</text>
+<text x="225.333" y="473.6" font-size="15" fill="#1f2328" data-in="207.333,428,305.333,80">Record the request</text>
+<text x="225.333" y="493.1" font-size="15" fill="#1f2328" data-in="207.333,428,305.333,80">before writing the file.</text>
+<text x="473.333" y="536" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Whole open export</text>
+<g data-shape="400.667,567,305.333,80" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="400.667" y="567" width="305.333" height="80" rx="28"/><circle cx="425.667" cy="600" r="5.5" fill="#a8690f" stroke="none"/><path d="M415.667 620a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="440.667" y="592.78" font-size="16" fill="#1f2328" data-in="430.667,567,271.333,80" font-weight="650">Check the file</text>
+<text x="440.667" y="612.6" font-size="15" fill="#1f2328" data-in="430.667,567,271.333,80">Recompute every link</text>
+<text x="440.667" y="632.1" font-size="15" fill="#1f2328" data-in="430.667,567,271.333,80">and compare the header.</text>
+<g data-shape="400.667,661,305.333,80" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="400.667" y="661" width="305.333" height="80" rx="28"/><circle cx="425.667" cy="694" r="5.5" fill="#a8690f" stroke="none"/><path d="M415.667 714a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="440.667" y="686.78" font-size="16" fill="#1f2328" data-in="430.667,661,271.333,80" font-weight="650">Check the anchor</text>
+<text x="440.667" y="706.6" font-size="15" fill="#1f2328" data-in="430.667,661,271.333,80">Verify the signature. Find</text>
+<text x="440.667" y="726.1" font-size="15" fill="#1f2328" data-in="430.667,661,271.333,80">that hash at that position.</text>
+<text x="360" y="769" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Report a missing position or a different hash.</text>
+<text x="28" y="842" font-size="16" fill="#1f2328" font-weight="650">A matching header alone cannot expose a rebuilt shorter file.</text>
+</svg>
