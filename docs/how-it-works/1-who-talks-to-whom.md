@@ -1,48 +1,65 @@
-# Level 1: who talks to whom
+# Who talks to whom
+<a name="level-1-who-talks-to-whom"></a>
 
-![The agent and its model sit in an untrusted zone. They can only propose to Causeway. A member of staff starts the run. Causeway talks to your systems, a reviewer and a model provider, and an auditor reads its evidence.](../charts/l1-context.svg)
+For evaluators and builders connecting a team’s systems. Whose word does
+the application accept at each boundary?
 
-The person using the app and the person the work concerns can be different. A coordinator signs in.
-The run concerns one patient. The agent may propose a refill. Only a prescriber may approve it in
-the [sample clinic](../../apps/patient_access/capabilities.py).
+![Staff sign in, the agent proposes and a reviewer votes. An application run uses different paths for model calls, reference search and actions on outside records. The site controls direct access.](../charts/l1-context.svg)
+
+The site vouches for identity. Records supply facts. An agent can
+suggest an action and a reviewer can vote. The guard is the code that
+decides if the action may start.
+
+At the [sample clinic](../../apps/patient_access/capabilities.py), a [coordinator](../../apps/patient_access/policy.json)
+can ask for a refill. A prescriber must review the request.
+In the [clinic scenarios](../../apps/patient_access/scenarios.py) the approved
+refill goes through. Even a prescriber’s agent cannot change the dose. The [review service](../../src/causeway/human/decisions.py)
+rejects a vote from the requester. Give each person their own identity.
 
 ## Who can say what
 
-| Participant | What the guard uses | What remains your responsibility |
+| Participant | What Causeway uses | What the team must check |
 |---|---|---|
-| Sign-in service | A verified identity, tenant, roles and time of sign-in | Check that the person and roles are right |
-| Application | The purpose, subject and set of capabilities for this run | Give it only what this job needs |
-| Agent and helpers | A proposal and optional note | Treat prompts, documents and model answers as untrusted |
-| System of record | Dated answers to specific questions from the guard | Check the actual record, including who owns it |
-| Judge | Signals about a proposal | A warning may be wrong. A low score grants no right |
-| Approver | A vote on the packet the guard showed | Give the role to someone who can check the request |
-| Credential broker | A short-lived grant for the handler | Make the receiving system enforce those rights |
-| Handler | A result, possibly a reference from the other system | Do only the work that was approved |
+| Sign-in service | Who signed in, their organisation (tenant), roles and time of sign-in | Staff records and role changes |
+| Application | Which service is running, why, for whom and with which tools | Does the job need each right? |
+| Agent or helper | Proposed arguments and an optional note | Treat instructions in documents as untrusted |
+| Record provider | Dated fact about this request | Record ownership and freshness |
+| [Judge](judgment.md) | Model estimates of risk | A plausible answer may be wrong |
+| Reviewer | Vote tied to the request and evidence they opened | Authority, independence and time to check |
+| Credential broker | Temporary permission for the handler to call your system | Actual rights at the receiving system |
+| Handler | Result and any outside reference | Enforce ownership before making a change |
+| Auditor | Comparison of evidence with other records | Keep the [anchor](evidence.md) independently |
 
 ## How a run gets its rights
 
-In production, `platform.sign_in` calls your verifier. The platform attaches proof to the principal
-it returns. A principal assembled from a name and roles alone cannot open a run. After a restart,
-sign in again.
+In production, [sign-in](../../src/causeway/sdk/platform.py) calls your verifier
+and attaches proof to the identity it returns (the principal). A name and roles alone
+cannot open the run. Sign in again on a new platform instance.
 
-`platform.begin` checks the tenant and signs a [delegation](delegation.md). Give the run a subject,
-or `NOBODY` for work about no particular person. A helper can narrow the delegation. It cannot
-change the patient. Calls by helpers and the judge draw on the run's budget.
+`Platform.begin` checks the tenant and signs a [delegation](delegation.md)
+that limits what the run can do.
+Name the patient, or choose `NOBODY` for work about no particular person.
+A helper can take fewer tools. It shares the run’s [budget](model-budget.md)
+and cannot substitute another patient.
 
 ## Where data goes
 
-A model normally works with tokens for protected values. If cleared to see a value, it may repeat it
-in other words. [The data checks](data.md) limit where the run can send information next.
+Reading through a [registered operation](3-one-action.md) passes through the guard.
+An uncleared model can receive a token, a stand-in for a protected value.
+[Reference search and note recall](knowledge.md) use separate checks.
+Search filters pages before matching and returns permitted passages in clear.
+An agent can repeat those words, so the run keeps [marks](data.md)
+that limit later sends.
 
-A message to a person is itself an action. The agent can request registered words, quote a reviewed
-source or propose text for review. An auditor can follow the [evidence](evidence.md) from the
-request to the outcome.
+The [model gateway](../../src/causeway/gateway/model_gateway.py) checks the
+model’s clearance. A cleared model can receive real values. Rejecting its
+answer later cannot take the prompt back.
 
 ## Where the box ends
 
-As a library, Causeway shares a Python process with your code. If the agent can execute untrusted
-code, give the guard its own operating system identity. Keep credentials and network access to
-your systems on that side. A tool server alone does not set those permissions. Code inside the
-guard's process still has its rights. See the [threat model](../threat-model.md).
+Library calls share a Python process. If the agent runs untrusted code,
+separate its file and network rights from the guard’s. A
+[Model Context Protocol (MCP) pipe](../guides/mcp-over-a-pipe.md) carries requests. It cannot set
+operating system permissions. Compare the [deployment choices](../threat-model.md).
 
-[The idea](0-the-idea.md) · [Next, the parts inside](2-the-parts.md)
+[All pages](../index.md) · [The idea](0-the-idea.md) · [Next, the parts inside](2-the-parts.md)

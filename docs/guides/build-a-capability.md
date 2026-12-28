@@ -1,35 +1,39 @@
 # Build your first capability
 
-| Condition | Where to check it |
-|---|---|
-| One permit for this applicant | Bind both ids. Look them up together |
-| Withdrawn and still refundable | Ask the office before approval and again when paying |
-| The full fee, at most 200 dollars, once | Cap the amount, total it per permit and mark the fee refunded |
-| A supervisor agrees | Show the record and bind the vote to the packet |
-| The payment landed | Look it up by the key used to pay |
+For builders. How do I register and test a bounded action?
 
-Start after the [quickstart](quickstart.md).
-[Up: all pages](../index.md) · Next: [a threshold, an undo and a never](a-threshold-an-undo-and-a-never.md)
+![A permit refund binds applicant, permit and amount. The office checks ownership and the full fee before review and again at payment. A lookup by key can recover a lost reply.](../charts/capability-design.svg)
 
-A **capability** is one action an agent may ask for. This page builds one from nothing: refund the
-fee for a permit. You write one file, `permits.py`, part by part, and one policy file next to it.
-Start in an empty folder. A test does the same and runs all of it.
+A **capability** is one action an agent can request. Here a permit
+clerk asks for a fee refund. The permit office owns the record. Your
+team writes the checks that keep ineligible requests out of the queue.
+A supervisor decides whether the clerk may go ahead. If approved,
+the handler is the function that asks the office to pay.
+
+Start after the [quickstart](quickstart.md) with Causeway and pytest
+installed. Use an empty folder. Create `permits.py` with the first block
+and append each later block for that file. Save the policy and tests
+beside it. This exercise uses a
+local stand-in for the office and simulates sign-in.
 
 ## 1. Say it in one sentence
 
 > Refund the full fee of one permit, up to 200 dollars and only once, to the applicant it belongs to, if
 > the permit was withdrawn and a supervisor agrees.
 
-If it does two things, make two capabilities. If it needs the word "any", make it narrower: nobody can write
-a rule about "call the payments API".
+Ask the service owner to turn that sentence into cases. A permit may
+belong to another applicant. The clerk might ask for a cent and close
+out a much larger debt. Another worker may have paid the fee during
+review. Each case needs a check at the point where it can still stop
+a payment.
 
-Mark each condition: one permit, up to 200, only once, **to the applicant it belongs to**, withdrawn, a
-supervisor. Each needs a place in the code. The first version of this page forgot two of them. It never asked
-whose permit it was, or whether the fee had been paid back already, and it passed every automatic check.
+Keep the action narrow. If the office also needs to send a letter,
+register a separate message. The money can arrive even if the letter
+never does.
 
 ## 2. Start with the other system
 
-Here is a stand-in for it. In real life this is a client for your own system.
+Start with the record the office needs to check and the record it must keep.
 
 ```python file permits.py
 """Permit fee refunds: one capability, its fact, and the app around them."""
@@ -80,12 +84,16 @@ class PermitOffice:
 office = PermitOffice()
 ```
 
-This stand-in keeps payments in memory. It can recover a lost reply in the
-same process. A real office needs durable records across restarts.
+A payment key identifies one request through repeats. The permit's `refunded` flag
+answers a different question. Has **anyone** refunded this fee, even
+under another key? Checking the full fee prevents a partial payment
+from closing the debt.
 
-The permit knows its applicant and whether the fee went back. The office remembers the key of each payment,
-so that you can ask it later about this one. The amount must equal the
-full fee. Otherwise paying one cent could mark an entire fee refunded.
+Here both records live in memory. The example assumes one process
+and sequential calls. A real office needs to check and pay in one
+transaction, keep the key with the payment across restarts and return
+the same result on a repeat. Include the tenant in the lookup if
+more than one organisation uses the system.
 
 ## 3. Write four small functions
 
@@ -137,19 +145,29 @@ def show(intent: ActionIntent) -> dict[str, str]:
     }
 ```
 
-- **Use what is in `intent`.** The guard checked those values and no others. If you look something
-  up, look it up *with* them, as `find` does.
-- **Send what the approver read.** `grant.preview` is that text. The guard compares it with your
-  system just before the start, and your system can still change after that. So give it to the system
-  that sends, and let that one compare and send in one step. Raise `NotExecuted` if it differs.
-- **Raise `NotExecuted` only when you are sure.** Let every other error through. The guard then
-  records "unknown" and does not try again. [Why](../how-it-works/states.md#how-a-handler-reports-failure).
-- **The verifier asks for this action**, by its key or reference. "There is a refund for this
-  person" may be true because of last week's.
-- **Recover the record if you can.** After a timeout the verifier can only confirm
-  what it can find. Here it needs the payment reference. A bare `True` says the
-  payment landed but gives it no reference. Return `False` only for certain
-  non-payment and `None` for doubt. [How recovery works](connect-your-systems.md#reconcilers).
+| Function | Responsibility | Mistake to test |
+|---|---|---|
+| `refund` | Pass the bound values and payment key to the office. A real client must also use the grant for access. | The permit changes after review. Check ownership and eligibility inside the payment transaction. |
+| `refund_is_there` | Verify the saved payment against the request and returned reference. | An older payment exists for the same applicant. |
+| `did_it_land` | Recover a lost reply using the payment key. Return the reference so verification can run. | A lookup returns only `True`. This verifier needs the reference too. |
+| `show` | Read the record without changing it. The supervisor sees this preview in the packet. | A preview repeats the clerk's claim without consulting the office. |
+
+Only raise `NotExecuted` when the office guarantees nothing happened.
+Let a timeout reach the [guard](../../src/causeway/gateway/transaction_guard.py).
+It can record an unknown outcome even when the office paid. A missing
+receipt cannot settle that question.
+
+A reconciler is a lookup that asks whether the payment arrived.
+It can answer `False` only when its record is complete and
+nothing landed. Return `None` for doubt. This example can look up a
+lost reply only while the office still has its in-memory records.
+See [how to connect a reconciler](connect-your-systems.md#reconcilers).
+
+The grant is the credential the guard gives the handler for this call.
+The guard fetches the preview again and compares it with the approved one. If the action
+sends the approved content, pass `grant.preview` to the sender. Have
+the sender compare and send in one operation. The office here rechecks
+the conditions that matter for a refund.
 
 ## 4. Declare it
 
@@ -196,14 +214,20 @@ refund_fee = Capability(
 )
 ```
 
-`bindings` tells the guard which argument is the record, the person and the amount. Rules and limits then read
-the value that will really be used. Use `resolves` to check a further id against a record.
+The [registry](../../src/causeway/registry/capability.py) checks the
+declaration. The guard derives the subject, resource and amount from
+validated arguments. The applicant is the subject and the permit is
+the resource. Policy and the handler see the same amount in USD.
 
-Binding does not say that two values **belong together**. The guard sees that this run is about
-APP-100 and that the action names APP-100. Only your records know whose permit PER-100 is. That is
-what the fact is for.
+A binding tells the guard which argument supplies each value.
+Binding cannot tell you whether the applicant owns the permit. The fact
+in step 5, an answer from the office, checks ownership. For another id use `resolves` to name a fact
+that checks the reference. See [what an approval binds](../how-it-works/contracts.md).
 
 ### What does the handler touch?
+
+A risk tier sets the minimum controls for an action. An undo is a
+separate action that can reverse an effect.
 
 | Declaration | Lowest tier | Extra work |
 |---|---|---|
@@ -213,29 +237,40 @@ what the fact is for.
 | `MONEY` | R3 | Bind the amount and currency. Set a total and give a reconciler |
 | `CARE`, `RIGHT`, `SYSTEM` | R3 | A person normally decides each call, even with an undo |
 
-Declare every effect. A notice that ends a benefit touches both `MESSAGE` and
-`RIGHT`. The highest floor wins. A lower tier fails when you construct the capability.
-For a write, give the guard a verifier. For an ordinary R3 action, name who can approve.
+Declare every effect the handler has. See [the risk table](../../src/causeway/contracts/risk.py).
+A notice that ends a benefit touches both `MESSAGE` and
+`RIGHT`. The highest floor wins. The registry rejects a lower tier.
+For an executable write, supply a verifier and declare an undo or
+irreversibility. Ordinary R3 and R4 capabilities need an approval
+authority. See the [registration tests](../../tests/test_registry_touches.py).
+
+Choose the [tier](../how-it-works/decision.md#risk-tiers) for the worst
+result the action could have for the person affected. If several steps
+together can end a benefit, include that consequence in your design.
 
 ### How to choose an id pattern and number bounds
 
 Start with ids your system issues. Keep the real prefix and width.
 Use `pattern=r"PER-\d{3}"` for PER-100. If digit counts vary, `r"PT-\d+"`
 works too. A digits-only pattern needs a binding or a fact such as
-`resolves="order.exists"`, even if the field accepts a label. The whole value must match. A pattern with an open repeat
-allows at most 64 characters in the id. A bounded one allows 128.
-A smaller `max_length` still applies.
+`resolves="order.exists"`, even if the field accepts a label. The whole value
+must match. The open repeat in the second example
+has a 64-character limit. A bounded pattern has a 128-character ceiling.
+The pattern itself or `max_length` can allow less.
 
-The registry reads the pattern. White space and unbounded letters fail
-even with a separate length limit. That includes repeated groups of
+The [pattern checker](../../src/causeway/registry/patterns.py) rejects
+patterns that admit white space. A separate length limit cannot make
+a pattern with unbounded letters safe for an ordinary id. That includes repeated groups of
 words joined by hyphens or underscores. For a fixed menu use
-`ArgumentType.ENUM`. If it names a payee, give it a pattern.
+`ArgumentType.ENUM`. For a payee id use a patterned string.
 For prose use `text=Text.FOR_A_PERSON` with
 `max_length`. Only reads may use `text=Text.SEARCH_WORDS`.
 
 For each text argument, say where the capability sends it. Name one
 fixed destination or bind a recipient and list the allowed destinations.
-A message must bind the recipient. A binding alone permits no sends.
+A message must bind the recipient. For an enum destination, the [registry](../../src/causeway/registry/capability.py)
+uses the menu choices as allowed destinations when you omit the list.
+The run and policy must allow the destination too.
 Import `INSIDE` from `causeway.registry`. Use `destinations=INSIDE`
 only if the text stays in your own systems. The guard cannot check that promise.
 
@@ -247,7 +282,8 @@ Choose the smallest and largest values the operation supports, in the
 units the handler uses. Include both endpoints. For an effect every
 `INTEGER` or `DECIMAL` needs both bounds, even a version number,
 unless it is the bound amount. Use integers for integer bounds.
-For decimals use integers or finite `Decimal` values. Check both ends
+For decimals use integers or finite `Decimal` values within the
+[precision and size bounds](../../src/causeway/registry/capability.py). Check both ends
 and a value just outside each. The guard checks each call. Reviewers
 see the range and the exported tool describes it.
 
@@ -256,16 +292,14 @@ For a price, discount or rate, set `minimum` and `maximum` even on the bound amo
 
 ### What the message says, what to write
 
-| What the message says | What to write |
+| Refusal | Repair |
 |---|---|
-| `pattern admits white space` | For PER-100 replace `r"PER-\s*\d{3}"` with `r"PER-\d{3}"` |
-| `pattern has unbounded letters` | If prefixes have two to four letters, replace `r"[A-Z]+-\d+"` with `r"[A-Z]{2,4}-\d+"` |
-| `can hold a card number, SSN or key` | Keep the order prefix. Use `r"ORD-\d{16}"` in place of `r"\d{16}"` |
-| `has no bounds` | For a loan of one to 365 days add `minimum=1, maximum=365` to the integer argument |
-| No warning for a price without a floor | For prices from 5 to 500 set `minimum=5, maximum=500` on the amount argument. Test 4.99 and 5 |
-| `text has no destination` | For a search of an internal manual add `destinations=INSIDE` to the capability |
-| `items have no fact` | Remove the waiver for the tool list or add `resolves="on_loan"` to the list and supply that fact for each tool |
-| `unusable currency choices` | For a USD desk use `choices=("USD",)` with `currencies=frozenset({"USD"})` and a USD total |
+| `pattern admits white space` | Remove the optional space. A permit number should match the office format. |
+| `pattern has unbounded letters` | Use the real prefix and bound its width. |
+| `has no bounds` | Add the smallest and largest valid values in the handler's units. |
+| `text has no destination` | For an internal manual search set `destinations=INSIDE`. |
+| `items have no fact` | Remove the `no_person` waiver or use `resolves` to check every item. |
+| `unusable currency choices` | Check the choices against the currency restriction and totals. |
 
 ### Which values need protection?
 
@@ -277,102 +311,21 @@ keys. For a real protected field declare the labels it accepts with
 `accepts_labels`. A sample check cannot find every secret.
 
 Look up a recipient's address from the record and bind a channel.
-For an address to store use `holds_address=True`. It allows unbounded
-letters in an address pattern and sets a 254-character ceiling.
-Use `r"[^@\s]+@[^@\s]+\.[^@\s]+"` for a simple shape. Both `\S` and `[^\s]`
-exclude white space. The guard refuses Unicode white space anywhere in an id.
-Secret checks still apply.
+For an address to store, mark the argument `holds_address=True` and
+use a pattern specific to that address type. The ceiling for a patterned
+address is 254 characters. The checks for other secrets still apply.
 
-Bind the party whose address or account changes as the subject. Do this
-even for a one-way write or an optional address. Each undo, including an
-undo of an undo, must also bind the party. The argument names can differ.
-For example, use `ArgumentBindings(subject="member_id", resource="tool_id")`
-on the loan and `ArgumentBindings(subject="borrower", resource="booking_id")`
-on the return.
+Bind the owner as subject, including on each undo. Use `names_party`
+to distinguish a supplier id from a branch code or a quantity. Read
+[who can approve after an address change](../how-it-works/parties.md)
+before registering payments or messages with protected data.
 
-**Known limit of the guard.** It cannot tell who owns a record in another
-system. A booking and a tool can share a number. A tool can change hands.
-Every write, including an undo, must check the owner in the operation
-that changes the record. Compare the stored owner with the bound
-`intent.subject`. For a case that only the opener may close, compare the
-opener with `intent.principal_id` when closing it. Use the right tenant
-and the right kind of id. Refuse a missing record or a different owner before
-making any change. Raise `NotExecuted` only when nothing happened.
-An earlier lookup or approval cannot replace this check.
-
-For 72 hours after a write or a possible restoration starts, a payment
-or a message with labelled data needs an independent reviewer. This applies
-even with a fact or `no_person`. Include the supplier id on the payment.
-A bill id alone may miss the supplier.
-
-**Which arguments name a person or company?** Set `names_party` on
-each `ArgumentSpec` that needs an answer. The guard compares whole
-values in the same tenant. It checks each list item separately.
-
-| Where the guard looks | What counts |
-|---|---|
-| Address write or possible restoration | The bound subject and resource, plus arguments with `names_party=True` |
-| Payment or labelled message | The subject and resource, plus every argument that can hold an id unless it says `names_party=False` |
-| Vote or settlement | The same as for a payment, with the [reviewer rules](../how-it-works/decision.md). A fixed destination also counts for a vote |
-
-On an address write and each undo declared by this build, give an
-answer for free text, patterned strings, whole numbers and lists
-without choices. This includes a bound destination, a bound list and
-an id checked by `resolves`. The address itself needs no answer.
-The subject and resource always count. They cannot say `False`.
-Choices count on the change only if marked `True`. A decimal or a
-yes or no cannot hold an id and cannot say `True`.
-
-For example, if the destination is the supplier, use
-`ArgumentSpec("supplier", ArgumentType.STRING, "Supplier", pattern=r"SUP-\d{3}", names_party=True)`.
-For a shared branch use `resolves="branch_open", names_party=False`.
-Use `names_party=False` for a note, a channel or a count such as days.
-Check the meaning in the handler. A wrong `False` can hide a payee.
-A wrong `True` can hold up unrelated payments.
-
-On a payment, vote or settlement, a whole number can be an id.
-A whole note or list item can match an id too. A sentence that
-merely mentions it does not match. Binding a field as currency,
-selecting outputs with it or counting it with `Limit.of` does
-not exclude it. A return needs its own declaration.
-
-The proposal digest covers the declarations. A later release cannot
-change which arguments count for an earlier vote. Each write saves its
-extra parties at the first start, including the whole declared list.
-A later release may name that write as an undo. The guard follows both
-stored and current undo declarations. Disposal keeps keyed references.
-
-Each start counts separately. For a list the last item to start counts.
-If another item starts after review, ask for a new approval. For an
-unfinished list the packet gives the attempt time. Say the address changed
-only after the verifier confirmed the effect. Otherwise it may have changed,
-even if a person confirmed delivery. The requester and everyone who approved the change
-cannot approve the payment. This includes changes that also moved money.
-**Even a harmless change that was undone still warns.
-Someone else must approve.** A return can warn even if the original
-omitted an optional address. A match or a late id clears nothing.
-A warning ends at exactly 72 hours or when it is certain the action never ran.
-Plain reminders and statements without labelled slots keep their usual rules.
-
-Patterns use ASCII by default. For bound ids in another script set
-`any_script=True`. Other scripts' digits and some look-alike forms still
-fail. At proposal the guard stores a party key. It uses NFC, matches
-upper and lower case and ignores leading zeros in each digit group.
-It keeps different letters apart. For example, ß matches ẞ and differs
-from ss. ORD-7 and ord-007 name the same party. This applies to limits,
-address warnings, refusals, open requests, payments, lists, returns and
-reports. The handler gets the trimmed spelling. Use distinct ids for
-separate limits.
-
-People are compared by the id from their sign-in. Upper and lower case,
-ß and ss, and full-width letters count as one person. Leading zeros
-count: clerk-1 and clerk-01 are two people. The store indexes this key
-for limits per person. Disposal clears the key and keeps a keyed reference
-for starts that still count.
-
-When the store format changes,
-[start on a new file](take-it-to-production.md#when-you-take-a-newer-version).
-Old totals and warnings stay in the old file.
+A booking and a tool can share a number. A tool can change hands.
+Check the tenant, kind of record and owner as the handler makes the
+change. Compare the stored owner with `intent.subject`. If only the
+opener may close a case, check `intent.principal_id` too.
+[The ownership tests](../../tests/test_address_votes.py) show why
+a lookup at proposal time cannot replace this check.
 
 ### Which payments share a total?
 
@@ -381,34 +334,34 @@ For a menu bind the currency argument. Give it enum choices or a
 string pattern with `currencies`. Every choice must be usable.
 If you also set `currencies`, include the fixed code or every choice.
 
-For an ISO 4217 currency, the amount must fit its minor unit.
-USD accepts `25.50` and refuses `0.001`. Extra trailing zeros do not
-change the value. Write `52439` for fifty-two thousand four hundred
-and thirty-nine. The reviewer sees `52,439.00 USD`. For a private unit
-such as points, set any precision rule your system needs.
+For currencies in the [minor unit table](../../src/causeway/registry/currency.py),
+the amount must fit the currency's precision. The guard normalises
+trailing zeros. The review packet pads the amount for display. Set
+your own precision rule for a private unit such as points.
 
+A total limits the sum of payments in a rolling window.
 A money total must cover at least 30 days per resource, or per subject
-if there is no resource. Two capabilities paying against the same resource
-share its currency total. Subject totals are per capability. A total of
-200 still admits two payments of 80. The office enforces "once".
+if there is no resource. In the same tenant, payments against the same
+resource share its total for that currency across capabilities.
+Subject totals apply per capability family. See
+[the shared order test](../../tests/test_join.py).
 
-A total is kept for each currency, because euros and dollars do not add up. So if a capability takes more
-than one currency, each amount limit names its own, as in `Limit(..., max_amount=Decimal(300),
-currency="EUR")`, and every currency needs one. A person can then reach each of those limits. To bound
-them together, add a limit with `max_count`: it counts over all currencies. `max_amount` on the
-capability is one number for whatever currency is used.
+Here the permit total is 200 USD over 365 days. The applicant total
+is 300 USD over 30 days. Neither stops a second payment of 80 on its
+own. The office enforces “once” for this sequential exercise. The [store](../../src/causeway/stores/_sql.py)
+checks the remaining allowance as it records the start. A payment
+whose outcome is unknown can still use that allowance.
 
-For units, use `Limit(LimitScope.RESOURCE, timedelta(hours=1), max_total=40, of="quantity")`.
-Make the argument required and give both bounds, for example
-`ArgumentSpec("quantity", ArgumentType.INTEGER, "Units", minimum=1, maximum=20)`.
-Two calls for 20 use the whole allowance for
-this capability on this order. Give the undo the same integer argument
-to put back the units it returns. A verified return of five makes room
-for five more. It never restores a call under `max_count`.
-[How returns affect totals](../how-it-works/decision.md#money-over-time).
+With several currencies, name the currency on each amount limit and
+cover every choice. A caller can reach each currency's limit. Add
+a separate `max_count` to bound calls across them. The capability's
+`max_amount` caps one request in whichever currency it uses.
 
-**Choosing the tier.** Ask what the worst result is for the person it lands on. Two R2 actions that
-together do one R3 thing are still R3. [The tiers](../how-it-works/decision.md#risk-tiers).
+For units use `max_total` and set `of` to a required, bounded integer
+argument. Give the undo the same argument to put back the units
+returned. A verified return can restore units without restoring a
+call under `max_count`. See [limits](../../src/causeway/contracts/limits.py)
+and [how returns affect totals](../how-it-works/decision.md#money-over-time).
 
 ## 5. Answer the fact
 
@@ -437,20 +390,27 @@ class PermitFacts:
         )
 ```
 
-Give [a Boolean answer](connect-your-systems.md#facts) when the record exists.
-Return `None` if there is no record. Raise if the system is down so the caller can try later.
+Give [a Boolean answer](connect-your-systems.md#facts) when the
+record exists. Return `None` for an absent record. Raise if the
+system is down. Keep that distinction in your client even though
+several failures can give the caller the same refusal.
 
-The request carries the record **and** the person. Use both. The fact and the handler check the same
-conditions, and both are needed: the fact stops a wrong request before a person reads it, and the
-handler stops the second of two that were approved at the same time.
+The office checks the applicant, permit and fee before review and
+again when paying. A policy that lets money move without a person also
+needs a specific fact whose provider lists it in `covers_amount`.
+This provider makes no such declaration. Keep the vote.
+See [the policy check](../../src/causeway/policy/grounds.py).
 
-A provider answers one closed question from one system. Never let it ask a model, and never let it read what
-the agent wrote.
+If a capability can create a fact that later rules rely on, name the
+fact in `writes_facts`. The [policy engine](../../src/causeway/policy/engine.py)
+requires review of that write. Otherwise an agent could create the
+evidence for its next request.
 
 ## 6. Allow it
 
-No action runs without a rule. Rules live in a JSON file, so that a risk owner can read them. [Write a
-policy pack](write-a-policy-pack.md) goes on from this one.
+Save the following rule in `permits.json`. It says which clerk may
+ask, for what purpose, how fresh the fact must be and that a person
+must approve. Keep this file for [Write a policy pack](write-a-policy-pack.md).
 
 ```json file permits.json
 {
@@ -476,7 +436,7 @@ policy pack](write-a-policy-pack.md) goes on from this one.
 
 ## 7. Put it together
 
-Every command line tool takes a function that returns your `AppSpec`. By custom it is called `build`.
+The app commands below load `build`, a function that returns your `AppSpec`.
 Find the policy file from `__file__`, or it works in one folder only.
 
 ```python add permits.py
@@ -526,12 +486,21 @@ def build() -> AppSpec:
 ```
 
 List the tenants this app serves. A principal outside that set cannot
-begin. Use `MANY` only if you mean every tenant. At `begin` name the
+begin. The tenant identifies the organisation whose records a run may use.
+Use `MANY` only if you mean every customer tenant. The name `platform`
+is reserved. At `begin` name the
 allowed capabilities and the subject. For a run about no person use
 `NOBODY`. A capability that binds a subject then cannot run.
 
-Now try it. The part under `if __name__ == "__main__"` runs when you start the file, and not when a
-tool imports it.
+Choose the key **before** the first request. Keep it stable across
+runs for the same request by the same clerk. The guard scopes it to
+the audience, tenant, capability and requester. A colleague can use
+the same spelling and make a different request.
+
+This desk assumes only one pending packet. A real supervisor must
+select the right packet and read it before voting. The example uses
+an auditor to explain refusals. Keep those reasons off the agent's
+screen. See [how approvals work](../how-it-works/approvals.md).
 
 ```python add permits.py
 class Desk:
@@ -611,7 +580,10 @@ The guard catches "another applicant" by itself, because the run is about APP-10
 everything names APP-100, and only the permit office knows that PER-300 is somebody else's.
 After payment a new key or a colleague's key makes a new request. The record says the fee
 went back already. After [a person's no](../how-it-works/states.md#after-a-person-says-no),
-changing the key alone cannot open another approval.
+changing only the key cannot reopen the same request **in that run**.
+This desk starts a new run on each call. In a later run the
+[store](../../src/causeway/stores/_sql.py) can allow a new packet
+with the earlier refusal in its history.
 
 ## 8. Keep the refusals as tests
 
@@ -627,7 +599,7 @@ def fresh_office(monkeypatch):
     monkeypatch.setattr(permits, "office", permits.PermitOffice())
 
 
-def test_a_fee_goes_only_to_the_applicant_who_paid_it():
+def test_another_applicants_permit_cannot_be_refunded():
     assert permits.Desk().ask("APP-100", "k", permit="PER-300").startswith("no: fact_missing")
     assert permits.office.payments == {}
 
@@ -677,51 +649,37 @@ Conformance of permits, profile general
 11 more were not attacked, because they do not apply here.
 ```
 
-The full report says for each of the others why it does not apply.
-
-`conformance` starts from your sample and changes one thing at a time. It attacks **the guard around your
-capability**, with stand-ins for your handler and your facts. So it cannot tell you that your fact asks the
-wrong question: the version of this page that paid the wrong person passed it. The tests in step 8 cover
-that, and so does the skill [`causeway-capability-review`](../development-cycle.md).
+Read the full report for the reason behind each skipped check.
+[Conformance](../../src/causeway/conformance/__init__.py) changes
+the sample and uses stand-ins for handlers and facts. It can test
+the guard around this capability. Your tests must still catch a
+provider that looks up the wrong applicant. See the
+[development cycle](../development-cycle.md) for independent review.
 
 ## If the action creates a record
 
 When the undo binds “booking_id”, return that id in `external_ref` or declare
 and return an output called “booking_id”. Use text or a whole number.
-Return the id on lookup too. A slot alone cannot identify a lost booking.
+Return the id on lookup too. A time slot alone cannot identify a lost booking.
 [Test what the guard can still say](../how-it-works/states.md#what-an-undo-changes)
 after cancelling one of two bookings.
 
 ## If the action takes a list
 
-Bind `items` to a required list of ids with a pattern. Set `max_items`
-and provide a reconciler. Give the list argument a fact such as
-`resolves="on_loan"`. For each item check the subject and the item
-(`request.resource`) against the loan (`request.parent_resource`).
-If there is no parent binding the parent is `None`. An unresolved
-reference stops the list before the handler runs.
-
-Without that fact a person must check the ordered list. The refusal
-above applies if you try to waive that review. The guard compares
-items like resources and refuses duplicates and overlong
-lists. A list action cannot move money, declare outputs or be a read.
-The approval covers the order. The handler and verifier receive one
-item at a time. [Plan for a partial result](operate-and-handle-incidents.md#a-list-stopped-part-way).
+Bind `items` to an ordered list of ids. Give it a pattern, a maximum
+size, a reconciler and either a fact for each item or a person to
+review the list. Keep money transfers separate. Plan for [a list that stops part
+way](../how-it-works/lists.md) before you lend the first tool.
 
 ## A list to go through
 
-- [ ] One sentence, one action, no "any"
-- [ ] Each condition in the sentence has a place in the code
-- [ ] The fact and the handler ask whose record it is, and whether it was done already
-- [ ] The tier fits the worst result for the person it lands on
-- [ ] Every value a rule could care about is bound
-- [ ] Every argument has a pattern, choices or a type narrow enough to judge
-- [ ] Every output names a label or explicitly says `OPEN`
-- [ ] A cumulative limit, or ten small ones get past the limit for a large one
-- [ ] The verifier looks for this action
-- [ ] The reconciler can say "I do not know"
-- [ ] The preview comes from the system of record
-- [ ] `writes_facts=frozenset({"permit.refundable"})`, with the names of the facts it can change, if a rule
-  relies on them later. Each action then waits for a person, so that an agent cannot make its own fact
-- [ ] A limit or a fact for "once", whoever asks. A key covers one person
-- [ ] A test for the refusal you care about most
+- [ ] Can the owner explain each condition and point to its check?
+- [ ] Do the declared effects and tier cover the worst result?
+- [ ] Are ids, numbers, destinations and outputs narrow enough?
+- [ ] Do the fact and handler check the same owner and full fee?
+- [ ] Does the office enforce “once” across requesters and keys?
+- [ ] Can the verifier distinguish this payment from an older one?
+- [ ] Can the reconciler admit doubt after a lost reply?
+- [ ] Did you check both a valid refund and the closest invalid one in the office record?
+
+[All pages](../index.md) · [A threshold, an undo and a never](a-threshold-an-undo-and-a-never.md)

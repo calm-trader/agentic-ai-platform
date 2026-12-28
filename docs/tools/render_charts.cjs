@@ -20,7 +20,7 @@ function inspect() {
   const hit = (a, b) => a.x < b.r - 1 && b.x < a.r - 1 && a.y < b.b - 1 && b.y < a.b - 1;
   texts.forEach((a, i) => {
     if (a.x < 6 || a.r > size.width - 6 || a.b > size.height - 6) found.push(`outside card: ${a.s}`);
-    if (parseFloat(a.t.getAttribute("font-size")) < 12) found.push(`too small: ${a.s}`);
+    if (parseFloat(a.t.getAttribute("font-size")) < 13) found.push(`too small: ${a.s}`);
     texts.slice(i + 1).forEach((b) => hit(a, b) && found.push(`text over text: ${a.s} / ${b.s}`));
     const box = a.t.dataset.in;
     if (box) {
@@ -50,7 +50,7 @@ function inspect() {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   let faults = 0;
   for (const file of fs.readdirSync(folder).filter((f) => f.endsWith(".svg")).sort()) {
     const name = file.replace(".svg", "");

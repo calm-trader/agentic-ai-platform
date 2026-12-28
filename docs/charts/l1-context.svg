@@ -1,67 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="926" viewBox="0 0 720 926" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
-<title>Who talks to whom, and where does trust change?</title>
-<desc>A member of staff starts a run. The agent, untrusted, proposes. The guard, in its own trusted zone with the store and the model gateway, asks systems of record for facts, asks a reviewer, calls the model provider with masked data, and acts. An auditor reads the evidence.</desc>
-<rect x="1" y="1" width="718" height="924" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
-<rect x="28" y="208" width="400" height="142" rx="12" fill="#e8dffb" fill-opacity="0.28" stroke="#6d43c4" stroke-width="1.6" stroke-dasharray="3 5"/>
-<rect x="28" y="408" width="664" height="268" rx="12" fill="#d9e9fb" fill-opacity="0.28" stroke="#1d5fa8" stroke-width="1.6" stroke-dasharray="3 5"/>
-<path d="M28 856h664" stroke="#cfccc3" stroke-width="1.2"/>
-<path data-arrow="1" d="M153.0 148.0L153.0 237.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="153.0,244.0 157.5,234.0 148.5,234.0" fill="#1f2328"/>
-<path data-arrow="1" d="M153.0 332.0L153.0 439.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="153.0,446.0 157.5,436.0 148.5,436.0" fill="#1f2328"/>
-<path data-arrow="1" d="M640.0 446.0L640.0 339.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="640.0,332.0 635.5,342.0 644.5,342.0" fill="#1f2328"/>
-<path data-arrow="1" d="M364.0 480.0L429.0 480.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="436.0,480.0 426.0,475.5 426.0,484.5" fill="#1f2328"/>
-<path data-arrow="1" d="M223.0 542.0L223.0 565.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="223.0,572.0 227.5,562.0 218.5,562.0" fill="#1f2328"/>
-<path data-arrow="1" d="M364.0 510.0L400.0 510.0L400.0 612.0L429.0 612.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="436.0,612.0 426.0,607.5 426.0,616.5" fill="#1f2328"/>
-<path data-arrow="1" d="M555.0 750.0L555.0 667.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="555.0,660.0 550.5,670.0 559.5,670.0" fill="#1f2328"/>
-<path data-arrow="1" d="M82.0 480.0L46.0 480.0L46.0 743.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="46.0,750.0 50.5,740.0 41.5,740.0" fill="#1f2328"/>
-<path data-arrow="1" d="M66.0 750.0L66.0 510.0L75.0 510.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="82.0,510.0 72.0,505.5 72.0,514.5" fill="#1f2328"/>
-<path data-arrow="1" d="M321.0 750.0L321.0 667.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="321.0,660.0 316.5,670.0 325.5,670.0" fill="#1f2328"/>
-<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Who talks to whom, and where does trust change?</text>
-<g data-shape="28,76,250,70" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="76" width="250" height="70" rx="28"/><circle cx="53" cy="104" r="5.5" fill="#a8690f" stroke="none"/><path d="M43 124a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
-<text x="68" y="106.53" font-size="16" fill="#1f2328" data-in="58,76,216,70" font-weight="650">Member of staff</text>
-<text x="68" y="126.35" font-size="15" fill="#1f2328" data-in="58,76,216,70">signs in, starts the run</text>
-<text x="166" y="172" font-size="15" fill="#4b535d">what for, and</text>
-<text x="166" y="191.2" font-size="15" fill="#4b535d">about whom</text>
-<text x="414" y="232" font-size="15" fill="#6d43c4" font-weight="650" text-anchor="end">Not trusted: may be tricked</text>
-<g data-shape="48,246,210,84" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="62,246 244,246 258,288 244,330 62,330 48,288"/></g>
-<text x="153" y="283.53" font-size="16" fill="#1f2328" data-in="48,246,210,84" font-weight="650" text-anchor="middle">Agent</text>
-<text x="153" y="303.35" font-size="15" fill="#1f2328" data-in="48,246,210,84" text-anchor="middle">plans, reads, drafts</text>
-<text x="276" y="284" font-size="15" fill="#4b535d">No keys, no secrets,</text>
-<text x="276" y="304" font-size="15" fill="#4b535d">no direct access</text>
-<text x="166" y="372" font-size="15" fill="#4b535d">an action by name,</text>
-<text x="166" y="391.2" font-size="15" fill="#4b535d">with arguments</text>
-<g data-shape="478,246,214,84" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="492,246 678,246 692,288 678,330 492,330 478,288"/></g>
-<text x="585" y="273.78" font-size="16" fill="#1f2328" data-in="478,246,214,84" font-weight="650" text-anchor="middle">Model provider</text>
-<text x="585" y="293.6" font-size="15" fill="#1f2328" data-in="478,246,214,84" text-anchor="middle">a company</text>
-<text x="585" y="313.1" font-size="15" fill="#1f2328" data-in="478,246,214,84" text-anchor="middle">outside yours</text>
-<text x="180" y="432" font-size="15" fill="#1d5fa8" font-weight="650">Trusted. Give it its own identity</text>
-<g data-shape="84,448,278,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="84" y="448" width="278" height="92" rx="4"/><rect x="84" y="448" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="102" y="479.78" font-size="16" fill="#1f2328" data-in="84,448,278,92" font-weight="650">Transaction guard</text>
-<text x="102" y="499.6" font-size="15" fill="#1f2328" data-in="84,448,278,92">the only way to act or</text>
-<text x="102" y="519.1" font-size="15" fill="#1f2328" data-in="84,448,278,92">to read protected data</text>
-<g data-shape="438,448,234,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="438" y="448" width="234" height="92" rx="4"/><rect x="438" y="448" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="456" y="479.78" font-size="16" fill="#1f2328" data-in="438,448,234,92" font-weight="650">Model gateway</text>
-<text x="456" y="499.6" font-size="15" fill="#1f2328" data-in="438,448,234,92">every model call</text>
-<text x="456" y="519.1" font-size="15" fill="#1f2328" data-in="438,448,234,92">goes through here</text>
-<text x="630" y="384" font-size="15" fill="#4b535d" text-anchor="end">masked text</text>
-<g data-shape="84,574,278,84" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M84 582v68a139 8 0 0 0 278 0v-68a139 8 0 0 0 -278 0a139 8 0 0 0 278 0"/></g>
-<text x="223" y="619.53" font-size="16" fill="#1f2328" data-in="84,574,278,84" font-weight="650" text-anchor="middle">Store</text>
-<text x="223" y="639.35" font-size="15" fill="#1f2328" data-in="84,574,278,84" text-anchor="middle">actions, votes, limits, evidence</text>
-<g data-shape="438,574,234,84" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="438" y="574" width="234" height="84" rx="4"/><rect x="438" y="574" width="7" height="84" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="456" y="611.53" font-size="16" fill="#1f2328" data-in="438,574,234,84" font-weight="650">Approval desk</text>
-<text x="456" y="631.35" font-size="15" fill="#1f2328" data-in="438,574,234,84">shows the real action</text>
-<g data-shape="438,752,254,76" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="438" y="752" width="254" height="76" rx="28"/><circle cx="463" cy="783" r="5.5" fill="#a8690f" stroke="none"/><path d="M453 803a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
-<text x="478" y="785.53" font-size="16" fill="#1f2328" data-in="468,752,220,76" font-weight="650">Reviewer</text>
-<text x="478" y="805.35" font-size="15" fill="#1f2328" data-in="468,752,220,76">has the authority to approve</text>
-<text x="565" y="716" font-size="15" fill="#4b535d">yes or no</text>
-<g data-shape="28,752,176,76" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="752" width="176" height="76" rx="4"/><path d="M28 763h176"/><circle cx="37" cy="757.7" r="1.3"/><circle cx="44" cy="757.7" r="1.3"/></g>
-<text x="116" y="791.03" font-size="16" fill="#1f2328" data-in="28,752,176,76" font-weight="650" text-anchor="middle">Your systems</text>
-<text x="116" y="810.85" font-size="15" fill="#1f2328" data-in="28,752,176,76" text-anchor="middle">charts, money, cases</text>
-<text x="80" y="704" font-size="15" fill="#4b535d">the guard acts, once,</text>
-<text x="80" y="723" font-size="15" fill="#4b535d">and facts come back</text>
-<g data-shape="224,752,194,76" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="224" y="752" width="194" height="76" rx="28"/><circle cx="249" cy="783" r="5.5" fill="#a8690f" stroke="none"/><path d="M239 803a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
-<text x="264" y="775.78" font-size="16" fill="#1f2328" data-in="254,752,160,76" font-weight="650">Auditor</text>
-<text x="264" y="795.6" font-size="15" fill="#1f2328" data-in="254,752,160,76">checks the</text>
-<text x="264" y="815.1" font-size="15" fill="#1f2328" data-in="254,752,160,76">evidence</text>
-<text x="28" y="884" font-size="16" fill="#1f2328" font-weight="650">Three borders matter: to the agent, to the model provider,</text>
-<text x="28" y="905" font-size="16" fill="#1f2328" font-weight="650">and to your own systems. The guard stands at all three.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="681" viewBox="0 0 720 681" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Where do identity and data cross a boundary?</title>
+<desc>Sign-in supplies the principal. A run can use a guarded action, filtered reference search or a governed model call. Reviewers vote on packets. The deployment decides which processes can reach the records.</desc>
+<rect x="1" y="1" width="718" height="679" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 632h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M128.0 150.0L128.0 207.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="128.0,214.0 132.5,204.0 123.5,204.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 150.0L360.0 207.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="360.0,214.0 364.5,204.0 355.5,204.0" fill="#1f2328"/>
+<path data-arrow="1" d="M592.0 150.0L592.0 207.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="592.0,214.0 596.5,204.0 587.5,204.0" fill="#1f2328"/>
+<path data-arrow="1" d="M128.0 304.0L128.0 367.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="128.0,374.0 132.5,364.0 123.5,364.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 304.0L360.0 367.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,374.0 364.5,364.0 355.5,364.0" fill="#1f2328"/>
+<path data-arrow="1" d="M564.0 374.0L564.0 311.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="564.0,304.0 559.5,314.0 568.5,314.0" fill="#1f2328"/>
+<path data-arrow="1" d="M664.0 304.0L664.0 367.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="664.0,374.0 668.5,364.0 659.5,364.0" fill="#1f2328"/>
+<path data-arrow="1" d="M430.0 304.0L430.0 340.0L530.0 340.0L530.0 367.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="530.0,374.0 534.5,364.0 525.5,364.0" fill="#1f2328"/>
+<path data-arrow="1" d="M128.0 472.0L128.0 511.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="128.0,518.0 132.5,508.0 123.5,508.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 518.0L360.0 479.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="360.0,472.0 355.5,482.0 364.5,482.0" fill="#1f2328"/>
+<path data-arrow="1" d="M560.0 472.0L560.0 511.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="560.0,518.0 564.5,508.0 555.5,508.0" fill="#1f2328"/>
+<path data-arrow="1" d="M624.0 518.0L624.0 479.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="624.0,472.0 619.5,482.0 628.5,482.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Where do identity and data cross a boundary?</text>
+<g data-shape="28,74,200,74" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="74" width="200" height="74" rx="28"/><circle cx="53" cy="104" r="5.5" fill="#a8690f" stroke="none"/><path d="M43 124a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="68" y="106.53" font-size="16" fill="#1f2328" data-in="58,74,166,74" font-weight="650">Staff</text>
+<text x="68" y="126.35" font-size="15" fill="#1f2328" data-in="58,74,166,74">sign in</text>
+<g data-shape="260,74,200,74" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="274,74 446,74 460,111 446,148 274,148 260,111"/></g>
+<text x="360" y="106.53" font-size="16" fill="#1f2328" data-in="260,74,200,74" font-weight="650" text-anchor="middle">Agent</text>
+<text x="360" y="126.35" font-size="15" fill="#1f2328" data-in="260,74,200,74" text-anchor="middle">suggests a call</text>
+<g data-shape="492,74,200,74" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="492" y="74" width="200" height="74" rx="28"/><circle cx="517" cy="104" r="5.5" fill="#a8690f" stroke="none"/><path d="M507 124a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="532" y="106.53" font-size="16" fill="#1f2328" data-in="522,74,166,74" font-weight="650">Reviewer</text>
+<text x="532" y="126.35" font-size="15" fill="#1f2328" data-in="522,74,166,74">opens a packet</text>
+<text x="140" y="188" font-size="15" fill="#4b535d">identity</text>
+<text x="605" y="188" font-size="15" fill="#4b535d">vote</text>
+<g data-shape="28,216,432,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="216" width="432" height="86" rx="4"/><rect x="28" y="216" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="244" y="254.53" font-size="16" fill="#1f2328" data-in="28,216,432,86" font-weight="650" text-anchor="middle">Application run</text>
+<text x="244" y="274.35" font-size="15" fill="#1f2328" data-in="28,216,432,86" text-anchor="middle">Uses the purpose, subject and tools the app sets.</text>
+<g data-shape="492,216,200,86" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="492" y="216" width="200" height="86" rx="4"/><rect x="492" y="216" width="7" height="86" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="592" y="254.53" font-size="16" fill="#1f2328" data-in="492,216,200,86" font-weight="650" text-anchor="middle">Review service</text>
+<text x="592" y="274.35" font-size="15" fill="#1f2328" data-in="492,216,200,86" text-anchor="middle">checks the voter</text>
+<g data-shape="28,376,200,94" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="376" width="200" height="94" rx="4"/><rect x="28" y="376" width="7" height="94" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="408.78" font-size="16" fill="#1f2328" data-in="28,376,200,94" font-weight="650">Model gateway</text>
+<text x="46" y="428.6" font-size="15" fill="#1f2328" data-in="28,376,200,94">checks clearance</text>
+<text x="46" y="448.1" font-size="15" fill="#1f2328" data-in="28,376,200,94">and masks values</text>
+<g data-shape="260,376,200,94" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="260" y="376" width="200" height="94" rx="4"/><rect x="260" y="376" width="7" height="94" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="278" y="418.53" font-size="16" fill="#1f2328" data-in="260,376,200,94" font-weight="650">Search</text>
+<text x="278" y="438.35" font-size="15" fill="#1f2328" data-in="260,376,200,94">filters before matching</text>
+<g data-shape="492,376,200,94" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="492" y="376" width="200" height="94" rx="4"/><rect x="492" y="376" width="7" height="94" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="510" y="408.78" font-size="16" fill="#1f2328" data-in="492,376,200,94" font-weight="650">Guard</text>
+<text x="510" y="428.6" font-size="15" fill="#1f2328" data-in="492,376,200,94">checks calls</text>
+<text x="510" y="448.1" font-size="15" fill="#1f2328" data-in="492,376,200,94">and results</text>
+<text x="573" y="329" font-size="15" fill="#4b535d">ask for vote</text>
+<text x="652" y="359" font-size="15" fill="#4b535d" text-anchor="end">votes on file</text>
+<g data-shape="28,520,200,84" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="42,520 214,520 228,562 214,604 42,604 28,562"/></g>
+<text x="128" y="557.53" font-size="16" fill="#1f2328" data-in="28,520,200,84" font-weight="650" text-anchor="middle">Provider</text>
+<text x="128" y="577.35" font-size="15" fill="#1f2328" data-in="28,520,200,84" text-anchor="middle">receives input</text>
+<g data-shape="260,520,200,84" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M260 520h186l14 14v70h-200z"/><path d="M446 520v14h14" fill="none"/></g>
+<text x="360" y="557.53" font-size="16" fill="#1f2328" data-in="260,520,200,84" font-weight="650" text-anchor="middle">Reference pages</text>
+<text x="360" y="577.35" font-size="15" fill="#1f2328" data-in="260,520,200,84" text-anchor="middle">untrusted text</text>
+<g data-shape="492,520,200,84" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="492" y="520" width="200" height="84" rx="4"/><path d="M492 531h200"/><circle cx="501" cy="525.7" r="1.3"/><circle cx="508" cy="525.7" r="1.3"/></g>
+<text x="592" y="563.03" font-size="16" fill="#1f2328" data-in="492,520,200,84" font-weight="650" text-anchor="middle">Your systems</text>
+<text x="592" y="582.85" font-size="15" fill="#1f2328" data-in="492,520,200,84" text-anchor="middle">via your handler</text>
+<text x="28" y="660" font-size="16" fill="#1f2328" font-weight="650">The application chooses the route. Your deployment controls direct access.</text>
 </svg>

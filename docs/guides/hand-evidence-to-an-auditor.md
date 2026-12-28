@@ -1,33 +1,32 @@
 # Hand evidence to an auditor
 
-| Give the auditor | What it establishes |
-|---|---|
-| Export of open events | Whether the events fit together |
-| Anchor held outside the store | How far the chain had reached |
-| Public key sent by a trusted route | Whose key signed the anchor |
+For records officers and auditors. How can someone else verify an export?
 
-**For:** whoever has to give out the record, and the auditor who has to check it.
-[Up: all pages](../index.md) · Why it works, and where it stops:
-[evidence](../how-it-works/evidence.md)
+![The auditor obtains a trusted key and an independently kept anchor. A shorter export can pass alone and fail against the anchor.](../charts/audit-export.svg)
 
-An auditor can check your record on their own machine, without your platform and without your database. They
-need three files: the record, an anchor, and a public key.
+Ask for the open event file and a separately held anchor. An anchor is a signed
+record of the chain's end at a particular time. Get the public key through a
+trusted route before accepting files.
+A replacement key supplied with a replacement history could make both look genuine.
 
 ## Before: have something to anchor with
 
-Work in a private temporary folder with the development extras installed.
-Before changing folders, add the repository root to `PYTHONPATH` so Python
-can find the example apps. Use disposable keys for this exercise. Keep
-real keys in a key service.
+This drill uses the sample clinic and disposable keys.
+Use a private, empty temporary folder with the development extras
+installed. Include the checkout root on `PYTHONPATH` so Python can find the apps.
+Save the following as `live.py`.
 
-You need an `EcdsaSigner`, so that the public key can check a signature and cannot make one. This file
-returns the running platform. The command line loads it.
+A factory is a function that constructs the application. The command
+loads this factory to open the same store with the same keys.
+[EcdsaSigner](../../src/causeway/authority/ecdsa.py) lets the auditor check a
+signature with a public key. Keep the private key and the separate secret for
+matching requests out of the audit bundle. In a deployment give their custody
+to the team responsible for keys.
 
 ```python file live.py
 """The clinic, on a store and a key that stay the same between two commands."""
 
 import secrets
-from datetime import UTC, datetime
 from pathlib import Path
 
 from apps.patient_access.app import build
@@ -35,10 +34,10 @@ from causeway.authority.ecdsa import EcdsaSigner
 from causeway.sdk import Platform
 from causeway.stores import SqliteStore
 
-key, tag_key = Path("private.pem"), Path("tag.key")  # in real life: in your key service
+key, tag_key = Path("private.pem"), Path("tag.key")
 if not key.exists():
     key.write_bytes(EcdsaSigner.generate()[0])
-    tag_key.write_bytes(secrets.token_bytes(32))  # secret too: it hides who a record is about
+    tag_key.write_bytes(secrets.token_bytes(32))
 
 
 def platform() -> Platform:
@@ -51,23 +50,26 @@ def platform() -> Platform:
     )
 ```
 
-Something has to happen first:
+Read an invented patient record. Use the same folder for every step.
 
 ```python run
 from apps.patient_access.app import PHYSICIAN, WORKLOAD
 from live import platform
 
-run = platform().begin(
+service = platform()
+run = service.begin(
     principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment", subject="PT-1001",
     capabilities=frozenset({"chart.read_summary"}),
 )
 run.act("chart.read_summary", {"patient_id": "PT-1001"})
+service.close()
 ```
 
 ## 1. Take an anchor
 
-This signs where the chain ends now. Do it on a schedule, and send each anchor to a place that the
-administrator of the store cannot write.
+The records officer signs the current end of the chain. Record which store,
+environment and key this anchor belongs to. The signature covers the position,
+event hash and time. It does not name your database.
 
 ```console run
 $ causeway evidence anchor anchor.json --app live:platform --public-key public.pem
@@ -75,10 +77,18 @@ anchored the chain at event 7 in anchor.json
 Keep it where nobody who can write the store can reach it. Events after it are not covered until the next anchor.
 ```
 
-Give the public key to the auditor once, by a way they trust. A key that comes in the same envelope as the
-record proves little.
+Starting this factory adds a platform event. The anchor can therefore be later
+than the clinic read. Send each anchor to a custodian outside the store
+administrator's control. Choose a schedule based on how much recent history
+could go missing before a check would expose it.
 
 ## 2. Export the record
+
+The [export command](../../src/causeway/cli/check.py) checks the store, records
+the name supplied with `--by` and keeps the reason in protected
+detail. The command accepts that name as text. Your site must check
+who actually ran it. The export includes that
+request event. It cannot establish that the auditor received the file.
 
 ```console run
 $ causeway evidence export chain.jsonl --store clinic.db --by records-office --reason "Audit 7"
@@ -87,17 +97,26 @@ check it anywhere with: causeway evidence verify chain.jsonl
 Give an anchor and its public key along with it, by another route. Without them the file only shows that it agrees with itself.
 ```
 
-The file holds the whole chain and only the open part of each event: codes, times, and ids, also those of
-staff. No patient names, no arguments, no exact reasons. It is always the whole chain, because a part of a
-chain cannot be checked. Taking the copy is an event itself, with who and why.
+The file starts with a format, count and final hash. Each following line holds
+an open event and its hash. Events from other runs can lie between the links
+of this one. **The file covers the whole store, including other tenants.**
+Review authority to share it first. Even open events can identify staff and
+link activity across runs. Use opaque ids and restrict the file.
 
-If the auditor needs the protected part of a case, make a package for that one run with
-`forensic_package(store, run_id, reader=..., reason=..., include_protected=True)`. Each protected item it
-reads is recorded.
+Protected arguments and reasons stay behind. For an authorised case review,
+`forensic_package` takes a run id, a reader in the same tenant and a reason.
+With `include_protected=True` it records individual protected reads.
+It skips the reasons on earlier protected reads and exports. Packet
+opening reasons can still appear. Check `chain_intact` and
+`integrity_error` on the package. Look for `protected_unavailable`
+on individual events. A [case package](../../src/causeway/evidence/replay.py)
+can report a broken chain. It cannot replace the complete file in this check.
 
 ## 3. The auditor checks it
 
-On another machine, with only Causeway installed and the three files:
+On a separate machine the auditor needs Causeway with the crypto extra and
+only the export, anchor and public key. Reproduce the check here with those
+files. No running app or store is needed.
 
 ```console run
 $ causeway evidence verify chain.jsonl --anchor anchor.json --public-key public.pem
@@ -105,7 +124,14 @@ intact: 8 events, ending in sha256:a174203c04fca5f7be6e93c42727d2a0ca9916340ea3a
 it contains the history anchored at event 7
 ```
 
-Now somebody removes the end of the file and repairs its first line, so that the chain looks whole.
+The hashes vary with each run. Read both positions. The [file verifier](../../src/causeway/evidence/export.py)
+checks the exact line format, links and final count and hash. It then verifies
+the signature and compares the hash at the signed position. A later end is fine.
+
+### Try a shorter file
+
+In the drill only, keep the beginning and adjust the header to match it.
+Leave the original file and anchor alone.
 
 ```python run
 import json
@@ -127,13 +153,16 @@ $ causeway evidence verify cut.jsonl --anchor anchor.json --public-key public.pe
 BROKEN cut.jsonl: the chain ends before event 7, which an anchor proves existed
 ```
 
-Without the anchor nobody would notice.
+The file alone passes. The anchor proves this file lacks history. Preserve
+both results and ask the custodian for the original export. If the signature
+fails, check key identity and custody before drawing conclusions about the data.
 
 ## Say this to the auditor, before they ask
 
-- **Events after the last anchor are not covered.** They could be cut off and leave no trace. How often you
-  take an anchor is how much can be lost.
-- **Whoever holds the private key can forge an anchor.** Tell them where the key is kept and who can use it.
-- **The record is what the platform saw.** If a system gave a wrong answer, the wrong answer is in the
-  record. If code went around the guard, there is nothing.
-- **It is not a storage format that a regulator approved.** If a rule demands one, export to it.
+Report the last position independently confirmed. Events beyond it could be
+removed. A compromised signing key undermines the comparison. The chain cannot
+establish that a provider answered correctly, that an unrecorded action never
+happened or that working rows stayed unchanged. Check the outside record too.
+
+[All pages](../index.md) · [Reconstruct a run](../how-it-works/evidence.md) ·
+[Independent CLI tests](../../tests/test_cli_commands.py)

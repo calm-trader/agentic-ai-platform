@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="811" viewBox="0 0 720 811" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Which check exercises my adapter?</title>
+<desc>Conformance substitutes handlers. The adapters option runs sample handlers. Provider probes run first. The guard uses substitute facts. The handler receives the checked request and a local grant.</desc>
+<rect x="1" y="1" width="718" height="809" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 720h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M164.0 144.0L164.0 175.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="164.0,182.0 168.5,172.0 159.5,172.0" fill="#1f2328"/>
+<path data-arrow="1" d="M164.0 284.0L164.0 315.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="164.0,322.0 168.5,312.0 159.5,312.0" fill="#1f2328"/>
+<path data-arrow="1" d="M524.0 144.0L524.0 175.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="524.0,182.0 528.5,172.0 519.5,172.0" fill="#1f2328"/>
+<path data-arrow="1" d="M524.0 284.0L524.0 315.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="524.0,322.0 528.5,312.0 519.5,312.0" fill="#1f2328"/>
+<path data-arrow="1" d="M524.0 422.0L524.0 453.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="524.0,460.0 528.5,450.0 519.5,450.0" fill="#1f2328"/>
+<path data-arrow="1" d="M524.0 560.0L524.0 591.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="524.0,598.0 528.5,588.0 519.5,588.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Which check exercises my adapter?</text>
+<g data-shape="28,68,664,74" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 68h650l14 14v60h-664z"/><path d="M678 68v14h14" fill="none"/></g>
+<text x="360" y="100.53" font-size="16" fill="#1f2328" data-in="28,68,664,74" font-weight="650" text-anchor="middle">Application and sample order</text>
+<text x="360" y="120.35" font-size="15" fill="#1f2328" data-in="28,68,664,74" text-anchor="middle">Run conformance first. Add --adapters only on a test system.</text>
+<g data-shape="28,184,272,98" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="184" width="272" height="98" rx="4"/><rect x="28" y="184" width="7" height="98" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="218.78" font-size="16" fill="#1f2328" data-in="28,184,272,98" font-weight="650">Conformance</text>
+<text x="46" y="238.6" font-size="15" fill="#1f2328" data-in="28,184,272,98">Use substitute facts,</text>
+<text x="46" y="258.1" font-size="15" fill="#1f2328" data-in="28,184,272,98">grants and handlers.</text>
+<g data-shape="28,324,272,96" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 324h258l14 14v82h-272z"/><path d="M286 324v14h14" fill="none"/></g>
+<text x="164" y="367.53" font-size="16" fill="#1f2328" data-in="28,324,272,96" font-weight="650" text-anchor="middle">Guard verdicts</text>
+<text x="164" y="387.35" font-size="15" fill="#1f2328" data-in="28,324,272,96" text-anchor="middle">The shop never sees this refund.</text>
+<g data-shape="356,184,336,98" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="356" y="184" width="336" height="98" rx="4"/><rect x="356" y="184" width="7" height="98" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="374" y="220.08" font-size="16" fill="#1f2328" data-in="356,184,336,98" font-weight="650">Probe the fact providers</text>
+<text x="374" y="239.9" font-size="15" fill="#1f2328" data-in="356,184,336,98">Ask about test records directly.</text>
+<text x="374" y="257.44" font-size="13" fill="#4b535d" data-in="356,184,336,98" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">CW-ADP-02</text>
+<g data-shape="356,324,336,96" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="356" y="324" width="336" height="96" rx="4"/><rect x="356" y="324" width="7" height="96" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="374" y="349.33" font-size="16" fill="#1f2328" data-in="356,324,336,96" font-weight="650">Call the sample handler</text>
+<text x="374" y="369.15" font-size="15" fill="#1f2328" data-in="356,324,336,96">The guard uses substitute facts. The</text>
+<text x="374" y="388.65" font-size="15" fill="#1f2328" data-in="356,324,336,96">handler gets the request and a local grant.</text>
+<text x="374" y="406.19" font-size="13" fill="#4b535d" data-in="356,324,336,96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">CW-ADP-01</text>
+<g data-shape="356,462,336,96" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="356" y="462" width="336" height="96" rx="4"/><rect x="356" y="462" width="7" height="96" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="374" y="497.08" font-size="16" fill="#1f2328" data-in="356,462,336,96" font-weight="650">Scan the raw results</text>
+<text x="374" y="516.9" font-size="15" fill="#1f2328" data-in="356,462,336,96">Look for detector hits in OPEN fields.</text>
+<text x="374" y="534.44" font-size="13" fill="#4b535d" data-in="356,462,336,96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">CW-ADP-04</text>
+<g data-shape="356,600,336,96" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="356" y="600" width="336" height="96" rx="4"/><rect x="356" y="600" width="7" height="96" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="374" y="625.33" font-size="16" fill="#1f2328" data-in="356,600,336,96" font-weight="650">Change the customer</text>
+<text x="374" y="645.15" font-size="15" fill="#1f2328" data-in="356,600,336,96">Does the handler refuse the</text>
+<text x="374" y="664.65" font-size="15" fill="#1f2328" data-in="356,600,336,96">order for a different customer?</text>
+<text x="374" y="682.19" font-size="13" fill="#4b535d" data-in="356,600,336,96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">CW-ADP-03</text>
+<text x="28" y="748" font-size="16" fill="#1f2328" font-weight="650">Sample calls can change test records. The checks also run</text>
+<text x="28" y="769" font-size="16" fill="#1f2328" font-weight="650">declared verification and lookup. Check the store separately with</text>
+<text x="28" y="790" font-size="16" fill="#1f2328" font-weight="650">--open-store. Exercise site grants and statement delivery in a drill.</text>
+</svg>

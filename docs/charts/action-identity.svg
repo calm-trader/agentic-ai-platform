@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="913" viewBox="0 0 720 913" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What identifies a repeat or a new vote?</title>
+<desc>A scoped key finds the earlier request. Its tag and subject test the repeat. The vote binds the exact action digest and the packet digest. The receipt names the action digest and the decision used at start.</desc>
+<rect x="1" y="1" width="718" height="911" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 784h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 820h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 864h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M194.0 130.0L194.0 161.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="194.0,168.0 198.5,158.0 189.5,158.0" fill="#1f2328"/>
+<path data-arrow="1" d="M526.0 130.0L526.0 161.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="526.0,168.0 530.5,158.0 521.5,158.0" fill="#1f2328"/>
+<path data-arrow="1" d="M184.0 272.0L184.0 299.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="184.0,306.0 188.5,296.0 179.5,296.0" fill="#1f2328"/>
+<path data-arrow="1" d="M536.0 272.0L536.0 299.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="536.0,306.0 540.5,296.0 531.5,296.0" fill="#1f2328"/>
+<path data-arrow="1" d="M184.0 418.0L184.0 445.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="184.0,452.0 188.5,442.0 179.5,442.0" fill="#1f2328"/>
+<path data-arrow="1" d="M536.0 418.0L536.0 445.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="536.0,452.0 540.5,442.0 531.5,442.0" fill="#1f2328"/>
+<path data-arrow="1" d="M184.0 564.0L184.0 589.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="184.0,596.0 188.5,586.0 179.5,586.0" fill="#1f2328"/>
+<path data-arrow="1" d="M536.0 564.0L536.0 589.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="536.0,596.0 540.5,586.0 531.5,586.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What identifies a repeat or a new vote?</text>
+<g data-shape="162,66,396,62" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="176,66 544,66 558,97 544,128 176,128 162,97"/></g>
+<text x="360" y="92.53" font-size="16" fill="#1f2328" data-in="162,66,396,62" font-weight="650" text-anchor="middle">Agent proposes a permit refund</text>
+<text x="360" y="112.35" font-size="15" fill="#1f2328" data-in="162,66,396,62" text-anchor="middle">Caller key and arguments</text>
+<g data-shape="28,170,312,100" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="170" width="312" height="100" rx="4"/><rect x="28" y="170" width="7" height="100" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="205.78" font-size="16" fill="#1f2328" data-in="28,170,312,100" font-weight="650">Look up the caller key</text>
+<text x="46" y="225.6" font-size="15" fill="#1f2328" data-in="28,170,312,100">Use the gateway, tenant, capability</text>
+<text x="46" y="245.1" font-size="15" fill="#1f2328" data-in="28,170,312,100">and requester to find its holder.</text>
+<g data-shape="380,170,312,100" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="380" y="170" width="312" height="100" rx="4"/><rect x="380" y="170" width="7" height="100" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="398" y="205.78" font-size="16" fill="#1f2328" data-in="380,170,312,100" font-weight="650">Bind the actual values</text>
+<text x="398" y="225.6" font-size="15" fill="#1f2328" data-in="380,170,312,100">Restore and validate. Bind</text>
+<text x="398" y="245.1" font-size="15" fill="#1f2328" data-in="380,170,312,100">applicant, permit and fee in USD.</text>
+<g data-shape="28,308,312,108" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 308h298l14 14v94h-312z"/><path d="M326 308v14h14" fill="none"/></g>
+<text x="184" y="347.78" font-size="16" fill="#1f2328" data-in="28,308,312,108" font-weight="650" text-anchor="middle">Request tag on file</text>
+<text x="184" y="367.6" font-size="15" fill="#1f2328" data-in="28,308,312,108" text-anchor="middle">Tool, purpose and arguments as</text>
+<text x="184" y="387.1" font-size="15" fill="#1f2328" data-in="28,308,312,108" text-anchor="middle">submitted, with tokens identified</text>
+<g data-shape="380,308,312,108" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M380 308h298l14 14v94h-312z"/><path d="M678 308v14h14" fill="none"/></g>
+<text x="536" y="347.78" font-size="16" fill="#1f2328" data-in="380,308,312,108" font-weight="650" text-anchor="middle">Action digest</text>
+<text x="536" y="367.6" font-size="15" fill="#1f2328" data-in="380,308,312,108" text-anchor="middle">Effect including version and bound</text>
+<text x="536" y="387.1" font-size="15" fill="#1f2328" data-in="380,308,312,108" text-anchor="middle">values, plus run, random salt and build</text>
+<g data-shape="28,454,312,108" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="454" width="312" height="108" rx="4"/><rect x="28" y="454" width="7" height="108" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="493.78" font-size="16" fill="#1f2328" data-in="28,454,312,108" font-weight="650">Test the repeat</text>
+<text x="46" y="513.6" font-size="15" fill="#1f2328" data-in="28,454,312,108">The tag and subject must both</text>
+<text x="46" y="533.1" font-size="15" fill="#1f2328" data-in="28,454,312,108">match. A changed fee conflicts.</text>
+<g data-shape="380,454,312,108" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="380" y="454" width="312" height="108" rx="4"/><rect x="380" y="454" width="7" height="108" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="398" y="493.78" font-size="16" fill="#1f2328" data-in="380,454,312,108" font-weight="650">New proposal under review</text>
+<text x="398" y="513.6" font-size="15" fill="#1f2328" data-in="380,454,312,108">After policy checks, a vote binds</text>
+<text x="398" y="533.1" font-size="15" fill="#1f2328" data-in="380,454,312,108">this digest and the packet digest.</text>
+<g data-shape="28,598,312,98" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 606v82a156 8 0 0 0 312 0v-82a156 8 0 0 0 -312 0a156 8 0 0 0 312 0"/></g>
+<text x="184" y="650.53" font-size="16" fill="#1f2328" data-in="28,598,312,98" font-weight="650" text-anchor="middle">Match</text>
+<text x="184" y="670.35" font-size="15" fill="#1f2328" data-in="28,598,312,98" text-anchor="middle">Consult the original action.</text>
+<g data-shape="380,598,312,98" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M380 598h298l14 14v84h-312z"/><path d="M678 598v14h14" fill="none"/></g>
+<text x="536" y="632.78" font-size="16" fill="#1f2328" data-in="380,598,312,98" font-weight="650" text-anchor="middle">After recheck, start and payment</text>
+<text x="536" y="652.6" font-size="15" fill="#1f2328" data-in="380,598,312,98" text-anchor="middle">The receipt names the action</text>
+<text x="536" y="672.1" font-size="15" fill="#1f2328" data-in="380,598,312,98" text-anchor="middle">digest and start decision.</text>
+<text x="28" y="734" font-size="16" fill="#1f2328" font-weight="650">After paying 80 USD, repeat with the same key and change only the fee.</text>
+<text x="36" y="771" font-size="15" fill="#4b535d" data-in="28,748,225,36" font-weight="650">Fee submitted</text>
+<text x="261" y="771" font-size="15" fill="#4b535d" data-in="253,748,225,36" font-weight="650">Decimal value</text>
+<text x="486" y="771" font-size="15" fill="#4b535d" data-in="478,748,214,36" font-weight="650">Key check</text>
+<text x="36" y="807" font-size="15" fill="#1f2328" data-in="28,784,225,36">80.00</text>
+<text x="261" y="807" font-size="15" fill="#1f2328" data-in="253,784,225,36">80</text>
+<text x="486" y="807" font-size="15" fill="#1f2328" data-in="478,784,214,36">Repeat</text>
+<text x="36" y="843" font-size="15" fill="#1f2328" data-in="28,820,225,36">81</text>
+<text x="261" y="843" font-size="15" fill="#1f2328" data-in="253,820,225,36">81</text>
+<text x="486" y="843" font-size="15" fill="#1f2328" data-in="478,820,214,36">Conflict</text>
+<text x="28" y="892" font-size="16" fill="#1f2328" font-weight="650">A new proposal needs its own decision, even for the same fee.</text>
+</svg>

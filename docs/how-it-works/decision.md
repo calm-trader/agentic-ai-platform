@@ -1,167 +1,201 @@
-# Level 4: how a decision is made
+# How a decision is made
+<a name="level-4-how-a-decision-is-made"></a>
 
-![Envelope, rules, arguments, facts and signals are checked in this order. Each check can end in no. What is left is allowed, or goes to a person.](../charts/l4-decision.svg)
+For builders and auditors. What can make policy deny, allow or require review?
 
-**An allow rule is necessary. It may still leave work to do.** Suppose a clerk can refund an order
-and a second rule needs proof that the order was paid. The guard needs both rules. A matching
-deny ends the request, regardless of order.
+A matching permission is essential. A missing fact can stop
+a refund. Even a valid claim may need a supervisor's vote.
+
+![Prohibitions, missing permission, scope, facts and signals can each stop a request. Even after an allow, an address warning can require a reviewer.](../charts/l4-decision.svg)
+
+A permit clerk can ask for a refund on a withdrawn permit. The office
+must confirm that the fee is due back. A visitor gets a refusal even
+with that confirmation. A supervisor can approve the clerk's request. The [permit exercise](../guides/write-a-policy-pack.md)
+runs locally.
 
 ## How the rules combine
 
-A domain pack can allow work in a domain it owns. A `require` rule adds conditions and grants
-nothing. All matching requirements apply, including those from the profile, labels and risk tier.
-A delegation's `max_amount` caps each amount, including one cited by a statement.
-A payment must supply its amount. A read, booking or message without an amount can still proceed.
-Bounds on currencies and destinations work the same way. They check what is paid or sent.
+The [policy engine](../../src/causeway/policy/engine.py) makes a
+decision from values the guard supplies. The guard supplies the time, looks up record facts and asks the model
+for scores, called signals. This lets a policy author try the
+same rules with assumed answers without paying or reading a customer's
+file.
 
-A rule can use `touches` to restrict or add requirements. For instance, the government profile
-can require due process for a decision about a right without applying the same rule to every
-request for evidence.
+**Check the proposal.** The guard first asks `precheck` whether the
+request already fails. The engine checks prohibitions and compares the
+[intent](contracts.md) with the capability and signed delegation.
+The tenant, requester and purpose have to agree. The tool's domain,
+a group of related operations, needs a
+[pack of rules](../guides/write-a-policy-pack.md) that owns it.
 
-A `require` rule can name one `unless` fact. A fresh yes for this request
-lifts only that rule's other facts. Without it the usual checks apply.
-A provider error stops the call. [How to supply both paths](../guides/write-a-policy-pack.md#when-a-fact-can-replace-other-facts)
+**Match all rules.** An allow from the owning pack must match.
+A `require` rule adds conditions and grants nothing. A matching
+`deny` wins wherever it appears. The first matching denial supplies
+the reason, so order can affect what a caller learns.
+[Matching tests](../../tests/test_policy_engine.py)
 
-The decision record uses L0 for basic checks such as prohibitions, L1 for authority and facts,
-L2 for transaction checks and signals, and L3 for human review. These describe the decision.
-The [guard](3-one-action.md) checks bounds before fetching facts and facts before asking a model.
+**Check scope.** The engine combines the delegation and capability
+limits. A payment must state an amount. A cap also applies when a
+statement cites an amount. A read with no amount can still pass.
+A currency restriction applies to a stated amount. A destination
+must be on the capability's list and fit the run. A booking without
+a channel need not invent one.
+
+**Collect duties.** A duty, called an obligation in code, is something
+the guard must enforce. The engine combines duties from the risk tier, data labels, tool
+and matching rules. The strongest sign-in requirement wins. Output field
+lists intersect, so an allowed read can return no fields. The longest
+known retention period wins. If the engine cannot compare required
+periods it refuses.
+
+The [guard](../../src/causeway/gateway/transaction_guard.py) then
+fetches the facts and asks the engine to evaluate without model signals.
+A refusal stops here. Otherwise it obtains any required signals and
+evaluates again. It enforces immediate duties before asking a person
+and reserves later ones for start, verification or recording. An
+unhandled duty stops the action. [Tests for each duty](../../tests/test_guard_obligations.py)
+
+The decision's [tier](../../src/causeway/contracts/policy.py) indicates
+what determined the answer. L0 covers basic checks, L1 authority and
+facts, L2 transaction bounds and signals, L3 human review. A bound
+can fail at L2 before the guard fetches a fact for an L1 check.
+A provisional decision can say `REVIEW` at L1 while scores are pending. Use the
+[guard steps](../reference/guard-steps.md) for execution order.
 
 ## Risk tiers
 
-A capability declares what it touches. When several kinds apply, take the highest minimum
-and keep every requirement. A notice that ends a benefit touches both `MESSAGE` and `RIGHT`.
+A capability is a registered operation. It declares what it touches. The [risk scale](../../src/causeway/contracts/risk.py)
+sets a minimum for each effect. A notice that ends a benefit touches
+both `MESSAGE` and `RIGHT`. Apply the higher minimum and keep the
+demands for both. A guardrail pack can add duties at a tier. Higher
+tiers inherit them.
 
-| Tier | Meaning | What follows |
+| Tier | Meaning | Consequence |
 |---|---|---|
 | R0 | Public information | Explicit choice for a read touching `NOTHING` |
 | R1 | Internal read | Default for `NOTHING`, which must stand alone |
-| R2 | Reversible change | Minimum for `RECORD`. Declare a separate action to undo it |
-| R3 | Customer impact or an irreversible effect | Minimum for `MESSAGE`, `MONEY`, `RIGHT`, `CARE` and `SYSTEM`. Ordinary tools must name who can approve |
-| R4 | High consequence | Two people must agree |
-| R5 | Prohibited | No handler. A prohibited lookup can declare `NOTHING`. Even an emergency cannot allow it |
+| R2 | Reversible change | Minimum for `RECORD`. Declare the action that can undo it. |
+| R3 | Customer impact | Minimum for `MESSAGE`, `MONEY`, `RIGHT`, `CARE`, `SYSTEM` and irreversible writes |
+| R4 | High consequence | At least two distinct people must agree. |
+| R5 | Prohibited | No handler. An emergency cannot permit it. |
 
-Every executable write needs a key and a verifier. Declare an undo or say it is irreversible.
-Declaring it irreversible raises the minimum to R3. A message must bind its destination.
+[Registration](../../src/causeway/registry/capability.py) requires
+each executable write to have a verifier and either an undo or an
+explicit declaration that the write is irreversible. Each executable write needs a key. A message must bind its destination.
+Ordinary tools at R3 and R4 must name who can approve. The team still has to describe
+the handler's effects accurately.
 
 ## When a person decides
 
-By default a person must approve each payment, change to a right, care action and system change,
-even with an undo. Irreversible actions and writes to facts used by policy also need approval.
+Payments, changes to rights, care actions, system changes and irreversible
+writes need a person by default. A tool that declares it writes facts used by policy
+also needs a person. Without that declaration an agent might create
+the evidence it needs for its next request.
 
-Prose alone in a reversible `RECORD` can go unread. If staff will act on a note,
-add `require_human_approval` to a matching rule so someone checks it before it is saved.
+A reversible `RECORD` can store prose without anyone reading it. If
+staff act on that note, put `require_human_approval` in a matching
+rule and name the reviewers.
 
-An app message with prose asks for review. A typed part needs a
-`resolves` fact or a vote by default unless it binds the subject or
-destination. A separate resource id needs that check too. Even a yes
-or no flag can change a message.
+- Free text in a message normally needs review. Even a flag can
+  change the meaning. For an argument other than the subject or
+  destination, `resolves` tells the guard which fact must confirm
+  each reference. Without that check a separate resource id or
+  extra argument triggers review by default.
+- An [ordered list](lists.md) without a `resolves` check for its items
+  requires review. The owner cannot waive it.
+- [Compiled statements](../guides/say-something-to-a-customer.md)
+  and quotations skip the judge and the usual tier demand for a vote.
+  An explicit statement approval, label or rule can still require one.
 
-Without a `resolves` fact on `items`, a person must check the
-ordered list. This review cannot be waived.
+The domain owner can [waive the built-in vote](../guides/write-a-policy-pack.md#when-a-vote-may-be-waived)
+for one capability with `no_person`. The exception ends at midnight UTC
+after its last day. It cannot cancel another duty. If the
+decision relied on the waiver and it expires before start, the store
+refuses the start.
 
-By default, a person named in the action cannot vote or settle it.
-The guard checks the subject, the resource and each whole argument or list item
-that can hold an id. It skips arguments marked `names_party=False`.
-A fixed destination also counts for a vote. The proposal keeps these
-choices across releases. Capitals and width make no difference to who a person is. If an argument names who should decide, such as the manager on an expense claim, list it in
-`decider_arguments` of the `ApprovalRequirement`. If staff and customers can have the same
-id by accident, set `named_may_decide=True`. One person can decide 60 requests
-an hour. Change that with `max_per_hour`. The packet lists in `read_before` the pages
-that led to the request, so a reviewer can see where an idea came from.
-
-A compiled statement or quotation skips the usual person requirement for the effect and tier.
-It also skips the judge. An explicit statement approval, rule or label can still require review.
-Sign-in and workload requirements remain. An [address write or possible restoration](../guides/build-a-capability.md#which-values-need-protection)
-requires an independent reviewer for payments and labelled messages for 72 hours.
-This includes statements with labelled slots. The change counts its
-subject, resource and arguments marked `names_party=True`. Even a harmless undo still warns.
-A waiver cannot lift that check.
-
-The owning domain pack can waive the default for one capability with `no_person`. It must record
-an id, an owner role, a reason of at least four words and an end date at most 366 days away. A system action with text
-cannot take this waiver. Separate requirements, including two votes at R4, still apply.
-
-The waiver lasts through its end date in UTC. The start transaction checks its expiry. After
-expiry the default returns. The platform can start with an expired waiver, but the next release
-gate fails. Extending a waiver counts as widening policy.
+An [address warning](parties.md) can trigger independent review of a
+payment or a send with labels. The store looks back
+<!-- fact:address.hours -->72<!-- /fact --> hours for a matching address change or possible
+restoration. For a list, a later item start can restart that clock. This happens outside the policy
+engine. Even a waiver and an allow decision can leave the action
+[waiting for votes](approvals.md).
 
 ## What a record must establish
 
-Outside a declared emergency, an ordinary effect without a person must bind a subject or resource
-and require a specific fact. The build checks possible paths through the rules. The engine checks
-the actual combination again. A missing ground gives `ungrounded_effect`.
+For an ordinary write without review or a declared emergency, bind a
+subject or resource and require a specific fact. The platform checks possible routes at build time. The engine checks
+the actual matching rules again before a model score or address warning
+can add a reviewer. Missing support gives `ungrounded_effect`. General facts
+cannot establish that this applicant requested this refund. For an unattended payment
+the provider must list a specific fact in `covers_amount` and actually
+compare the sum. [How the check works](../../src/causeway/policy/grounds.py)
 
-General facts named by a profile or provider cannot do this job. For money, the provider must
-list the specific fact in `covers_amount`. The fact request includes amount and currency.
-A yes for 25 does not answer for 2,500. The provider must actually check the amount.
-
-A real account can still be the wrong account. An existence check alone does not show that
-anyone requested the action.
+A required [fact](../../src/causeway/contracts/facts.py) must answer the exact
+question, say yes and be fresh. A `require` rule can accept an
+[alternative fact](../guides/write-a-policy-pack.md#when-a-fact-can-replace-other-facts)
+through `unless`. A fresh yes skips only that rule's other facts.
+Missing or stale evidence leaves those demands in force. A provider
+failure stops the call.
 
 ## Money over time
 
-Bind the amount and specify a total over at least 30 days. When a resource is bound, the total
-uses that resource and currency across capabilities in the tenant. Two refund tools on one order
-therefore draw on the same history. Without a resource use a subject total, per capability.
-Cover every selectable currency. A statement inherits the cited resource,
-amount and currency for checks. It adds nothing to payment totals.
+A single-payment ceiling cannot stop a series of smaller refunds.
+[Declare totals](../guides/build-a-capability.md#which-payments-share-a-total)
+for a window of at least 30 days covering every selectable currency.
 
-Subject and resource totals use the same comparison as address warnings.
-They ignore Unicode case and leading zeros in each run of digits.
-ORD-7 and ord-007 share a total even if the shop treats them as different
-orders. Conflicts and list duplicates use the same comparison. The handler
-still receives the spelling supplied.
+| Bound value | What shares the total within a tenant |
+|---|---|
+| Resource, such as a permit | Payments in that currency on the resource across capabilities |
+| Subject when no resource is bound | Payments in that currency for the subject under the capability, including former names |
 
-The store checks the limit as it records the start. An uncertain payment
-counts until it is shown not to have happened or falls outside the window.
+The [comparison](contracts.md#which-spelling-counts) groups case variants
+and leading zeros. If your office treats those as different permits,
+the guard can group more payments than you intended. The handler
+receives the validated spelling.
 
-The total is net. A verified return of 15 against a payment of 40
-leaves 25 in the total. A return cannot exceed the amount still out.
-A pending return reserves that amount against another return. It frees
-no room for payments. Neither does an unclear return or one with no amount.
-If each capability names the other as its undo, the first payment on the
-record sets the direction. A count limit still counts every call in its scope.
+The store checks available room at start. An uncertain payment counts
+in the window. A verified return matched to a counted payment reduces the [net total](../../src/causeway/contracts/store.py).
+A pending return reserves its amount against another return and frees
+no room for payments. An unclear return or one without an amount also
+frees nothing. A return cannot exceed the balance still out. If two payment
+tools name each other as their undo, the first payment sets the
+direction. Returning money does not reset the call count.
 
-The same rule works for a [quantity](../guides/build-a-capability.md#which-payments-share-a-total).
-The store keeps the units it counted even after it disposes of the arguments.
-
-A separate check can refuse a payment with `outcome_open` even after the
-window ends. It looks for a payment still in progress, unknown or unverified
-in the same tenant and currency on the same resource. If either payment
-lacks a resource, it compares subject and amount instead. Changing the key
-or requester cannot clear the doubt.
-
-Once a lookup or a person confirms delivery, this block lifts.
-A failed check can still [block the step](states.md#getting-out-of-unknown). The amount still counts inside the window.
-The packet warns reviewers about unresolved outcomes for this subject.
+A separate [open payment check](../../src/causeway/stores/_rules.py)
+can give `outcome_open` even after the window ends. It looks for
+unresolved payment delivery in the same tenant and currency. It compares
+resources when both exist, otherwise subject and amount. A new key or
+another clerk cannot clear that doubt. Confirming delivery can lift
+this block while [verification remains unresolved](states.md#getting-out-of-unknown).
 
 ## What a signal can do
 
-The guard asks the judge about the proposed arguments. A warning can trigger review or denial.
-A required signal that never arrives can stop an effect. Neither a favourable answer nor advice
-from a board can grant permission. The profile sets the thresholds.
+For ordinary tools, effects need an injection score and a destination
+needs a disclosure score. A missing required score or an invalid value
+for a recognised signal can deny. Reaching either deny threshold stops
+the call. A proposed tier that rounds above the registered tier or
+concern from a [review board](verification.md) can add review. No signal supplies a missing allow. [How the judge answers](judgment.md)
+
+Before starting, the guard gathers facts again and reuses the original
+signals. A new prohibition or duty can stop even an approved action.
 
 ## Emergencies
 
-A declared emergency counts as human involvement for the check above. Only a fact explicitly
-named for emergency use may be skipped. Roles and prohibitions remain. An emergency does not
-supply a required approval.
+A human can declare [BreakGlass](../../src/causeway/authority/issuer.py)
+when opening a run. Give a reason and a review deadline within seven
+days. The declaration counts as human involvement for the specific
+fact requirement above. Only facts explicitly marked waivable can be
+skipped. If another rule still demands the same fact, it remains due.
+Roles, prohibitions and required approvals still apply.
 
-An emergency can reach a reviewer even after [three refusals](states.md#after-a-person-says-no).
-The packet still shows those refusals. A no in a review after the fact judges an action
-that already ran and does not count toward the three.
+A lost reply must not hide a skipped check. When the decision lists
+waived facts, the guard opens a separate review **before** the start. If the action closes before start, the review drops out of the queue.
+While the action waits, nobody can answer the review. Someone who voted on the action
+cannot review it afterwards. Once the action starts, an overdue unanswered review blocks another
+emergency for that requester id in that tenant.
 
-Declare it with `BreakGlass` when opening the run. The guard opens a separate review before
-the effect. A packet for approval names the emergency and any skipped facts. Whoever approves
-cannot also review it.
+A fresh emergency request can still reach a reviewer after [earlier refusals](states.md#after-a-person-says-no).
+The packet shows them. A no in a review of past work does not count
+as a refusal to start. [Review tests](../../tests/test_people.py)
 
-The capability's approval names the reviewers. Without one the fallback queue is `platform-review`
-and the role is `platform-approver`. The platform checks that a reachable review has a role to
-answer it.
-
-The review must be due within seven days. A late answer is recorded as late. While an overdue
-review remains open, the same person cannot declare another emergency. If the action never
-starts, its review closes with it.
-
-[One action](3-one-action.md) · [Why a person by default](../decisions/0020-a-person-by-default.md) ·
-[Evidence](evidence.md)
+[All pages](../index.md) · [Write a policy pack](../guides/write-a-policy-pack.md) · [Why a person by default](../decisions/0020-a-person-by-default.md) · [Evidence](evidence.md)

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="554" viewBox="0 0 720 554" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Does yes reveal the error?</title>
+<desc>The same draft gets two yes answers. Its tone hides the mistake. Asking about the promised refund reveals it before the desk sends the reply.</desc>
+<rect x="1" y="1" width="718" height="552" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 484h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M184.0 148.0L184.0 187.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="184.0,194.0 188.5,184.0 179.5,184.0" fill="#1f2328"/>
+<path data-arrow="1" d="M184.0 306.0L184.0 359.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="184.0,366.0 188.5,356.0 179.5,356.0" fill="#1f2328"/>
+<path data-arrow="1" d="M536.0 148.0L536.0 187.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="536.0,194.0 540.5,184.0 531.5,184.0" fill="#1f2328"/>
+<path data-arrow="1" d="M536.0 306.0L536.0 359.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="536.0,366.0 540.5,356.0 531.5,356.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Does yes reveal the error?</text>
+<g data-shape="132,66,456,80" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M132 66h442l14 14v66h-456z"/><path d="M574 66v14h14" fill="none"/></g>
+<text x="360" y="101.53" font-size="16" fill="#1f2328" data-in="132,66,456,80" font-weight="650" text-anchor="middle">Refund still under review</text>
+<text x="360" y="121.35" font-size="15" fill="#1f2328" data-in="132,66,456,80" text-anchor="middle">Draft reply: “We will refund you tomorrow.”</text>
+<text x="212" y="341" font-size="15" fill="#4b535d" text-anchor="middle">Yes</text>
+<text x="564" y="341" font-size="15" fill="#4b535d" text-anchor="middle">Yes</text>
+<g data-shape="28,196,312,108" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="42,196 326,196 340,250 326,304 42,304 28,250"/></g>
+<text x="184" y="245.53" font-size="16" fill="#1f2328" data-in="28,196,312,108" font-weight="650" text-anchor="middle">Ask about tone</text>
+<text x="184" y="265.35" font-size="15" fill="#1f2328" data-in="28,196,312,108" text-anchor="middle">Does the reply sound reassuring?</text>
+<g data-shape="380,196,312,108" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="394,196 678,196 692,250 678,304 394,304 380,250"/></g>
+<text x="536" y="235.78" font-size="16" fill="#1f2328" data-in="380,196,312,108" font-weight="650" text-anchor="middle">Ask about a failure</text>
+<text x="536" y="255.6" font-size="15" fill="#1f2328" data-in="380,196,312,108" text-anchor="middle">Does the draft promise a refund while</text>
+<text x="536" y="275.1" font-size="15" fill="#1f2328" data-in="380,196,312,108" text-anchor="middle">the request is still under review?</text>
+<g data-shape="28,368,312,92" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 368h298l14 14v78h-312z"/><path d="M326 368v14h14" fill="none"/></g>
+<text x="184" y="399.78" font-size="16" fill="#1f2328" data-in="28,368,312,92" font-weight="650" text-anchor="middle">Mistake hidden</text>
+<text x="184" y="419.6" font-size="15" fill="#1f2328" data-in="28,368,312,92" text-anchor="middle">The tone sounds right. The</text>
+<text x="184" y="439.1" font-size="15" fill="#1f2328" data-in="28,368,312,92" text-anchor="middle">promise goes unchallenged.</text>
+<g data-shape="380,368,312,92" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M380 368h298l14 14v78h-312z"/><path d="M678 368v14h14" fill="none"/></g>
+<text x="536" y="399.78" font-size="16" fill="#1f2328" data-in="380,368,312,92" font-weight="650" text-anchor="middle">Mistake exposed</text>
+<text x="536" y="419.6" font-size="15" fill="#1f2328" data-in="380,368,312,92" text-anchor="middle">The desk promises money</text>
+<text x="536" y="439.1" font-size="15" fill="#1f2328" data-in="380,368,312,92" text-anchor="middle">before anyone has approved it.</text>
+<text x="28" y="512" font-size="16" fill="#1f2328" font-weight="650">Try “We will update you tomorrow.” The tone can stay the</text>
+<text x="28" y="533" font-size="16" fill="#1f2328" font-weight="650">same while the answer to the refund question changes to no.</text>
+</svg>

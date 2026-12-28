@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="694" viewBox="0 0 720 694" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What is known about the first unfinished item?</title>
+<desc>After a verified loan, a stop before the next call leaves a partial list. A lost reply needs lookup. A failed or missing check leaves the loan unverified.</desc>
+<rect x="1" y="1" width="718" height="692" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 624h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M360.0 158.0L360.0 187.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,194.0 364.5,184.0 355.5,184.0" fill="#1f2328"/>
+<path data-arrow="1" d="M131.0 272.0L131.0 305.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="131.0,312.0 135.5,302.0 126.5,302.0" fill="#1f2328"/>
+<path data-arrow="1" d="M131.0 444.0L131.0 479.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="131.0,486.0 135.5,476.0 126.5,476.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 272.0L360.0 305.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,312.0 364.5,302.0 355.5,302.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 444.0L360.0 479.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,486.0 364.5,476.0 355.5,476.0" fill="#1f2328"/>
+<path data-arrow="1" d="M589.0 272.0L589.0 305.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="589.0,312.0 593.5,302.0 584.5,302.0" fill="#1f2328"/>
+<path data-arrow="1" d="M589.0 444.0L589.0 479.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="589.0,486.0 593.5,476.0 584.5,476.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What is known about the first unfinished item?</text>
+<g data-shape="140,70,440,88" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M140 78v72a220 8 0 0 0 440 0v-72a220 8 0 0 0 -440 0a220 8 0 0 0 440 0"/></g>
+<text x="360" y="117.53" font-size="16" fill="#1f2328" data-in="140,70,440,88" font-weight="650" text-anchor="middle">First loan verified</text>
+<text x="360" y="137.35" font-size="15" fill="#1f2328" data-in="140,70,440,88" text-anchor="middle">Its item event is on file. One loan passed.</text>
+<g data-shape="28,196,664,76" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="196" width="664" height="76" rx="4"/><rect x="28" y="196" width="7" height="76" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="229.53" font-size="16" fill="#1f2328" data-in="28,196,664,76" font-weight="650">Next item in the original order</text>
+<text x="46" y="249.35" font-size="15" fill="#1f2328" data-in="28,196,664,76">Check switches and a fresh grant. Record the item start. Then call and verify.</text>
+<g data-shape="28,314,206,130" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 314h192l14 14v116h-206z"/><path d="M220 314v14h14" fill="none"/></g>
+<text x="131" y="356.33" font-size="16" fill="#1f2328" data-in="28,314,206,130" font-weight="650" text-anchor="middle">Stopped before call</text>
+<text x="131" y="376.15" font-size="15" fill="#1f2328" data-in="28,314,206,130" text-anchor="middle">This item was</text>
+<text x="131" y="395.65" font-size="15" fill="#1f2328" data-in="28,314,206,130" text-anchor="middle">never sent.</text>
+<text x="131" y="413.19" font-size="13" fill="#4b535d" data-in="28,314,206,130" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">part_done</text>
+<g data-shape="257,314,206,130" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M257 314h192l14 14v116h-206z"/><path d="M449 314v14h14" fill="none"/></g>
+<text x="360" y="356.33" font-size="16" fill="#1f2328" data-in="257,314,206,130" font-weight="650" text-anchor="middle">Reply lost</text>
+<text x="360" y="376.15" font-size="15" fill="#1f2328" data-in="257,314,206,130" text-anchor="middle">This item may</text>
+<text x="360" y="395.65" font-size="15" fill="#1f2328" data-in="257,314,206,130" text-anchor="middle">have landed.</text>
+<text x="360" y="413.19" font-size="13" fill="#4b535d" data-in="257,314,206,130" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">unknown</text>
+<g data-shape="486,314,206,130" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M486 314h192l14 14v116h-206z"/><path d="M678 314v14h14" fill="none"/></g>
+<text x="589" y="356.33" font-size="16" fill="#1f2328" data-in="486,314,206,130" font-weight="650" text-anchor="middle">Reply received</text>
+<text x="589" y="376.15" font-size="15" fill="#1f2328" data-in="486,314,206,130" text-anchor="middle">The check failed</text>
+<text x="589" y="395.65" font-size="15" fill="#1f2328" data-in="486,314,206,130" text-anchor="middle">or did not answer.</text>
+<text x="589" y="413.19" font-size="13" fill="#4b535d" data-in="486,314,206,130" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">unverified</text>
+<g data-shape="28,488,206,112" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="488" width="206" height="112" rx="4"/><rect x="28" y="488" width="7" height="112" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="529.78" font-size="16" fill="#1f2328" data-in="28,488,206,112" font-weight="650">Keep the count</text>
+<text x="46" y="549.6" font-size="15" fill="#1f2328" data-in="28,488,206,112">A new request can</text>
+<text x="46" y="569.1" font-size="15" fill="#1f2328" data-in="28,488,206,112">cover the unsent items.</text>
+<g data-shape="257,488,206,112" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="257" y="488" width="206" height="112" rx="4"/><rect x="257" y="488" width="7" height="112" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="275" y="520.03" font-size="16" fill="#1f2328" data-in="257,488,206,112" font-weight="650">Look up this key</text>
+<text x="275" y="539.85" font-size="15" fill="#1f2328" data-in="257,488,206,112">Check the</text>
+<text x="275" y="559.35" font-size="15" fill="#1f2328" data-in="257,488,206,112">recovered reply.</text>
+<text x="275" y="578.85" font-size="15" fill="#1f2328" data-in="257,488,206,112">Leave doubt open.</text>
+<g data-shape="486,488,206,112" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="486" y="488" width="206" height="112" rx="4"/><rect x="486" y="488" width="7" height="112" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="504" y="529.78" font-size="16" fill="#1f2328" data-in="486,488,206,112" font-weight="650">Check the verdict</text>
+<text x="504" y="549.6" font-size="15" fill="#1f2328" data-in="486,488,206,112">Retry a missing check.</text>
+<text x="504" y="569.1" font-size="15" fill="#1f2328" data-in="486,488,206,112">A recorded no stands.</text>
+<text x="28" y="652" font-size="16" fill="#1f2328" font-weight="650">A person can confirm delivery. Only verification</text>
+<text x="28" y="673" font-size="16" fill="#1f2328" font-weight="650">adds to the count. Recovery sends no further items.</text>
+</svg>

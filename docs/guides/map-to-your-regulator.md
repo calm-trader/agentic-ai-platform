@@ -10,6 +10,7 @@
 [Up: all pages](../index.md) · Industry pages: [healthcare](../industries/healthcare.md),
 [financial](../industries/financial.md), [government](../industries/government.md)
 
+Causeway has never run in production.
 **This is not legal advice**, and using Causeway does not make you meet a law. It gives you controls,
 evidence for them, and an honest list of what is left for you. The sources were checked on
 <!-- fact:sources.date -->2026-12-23<!-- /fact -->. Rules change. Check them again.

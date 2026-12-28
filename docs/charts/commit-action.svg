@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1690" viewBox="0 0 720 1690" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What can still stop an approved action?</title>
+<desc>The guard checks the build, votes, preview and facts, then obtains a grant. The store can still refuse the start. A lost reply after the handler runs leaves doubt.</desc>
+<rect x="1" y="1" width="718" height="1688" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 159h180.987" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M511.013 159h180.987" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 1078h155.833" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M536.167 1078h155.833" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 1561h111.399" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M580.601 1561h111.399" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M133.333 118V1625" stroke="#cfccc3" stroke-width="2"/>
+<path d="M360 118V1625" stroke="#cfccc3" stroke-width="2"/>
+<path d="M586.667 118V1625" stroke="#cfccc3" stroke-width="2"/>
+<path d="M28 1641h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M360.0 205.0L140.3 205.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,205.0 143.4,209.5 143.4,200.5" fill="#1f2328"/>
+<path data-arrow="1" d="M133.3 250.0L353.0 250.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,250.0 350.0,245.5 350.0,254.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 389.0L140.3 389.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,389.0 143.4,393.5 143.4,384.5" fill="#1f2328"/>
+<path data-arrow="1" d="M133.3 453.0L353.0 453.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,453.0 350.0,448.5 350.0,457.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 592.0L579.7 592.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,592.0 576.6,587.5 576.6,596.5" fill="#1f2328"/>
+<path data-arrow="1" d="M586.7 637.0L367.0 637.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,637.0 370.0,641.5 370.0,632.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 850.0L140.3 850.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,850.0 143.4,854.5 143.4,845.5" fill="#1f2328"/>
+<path data-arrow="1" d="M133.3 1045.0L353.0 1045.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,1045.0 350.0,1040.5 350.0,1049.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 1236.0L579.7 1236.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,1236.0 576.6,1231.5 576.6,1240.5" fill="#1f2328"/>
+<path data-arrow="1" d="M586.7 1281.0L367.0 1281.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,1281.0 370.0,1285.5 370.0,1276.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 1400.0L579.7 1400.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,1400.0 576.6,1395.5 576.6,1404.5" fill="#1f2328"/>
+<path data-arrow="1" d="M586.7 1464.0L367.0 1464.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,1464.0 370.0,1468.5 370.0,1459.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 1528.0L140.3 1528.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,1528.0 143.4,1532.5 143.4,1523.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 1607.0L140.3 1607.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,1607.0 143.4,1611.5 143.4,1602.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What can still stop an approved action?</text>
+<g data-shape="26,64,214.667,54" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M26 72v38a107.333 8 0 0 0 214.667 0v-38a107.333 8 0 0 0 -214.667 0a107.333 8 0 0 0 214.667 0"/></g>
+<text x="133.333" y="104.28" font-size="16" fill="#1f2328" data-in="26,64,214.667,54" font-weight="650" text-anchor="middle">Store</text>
+<g data-shape="252.667,64,214.667,54" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="252.667" y="64" width="214.667" height="54" rx="4"/><rect x="252.667" y="64" width="7" height="54" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="360" y="96.28" font-size="16" fill="#1f2328" data-in="252.667,64,214.667,54" font-weight="650" text-anchor="middle">Guard</text>
+<g data-shape="479.333,64,214.667,54" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="479.333" y="64" width="214.667" height="54" rx="4"/><path d="M479.333 75h214.667"/><circle cx="488.333" cy="69.7" r="1.3"/><circle cx="495.333" cy="69.7" r="1.3"/></g>
+<text x="586.667" y="101.78" font-size="16" fill="#1f2328" data-in="479.333,64,214.667,54" font-weight="650" text-anchor="middle">Clinic</text>
+<text x="360" y="164" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">The caller repeats the waiting request</text>
+<text x="246.667" y="194" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Load the action by id.</text>
+<text x="246.667" y="239" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Return the stored request.</text>
+<g data-shape="184.667,270,350.667,80" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="184.667" y="270" width="350.667" height="80" rx="4"/><rect x="184.667" y="270" width="7" height="80" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="202.667" y="295.78" font-size="16" fill="#1f2328" data-in="184.667,270,350.667,80" font-weight="650">Find the tool and check stops</text>
+<text x="202.667" y="315.6" font-size="15" fill="#1f2328" data-in="184.667,270,350.667,80">Verify the envelope at proposal</text>
+<text x="202.667" y="335.1" font-size="15" fill="#1f2328" data-in="184.667,270,350.667,80">time. Check the version and build.</text>
+<text x="246.667" y="378" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Read the approval and votes.</text>
+<text x="246.667" y="423" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Return the packet</text>
+<text x="246.667" y="442" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">and signed votes.</text>
+<g data-shape="184.667,473,350.667,80" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="184.667" y="473" width="350.667" height="80" rx="4"/><rect x="184.667" y="473" width="7" height="80" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="202.667" y="498.78" font-size="16" fill="#1f2328" data-in="184.667,473,350.667,80" font-weight="650">Verify signatures and digests</text>
+<text x="202.667" y="518.6" font-size="15" fill="#1f2328" data-in="184.667,473,350.667,80">Count live votes. Compare</text>
+<text x="202.667" y="538.1" font-size="15" fill="#1f2328" data-in="184.667,473,350.667,80">fields and preview.</text>
+<text x="473.333" y="581" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Ask for current facts.</text>
+<text x="473.333" y="626" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">The order is still refillable.</text>
+<g data-shape="184.667,657,350.667,80" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="184.667" y="657" width="350.667" height="80" rx="4"/><rect x="184.667" y="657" width="7" height="80" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="202.667" y="682.78" font-size="16" fill="#1f2328" data-in="184.667,657,350.667,80" font-weight="650">Decide again</text>
+<text x="202.667" y="702.6" font-size="15" fill="#1f2328" data-in="184.667,657,350.667,80">Reuse the signals. Check the</text>
+<text x="202.667" y="722.1" font-size="15" fill="#1f2328" data-in="184.667,657,350.667,80">duties and stop switches.</text>
+<g data-shape="184.667,751,350.667,60" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="184.667" y="751" width="350.667" height="60" rx="4"/><rect x="184.667" y="751" width="7" height="60" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="202.667" y="776.53" font-size="16" fill="#1f2328" data-in="184.667,751,350.667,60" font-weight="650">Get a grant</text>
+<text x="202.667" y="796.35" font-size="15" fill="#1f2328" data-in="184.667,751,350.667,60">Check its scope, key, fields and expiry.</text>
+<text x="246.667" y="839" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Request a start.</text>
+<g data-shape="14,870,328,136" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M14 878v120a164 8 0 0 0 328 0v-120a164 8 0 0 0 -328 0a164 8 0 0 0 328 0"/></g>
+<text x="178" y="922.03" font-size="16" fill="#1f2328" data-in="14,870,328,136" font-weight="650" text-anchor="middle">One transaction</text>
+<text x="178" y="941.85" font-size="15" fill="#1f2328" data-in="14,870,328,136" text-anchor="middle">Check stops, limits, conflicts</text>
+<text x="178" y="961.35" font-size="15" fill="#1f2328" data-in="14,870,328,136" text-anchor="middle">and expiry. Spend approval</text>
+<text x="178" y="980.85" font-size="15" fill="#1f2328" data-in="14,870,328,136" text-anchor="middle">and record the start together.</text>
+<text x="246.667" y="1034" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Return started on success.</text>
+<text x="360" y="1083" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">If the store refuses, the handler gets nothing</text>
+<g data-shape="190.333,1099,339.333,60" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="190.333" y="1099" width="339.333" height="60" rx="4"/><rect x="190.333" y="1099" width="7" height="60" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="208.333" y="1124.53" font-size="16" fill="#1f2328" data-in="190.333,1099,339.333,60" font-weight="650">Check grant expiry once more</text>
+<text x="208.333" y="1144.35" font-size="15" fill="#1f2328" data-in="190.333,1099,339.333,60">If it has expired, record no execution.</text>
+<text x="473.333" y="1187" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Outside the transaction,</text>
+<text x="473.333" y="1206" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">the handler checks the</text>
+<text x="473.333" y="1225" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">order and requests a refill.</text>
+<text x="473.333" y="1270" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Return a reference.</text>
+<g data-shape="184.667,1301,350.667,60" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="184.667" y="1301" width="350.667" height="60" rx="4"/><rect x="184.667" y="1301" width="7" height="60" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="202.667" y="1326.53" font-size="16" fill="#1f2328" data-in="184.667,1301,350.667,60" font-weight="650">Check the result</text>
+<text x="202.667" y="1346.35" font-size="15" fill="#1f2328" data-in="184.667,1301,350.667,60">Compare any returned subject and tenant.</text>
+<text x="473.333" y="1389" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Is the request key on file?</text>
+<text x="473.333" y="1434" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Yes. The clinic</text>
+<text x="473.333" y="1453" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">recorded the request.</text>
+<text x="246.667" y="1498" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">After filtering output, save</text>
+<text x="246.667" y="1517" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">the outcome and receipt.</text>
+<text x="360" y="1566" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">Alternative if the handler lost the reply before verification</text>
+<text x="246.667" y="1596" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Try to record unknown.</text>
+<text x="28" y="1669" font-size="16" fill="#1f2328" font-weight="650">If the reply is lost, check the clinic record. Starting again could spend another refill.</text>
+</svg>

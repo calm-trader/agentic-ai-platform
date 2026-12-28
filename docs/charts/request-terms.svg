@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="401" viewBox="0 0 720 401" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>How much of a request is on file?</title>
+<desc>A run can contain several proposals. An early refusal can leave only an event. A stored action may wait or start. The receipt can come later or be missing.</desc>
+<rect x="1" y="1" width="718" height="399" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 352h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M222.0 116.0L255.0 116.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="262.0,116.0 252.0,111.5 252.0,120.5" fill="#1f2328"/>
+<path data-arrow="1" d="M458.0 116.0L491.0 116.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="498.0,116.0 488.0,111.5 488.0,120.5" fill="#1f2328"/>
+<path data-arrow="1" d="M596.0 160.0L596.0 217.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="596.0,224.0 600.5,214.0 591.5,214.0" fill="#b3261e"/>
+<path data-arrow="1" d="M524.0 160.0L524.0 192.0L360.0 192.0L360.0 217.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,224.0 364.5,214.0 355.5,214.0" fill="#1f2328"/>
+<path data-arrow="1" d="M262.0 276.0L229.0 276.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="222.0,276.0 232.0,280.5 232.0,271.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">How much of a request is on file?</text>
+<g data-shape="28,74,192,84" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 74h178l14 14v70h-192z"/><path d="M206 74v14h14" fill="none"/></g>
+<text x="124" y="111.53" font-size="16" fill="#1f2328" data-in="28,74,192,84" font-weight="650" text-anchor="middle">Run</text>
+<text x="124" y="131.35" font-size="15" fill="#1f2328" data-in="28,74,192,84" text-anchor="middle">identity and purpose</text>
+<g data-shape="264,74,192,84" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="278,74 442,74 456,116 442,158 278,158 264,116"/></g>
+<text x="360" y="111.53" font-size="16" fill="#1f2328" data-in="264,74,192,84" font-weight="650" text-anchor="middle">Agent</text>
+<text x="360" y="131.35" font-size="15" fill="#1f2328" data-in="264,74,192,84" text-anchor="middle">proposal</text>
+<g data-shape="500,74,192,84" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="500" y="74" width="192" height="84" rx="4"/><rect x="500" y="74" width="7" height="84" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="518" y="111.53" font-size="16" fill="#1f2328" data-in="500,74,192,84" font-weight="650">Guard</text>
+<text x="518" y="131.35" font-size="15" fill="#1f2328" data-in="500,74,192,84">initial checks</text>
+<g data-shape="500,226,192,100" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="512,226 680,226 692,238 692,314 680,326 512,326 500,314 500,238"/></g>
+<text x="596" y="261.78" font-size="16" fill="#1f2328" data-in="500,226,192,100" font-weight="650" text-anchor="middle">Early refusal</text>
+<text x="596" y="281.6" font-size="15" fill="#1f2328" data-in="500,226,192,100" text-anchor="middle">an event can exist</text>
+<text x="596" y="301.1" font-size="15" fill="#1f2328" data-in="500,226,192,100" text-anchor="middle">without an action</text>
+<g data-shape="264,226,192,100" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M264 234v84a96 8 0 0 0 192 0v-84a96 8 0 0 0 -192 0a96 8 0 0 0 192 0"/></g>
+<text x="360" y="279.53" font-size="16" fill="#1f2328" data-in="264,226,192,100" font-weight="650" text-anchor="middle">New action</text>
+<text x="360" y="299.35" font-size="15" fill="#1f2328" data-in="264,226,192,100" text-anchor="middle">may wait or start</text>
+<g data-shape="28,226,192,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 226h178l14 14v86h-192z"/><path d="M206 226v14h14" fill="none"/></g>
+<text x="124" y="271.53" font-size="16" fill="#1f2328" data-in="28,226,192,100" font-weight="650" text-anchor="middle">Possible receipt</text>
+<text x="124" y="291.35" font-size="15" fill="#1f2328" data-in="28,226,192,100" text-anchor="middle">result and checks</text>
+<text x="28" y="380" font-size="16" fill="#1f2328" font-weight="650">A missing receipt cannot tell you whether the handler ran.</text>
+</svg>

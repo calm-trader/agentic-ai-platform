@@ -1,57 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="984" viewBox="0 0 720 984" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
-<title>Government: what must be true before a benefit is reduced?</title>
-<desc>An agent drafts a notice without seeing the income. A computer match nobody checked blocks it. After a person checks the match, a deciding official reads the exact notice, decides, and it is sent.</desc>
-<rect x="1" y="1" width="718" height="982" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
-<path d="M28 691h103.404" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M588.596 691h103.404" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M105 146V919" stroke="#cfccc3" stroke-width="2"/>
-<path d="M275 146V919" stroke="#cfccc3" stroke-width="2"/>
-<path d="M445 146V919" stroke="#cfccc3" stroke-width="2"/>
-<path d="M615 146V919" stroke="#cfccc3" stroke-width="2"/>
-<path d="M28 935h664" stroke="#cfccc3" stroke-width="1.2"/>
-<path data-arrow="1" d="M105.0 199.0L268.0 199.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,199.0 265.0,194.5 265.0,203.5" fill="#1f2328"/>
-<path data-arrow="1" d="M445.0 244.0L282.0 244.0" fill="none" stroke="#2a7a50" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,244.0 285.0,248.5 285.0,239.5" fill="#2a7a50"/>
-<path data-arrow="1" d="M275.0 308.0L112.0 308.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="105.0,308.0 115.0,312.5 115.0,303.5" fill="#1f2328"/>
-<path data-arrow="1" d="M105.0 372.0L268.0 372.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,372.0 265.0,367.5 265.0,376.5" fill="#1f2328"/>
-<path data-arrow="1" d="M105.0 417.0L268.0 417.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,417.0 265.0,412.5 265.0,421.5" fill="#1f2328"/>
-<path data-arrow="1" d="M275.0 500.0L438.0 500.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,500.0 435.0,495.5 435.0,504.5" fill="#1f2328"/>
-<path data-arrow="1" d="M445.0 564.0L282.0 564.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,564.0 285.0,568.5 285.0,559.5" fill="#b3261e"/>
-<path data-arrow="1" d="M105.0 737.0L268.0 737.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,737.0 265.0,732.5 265.0,741.5" fill="#1f2328"/>
-<path data-arrow="1" d="M275.0 782.0L608.0 782.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="615.0,782.0 605.0,777.5 605.0,786.5" fill="#1f2328"/>
-<path data-arrow="1" d="M615.0 827.0L282.0 827.0" fill="none" stroke="#a8690f" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,827.0 285.0,831.5 285.0,822.5" fill="#a8690f"/>
-<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Government: what must be true before a benefit is</text>
-<text x="28" y="69" font-size="23" fill="#1f2328" font-weight="650">reduced?</text>
-<g data-shape="26,92,158,54" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,92 170,92 184,119 170,146 40,146 26,119"/></g>
-<text x="105" y="124.28" font-size="16" fill="#1f2328" data-in="26,92,158,54" font-weight="650" text-anchor="middle">Agent</text>
-<g data-shape="196,92,158,54" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="196" y="92" width="158" height="54" rx="4"/><rect x="196" y="92" width="7" height="54" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="275" y="124.28" font-size="16" fill="#1f2328" data-in="196,92,158,54" font-weight="650" text-anchor="middle">Guard</text>
-<g data-shape="366,92,158,54" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="366" y="92" width="158" height="54" rx="4"/><path d="M366 103h158"/><circle cx="375" cy="97.7" r="1.3"/><circle cx="382" cy="97.7" r="1.3"/></g>
-<text x="445" y="129.78" font-size="16" fill="#1f2328" data-in="366,92,158,54" font-weight="650" text-anchor="middle">Case system</text>
-<g data-shape="536,92,158,54" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="536" y="92" width="158" height="54" rx="27"/><circle cx="561" cy="112" r="5.5" fill="#a8690f" stroke="none"/><path d="M551 132a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
-<text x="576" y="113.88" font-size="16" fill="#1f2328" data-in="566,92,124,54" font-weight="650">Deciding</text>
-<text x="576" y="134.68" font-size="16" fill="#1f2328" data-in="566,92,124,54" font-weight="650">official</text>
-<text x="190" y="188" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Read the case</text>
-<text x="360" y="233" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">The person&#x27;s income</text>
-<text x="190" y="278" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">A token, not</text>
-<text x="190" y="297" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">the number</text>
-<text x="190" y="342" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">File a draft notice</text>
-<text x="190" y="361" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">that uses the token</text>
-<text x="190" y="406" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Issue the notice</text>
-<text x="360" y="451" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Reasons?</text>
-<text x="360" y="470" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Appeal rights?</text>
-<text x="360" y="489" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Match checked?</text>
-<text x="360" y="534" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Nobody checked</text>
-<text x="360" y="553" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">the match</text>
-<g data-shape="153.5,584,243,80" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="165.5,584 384.5,584 396.5,596 396.5,652 384.5,664 165.5,664 153.5,652 153.5,596"/></g>
-<text x="275" y="609.78" font-size="16" fill="#1f2328" data-in="153.5,584,243,80" font-weight="650" text-anchor="middle">Refused</text>
-<text x="275" y="629.6" font-size="15" fill="#1f2328" data-in="153.5,584,243,80" text-anchor="middle">Leaving the match out of</text>
-<text x="275" y="649.1" font-size="15" fill="#1f2328" data-in="153.5,584,243,80" text-anchor="middle">the notice does not help.</text>
-<text x="360" y="696" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">a person checks the match, and the time to contest it ends</text>
-<text x="190" y="726" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Issue the notice</text>
-<text x="445" y="771" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">The full text of this exact notice</text>
-<text x="445" y="816" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">I decide: issue it</text>
-<g data-shape="153.5,847,243,60" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M153.5 847h229l14 14v46h-243z"/><path d="M382.5 847v14h14" fill="none"/></g>
-<text x="275" y="872.53" font-size="16" fill="#1f2328" data-in="153.5,847,243,60" font-weight="650" text-anchor="middle">Sent and on record</text>
-<text x="275" y="892.35" font-size="15" fill="#1f2328" data-in="153.5,847,243,60" text-anchor="middle">with the official&#x27;s id</text>
-<text x="28" y="963" font-size="16" fill="#1f2328" font-weight="650">The agent prepares. A named official decides, on the text the person will receive.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1108" viewBox="0 0 720 1108" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What is still needed after a wage match?</title>
+<desc>The case office tells the claimant. A request fails during the response period. A fresh notice still fails without independent verification. Review then opens.</desc>
+<rect x="1" y="1" width="718" height="1106" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 504h198.114" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M493.885 504h198.114" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M105 122V1043" stroke="#cfccc3" stroke-width="2"/>
+<path d="M275 122V1043" stroke="#cfccc3" stroke-width="2"/>
+<path d="M445 122V1043" stroke="#cfccc3" stroke-width="2"/>
+<path d="M615 122V1043" stroke="#cfccc3" stroke-width="2"/>
+<path d="M28 1059h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M105.0 269.0L268.0 269.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,269.0 265.0,264.5 265.0,273.5" fill="#1f2328"/>
+<path data-arrow="1" d="M275.0 333.0L438.0 333.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,333.0 435.0,328.5 435.0,337.5" fill="#1f2328"/>
+<path data-arrow="1" d="M445.0 397.0L282.0 397.0" fill="none" stroke="#2a7a50" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,397.0 285.0,401.5 285.0,392.5" fill="#2a7a50"/>
+<path data-arrow="1" d="M105.0 550.0L268.0 550.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,550.0 265.0,545.5 265.0,554.5" fill="#1f2328"/>
+<path data-arrow="1" d="M275.0 595.0L438.0 595.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,595.0 435.0,590.5 435.0,599.5" fill="#1f2328"/>
+<path data-arrow="1" d="M445.0 640.0L282.0 640.0" fill="none" stroke="#2a7a50" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,640.0 285.0,644.5 285.0,635.5" fill="#2a7a50"/>
+<path data-arrow="1" d="M105.0 852.0L268.0 852.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="7 5"/><polygon points="275.0,852.0 265.0,847.5 265.0,856.5" fill="#1f2328"/>
+<path data-arrow="1" d="M275.0 916.0L438.0 916.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,916.0 435.0,911.5 435.0,920.5" fill="#1f2328"/>
+<path data-arrow="1" d="M445.0 980.0L282.0 980.0" fill="none" stroke="#2a7a50" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,980.0 285.0,984.5 285.0,975.5" fill="#2a7a50"/>
+<path data-arrow="1" d="M275.0 1025.0L608.0 1025.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="615.0,1025.0 605.0,1020.5 605.0,1029.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What is still needed after a wage match?</text>
+<g data-shape="26,68,158,54" fill="#e8dffb" stroke="#6d43c4" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,68 170,68 184,95 170,122 40,122 26,95"/></g>
+<text x="105" y="100.28" font-size="16" fill="#1f2328" data-in="26,68,158,54" font-weight="650" text-anchor="middle">Case agent</text>
+<g data-shape="196,68,158,54" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="196" y="68" width="158" height="54" rx="4"/><rect x="196" y="68" width="7" height="54" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="275" y="100.28" font-size="16" fill="#1f2328" data-in="196,68,158,54" font-weight="650" text-anchor="middle">Guard</text>
+<g data-shape="366,68,158,54" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="366" y="68" width="158" height="54" rx="4"/><path d="M366 79h158"/><circle cx="375" cy="73.7" r="1.3"/><circle cx="382" cy="73.7" r="1.3"/></g>
+<text x="445" y="105.78" font-size="16" fill="#1f2328" data-in="366,68,158,54" font-weight="650" text-anchor="middle">Case file</text>
+<g data-shape="536,68,158,54" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="536" y="68" width="158" height="54" rx="27"/><circle cx="561" cy="88" r="5.5" fill="#a8690f" stroke="none"/><path d="M551 108a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="576" y="100.28" font-size="16" fill="#1f2328" data-in="566,68,124,54" font-weight="650">Official</text>
+<g data-shape="323.5,150,243,80" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="323.5" y="150" width="243" height="80" rx="4"/><path d="M323.5 161h243"/><circle cx="332.5" cy="155.7" r="1.3"/><circle cx="339.5" cy="155.7" r="1.3"/></g>
+<text x="445" y="191.03" font-size="16" fill="#1f2328" data-in="323.5,150,243,80" font-weight="650" text-anchor="middle">Claimant told</text>
+<text x="445" y="210.85" font-size="15" fill="#1f2328" data-in="323.5,150,243,80" text-anchor="middle">The file records when.</text>
+<text x="190" y="258" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Issue the reduction</text>
+<text x="360" y="303" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Check the case</text>
+<text x="360" y="322" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">behind the notice</text>
+<text x="360" y="367" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Response</text>
+<text x="360" y="386" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">period open</text>
+<g data-shape="145,417,260,60" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="157,417 393,417 405,429 405,465 393,477 157,477 145,465 145,429"/></g>
+<text x="275" y="442.53" font-size="16" fill="#1f2328" data-in="145,417,260,60" font-weight="650" text-anchor="middle">Too soon</text>
+<text x="275" y="462.35" font-size="15" fill="#1f2328" data-in="145,417,260,60" text-anchor="middle">Time to contest remains.</text>
+<text x="360" y="509" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">After the 30-day response period</text>
+<text x="190" y="539" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Issue a fresh notice</text>
+<text x="360" y="584" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Check the case again</text>
+<text x="360" y="629" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">No verification on file</text>
+<g data-shape="145,660,260,40" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="157,660 393,660 405,672 405,688 393,700 157,700 145,688 145,672"/></g>
+<text x="275" y="685.28" font-size="16" fill="#1f2328" data-in="145,660,260,40" font-weight="650" text-anchor="middle">Match still unchecked</text>
+<g data-shape="323.5,714,243,80" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="323.5" y="714" width="243" height="80" rx="4"/><path d="M323.5 725h243"/><circle cx="332.5" cy="719.7" r="1.3"/><circle cx="339.5" cy="719.7" r="1.3"/></g>
+<text x="445" y="755.03" font-size="16" fill="#1f2328" data-in="323.5,714,243,80" font-weight="650" text-anchor="middle">Investigator checks</text>
+<text x="445" y="774.85" font-size="15" fill="#1f2328" data-in="323.5,714,243,80" text-anchor="middle">Employer letter cited</text>
+<text x="190" y="822" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Try the fresh</text>
+<text x="190" y="841" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">notice again</text>
+<text x="360" y="886" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Recheck the</text>
+<text x="360" y="905" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">notice and case</text>
+<text x="360" y="950" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Period closed and</text>
+<text x="360" y="969" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">check recorded</text>
+<text x="445" y="1014" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Notice ready for a decision</text>
+<text x="28" y="1087" font-size="16" fill="#1f2328" font-weight="650">The case stays open. The example stops before an official votes.</text>
 </svg>

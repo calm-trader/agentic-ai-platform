@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="653" viewBox="0 0 720 653" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What is the first safe move for each symptom?</title>
+<desc>Stop harmful starts, hold disputed records and check a worker before marking its action unknown. A partial list needs an item count before any new proposal.</desc>
+<rect x="1" y="1" width="718" height="651" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 604h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M260.0 115.0L303.0 115.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="310.0,115.0 300.0,110.5 300.0,119.5" fill="#1f2328"/>
+<path data-arrow="1" d="M260.0 221.0L303.0 221.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="310.0,221.0 300.0,216.5 300.0,225.5" fill="#1f2328"/>
+<path data-arrow="1" d="M260.0 327.0L303.0 327.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="310.0,327.0 300.0,322.5 300.0,331.5" fill="#1f2328"/>
+<path data-arrow="1" d="M260.0 433.0L303.0 433.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="310.0,433.0 300.0,428.5 300.0,437.5" fill="#1f2328"/>
+<path data-arrow="1" d="M260.0 539.0L303.0 539.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="310.0,539.0 300.0,534.5 300.0,543.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What is the first safe move for each symptom?</text>
+<g data-shape="28,72,232,86" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 72h218l14 14v72h-232z"/><path d="M246 72v14h14" fill="none"/></g>
+<text x="144" y="120.28" font-size="16" fill="#1f2328" data-in="28,72,232,86" font-weight="650" text-anchor="middle">Harmful request</text>
+<g data-shape="312,72,380,86" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="312" y="72" width="380" height="86" rx="28"/><circle cx="337" cy="108" r="5.5" fill="#a8690f" stroke="none"/><path d="M327 128a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="352" y="110.53" font-size="16" fill="#1f2328" data-in="342,72,346,86" font-weight="650">Stop matching starts</text>
+<text x="352" y="130.35" font-size="15" fill="#1f2328" data-in="342,72,346,86">Choose the narrowest switch that covers it.</text>
+<g data-shape="28,178,232,86" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 178h218l14 14v72h-232z"/><path d="M246 178v14h14" fill="none"/></g>
+<text x="144" y="226.28" font-size="16" fill="#1f2328" data-in="28,178,232,86" font-weight="650" text-anchor="middle">Disputed history</text>
+<g data-shape="312,178,380,86" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="312" y="178" width="380" height="86" rx="28"/><circle cx="337" cy="214" r="5.5" fill="#a8690f" stroke="none"/><path d="M327 234a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="352" y="216.53" font-size="16" fill="#1f2328" data-in="342,178,346,86" font-weight="650">Preserve the run</text>
+<text x="352" y="236.35" font-size="15" fill="#1f2328" data-in="342,178,346,86">Place a hold and secure the outside records.</text>
+<g data-shape="28,284,232,86" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 284h218l14 14v72h-232z"/><path d="M246 284v14h14" fill="none"/></g>
+<text x="144" y="332.28" font-size="16" fill="#1f2328" data-in="28,284,232,86" font-weight="650" text-anchor="middle">Start without a result</text>
+<g data-shape="312,284,380,86" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="312" y="284" width="380" height="86" rx="28"/><circle cx="337" cy="320" r="5.5" fill="#a8690f" stroke="none"/><path d="M327 340a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="352" y="322.53" font-size="16" fill="#1f2328" data-in="342,284,346,86" font-weight="650">Find the worker</text>
+<text x="352" y="342.35" font-size="15" fill="#1f2328" data-in="342,284,346,86">Wait if it may still act. Confirm a stop.</text>
+<g data-shape="28,390,232,86" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 390h218l14 14v72h-232z"/><path d="M246 390v14h14" fill="none"/></g>
+<text x="144" y="438.28" font-size="16" fill="#1f2328" data-in="28,390,232,86" font-weight="650" text-anchor="middle">List stopped</text>
+<g data-shape="312,390,380,86" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="312" y="390" width="380" height="86" rx="28"/><circle cx="337" cy="426" r="5.5" fill="#a8690f" stroke="none"/><path d="M327 446a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="352" y="428.53" font-size="16" fill="#1f2328" data-in="342,390,346,86" font-weight="650">Find the first unchecked item</text>
+<text x="352" y="448.35" font-size="15" fill="#1f2328" data-in="342,390,346,86">Compare verified loans with delivery.</text>
+<g data-shape="28,496,232,86" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 496h218l14 14v72h-232z"/><path d="M246 496v14h14" fill="none"/></g>
+<text x="144" y="544.28" font-size="16" fill="#1f2328" data-in="28,496,232,86" font-weight="650" text-anchor="middle">Vote from an old build</text>
+<g data-shape="312,496,380,86" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="312" y="496" width="380" height="86" rx="28"/><circle cx="337" cy="532" r="5.5" fill="#a8690f" stroke="none"/><path d="M327 552a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="352" y="534.53" font-size="16" fill="#1f2328" data-in="342,496,346,86" font-weight="650">Check the action</text>
+<text x="352" y="554.35" font-size="15" fill="#1f2328" data-in="342,496,346,86">Resolve any start before a new vote.</text>
+<text x="28" y="632" font-size="16" fill="#1f2328" font-weight="650">If several apply, contain harm and preserve evidence first.</text>
+</svg>

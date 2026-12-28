@@ -1,85 +1,134 @@
 # Glossary
 
-| Follow one request | Terms to look for |
-|---|---|
-| [Open a run](how-it-works/delegation.md) | Principal, tenant, subject, delegation |
-| [Decide](how-it-works/decision.md) | Capability, binding, fact, signal, approval |
-| [Act or speak](how-it-works/3-one-action.md) | Guard, grant, handler, statement, receipt |
-| [Protect data](how-it-works/data.md) | Label, class, token, mark |
-| [Find out what happened](how-it-works/states.md) | Key, partial result, reconciliation, evidence |
+For anyone reading a request, approval or incident report. Which words
+tell me who asked, what could run and what the record proves?
+
+![A run gives an agent scope to propose. An early refusal can leave an event without an action row. A stored action may wait or start. A missing receipt alone cannot tell you whether the handler ran.](charts/request-terms.svg)
 
 ## Terms
 
+A **run** groups work under one identity. An **action** tracks one
+request. A **receipt** records a result. In the [shop example](../src/causeway/templates/general/test_app.py)
+a refund in time waits for approval and can then succeed. An order
+outside the return window is refused before anyone votes.
+
+### People and scope
+
+[Follow a delegation](how-it-works/delegation.md) from sign-in to a handler.
+
 | Word | Meaning |
 |---|---|
-| **Action** | One stored request, from proposal to outcome. A list is one action with several calls |
-| **Anchor** | A signed record of the length and last hash of the event chain, kept elsewhere |
-| **Approval** | Agreement by someone other than the requester to one exact action on one build, spendable once |
-| **AppSpec** | The application declaration, including tenants, capabilities, statements, rules, facts and workflows |
-| **Attenuation** | Passing on the same or fewer rights in a smaller delegation |
-| **Binding** | A declaration of which argument holds a subject, resource, destination, amount, currency, selection of fields or list of items |
-| **Board** | Several model supervisors whose answers are combined by code |
-| **Break-glass** | A declared emergency. Only named facts can be skipped. A separate review follows |
-| **Build** | The declarations, Python source files, package versions and Python version identified by the code digest |
-| **Capability** | One registered operation an agent may request, such as reading a chart |
-| **Class** | A level of sensitivity. A destination's class sets a ceiling on what it can receive |
-| **Compensation** | A separate action intended to undo an earlier one. It has its own checks |
-| **Conformance** | Tests of the application's declarations and guard, normally with substitutes for external calls |
-| **Daily** | The app's limits on runs and model tokens per tenant and principal per UTC day |
-| **Delegation** | A signed envelope naming the principal, purpose, subject, allowed tools, constraints and expiry |
-| **Digest** | A fingerprint used to compare two pieces of data |
-| **Domain pack** | Rules for the domains the pack owns, including any exceptions to default review |
-| **Dual control** | Two different people must agree |
-| **Effect** | A change outside the run, including a message to a person or a lasting note |
-| **Evidence** | The chain of events recording requests, decisions, starts and observed outcomes |
-| **Fact** | A dated answer from a system of record to a specific question, with a reference |
-| **Falsifier** | A question about one way a claim could be wrong |
-| **Gate** | Release checks whose report says whether real handlers ran on a test system |
-| **Grant** | A short-lived credential from a broker for a particular invocation |
-| **Guard** | Code that checks a proposal, starts an allowed action and records the result |
-| **Guardrail pack** | Rules a domain pack cannot loosen |
-| **Handler** | Application code that performs the requested operation |
-| **Idempotency key** | A name for a request that lets the guard recognise a repeat within the same app, environment, tenant, principal and capability |
-| **INSIDE** | An explicit declaration that text stays in the organisation's own systems |
-| **Judge** | A model that answers narrow questions about a proposal |
-| **Label** | The kind of data a value contains. Two labels can require the same class and still have different rules |
-| **MANY** | Explicit choice to serve any tenant |
-| **Mark** | The labels and highest class a run saw in clear. Recent marks also restrict related runs |
-| **Model card** | A model's declared terms, provider names, data access and validation evidence |
-| **Model supervisor** | A model that critiques a proposal |
-| **NOBODY** | A run about no particular subject. Tools that bind a subject are unavailable |
-| **Obligation** | Something a decision requires, such as approval or a disclosure record |
-| **OPEN** | An explicit choice of no label for an output. Detectors still run |
-| **Packet** | The guard's account of a request for a reviewer. A vote is tied to the packet |
-| **Part done** | Final state `part_done`. Delivery stopped part way through a list. Check verification before reporting a count |
-| **Principal** | The identity acting through the application, such as a signed-in clerk |
-| **Profile** | Common purposes, labels, rules, retention periods and sources for an industry |
-| **Proposal** | The agent's request. It grants no permission |
-| **Purpose** | The declared reason for using data or acting, selected from a registry |
-| **Quotation** | The exact text of a reviewed public passage identified by a citation |
-| **Receipt** | The stored result of an action, including verification and any list counts |
-| **Reconciler** | A function that asks the other system what happened to a key without repeating the effect |
-| **Release proof** | An unsigned record of the build, policy, gate results and exceptions checked at production start |
-| **Report** | One run's actions with their original summaries, current outcomes and recorded early refusals |
-| **Resource** | The particular record or object involved, such as an order |
-| **Risk tier** | R0 through R5. What the capability touches sets its minimum |
-| **Run** | One piece of work for a principal, a purpose and a declared subject choice |
-| **SHARED** | Reference material available across tenants, with no label, subject or resource |
-| **Signal** | A model's warning or assessment. It can only make a decision stricter |
-| **Slot** | A place in a statement filled from one cited action or its receipt |
-| **Stale** | A waiting action that can no longer start |
-| **Statement** | Registered words for a person, either fixed or tied to one action and outcome |
-| **Step-up** | A fresh, stronger sign-in |
-| **Subject** | The person the work concerns, such as the patient whose chart a clinician reads |
-| **Tamper-evident** | A change can be found under stated conditions. An anchor protects only the history it covers |
-| **Tenant** | An organisation or division whose identity scopes a run and its records |
-| **Token** | A stand-in for protected data within a run. A model token is a separate unit of usage |
-| **Touches** | The declared kinds of effect. A read uses `NOTHING` alone |
-| **Unknown** | The action may have happened. The key stays held |
-| **Unless** | One record fact that can lift a single require rule's other facts |
-| **Unverified** | A check failed or verification is still pending. Delivery may be known |
-| **Verifier** | A check that the returned or recovered result confirms the intended effect |
-| **Waiver** | A dated `no_person` exception to the default review for one capability |
-| **Workflow** | A graph of steps. Code decides which step comes next |
+| **Principal** | The [person or service](../src/causeway/contracts/identity.py) acting through the application |
+| **Tenant** | The organisation or division to which the work belongs |
+| **Subject** | The person the work concerns. The patient can differ from the clerk |
+| **Resource** | The particular record involved, such as an order |
+| **Purpose** | The registered reason for acting or reading data |
+| **Workload** | The service and version the site says are running |
+| **Session** | In the [pipe server](guides/mcp-over-a-pipe.md), the identity and limits supplied for a client. A session can span connections |
+| **Run** | Work under a run id for a principal, with a chosen subject or no subject |
+| **Delegation** | Signed authority for a purpose, tools and limits. It names the receiving service and expires |
+| **Attenuation** | Passing on authority with equal or narrower scope |
+| **Step-up** | A requirement for stronger, recent authentication |
+| **Workflow** | A [graph of steps](how-it-works/runtime.md) with permitted next steps and endings |
 
-[All pages](index.md) · [Ten rules and their limits](how-it-works/what-cannot-go-wrong.md)
+### From proposal to start
+
+The [contracts](how-it-works/contracts.md) distinguish the request as submitted
+from the intent a reviewer sees.
+
+| Word | Meaning |
+|---|---|
+| **Proposal** | A request to use a named capability with arguments |
+| **Capability** | A registered operation with typed inputs, declared effects and rules for results |
+| **Binding** | Which argument supplies a value such as the amount, resource or destination |
+| **Touches** | The kinds of change declared by a capability. A read uses `NOTHING` alone |
+| **Effect** | A change such as a payment, message or lasting note |
+| **Risk tier** | A classification of potential harm. Declared changes set a [minimum tier](../src/causeway/contracts/risk.py) |
+| **Intent** | The guard’s typed account of the proposed operation and its context |
+| **Guard** | Code that checks a proposal, controls the start and records what follows |
+| **Action** | A stored request with a state. A list can be one action with several calls |
+| **Digest** | A fingerprint of specified inputs. The [action digest](../src/causeway/contracts/action.py) includes the build and run. A separate tag compares repeat requests |
+| **Idempotency key** | A name for recognising a repeat within a [defined scope](how-it-works/states.md#the-key) |
+| **Grant** | Short-lived rights issued by a broker for an invocation |
+| **Handler** | Application code called with the intent and grant to do the work |
+
+### Decisions and review
+
+Compare the [policy decision](how-it-works/decision.md) with the [vote](how-it-works/approvals.md).
+
+| Word | Meaning |
+|---|---|
+| **Guardrail pack** | Rules that a domain pack cannot loosen |
+| **Domain pack** | Rules for the areas of work a team owns |
+| **Fact** | A dated answer to a specific question from a record provider, with a reference |
+| **Unless** | A fresh yes that can replace the fact checks it covers in [one rule](../src/causeway/policy/engine.py) |
+| **Obligation** | Something required by the decision, such as a disclosure record |
+| **Waiver** | A dated `no_person` exception to default review. Other rules can still require a vote |
+| **Packet** | The request, facts and other detail presented for a vote |
+| **Approval** | Agreement to a specific action on a specific build. Starting spends the approval |
+| **Dual control** | A requirement for agreement from distinct reviewers |
+| **Break-glass** | A declared emergency with limited exceptions and separate review |
+| **Party** | An identity relevant to an [address warning or voter check](how-it-works/parties.md) |
+
+### Data and models
+
+Read [data handling](how-it-works/data.md) before declaring a field open.
+See [knowledge](how-it-works/knowledge.md) for shared material.
+
+| Word | Meaning |
+|---|---|
+| **Label** | A kind of data with its own handling rules |
+| **Class** | A sensitivity level. A destination has a ceiling on what it may receive |
+| **Mark** | A label or class recorded for a run to restrict later sends |
+| **Token** | A stand-in for a protected value. A model token measures usage instead |
+| **OPEN** | An output explicitly declared without a label. Detectors can still apply |
+| **INSIDE** | The author declares that text stays inside the organisation |
+| **MANY** | The app has no tenant list. [Run startup](../src/causeway/sdk/platform.py) still reserves the name `platform` |
+| **NOBODY** | The run concerns no particular subject |
+| **SHARED** | Reference material shared across tenants without a label, subject or resource |
+| **Model card** | Declared model terms, provider names, data permissions and validation details |
+| **Daily** | [Run and model token limits](how-it-works/model-budget.md) per tenant and principal per UTC day |
+| **Judge** | A service that answers [typed questions](how-it-works/judgment.md) |
+| **Signal** | An assessment that can tighten a decision. It grants no rights |
+| **Falsifier** | A [question](guides/write-falsifiers.md) where a yes points to a possible error |
+| **Model supervisor** | A reviewer that uses model answers to assess a proposal |
+| **Board** | An application’s [set of supervisors](how-it-works/verification.md). Code combines their findings |
+
+### Outcomes and words
+
+Check the [action state](how-it-works/states.md) before choosing a
+[statement](guides/say-something-to-a-customer.md).
+
+| Word | Meaning |
+|---|---|
+| **Receipt** | Recorded result with verification status and any list counts |
+| **Verifier** | A capability check on whether a result confirms the intended effect |
+| **Unknown** | An action may have happened. Its key stays held |
+| **Unverified** | Delivery may be known even though the check failed or has yet to answer |
+| **Stale** | A waiting request that can no longer start |
+| **Part done** | Delivery stopped before the end of a [list](how-it-works/lists.md) |
+| **Reconciler** | A lookup of the original request in the outside system without repeating the effect |
+| **Settlement** | A [person records a finding](../src/causeway/human/decisions.py) about delivery. The system cannot establish how they checked |
+| **Compensation** | A separately checked action intended to undo an earlier change |
+| **Statement** | Registered words, fixed or tied to an action and outcome. Returning text does not prove delivery |
+| **Slot** | A place in a statement filled from a cited action or its receipt |
+| **Quotation** | Exact text from a currently reviewed public passage |
+| **Report** | A [run summary](how-it-works/reports.md) based on actions, later outcomes and recorded refusals |
+
+### Release and evidence
+
+| Word | Meaning |
+|---|---|
+| **AppSpec** | Application declarations used to [build the platform](reference/components.md) |
+| **Profile** | Shared purposes, labels, rules, retention and deployment requirements |
+| **Build** | Declarations, covered sources and versions identified by the code digest |
+| **Conformance** | [Checks](reference/checks.md) against declarations and the guard, normally with substitute services |
+| **Gate** | Release checks with a report of what ran and which conditions remain open |
+| **Release proof** | An unsigned record checked at [production startup](guides/take-it-to-production.md) |
+| **Evidence** | [Linked events](how-it-works/evidence.md) about requests, decisions, starts and observed results |
+| **Chain head** | The position and hash of the last event at the time of a check |
+| **Tag key** | A secret used to make repeatable references without writing the original values in open events |
+| **Anchor** | A [signed chain head](../src/causeway/evidence/anchor.py) and time to keep independently |
+| **Tamper-evident** | A change can be detected under stated conditions. An anchor covers only its prefix of events |
+
+[All pages](index.md) · [Next, read a run report](how-it-works/reports.md)

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="541" viewBox="0 0 720 541" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Which routes can the release desk take?</title>
+<desc>A section outside the list sends the whole request back. An ordinary request goes to release. Only a returned receipt takes that step to close.</desc>
+<rect x="1" y="1" width="718" height="539" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 492h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M322.0 114.0L391.0 114.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="398.0,114.0 388.0,109.5 388.0,118.5" fill="#1f2328"/>
+<path data-arrow="1" d="M174.0 162.0L174.0 213.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="174.0,220.0 178.5,210.0 169.5,210.0" fill="#1f2328"/>
+<path data-arrow="1" d="M174.0 316.0L174.0 367.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="174.0,374.0 178.5,364.0 169.5,364.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Which routes can the release desk take?</text>
+<g data-shape="28,68,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="68" width="292" height="92" rx="4"/><rect x="28" y="68" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="174" y="109.53" font-size="16" fill="#1f2328" data-in="28,68,292,92" font-weight="650" text-anchor="middle">Check the section list</text>
+<text x="174" y="129.35" font-size="15" fill="#1f2328" data-in="28,68,292,92" text-anchor="middle">Start · sort</text>
+<g data-shape="28,222,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="222" width="292" height="92" rx="4"/><rect x="28" y="222" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="174" y="255.08" font-size="16" fill="#1f2328" data-in="28,222,292,92" font-weight="650" text-anchor="middle">Ask to send the records</text>
+<text x="174" y="274.9" font-size="15" fill="#1f2328" data-in="28,222,292,92" text-anchor="middle">Step · release</text>
+<text x="174" y="292.44" font-size="13" fill="#4b535d" data-in="28,222,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">records.release_to_third_party</text>
+<g data-shape="28,376,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="376" width="292" height="92" rx="4"/><rect x="28" y="376" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="174" y="417.53" font-size="16" fill="#1f2328" data-in="28,376,292,92" font-weight="650" text-anchor="middle">Record closure</text>
+<text x="174" y="437.35" font-size="15" fill="#1f2328" data-in="28,376,292,92" text-anchor="middle">End · close</text>
+<g data-shape="400,68,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="400" y="68" width="292" height="92" rx="4"/><rect x="400" y="68" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="546" y="109.53" font-size="16" fill="#1f2328" data-in="400,68,292,92" font-weight="650" text-anchor="middle">Return to a person</text>
+<text x="546" y="129.35" font-size="15" fill="#1f2328" data-in="400,68,292,92" text-anchor="middle">End · hand_back</text>
+<text x="360" y="102" font-size="15" fill="#4b535d" text-anchor="middle">Other</text>
+<text x="188" y="196" font-size="15" fill="#4b535d">All listed</text>
+<text x="188" y="350" font-size="15" fill="#4b535d">Receipt</text>
+<text x="28" y="520" font-size="16" fill="#1f2328" font-weight="650">Approval can pause the release step. A refusal does not lead to close.</text>
+</svg>

@@ -1,120 +1,148 @@
-# Level 4: evidence
+# Evidence
+<a name="level-4-evidence"></a>
 
-![Events form a chain in which each one carries the hash of the one before. A signed anchor is kept elsewhere. Below, what this proves and what it cannot prove.](../charts/l4-evidence.svg)
+For auditors. Which parts of a history can I check?
 
-The chain shows whether the recorded events fit together. To check that a particular history
-still exists, keep a signed **anchor** somewhere the database administrator cannot change.
+![An anchor signed at the start covers the proposal and decision. A later result can vanish while that anchor still matches.](../charts/l4-evidence.svg)
+
+An open event holds facts such as a time and an action id. The store
+keeps sensitive details, such as the arguments, in a separate protected
+record. Only the reference and a digest of that record go into the chain.
+
+To check “the pharmacy received the request”, get the pharmacy's record too.
+Causeway links the open part of each event to the one before it. A signed
+**anchor** kept elsewhere lets you check how far that chain had reached.
 
 ## What to look for
 
-| Event | What it tells you |
-|---|---|
-| `platform.started` | App, policy, profile, build digests, proof details, active and ended waivers and the count waiting under another build |
-| `tool.action_started` | The decision that actually released the action and the waiver id if used. The facts behind it are protected |
-| `tool.item_done` | Item index, outcome and time taken. The id is protected. Check the outcome even though the event says “done” |
-| `tool.action_part_done` | A list stopped with a known number done |
-| `human.settlement` | A person records whether the action or item landed. The reason is protected |
-| `tool.action_reconciled` | `landed` records delivery, non-delivery or `part_done`. For a list, `items_done` counts verified items out of `items`, including after a lookup. Check `verified` for the result on the last delivered item |
+Start with the run id and follow one action id. A run may include a refused attempt,
+a wait for a person and a repeat of the same request. Counting events can overstate the work.
 
-An action start says the handler could run. It does not say the effect landed. On a list an
-item outcome can be `done`, `not_done`, `not_checked` or `unverified`. A crash can leave no event for the
-last call. [How to reconcile it](crash-and-recovery.md)
+| Question | Evidence to compare |
+|---|---|
+| Which rules and build were in use? | Check `platform.started` for the app, policy, profile, code digests and waivers. Workers can [overlap](../guides/releases.md), so check the action's own build and decision too. |
+| Who wanted what? | Read `delegation.minted` and `tool.action_proposed`. The proposed arguments are protected. A refusal can precede any action row. |
+| Who agreed? | Compare each vote's packet digest with the digest of the review packet, the information prepared for the reviewer. A queue entry alone says nothing about who opened it. See [approvals](approvals.md). |
+| Which decision let work begin? | `tool.action_started` names the decision and any waiver used. This decision can differ from the one before a wait. Its grounds are protected. |
+| What reached the other system? | Compare the outcome and any `human.settlement` or `tool.action_reconciled` with the target's own record. A start alone leaves delivery open. |
+
+For a list, read the outcome on each `tool.item_done`. An item may have failed its check.
+A crash may leave the last call without an event. Compare the verified count with the
+later [list receipt](lists.md) before inferring how many arrived.
 
 ## The chain
 
-Each event carries the hash of its predecessor. `platform.store.verify()` checks consistency.
-Someone with write access could trim the tail, restore a backup or rebuild the chain.
-A consistent shorter chain can pass.
+A hash, also called a digest here, is a short value computed from the data. Each link includes the previous
+hash, a sequence number and the event fields. The store
+also saves the event's own hash, so a simple edit to the last event can be detected.
+[The link check](../../src/causeway/evidence/chain.py) recomputes each hash in order.
+
+`store.verify()` also compares the remaining protected values against the digests in
+the chain. Each digest includes a random value called a salt, stored with the detail.
+A missing value needs a disposal record. So does an action marked as cleared.
+The [store check](../../src/causeway/stores/_sql.py) goes further here than an export
+reader can. The export contains neither the protected values nor their salts.
 
 ## The anchor
 
-An anchor records the length and last hash at a particular time. This example uses a separate
-test store and signer. It checks a shorter history against the original anchor.
+[Anchoring](../../src/causeway/evidence/anchor.py) reads the last position and hash,
+checks the chain, then signs that position, hash and time. An event added during this
+work may already be beyond the signed position. Keep the signed note where a writer
+of the store cannot replace it.
 
-```python run
-from causeway.contracts.evidence import EventDomain
-from causeway.contracts.store import EventDraft
-from causeway.authority import HmacSigner
-from causeway.errors import EvidenceChainBroken
-from causeway.evidence import anchor, verify_anchor
-from causeway.stores import MemoryStore
-
-
-def add(store: MemoryStore, times: int) -> None:
-    for _ in range(times):
-        store.append(EventDraft(EventDomain.AGENT, "app.note", "run-1", "clinic", "agent"))
-
-
-signer = HmacSigner()
-store = MemoryStore()
-add(store, 5)
-held = anchor(store, signer)  # keep this in another place
-verify_anchor(store, held, signer)
-print("five events, and the anchor fits")
-
-shorter = MemoryStore()  # someone put a shorter history in its place
-add(shorter, 3)
-shorter.verify()
-print("the shorter chain looks fine on its own")
-try:
-    verify_anchor(shorter, held, signer)
-except EvidenceChainBroken as problem:
-    print("with the anchor:", problem)
-```
-
-```text output
-five events, and the anchor fits
-the shorter chain looks fine on its own
-with the anchor: the chain ends before event 5, which an anchor proves existed
-```
-
-If you keep one anchor an hour, the last hour can still disappear without a trace.
+Compare the hash **at the signed position**. A longer history can match. A shorter
+history can agree with itself but fail that comparison. A cut after the signed position
+can escape both checks. Try the [shortened export](../guides/hand-evidence-to-an-auditor.md#3-the-auditor-checks-it)
+and see the [anchor tests](../../tests/test_evidence_chain.py).
 
 ## What it cannot prove
 
-A signed record of a fact cannot establish that the provider answered correctly. An action
-outside the guard may leave no event. The chain does not cover edits to the working tables
-of actions and approvals. Restrict write access to the store.
-
-An anchor only covers history through its own event. Its value depends on who controls the
-signing key. With a shared secret, anyone who can verify can also sign.
+A signed history can contain a wrong answer. Code outside the guard can act without
+leaving an event. The chain does not cover arbitrary edits to the working rows for
+actions, approvals or runs. Restrict the file and signing key separately. With a shared
+secret every verifier can also sign.
 
 ## Reading it
 
-| Question | Where to look |
-|---|---|
-| What happened in a run? | `reconstruct` for events and open calls, `run.report()` for recorded actions, outcomes and early refusals |
-| What should an investigator receive? | `forensic_package` or the [auditor guide](../guides/hand-evidence-to-an-auditor.md) |
-| What did the reviewer see? | `platform.approvals.look` with a reader and reason |
-| Who wrote a hidden value? | `hidden_values_written` |
-| Who touched this person's data? | `history_for` with the subject reference |
-| Why did the guard refuse? | `platform.why` with a reader and reason |
+The drawing assumes someone took an anchor just as the read started.
+Anchoring is a separate operation. Here is the read itself, using the sample clinic.
+`reconstruct` checks the whole chain before selecting this run. It groups open events
+without rerunning the handler.
 
-[Evidence functions](../../src/causeway/evidence/__init__.py) distinguish a model that answered
-from a call that may have shown data. A run with no subject cannot tell you whose data a later
-model call held.
+```python run
+from apps.patient_access.app import PHYSICIAN, WORKLOAD, build
+from causeway.evidence import reconstruct
+from causeway.sdk import Platform
 
-For each release, `history_for` keeps the first possible release time.
-Its sequence points to the first record. Follow `protected_ref` for the
-latest confirmed details. A lookup may confirm delivery before it names
-the fields sent. Until it names them, the wider list stays. A correction
-adds a record to the chain and leaves the first one intact. If delivery
-is uncertain, the entry says `may_have_been_disclosed`. A confirmed
-non-delivery leaves no release.
+with Platform.build(build()) as clinic:
+    run = clinic.begin(
+        principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment", subject="PT-1001",
+        capabilities=frozenset({"chart.read_summary"}),
+    )
+    receipt = run.act("chart.read_summary", {"patient_id": "PT-1001"})
+    story = reconstruct(clinic.store, run.run_id)
+    for event in story.timeline:
+        print(event.event_type)
+    action = clinic.store.action(receipt.action_id)
+    print("timeline", story.actions[receipt.action_id]["status"])
+    print("row", action.status, "verified", action.receipt.verified)
+    print("possible changes", len(story.possible_side_effects))
+```
 
-A fixed list controls [open event fields](../reference/events.md). Arguments, results and precise
-reasons belong in protected detail. Application notes go through `run.record` and need a name
-under `app.`. The platform's store view cannot append arbitrary events.
+```text output
+delegation.minted
+tool.action_proposed
+policy.evaluated
+tool.action_started
+tool.action_succeeded
+timeline succeeded
+row succeeded verified None
+possible changes 0
+```
 
-Use the approval queue and `look` for reviewer screens. The queue shows the reader's tenant
-without the packet values. Opening the packet records the reader and reason. A direct read with
-`store.approval` can bypass that record. Control access to the store and enforce reader roles
-in your application.
+The read succeeded. Reads need no positive verification verdict. Reads can expose
+information even when the list of possible changes is empty.
+
+Compare the [stop drill](../guides/operate-and-handle-incidents.md#try-the-stop-and-hold).
+Its next read is refused before a proposal. Look for `policy.denied`
+even when there is no action row.
+
+Start with `to_reconcile` for possible lost results. A person can confirm delivery of the last
+list item while verification is still pending. The action can then be `succeeded`
+and absent from that list. Check the receipt before using the [run report](reports.md).
+For models, `open_model_calls` lists calls without a recorded end. A call alone
+cannot prove an answer.
+
+### Follow the person
+
+Use `history_for` with `subject_ref`, the value computed from the tenant
+and subject with a secret key. It includes
+possible access through a queue and recorded packet openings. A later model call
+without a subject may concern that person. The history marks the possibility.
+It cannot identify every person whose data was in a prompt.
+
+For a disclosure, keep the time and sequence of the first record. Use
+`protected_ref` for the latest confirmed detail if there is one.
+Without confirmation the reference can still point to the initial estimate. Delivery can be known before the
+fields sent are known. Until then, keep the wider list under review. An uncertain
+disclosure appears as `may_have_been_disclosed`. A confirmed non-delivery removes
+that uncertain entry from this view. The original events stay.
+See [how the histories are assembled](../../src/causeway/evidence/replay.py).
+
+### Control who opens the detail
+
+Use `platform.approvals.look` for a packet and `platform.why` for a refusal.
+Provide the reader and reason. The [review service](../../src/causeway/human/decisions.py)
+records an opening. A direct `store.approval` read bypasses that record.
+Your application must check reader roles and restrict store access.
+
+The [store view](../../src/causeway/evidence/view.py) omits arbitrary append.
+Application notes use `run.record` with names under `app.` and protected content.
+See the [open field catalogue](../reference/events.md).
 
 ## Keeping and deleting
 
-The profile sets retention times. Once time is up, `store.dispose` can remove protected detail
-and the contents of settled actions. The chain links stay. Legal holds and outstanding emergency
-reviews can delay disposal. [End abandoned runs](../guides/operate-and-handle-incidents.md#end-an-abandoned-run) before disposal.
+[Disposal](../guides/disposal.md) can remove detail while preserving the event links.
+Ask what was held and which copies still exist.
 
-[Back to one action](3-one-action.md) · [Threat model](../threat-model.md)
+[All pages](../index.md) · [Check an export](../guides/hand-evidence-to-an-auditor.md)

@@ -1,131 +1,138 @@
 # Write a policy pack
 
-| Question | Where the answer belongs |
-|---|---|
-| Who may ask, and why? | An allow rule in the domain pack |
-| What must never happen? | A deny rule or a prohibited capability |
-| What must the record confirm? | A fact name and age in JSON, a lookup in Python |
-| Who decides? | The combined rules, profile and effects decide when. The capability names the reviewers |
-| May one action skip its usual vote? | A dated `no_person` exception in the owning pack |
+For builders. How can a team test a change in permission?
 
-A pack is a JSON file. Have someone who knows the work read each rule
-back to you. Then try a request that should fail.
-[Build the permits app](build-a-capability.md) first.
+Compare the two rule files, then simulate the same refund with each.
+Removing a vote from one rule still leaves the payment's default review.
+
+![Two edits weaken the refund rule. Simulating the clerk and a visitor shows that the payment still needs review. A separate age test exposes the difference.](../charts/pack-change.svg)
+
+A permit office wants fewer people checking refunds. Someone proposes
+removing a vote from the rule and accepting yesterday's evidence. Which
+requests could now go further? Ask the person responsible for refunds
+to predict the answer before you run the checks.
+
+Use the original `permits.py` and `permits.json` from
+[Build a capability](build-a-capability.md). Work in a scratch copy of
+that folder. The commands below try a replacement pack there. This is
+a local exercise.
 
 <!-- after: build-a-capability.md -->
 
-This page goes on with the permits app. Stay in the folder with `permits.py` and `permits.json`.
-
 ## Two kinds of pack
 
-| | Guardrail pack | Domain pack |
-|---|---|---|
-| Who writes it | The organisation, or a [profile](../industries/healthcare.md) | The team that owns the application |
-| May allow | Nothing | Only capabilities in the domains it owns |
-| May deny and require | Yes | Yes |
-| Sets demands for each tier, and thresholds | Yes | No |
+A pack is a JSON file of rules. Decide who owns each decision before
+editing one.
 
-A domain allow cannot cancel a guardrail denial or remove a required check.
+| Kind | What the author can do |
+|---|---|
+| Guardrail | Set duties by [risk tier](../how-it-works/decision.md#risk-tiers) and thresholds for model scores. Deny work or add conditions across domains. |
+| Domain | Allow named capabilities in domains the pack owns. Deny work or add conditions. |
+
+[Composition](../../src/causeway/policy/pack.py) needs a guardrail pack.
+It refuses duplicate names, shared domain ownership and repeated rule
+ids. It keeps the stronger requirements across packs and combines
+thresholds in the more restrictive direction. Only the composed policy
+goes to the [decision engine](../how-it-works/decision.md).
 
 ## One rule, read aloud
 
-```json
+Read the actual rule from the exercise. Keep the same Python session
+for the Python blocks on this page.
+
+```python run
+import json
+from pathlib import Path
+
+pack = json.loads(Path("permits.json").read_text())
+(rule,) = [r for r in pack["rules"] if r["id"] == "clerk-refunds-withdrawn-permits"]
+print(json.dumps(rule, indent=2))
+```
+
+```text output
 {
   "id": "clerk-refunds-withdrawn-permits",
   "effect": "allow",
-  "capabilities": ["permit.refund_fee"],
-  "principal_roles": ["permit_clerk"],
-  "purposes": ["customer_service"],
-  "facts": [{"name": "permit.refundable", "max_age_seconds": 300}],
-  "obligations": ["require_human_approval"],
+  "capabilities": [
+    "permit.refund_fee"
+  ],
+  "principal_roles": [
+    "permit_clerk"
+  ],
+  "purposes": [
+    "customer_service"
+  ],
+  "facts": [
+    {
+      "name": "permit.refundable",
+      "max_age_seconds": 300
+    }
+  ],
+  "obligations": [
+    "require_human_approval"
+  ],
   "description": "A clerk may ask for a refund when the applicant's permit was withdrawn."
 }
 ```
 
-"A permit clerk, working on customer service, may refund a fee, if the permit office said within the last
-five minutes that this fee can go back to this applicant, and a person agrees."
+A permit clerk working in customer service can ask for a refund.
+The office must have confirmed within the last five minutes that
+this permit is refundable. A person must agree. Look in the capability for the
+supervisor role and in the provider for what “refundable” means.
 
-Write rules that you can read aloud like this. The parts used most, and [all of
-them](../reference/profiles.md#a-rule):
-
-| Part | What it does |
+| When writing a [rule](../reference/profiles.md#a-rule) | What to check |
 |---|---|
-| `effect` | `allow` permits. `deny` refuses and always wins. `require` adds a condition and permits nothing |
-| `capabilities`, `domains`, `labels`, `purposes`, `principal_roles`, `risk_tier_at_least`, `touches`, `amount_over` | When the rule matches. All that are present must fit |
-| `facts` | What a system must confirm, and how fresh the answer must be |
-| `unless` | One fact that can lift this `require` rule's other facts |
-| `waivable_facts` | Which of them a declared emergency may skip |
-| `obligations` | What must also happen: a person, two people, a fresh sign-in, a disclosure record, and more |
-| `permitted_fields` | Which output fields may come back. Several rules together give the overlap |
-| `retention_class` | How long the record is kept |
-| `source` | The law or policy behind the rule. Write it. Somebody will ask |
+| `effect` | `allow` grants permission subject to checks. `deny` wins. `require` adds a demand and grants nothing. |
+| `capabilities`, `domains`, `principal_roles` | All supplied conditions must match. One listed role suffices. An allow must name capabilities. |
+| `touches`, `risk_tier_at_least`, `amount_over` | Use on a denial or requirement. Any listed effect matches. The amount must be strictly above the threshold. |
+| `facts`, `waivable_facts` | Name the record checks, their freshness and which may be skipped in an emergency. |
+| `obligations`, `permitted_fields` | Duties accumulate. Output restrictions narrow to the common fields. |
+| `retention_class`, `source` | Specify the retention rule and cite the authority for the policy. |
 
-A misspelled **key**, effect, obligation, label or purpose is an error.
-Roles come from sign-in. The pack
-cannot know them all. A rule for `permit_clark` loads and then matches nobody. An allow rule fails safely
-that way. A deny rule does not. So a rule that denies or requires something of a role starts only
-if `AppSpec.roles` lists that role. List every role your sign-in can give.
-Keep a case for each role in `policy_cases.json`.
-
-At build time the platform checks providers for rules a capability
-can reach. If in doubt it requires a provider. It also checks every
-argument's `resolves` fact. Leave out providers for unrelated checks.
+A misspelt purpose or label fails the build. A role such as
+`permit_clark` in an allow rule may simply match nobody. Losing a
+denial that way could let work through. [Startup](../../src/causeway/sdk/platform.py)
+requires roles on deny and require rules to appear in `AppSpec.roles`.
+List the roles your sign-in service can issue and test each one.
 
 ## When a fact can replace other facts
 
-The [government profile](../../src/causeway/profiles/government/guardrails.json)
-uses `"unless": {"name": "no_match_used"}` on a `require` rule.
-The guard asks the case record first. A fresh yes for this request skips
-that rule's two match checks. A no, a stale answer or no record leaves
-both checks in force. A provider error stops the call.
+For certain changes to rights, the [government guardrails](../../src/causeway/profiles/government/guardrails.json)
+require independent verification of a match and a closed contest period.
+The rule accepts an alternative. If the record confirms `no_match_used`,
+those match checks serve no purpose.
 
-Supply a provider for the exception or for all the usual facts.
-Supply both paths if both kinds of case occur. If neither path gives
-the evidence needed at run time, the action stops.
+Put `unless` on a `require` rule with facts. A fresh yes for this
+request lifts only those facts. Another rule can still require them.
+A no, missing record or stale answer
+leaves the usual checks in force. A provider error stops the request.
+Keep any vote requirement in another rule.
 
-If the rule is the only basis for acting without review, both paths must supply a specific
-fact. For money both paths must cover the amount. Other rules still
-apply. Put any demand for a vote in a separate rule. Adding `unless`
-widens access.
+[Startup checks](../../src/causeway/policy/grounds.py) accept a provider
+for the exception or providers for all the ordinary facts. Supply both
+paths if both occur. When this rule alone justifies acting without a
+vote, either path must supply specific evidence. For money it must
+cover the amount.
 
 ## Ask a question your records can answer
 
-For an ordinary change, check the combined decision. It needs a person or a specific
-fact about the bound subject or resource. A separate require rule can supply
-that fact. A general permission such as `ai_use_authorized` says nothing
-about this claimant. List your own general facts in the provider's `general`.
-The platform checks for gaps at build time and the guard checks each call.
-[Compiled statements](say-something-to-a-customer.md) use the fixed words
-or the cited record instead.
+For an ordinary change without review, require a specific fact about
+the bound subject or resource. A separate matching rule can supply
+it. List general facts in the provider's `general` set. An organisation's
+permission to use software says nothing about an applicant's refund.
 
-Look up the tenant, subject and resource together. Check the destination
-for consent. For payments check the amount and currency. The request digest
-includes both. An answer for 25 cannot authorize 2,500. Use the time the
-source knew the answer. A fresh timestamp on a cached answer defeats the age limit.
-
-A fact that a customer exists cannot show they asked for a refund.
-For a payment without a vote the provider must list a fact in `covers_amount`.
-Check that the implementation really compares the amount. A provider
-that always answers yes can fool the guard.
-
-A rule with `"touches": ["right"]` can require checks across domains
-even if a new capability has a different name. Use this condition to
-deny or require. It cannot grant permission.
+The permit provider checks the applicant and permit together, then the
+withdrawal, prior refund, amount and currency. In a shared service also
+check the tenant. A payment without review needs a provider that lists
+a specific fact in `covers_amount`. Inspect its implementation. The
+guard cannot tell whether a provider that says yes really compared
+the fee. [Fact requests](../how-it-works/contracts.md#follow-the-fee)
 
 ## A purpose reads differently for yes and for no
 
-Purposes form a tree: `treatment.referral` sits under `treatment`. What a rule for `treatment` covers
-depends on its effect.
-
-| Effect | A rule that names `treatment` covers |
-|---|---|
-| `allow` | `treatment`, and nothing under it |
-| `deny`, `require` | `treatment` and everything under it |
-
-So a grant does not spread, and nobody gets around a ban by working under a narrower name. The clinic allows
-reading a chart for `treatment`. For a referral somebody has to allow it too.
-Run the next two commands from the repository root so the example clinic
-is on the import path. Then return to the permits folder.
+A permission for treatment covers that exact purpose. A denial or
+requirement for treatment also covers referral, a child purpose.
+Try both from the checkout root, then return to the permit folder.
 
 ```console run
 $ causeway policy simulate --app apps.patient_access.app:build chart.read_summary --all-facts | sed -n 1,3p
@@ -138,11 +145,19 @@ reason: no_matching_rule: no rule in composed@healthcare-guardrails@2026.12.22+p
 rules: hc-treating
 ```
 
-`labels` differ too. An `allow` rule needs every label of the action to be on its list. A `deny` or
-`require` rule needs only one. If a model of the run read a label in clear, these rules also apply to
-each later write of that run that has a text of its own.
+The treating relationship requirement still matches on referral.
+The permission falls away. [What happens to a helper](../how-it-works/delegation.md)
+
+Labels also depend on the rule's effect. An allow with a label list
+needs a labelled action and must cover every relevant label. A denial
+or requirement needs only one match. When a run writes prose, labels
+it has [read in clear](../how-it-works/data.md) can restrict the write.
 
 ## Try it before you use it
+
+Use the app's sample clerk, then change only the role. Finally take
+away the office's confirmation. The first command shows the
+duties the rules impose. The shorter outputs isolate the reasons for refusal.
 
 ```console run
 $ causeway policy simulate --app permits:build permit.refund_fee --all-facts
@@ -155,29 +170,34 @@ a person is asked because rule clerk-refunds-withdrawn-permits asks for it
 facts assumed: permit.refundable=True
 guardrail judge: not asked; add --signal injection_probability=0.1 to include one
 policy: composed@general-guardrails@2026.12.22+permits@1
-$ causeway policy simulate --app permits:build permit.refund_fee --all-facts --role visitor
+$ causeway policy simulate --app permits:build permit.refund_fee --all-facts --role visitor | sed -n 1,3p
 DENY permit.refund_fee
 reason: no_matching_rule: no rule in composed@general-guardrails@2026.12.22+permits@1 allows this
 rules: none matched
-obligations: none
-facts assumed: permit.refundable=True
-guardrail judge: not asked; add --signal injection_probability=0.1 to include one
-policy: composed@general-guardrails@2026.12.22+permits@1
+$ causeway policy simulate --app permits:build permit.refund_fee --fact permit.refundable=false | sed -n 1,3p
+DENY permit.refund_fee
+reason: fact_missing:permit.refundable: permit.refundable is absent, says no, is stale, or answers something else
+rules: clerk-refunds-withdrawn-permits
 ```
 
-`simulate` uses the same engine as the real decision. It calls no system, so facts you do not state are
-missing. The exit code is 0 when the action could go on and 1 when it is refused.
+[Simulation](../../src/causeway/cli/look.py) uses the guard's policy
+path with assumptions. `--all-facts` assumes yes for names that have
+providers. An explicit `--fact` overrides that answer. Without
+`--all-facts`, unstated facts are missing. Without `--signal`, the result covers only the deterministic
+checks. A supplied signal is also an assumption. The command neither
+asks a judge nor pays the fee. It skips the start checks, including
+live limits and stop switches. It also skips the provider calls for
+[`resolves` references](../../src/causeway/gateway/transaction_guard.py)
+and the address check that can add a reviewer. A decision of allow or review returns
+exit code 0. A denial returns 1. Omit the output filter when
+checking the exit code.
 
 ## See what a change does
 
-Suppose somebody edits the pack: the fact may now be a day old, and the rule no longer asks for an approval.
+Let a fact be a day old and remove the explicit vote. Give the draft
+a new version.
 
 ```python run
-import json
-from pathlib import Path
-
-pack = json.loads(Path("permits.json").read_text())
-(rule,) = [rule for rule in pack["rules"] if rule["id"] == "clerk-refunds-withdrawn-permits"]
 rule["facts"][0]["max_age_seconds"] = 86400
 del rule["obligations"]
 pack["version"] = "2"
@@ -195,95 +215,122 @@ NEUTRAL    version: identifies the pack, decides nothing
 2 widening: a person must agree to each
 ```
 
-Does the refund now go out without a person? Put the new pack in place and ask.
+[Diff](../../src/causeway/policy/diff.py) compares the files. A widening
+can permit more, require less or reveal a previously private reason.
+Uncertain changes count as widening. A tightening can restrict work.
+A neutral change such as the version leaves the rule's answer alone,
+though it can still [change the build](../how-it-works/approvals.md).
+
+[Exit code 1](../../src/causeway/cli/check.py) flags widening. Compare
+against the pack in use and record who accepts each consequence.
+A higher ceiling in a capability or a changed fact provider is outside
+this comparison.
+
+Try the draft with the same callers. The last command restores the
+original pack.
 
 ```console run
+$ cp permits.json original.json
 $ cp new.json permits.json
-
-$ causeway policy simulate --app permits:build permit.refund_fee --all-facts | sed -n 1,4p
+$ causeway policy simulate --app permits:build permit.refund_fee --all-facts | sed -n 1,5p
 REVIEW permit.refund_fee
 reason: approval_required: permit.refund_fee at R3: deterministic part only; signals still to come
 rules: clerk-refunds-withdrawn-permits
 obligations: emit_enhanced_evidence, require_human_approval, require_idempotency_key, verify_after_execute
+a person is asked because it cannot be undone and is R3
+$ causeway policy simulate --app permits:build permit.refund_fee --all-facts --role visitor | sed -n 1,3p
+DENY permit.refund_fee
+reason: no_matching_rule: no rule in composed@general-guardrails@2026.12.22+permits@2 allows this
+rules: none matched
+$ cp original.json permits.json
 ```
 
-It still waits. Money normally requires a vote even with an undo.
-The diff looks only at the files. It correctly reports one fewer duty there.
+The visitor still lacks permission. The clerk still needs a supervisor.
+The [capability](../../src/causeway/registry/capability.py) moves money
+and is irreversible. Either reason is enough for the default vote.
 
 ## When a vote may be waived
 
 The [invoice exercise](a-threshold-an-undo-and-a-never.md#the-threshold-depends-on-the-exception)
-writes a working exception. Put `no_person` beside `rules` in the owning
-domain pack. Name one capability, a unique id, a responsible role, a reason
-of at least four words and a last day no more than 366 days away. It cannot cover a system
-action with text or an `items` list without `resolves`.
+shows a dated `no_person` exception. Put it beside `rules` in the owning
+domain pack. Give it a unique id, a capability, an owner role, a clear
+reason and a last day no more than 366 days away. The [pack loader](../../src/causeway/policy/pack.py)
+requires at least four space-separated words containing letters or ten letters in supported scripts that
+normally omit spaces.
 
-An exception lifts only the built-in demand for a person on each call.
-A rule, label, tier or signal can still require review. The fact requirement
-stays. For free text the message may then go out without a vote.
+The waiver lifts only the built-in vote. It cannot cover a system action
+with text or a list without item checks. Rules, labels, risk tiers,
+signals and address warnings can still require a person. The specific
+fact requirement still applies.
 
-The last day counts until the next midnight UTC. A start after the deadline
-cannot use the exception, even if the decision came earlier. Ask again
-for a fresh decision. Startup lists expired exceptions and still works.
-The release gate fails until you remove or replace them. A new exception
-or later end widens policy. Review the reason and check the id on
-`tool.action_started`.
+The waiver ends at midnight UTC after its last day. When policy relies
+on the waiver, the start transaction checks the deadline. Startup records
+expired waivers.
+The [release gate](../../src/causeway/cli/check.py) fails until you
+remove or replace them. Review extensions as widenings.
 
 ## Check the age of the fact too
 
-The older fact is a real change. With five minutes, a permit that was reinstated this morning is a no. With
-a day it can still be a yes, if your provider says how old its answer is.
+The draft changes which answers can reach a supervisor. Try a cached
+yes from an hour ago. Both versions get exactly the same question and
+observation time.
 
-Exit code 1 from `diff` means that the new version may let more through, and somebody must agree to that by
-name. Compare with the pack that is deployed.
+```python run
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from causeway.contracts.facts import Fact, FactRequest
+from causeway.policy.pack import load_pack
 
-If the tool cannot tell, it says "widening". It does not see changes outside the pack, such as a higher
-`max_amount` in a capability.
+now = datetime.now(UTC)
+request = FactRequest(
+    name="permit.refundable", tenant="example-agency", principal_id="clerk-1",
+    capability="permit.refund_fee", purpose="customer_service", at=now,
+    subject="APP-100", resource="PER-100", amount=Decimal("80"), currency="USD",
+)
+old_yes = Fact(
+    name=request.name, holds=True, source="permit-office", ref="permit/PER-100",
+    observed_at=now - timedelta(hours=1), request_digest=request.digest,
+)
+for file in ("permits.json", "new.json"):
+    rules = load_pack(Path(file)).rules
+    condition = next(r for r in rules if r.id == rule["id"]).facts[0]
+    print(file, condition.met_by(old_yes, request))
+```
+
+```text output
+permits.json False
+new.json True
+```
+
+For a permit reinstated in that hour, the draft's age check accepts an
+obsolete yes. This tests [fact freshness](../../src/causeway/contracts/facts.py)
+alone. The sample office reads current data and checks withdrawal again
+when paying. In your provider keep the real observation time.
 
 ## Keep the cases
 
-Each starter has a second file beside the pack. `policy_cases.json` is a table of who should get a
-yes and who should get a no. Someone who does not read code can check it. The skill
-[`causeway-policy-review`](../../skills/causeway-policy-review/SKILL.md) runs the table against the pack,
-and wants at least one yes and one no for each capability.
-
-Next, [connect your systems](connect-your-systems.md).
+Record the expected allow, review or denial in `policy_cases.json`.
+Include the precise reason for each refusal. Add a permitted and a
+refused case per capability, then cases for each widening.
+[How to run the case table](../../skills/causeway-policy-review/SKILL.md)
 
 ## Common mistakes
 
-- **A `deny` for everything you can think of.** Without a rule the answer is no already. Write a deny for
-  what must stay forbidden even when a colleague later writes an allow.
-- **One rule for a broad purpose, because it "covers the rest".** An `allow` does not. Name each purpose
-  that you mean.
-- **A fact with no `max_age`** for something that can be withdrawn. Consent from last year is still "on
-  file".
-- **An approval for everything.** People who approve a hundred a day approve without reading. Set limits
-  first, and ask a person where judgment is needed.
-- **A role that everybody holds.** Ask who would be surprised to have this right.
+- Removing an allow can remove its duties while another allow still
+  matches. [Compare overlapping rules](../../tests/test_policy_diff.py).
+- A rule asking for a vote above a threshold can change nothing when
+  every call already waits.
+- A successful simulation cannot establish what the provider checks.
+  Test the actual lookup and an office refusal after approval.
 
 ## Make your own profile
 
-If your organisation has its own labels, purposes and guardrails, write a folder with three files and load
-it with `load_profile(Path("our_profile"))`. [Every field, with its allowed
-values](../reference/profiles.md).
+Start with [general](../../src/causeway/profiles/general) unless the
+industry rules apply to you. Change the id in `profile.json` and the
+matching profile in `controls.json`. Define labels, purposes, retention
+and deployment needs. Update the controls and every label or rule that
+cites a changed control id. Set tier requirements and thresholds in
+`guardrails.json`. [Load the folder](../../src/causeway/profiles/__init__.py)
+in a test before building the app.
 
-**Start from a copy of [`general`](../../src/causeway/profiles/general).** Choose an industry's folder only
-if that industry's rules apply to you, because you take over its rules, labels and legal sources with it.
-Then, in this order:
-
-1. Change `id` in `profile.json` and `profile` in `controls.json`.
-2. Write your labels, purposes and retention classes.
-3. Write your controls. **Labels and guardrail rules cite them by `id` in `source`.** If you replace the
-   controls, change each `source` in the same step. Otherwise the profile does not load, and the error names
-   every place.
-4. Change the guardrails: rules, the demands of each tier, thresholds.
-5. Load it in a test.
-
-| File | Holds |
-|---|---|
-| `profile.json` | Labels, purposes, retention times, impact classes, what production must have |
-| `guardrails.json` | A guardrail pack |
-| `controls.json` | Each source you must follow, who covers it, which check shows it, and what people must do |
-
-An unknown key, a purpose under a parent that does not exist, or a control that claims to be enforced and
-names no check is an error.
+[All pages](../index.md) · [Profile fields](../reference/profiles.md) · [Connect your systems](connect-your-systems.md)

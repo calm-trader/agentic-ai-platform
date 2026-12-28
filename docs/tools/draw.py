@@ -265,7 +265,7 @@ class Chart:
         self._fill((x, y, w, h), title, body, mono="", pad=12, align="middle", top=2 * r)
 
     def refuse(self, x: float, y: float, w: float, h: float, title: str, body: str = "") -> None:
-        """A refusal. Nothing happened outside."""
+        """A known refusal or non-effect of the requested action. Never doubt."""
         c = 12
         points = (
             f"{x + c:g},{y:g} {x + w - c:g},{y:g} {x + w:g},{y + c:g} {x + w:g},{y + h - c:g} "
@@ -300,6 +300,40 @@ class Chart:
     def rule(self, y: float, *, x: float = 28, w: float = WIDTH - 56) -> None:
         """A thin divider."""
         self._back.append(f'<path d="M{x:g} {y:g}h{w:g}" stroke="{EDGE}" stroke-width="1.2"/>')
+
+    def table(
+        self,
+        top: float,
+        headings: Sequence[str],
+        rows: Sequence[Sequence[str]],
+        *,
+        widths: Sequence[int],
+    ) -> float:
+        """Compare cases in wrapped columns. Return the next free y for a note or chart."""
+        if not headings or not rows or len(headings) != len(widths):
+            raise ValueError("give each column a heading and supply at least one row")
+        if sum(widths) > WIDTH - 56 or min(widths) <= 16:
+            raise ValueError("fit the columns inside the card with room for padding")
+        y = top
+        for index, row in enumerate((headings, *rows)):
+            header = index == 0
+            cells = [
+                wrap(text, width - 16, SMALL, bold=header)
+                for text, width in zip(row, widths, strict=True)
+            ]
+            height = 20 * max(map(len, cells)) + 16
+            if index:
+                self.rule(y, w=sum(widths))
+            x = 28
+            for lines, width in zip(cells, widths, strict=True):
+                for number, line in enumerate(lines):
+                    if measure(line, SMALL, bold=header) > width - 16:
+                        raise ValueError(f"table cell too narrow for {line!r}")
+                    self.text(x + 8, y + 23 + number * 20, line, size=SMALL, bold=header,
+                              colour=MUTED if header else INK, within=(x, y, width, height))
+                x += width
+            y += height
+        return y
 
     def lane(self, x: float, top: float, bottom: float) -> None:
         """The life line of one party in a journey."""

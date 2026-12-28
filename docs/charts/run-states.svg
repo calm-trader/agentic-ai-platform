@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="580" viewBox="0 0 720 580" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>When can the runner re-enter a step?</title>
+<desc>Resume from running after interruption, waiting after an answer or blocked after investigation. The runner starts the saved step again. Ended runs cannot resume.</desc>
+<rect x="1" y="1" width="718" height="578" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 510h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M210.0 116.0L84.0 116.0L84.0 245.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="84.0,252.0 88.5,242.0 79.5,242.0" fill="#1f2328"/>
+<path data-arrow="1" d="M510.0 116.0L636.0 116.0L636.0 245.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="636.0,252.0 640.5,242.0 631.5,242.0" fill="#1f2328"/>
+<path data-arrow="1" d="M265.0 254.0L265.0 173.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="265.0,166.0 260.5,176.0 269.5,176.0" fill="#1f2328"/>
+<path data-arrow="1" d="M455.0 254.0L455.0 173.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="455.0,166.0 450.5,176.0 459.5,176.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 164.0L360.0 372.0L134.0 372.0L134.0 397.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="134.0,404.0 138.5,394.0 129.5,394.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 372.0L360.0 397.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,404.0 364.5,394.0 355.5,394.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 372.0L586.0 372.0L586.0 397.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.0,404.0 590.5,394.0 581.5,394.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">When can the runner re-enter a step?</text>
+<g data-shape="210,68,300,96" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M210 68h286l14 14v82h-300z"/><path d="M496 68v14h14" fill="none"/></g>
+<text x="360" y="101.78" font-size="16" fill="#1f2328" data-in="210,68,300,96" font-weight="650" text-anchor="middle">running</text>
+<text x="360" y="121.6" font-size="15" fill="#1f2328" data-in="210,68,300,96" text-anchor="middle">Enter the saved step,</text>
+<text x="360" y="141.1" font-size="15" fill="#1f2328" data-in="210,68,300,96" text-anchor="middle">even if a worker died here.</text>
+<g data-shape="28,254,286,88" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 254h272l14 14v74h-286z"/><path d="M300 254v14h14" fill="none"/></g>
+<text x="171" y="283.78" font-size="16" fill="#1f2328" data-in="28,254,286,88" font-weight="650" text-anchor="middle">waiting</text>
+<text x="171" y="303.6" font-size="15" fill="#1f2328" data-in="28,254,286,88" text-anchor="middle">Approval needed or</text>
+<text x="171" y="323.1" font-size="15" fill="#1f2328" data-in="28,254,286,88" text-anchor="middle">temporary refusal</text>
+<g data-shape="406,254,286,88" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M406 254h272l14 14v74h-286z"/><path d="M678 254v14h14" fill="none"/></g>
+<text x="549" y="293.53" font-size="16" fill="#1f2328" data-in="406,254,286,88" font-weight="650" text-anchor="middle">blocked</text>
+<text x="549" y="313.35" font-size="15" fill="#1f2328" data-in="406,254,286,88" text-anchor="middle">Uncertain action or expired token</text>
+<text x="128" y="105" font-size="15" fill="#4b535d" text-anchor="middle">Pause</text>
+<text x="592" y="105" font-size="15" fill="#4b535d" text-anchor="middle">Pause</text>
+<text x="177" y="202" font-size="15" fill="#4b535d" text-anchor="middle">Resume step</text>
+<text x="543" y="202" font-size="15" fill="#4b535d" text-anchor="middle">Resume step</text>
+<g data-shape="28,406,212,82" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 406h198l14 14v68h-212z"/><path d="M226 406v14h14" fill="none"/></g>
+<text x="134" y="442.53" font-size="16" fill="#1f2328" data-in="28,406,212,82" font-weight="650" text-anchor="middle">completed</text>
+<text x="134" y="462.35" font-size="15" fill="#1f2328" data-in="28,406,212,82" text-anchor="middle">Terminal step finishes</text>
+<g data-shape="254,406,212,82" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M254 406h198l14 14v68h-212z"/><path d="M452 406v14h14" fill="none"/></g>
+<text x="360" y="442.53" font-size="16" fill="#1f2328" data-in="254,406,212,82" font-weight="650" text-anchor="middle">failed</text>
+<text x="360" y="462.35" font-size="15" fill="#1f2328" data-in="254,406,212,82" text-anchor="middle">Bad edge or step error</text>
+<g data-shape="480,406,212,82" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M480 406h198l14 14v68h-212z"/><path d="M678 406v14h14" fill="none"/></g>
+<text x="586" y="442.53" font-size="16" fill="#1f2328" data-in="480,406,212,82" font-weight="650" text-anchor="middle">cancelled</text>
+<text x="586" y="462.35" font-size="15" fill="#1f2328" data-in="480,406,212,82" text-anchor="middle">Caller ends the workflow</text>
+<text x="28" y="538" font-size="16" fill="#1f2328" font-weight="650">Cancellation can also end a waiting or blocked run.</text>
+<text x="28" y="559" font-size="16" fill="#1f2328" font-weight="650">None of these endings reverses a change already made.</text>
+</svg>

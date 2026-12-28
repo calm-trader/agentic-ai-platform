@@ -1,80 +1,73 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="882" viewBox="0 0 720 882" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
-<title>What states can an action be in?</title>
-<desc>Proposed leads to waiting, started or denied. Waiting leads to started, denied or stale. Started leads to succeeded, part done, unverified, unknown or not executed. Unverified and unknown can be settled by a lookup or a person.</desc>
-<rect x="1" y="1" width="718" height="880" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
-<path d="M28 624h664" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M28 667h664" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M28 735h664" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M28 812h664" stroke="#cfccc3" stroke-width="1.2"/>
-<path data-arrow="1" d="M360.0 138.0L360.0 181.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,188.0 364.5,178.0 355.5,178.0" fill="#1f2328"/>
-<path data-arrow="1" d="M252.0 105.0L120.0 105.0L120.0 181.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="120.0,188.0 124.5,178.0 115.5,178.0" fill="#b3261e"/>
-<path data-arrow="1" d="M468.0 100.0L698.0 100.0L698.0 371.0L475.0 371.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="468.0,371.0 478.0,375.5 478.0,366.5" fill="#1f2328"/>
-<path data-arrow="1" d="M252.0 228.0L221.0 228.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="214.0,228.0 224.0,232.5 224.0,223.5" fill="#b3261e"/>
-<path data-arrow="1" d="M468.0 228.0L499.0 228.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="506.0,228.0 496.0,223.5 496.0,232.5" fill="#b3261e"/>
-<path data-arrow="1" d="M360.0 268.0L360.0 327.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,334.0 364.5,324.0 355.5,324.0" fill="#1f2328"/>
-<path data-arrow="1" d="M276.0 408.0L276.0 440.0L89.0 440.0L89.0 485.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="89.0,492.0 93.5,482.0 84.5,482.0" fill="#1f2328"/>
-<path data-arrow="1" d="M310.0 408.0L310.0 466.0L225.0 466.0L225.0 485.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="225.0,492.0 229.5,482.0 220.5,482.0" fill="#1f2328"/>
-<path data-arrow="1" d="M361.0 408.0L361.0 485.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="361.0,492.0 365.5,482.0 356.5,482.0" fill="#1f2328"/>
-<path data-arrow="1" d="M410.0 408.0L410.0 466.0L497.0 466.0L497.0 485.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="497.0,492.0 501.5,482.0 492.5,482.0" fill="#1f2328"/>
-<path data-arrow="1" d="M444.0 408.0L444.0 440.0L633.0 440.0L633.0 485.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="633.0,492.0 637.5,482.0 628.5,482.0" fill="#b3261e"/>
-<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What states can an action be in?</text>
-<g data-shape="254,74,212,62" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="254" y="74" width="212" height="62" rx="4"/><rect x="254" y="74" width="7" height="62" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="272" y="100.53" font-size="16" fill="#1f2328" data-in="254,74,212,62" font-weight="650">Proposed</text>
-<text x="272" y="120.35" font-size="15" fill="#1f2328" data-in="254,74,212,62">stored, not decided</text>
-<g data-shape="28,190,184,76" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,190 200,190 212,202 212,254 200,266 40,266 28,254 28,202"/></g>
-<text x="120" y="213.78" font-size="16" fill="#1f2328" data-in="28,190,184,76" font-weight="650" text-anchor="middle">Denied</text>
-<text x="120" y="233.6" font-size="15" fill="#1f2328" data-in="28,190,184,76" text-anchor="middle">a rule, a fact or</text>
-<text x="120" y="253.1" font-size="15" fill="#1f2328" data-in="28,190,184,76" text-anchor="middle">a person said no</text>
-<g data-shape="254,190,212,76" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="254" y="190" width="212" height="76" rx="28"/><circle cx="279" cy="221" r="5.5" fill="#a8690f" stroke="none"/><path d="M269 241a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
-<text x="294" y="223.53" font-size="16" fill="#1f2328" data-in="284,190,178,76" font-weight="650">Waiting</text>
-<text x="294" y="243.35" font-size="15" fill="#1f2328" data-in="284,190,178,76">for a person</text>
-<g data-shape="508,190,170,76" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="520,190 666,190 678,202 678,254 666,266 520,266 508,254 508,202"/></g>
-<text x="593" y="213.78" font-size="16" fill="#1f2328" data-in="508,190,170,76" font-weight="650" text-anchor="middle">Stale</text>
-<text x="593" y="233.6" font-size="15" fill="#1f2328" data-in="508,190,170,76" text-anchor="middle">approved, then the</text>
-<text x="593" y="253.1" font-size="15" fill="#1f2328" data-in="508,190,170,76" text-anchor="middle">world changed</text>
-<g data-shape="254,336,212,70" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="254" y="336" width="212" height="70" rx="4"/><rect x="254" y="336" width="7" height="70" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="272" y="366.53" font-size="16" fill="#1f2328" data-in="254,336,212,70" font-weight="650">Started</text>
-<text x="272" y="386.35" font-size="15" fill="#1f2328" data-in="254,336,212,70">written before the effect</text>
-<g data-shape="28,494,122,104" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 494h108l14 14v90h-122z"/><path d="M136 494v14h14" fill="none"/></g>
-<text x="89" y="522.03" font-size="16" fill="#1f2328" data-in="28,494,122,104" font-weight="650" text-anchor="middle">Succeeded</text>
-<text x="89" y="541.85" font-size="15" fill="#1f2328" data-in="28,494,122,104" text-anchor="middle">yes, and</text>
-<text x="89" y="561.35" font-size="15" fill="#1f2328" data-in="28,494,122,104" text-anchor="middle">any check</text>
-<text x="89" y="580.85" font-size="15" fill="#1f2328" data-in="28,494,122,104" text-anchor="middle">agreed</text>
-<g data-shape="164,494,122,104" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M164 494h108l14 14v90h-122z"/><path d="M272 494v14h14" fill="none"/></g>
-<text x="225" y="531.78" font-size="16" fill="#1f2328" data-in="164,494,122,104" font-weight="650" text-anchor="middle">Part done</text>
-<text x="225" y="551.6" font-size="15" fill="#1f2328" data-in="164,494,122,104" text-anchor="middle">a list that</text>
-<text x="225" y="571.1" font-size="15" fill="#1f2328" data-in="164,494,122,104" text-anchor="middle">was stopped</text>
-<g data-shape="300,494,122,104" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="300" y="494" width="122" height="104" rx="4"/><rect x="300" y="494" width="7" height="104" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="318" y="522.03" font-size="16" fill="#1f2328" data-in="300,494,122,104" font-weight="650">Unverified</text>
-<text x="318" y="541.85" font-size="15" fill="#1f2328" data-in="300,494,122,104">said yes,</text>
-<text x="318" y="561.35" font-size="15" fill="#1f2328" data-in="300,494,122,104">check did</text>
-<text x="318" y="580.85" font-size="15" fill="#1f2328" data-in="300,494,122,104">not agree</text>
-<g data-shape="436,494,122,104" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="436" y="494" width="122" height="104" rx="4"/><rect x="436" y="494" width="7" height="104" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="454" y="531.78" font-size="16" fill="#1f2328" data-in="436,494,122,104" font-weight="650">Unknown</text>
-<text x="454" y="551.6" font-size="15" fill="#1f2328" data-in="436,494,122,104">broke off</text>
-<text x="454" y="571.1" font-size="15" fill="#1f2328" data-in="436,494,122,104">part way</text>
-<g data-shape="572,494,122,104" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="584,494 682,494 694,506 694,586 682,598 584,598 572,586 572,506"/></g>
-<text x="633" y="511.63" font-size="16" fill="#1f2328" data-in="572,494,122,104" font-weight="650" text-anchor="middle">Not</text>
-<text x="633" y="532.43" font-size="16" fill="#1f2328" data-in="572,494,122,104" font-weight="650" text-anchor="middle">executed</text>
-<text x="633" y="552.25" font-size="15" fill="#1f2328" data-in="572,494,122,104" text-anchor="middle">certain:</text>
-<text x="633" y="571.75" font-size="15" fill="#1f2328" data-in="572,494,122,104" text-anchor="middle">nothing</text>
-<text x="633" y="591.25" font-size="15" fill="#1f2328" data-in="572,494,122,104" text-anchor="middle">landed</text>
-<text x="372" y="168" font-size="15" fill="#4b535d">needs a person</text>
-<text x="500" y="92" font-size="15" fill="#4b535d">no person needed</text>
-<text x="372" y="298" font-size="15" fill="#4b535d">approved, and</text>
-<text x="372" y="317.2" font-size="15" fill="#4b535d">checked again</text>
-<text x="28" y="652" font-size="16" fill="#1f2328" font-weight="650">From</text>
-<text x="168" y="652" font-size="16" fill="#1f2328" font-weight="650">By reconcile</text>
-<text x="458" y="652" font-size="16" fill="#1f2328" font-weight="650">By a person</text>
-<text x="28" y="692" font-size="16" fill="#1f2328">Unknown</text>
-<text x="168" y="692" font-size="16" fill="#1f2328">Succeeded, part done, unverified,</text>
-<text x="168" y="713" font-size="16" fill="#1f2328">not executed</text>
-<text x="458" y="692" font-size="16" fill="#1f2328">Unverified, part done, not</text>
-<text x="458" y="713" font-size="16" fill="#1f2328">executed</text>
-<text x="28" y="760" font-size="16" fill="#1f2328">Unverified</text>
-<text x="168" y="760" font-size="16" fill="#1f2328">Succeeded, part done, unverified</text>
-<text x="458" y="760" font-size="16" fill="#1f2328">Unverified, part done, not</text>
-<text x="458" y="781" font-size="16" fill="#1f2328">executed</text>
-<text x="28" y="840" font-size="16" fill="#1f2328" font-weight="650">Only a missed check can be tried again. A person can confirm</text>
-<text x="28" y="861" font-size="16" fill="#1f2328" font-weight="650">that it landed but cannot verify it. Part done applies to lists.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="838" viewBox="0 0 720 838" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>What can happen next to this action?</title>
+<desc>A proposal can wait, start or be denied. Waiting can also lapse. After a start, delivery and verification can differ. A person can confirm the last item and leave a succeeded list with a pending check.</desc>
+<rect x="1" y="1" width="718" height="836" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 602h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 644h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 700h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 768h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M244.0 108.0L118.0 108.0L118.0 183.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="118.0,190.0 122.5,180.0 113.5,180.0" fill="#b3261e"/>
+<path data-arrow="1" d="M360.0 142.0L360.0 183.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,190.0 364.5,180.0 355.5,180.0" fill="#1f2328"/>
+<path data-arrow="1" d="M476.0 108.0L692.0 108.0L692.0 370.0L483.0 370.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="476.0,370.0 486.0,374.5 486.0,365.5" fill="#1f2328"/>
+<path data-arrow="1" d="M244.0 233.0L217.0 233.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="210.0,233.0 220.0,237.5 220.0,228.5" fill="#b3261e"/>
+<path data-arrow="1" d="M476.0 233.0L503.0 233.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="510.0,233.0 500.0,228.5 500.0,237.5" fill="#b3261e"/>
+<path data-arrow="1" d="M360.0 276.0L360.0 327.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,334.0 364.5,324.0 355.5,324.0" fill="#1f2328"/>
+<path data-arrow="1" d="M274.0 406.0L274.0 430.0L90.0 430.0L90.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="90.0,480.0 94.5,470.0 85.5,470.0" fill="#1f2328"/>
+<path data-arrow="1" d="M317.0 406.0L317.0 450.0L225.0 450.0L225.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="225.0,480.0 229.5,470.0 220.5,470.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 406.0L360.0 470.0L360.0 470.0L360.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,480.0 364.5,470.0 355.5,470.0" fill="#1f2328"/>
+<path data-arrow="1" d="M403.0 406.0L403.0 450.0L495.0 450.0L495.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="495.0,480.0 499.5,470.0 490.5,470.0" fill="#1f2328"/>
+<path data-arrow="1" d="M446.0 406.0L446.0 430.0L630.0 430.0L630.0 473.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="630.0,480.0 634.5,470.0 625.5,470.0" fill="#b3261e"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What can happen next to this action?</text>
+<g data-shape="246,76,228,64" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="246" y="76" width="228" height="64" rx="4"/><rect x="246" y="76" width="7" height="64" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="360" y="103.53" font-size="16" fill="#1f2328" data-in="246,76,228,64" font-weight="650" text-anchor="middle">Proposed</text>
+<text x="360" y="123.35" font-size="15" fill="#1f2328" data-in="246,76,228,64" text-anchor="middle">request stored</text>
+<g data-shape="28,192,180,82" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,192 196,192 208,204 208,262 196,274 40,274 28,262 28,204"/></g>
+<text x="118" y="228.53" font-size="16" fill="#1f2328" data-in="28,192,180,82" font-weight="650" text-anchor="middle">Denied</text>
+<text x="118" y="248.35" font-size="15" fill="#1f2328" data-in="28,192,180,82" text-anchor="middle">closed before start</text>
+<g data-shape="246,192,228,82" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M246 192h214l14 14v68h-228z"/><path d="M460 192v14h14" fill="none"/></g>
+<text x="360" y="228.53" font-size="16" fill="#1f2328" data-in="246,192,228,82" font-weight="650" text-anchor="middle">Waiting</text>
+<text x="360" y="248.35" font-size="15" fill="#1f2328" data-in="246,192,228,82" text-anchor="middle">await votes or resume</text>
+<g data-shape="512,192,160,82" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="524,192 660,192 672,204 672,262 660,274 524,274 512,262 512,204"/></g>
+<text x="592" y="218.78" font-size="16" fill="#1f2328" data-in="512,192,160,82" font-weight="650" text-anchor="middle">Stale</text>
+<text x="592" y="238.6" font-size="15" fill="#1f2328" data-in="512,192,160,82" text-anchor="middle">wait closed after</text>
+<text x="592" y="258.1" font-size="15" fill="#1f2328" data-in="512,192,160,82" text-anchor="middle">expiry or recheck</text>
+<g data-shape="246,336,228,68" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="246" y="336" width="228" height="68" rx="4"/><rect x="246" y="336" width="7" height="68" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="360" y="365.53" font-size="16" fill="#1f2328" data-in="246,336,228,68" font-weight="650" text-anchor="middle">Started</text>
+<text x="360" y="385.35" font-size="15" fill="#1f2328" data-in="246,336,228,68" text-anchor="middle">call may be in flight</text>
+<text x="492" y="96" font-size="15" fill="#1f2328">no review needed</text>
+<text x="374" y="310" font-size="15" fill="#1f2328">votes and fresh checks</text>
+<g data-shape="28,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 482h110l14 14v86h-124z"/><path d="M138 482v14h14" fill="none"/></g>
+<text x="90" y="517.78" font-size="16" fill="#1f2328" data-in="28,482,124,100" font-weight="650" text-anchor="middle">Succeeded</text>
+<text x="90" y="537.6" font-size="15" fill="#1f2328" data-in="28,482,124,100" text-anchor="middle">delivered</text>
+<text x="90" y="557.1" font-size="15" fill="#1f2328" data-in="28,482,124,100" text-anchor="middle">or read</text>
+<g data-shape="163,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M163 482h110l14 14v86h-124z"/><path d="M273 482v14h14" fill="none"/></g>
+<text x="225" y="517.78" font-size="16" fill="#1f2328" data-in="163,482,124,100" font-weight="650" text-anchor="middle">Part done</text>
+<text x="225" y="537.6" font-size="15" fill="#1f2328" data-in="163,482,124,100" text-anchor="middle">list stopped</text>
+<text x="225" y="557.1" font-size="15" fill="#1f2328" data-in="163,482,124,100" text-anchor="middle">early</text>
+<g data-shape="298,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M298 482h110l14 14v86h-124z"/><path d="M408 482v14h14" fill="none"/></g>
+<text x="360" y="517.78" font-size="16" fill="#1f2328" data-in="298,482,124,100" font-weight="650" text-anchor="middle">Unverified</text>
+<text x="360" y="537.6" font-size="15" fill="#1f2328" data-in="298,482,124,100" text-anchor="middle">check failed</text>
+<text x="360" y="557.1" font-size="15" fill="#1f2328" data-in="298,482,124,100" text-anchor="middle">or pending</text>
+<g data-shape="433,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M433 482h110l14 14v86h-124z"/><path d="M543 482v14h14" fill="none"/></g>
+<text x="495" y="517.78" font-size="16" fill="#1f2328" data-in="433,482,124,100" font-weight="650" text-anchor="middle">Unknown</text>
+<text x="495" y="537.6" font-size="15" fill="#1f2328" data-in="433,482,124,100" text-anchor="middle">outcome</text>
+<text x="495" y="557.1" font-size="15" fill="#1f2328" data-in="433,482,124,100" text-anchor="middle">in doubt</text>
+<g data-shape="568,482,124,100" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="580,482 680,482 692,494 692,570 680,582 580,582 568,570 568,494"/></g>
+<text x="630" y="517.13" font-size="16" fill="#1f2328" data-in="568,482,124,100" font-weight="650" text-anchor="middle">Not</text>
+<text x="630" y="537.93" font-size="16" fill="#1f2328" data-in="568,482,124,100" font-weight="650" text-anchor="middle">executed</text>
+<text x="630" y="557.75" font-size="15" fill="#1f2328" data-in="568,482,124,100" text-anchor="middle">no effect</text>
+<text x="36" y="631" font-size="15" fill="#4b535d" data-in="28,608,116,36" font-weight="650">From</text>
+<text x="152" y="631" font-size="15" fill="#4b535d" data-in="144,608,274,36" font-weight="650">By lookup</text>
+<text x="426" y="631" font-size="15" fill="#4b535d" data-in="418,608,274,36" font-weight="650">By human settlement</text>
+<text x="36" y="667" font-size="15" fill="#1f2328" data-in="28,644,116,56">Unknown</text>
+<text x="152" y="667" font-size="15" fill="#1f2328" data-in="144,644,274,56">Succeeded, part done, unverified,</text>
+<text x="152" y="687" font-size="15" fill="#1f2328" data-in="144,644,274,56">not executed</text>
+<text x="426" y="667" font-size="15" fill="#1f2328" data-in="418,644,274,56">Unverified, part done, succeeded,</text>
+<text x="426" y="687" font-size="15" fill="#1f2328" data-in="418,644,274,56">not executed</text>
+<text x="36" y="723" font-size="15" fill="#1f2328" data-in="28,700,116,56">Unverified</text>
+<text x="152" y="723" font-size="15" fill="#1f2328" data-in="144,700,274,56">Succeeded, part done, unverified</text>
+<text x="426" y="723" font-size="15" fill="#1f2328" data-in="418,700,274,56">Unverified, part done, succeeded,</text>
+<text x="426" y="743" font-size="15" fill="#1f2328" data-in="418,700,274,56">not executed</text>
+<text x="28" y="796" font-size="16" fill="#1f2328" font-weight="650">A person can confirm the last item and make a list succeed. Only a check</text>
+<text x="28" y="817" font-size="16" fill="#1f2328" font-weight="650">can verify it. If a lookup is inconclusive, the state can stay unchanged.</text>
 </svg>

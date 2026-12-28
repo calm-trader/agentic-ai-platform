@@ -293,7 +293,7 @@ They were changed before the round was closed.
 
 | What could happen | What holds now |
 |---|---|
-| **Serious.** A worker of the old release did not count what the new release paid under the new name: 175 paid against a limit of 100 | The old worker is refused with `stale_code` until it restarts |
+| **Serious.** A worker of the old release did not count what the new release paid under the new name: 175 paid against a limit of 100 | A store serving this app alone blocks starts under the [old name](guides/releases.md#keep-name-history) even during overlap. The protected reason is `stale_code`. |
 | **Serious.** An account was changed for a supplier, bound as the resource. The next payment showed the reviewer nothing | The rule checks the subject, resource and any other parties marked `names_party=True` on the change |
 | `cus-1001` and `CUS-1001` were two people for the address rule | Capitals make no difference, as in the limits |
 | An old id given to a new capability took the history with it, and a limit started again at zero | Such a release does not start |

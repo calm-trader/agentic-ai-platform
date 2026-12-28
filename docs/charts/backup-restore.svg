@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="942" viewBox="0 0 720 942" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>When can a restored copy take work?</title>
+<desc>Copy into a temporary file. Stop starts in the copy and verify it. Restore to a clean name, compare outside effects and enable only after resolving the gap.</desc>
+<rect x="1" y="1" width="718" height="940" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 591h180.905" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M511.095 591h180.905" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M133.333 122V877" stroke="#cfccc3" stroke-width="2"/>
+<path d="M360 122V877" stroke="#cfccc3" stroke-width="2"/>
+<path d="M586.667 122V877" stroke="#cfccc3" stroke-width="2"/>
+<path d="M28 893h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M133.3 175.0L353.0 175.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,175.0 350.0,170.5 350.0,179.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 220.0L579.7 220.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,220.0 576.6,215.5 576.6,224.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 494.0L579.7 494.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,494.0 576.6,489.5 576.6,498.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 558.0L140.3 558.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,558.0 143.4,562.5 143.4,553.5" fill="#1f2328"/>
+<path data-arrow="1" d="M133.3 656.0L353.0 656.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,656.0 350.0,651.5 350.0,660.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 720.0L579.7 720.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,720.0 576.6,715.5 576.6,724.5" fill="#1f2328"/>
+<path data-arrow="1" d="M133.3 859.0L579.7 859.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,859.0 576.6,854.5 576.6,863.5" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">When can a restored copy take work?</text>
+<g data-shape="26,68,214.667,54" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="26" y="68" width="214.667" height="54" rx="27"/><circle cx="51" cy="88" r="5.5" fill="#a8690f" stroke="none"/><path d="M41 108a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="66" y="100.28" font-size="16" fill="#1f2328" data-in="56,68,180.667,54" font-weight="650">Operator</text>
+<g data-shape="252.667,68,214.667,54" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="252.667" y="68" width="214.667" height="54" rx="4"/><rect x="252.667" y="68" width="7" height="54" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="360" y="100.28" font-size="16" fill="#1f2328" data-in="252.667,68,214.667,54" font-weight="650" text-anchor="middle">Backup tool</text>
+<g data-shape="479.333,68,214.667,54" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M479.333 76v38a107.333 8 0 0 0 214.667 0v-38a107.333 8 0 0 0 -214.667 0a107.333 8 0 0 0 214.667 0"/></g>
+<text x="586.667" y="108.28" font-size="16" fill="#1f2328" data-in="479.333,68,214.667,54" font-weight="650" text-anchor="middle">Copy</text>
+<text x="246.667" y="164" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Choose a clean name.</text>
+<text x="473.333" y="209" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Copy into .part</text>
+<g data-shape="479.333,240,214.667,96" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M479.333 248v80a107.333 8 0 0 0 214.667 0v-80a107.333 8 0 0 0 -214.667 0a107.333 8 0 0 0 214.667 0"/></g>
+<text x="586.667" y="281.78" font-size="16" fill="#1f2328" data-in="479.333,240,214.667,96" font-weight="650" text-anchor="middle">Read the head</text>
+<text x="586.667" y="301.6" font-size="15" fill="#1f2328" data-in="479.333,240,214.667,96" text-anchor="middle">Save the position</text>
+<text x="586.667" y="321.1" font-size="15" fill="#1f2328" data-in="479.333,240,214.667,96" text-anchor="middle">before the stop.</text>
+<g data-shape="479.333,350,214.667,86" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M479.333 358v70a107.333 8 0 0 0 214.667 0v-70a107.333 8 0 0 0 -214.667 0a107.333 8 0 0 0 214.667 0"/></g>
+<text x="586.667" y="396.53" font-size="16" fill="#1f2328" data-in="479.333,350,214.667,86" font-weight="650" text-anchor="middle">Switch all off</text>
+<text x="586.667" y="416.35" font-size="15" fill="#1f2328" data-in="479.333,350,214.667,86" text-anchor="middle">Append the stop.</text>
+<text x="473.333" y="464" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Check the chain and</text>
+<text x="473.333" y="483" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">give the copy its name.</text>
+<text x="246.667" y="528" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Report the snapshot</text>
+<text x="246.667" y="547" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">head or chain damage.</text>
+<text x="360" y="596" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">Only use an intact backup for this drill</text>
+<text x="246.667" y="626" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Stop workers. Copy</text>
+<text x="246.667" y="645" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">again to a clean name.</text>
+<text x="473.333" y="690" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Copy, stop, check and</text>
+<text x="473.333" y="709" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">name the restored file.</text>
+<g data-shape="14,740,305.333,80" fill="#fde8c4" stroke="#a8690f" stroke-width="1.8" stroke-linejoin="round"><rect x="14" y="740" width="305.333" height="80" rx="28"/><circle cx="39" cy="773" r="5.5" fill="#a8690f" stroke="none"/><path d="M29 793a10 11 0 0 1 20 0z" fill="#a8690f" stroke="none"/></g>
+<text x="54" y="765.78" font-size="16" fill="#1f2328" data-in="44,740,271.333,80" font-weight="650">Compare the gap</text>
+<text x="54" y="785.6" font-size="15" fill="#1f2328" data-in="44,740,271.333,80">Check anchors, later</text>
+<text x="54" y="805.1" font-size="15" fill="#1f2328" data-in="44,740,271.333,80">effects and limits.</text>
+<text x="360" y="848" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">After review, anchor and explicitly enable work.</text>
+<text x="28" y="921" font-size="16" fill="#1f2328" font-weight="650">A copy cannot tell you which payments went out after it was taken.</text>
+</svg>

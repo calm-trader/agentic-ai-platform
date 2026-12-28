@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="667" viewBox="0 0 720 667" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Where does each line of a report come from?</title>
+<desc>A run&#x27;s events supply order, early refusals and progress. Stored actions and receipts give outcomes. Later actions can add a retry or undo to the historical account.</desc>
+<rect x="1" y="1" width="718" height="665" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 618h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M131.0 172.0L131.0 201.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="131.0,208.0 135.5,198.0 126.5,198.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 172.0L360.0 201.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,208.0 364.5,198.0 355.5,198.0" fill="#1f2328"/>
+<path data-arrow="1" d="M589.0 172.0L589.0 201.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="589.0,208.0 593.5,198.0 584.5,198.0" fill="#1f2328"/>
+<path data-arrow="1" d="M131.0 322.0L131.0 353.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="131.0,360.0 135.5,350.0 126.5,350.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 322.0L360.0 353.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,360.0 364.5,350.0 355.5,350.0" fill="#1f2328"/>
+<path data-arrow="1" d="M589.0 322.0L589.0 353.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="589.0,360.0 593.5,350.0 584.5,350.0" fill="#1f2328"/>
+<path data-arrow="1" d="M131.0 438.0L131.0 469.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="131.0,476.0 135.5,466.0 126.5,466.0" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 438.0L360.0 469.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,476.0 364.5,466.0 355.5,466.0" fill="#1f2328"/>
+<path data-arrow="1" d="M589.0 438.0L589.0 469.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="589.0,476.0 593.5,466.0 584.5,466.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Where does each line of a report come from?</text>
+<g data-shape="28,70,206,102" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 78v86a103 8 0 0 0 206 0v-86a103 8 0 0 0 -206 0a103 8 0 0 0 206 0"/></g>
+<text x="131" y="114.78" font-size="16" fill="#1f2328" data-in="28,70,206,102" font-weight="650" text-anchor="middle">Events in this run</text>
+<text x="131" y="134.6" font-size="15" fill="#1f2328" data-in="28,70,206,102" text-anchor="middle">Order, early denials</text>
+<text x="131" y="154.1" font-size="15" fill="#1f2328" data-in="28,70,206,102" text-anchor="middle">and item checks</text>
+<g data-shape="257,70,206,102" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M257 78v86a103 8 0 0 0 206 0v-86a103 8 0 0 0 -206 0a103 8 0 0 0 206 0"/></g>
+<text x="360" y="114.78" font-size="16" fill="#1f2328" data-in="257,70,206,102" font-weight="650" text-anchor="middle">Actions in this run</text>
+<text x="360" y="134.6" font-size="15" fill="#1f2328" data-in="257,70,206,102" text-anchor="middle">Saved summary,</text>
+<text x="360" y="154.1" font-size="15" fill="#1f2328" data-in="257,70,206,102" text-anchor="middle">status and receipt</text>
+<g data-shape="486,70,206,102" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M486 78v86a103 8 0 0 0 206 0v-86a103 8 0 0 0 -206 0a103 8 0 0 0 206 0"/></g>
+<text x="589" y="114.78" font-size="16" fill="#1f2328" data-in="486,70,206,102" font-weight="650" text-anchor="middle">Later actions</text>
+<text x="589" y="134.6" font-size="15" fill="#1f2328" data-in="486,70,206,102" text-anchor="middle">Related requests</text>
+<text x="589" y="154.1" font-size="15" fill="#1f2328" data-in="486,70,206,102" text-anchor="middle">in the same tenant</text>
+<g data-shape="28,210,206,112" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="210" width="206" height="112" rx="4"/><rect x="28" y="210" width="7" height="112" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="251.78" font-size="16" fill="#1f2328" data-in="28,210,206,112" font-weight="650">Find missing rows</text>
+<text x="46" y="271.6" font-size="15" fill="#1f2328" data-in="28,210,206,112">Keep an early refusal</text>
+<text x="46" y="291.1" font-size="15" fill="#1f2328" data-in="28,210,206,112">even without an action.</text>
+<g data-shape="257,210,206,112" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="257" y="210" width="206" height="112" rx="4"/><rect x="257" y="210" width="7" height="112" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="275" y="251.78" font-size="16" fill="#1f2328" data-in="257,210,206,112" font-weight="650">Read the result</text>
+<text x="275" y="271.6" font-size="15" fill="#1f2328" data-in="257,210,206,112">Check verification. Use</text>
+<text x="275" y="291.1" font-size="15" fill="#1f2328" data-in="257,210,206,112">receipt counts first.</text>
+<g data-shape="486,210,206,112" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="486" y="210" width="206" height="112" rx="4"/><rect x="486" y="210" width="7" height="112" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="504" y="251.78" font-size="16" fill="#1f2328" data-in="486,210,206,112" font-weight="650">Check history</text>
+<text x="504" y="271.6" font-size="15" fill="#1f2328" data-in="486,210,206,112">Look for another</text>
+<text x="504" y="291.1" font-size="15" fill="#1f2328" data-in="486,210,206,112">attempt or an undo.</text>
+<g data-shape="28,362,664,76" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="362" width="664" height="76" rx="4"/><rect x="28" y="362" width="7" height="76" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="395.53" font-size="16" fill="#1f2328" data-in="28,362,664,76" font-weight="650">Build the lines in event order</text>
+<text x="46" y="415.35" font-size="15" fill="#1f2328" data-in="28,362,664,76">Use fixed words for each outcome. Keep later changes beside the original result.</text>
+<g data-shape="28,478,206,116" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 478h192l14 14v102h-206z"/><path d="M220 478v14h14" fill="none"/></g>
+<text x="131" y="531.53" font-size="16" fill="#1f2328" data-in="28,478,206,116" font-weight="650" text-anchor="middle">Early refusal</text>
+<text x="131" y="551.35" font-size="15" fill="#1f2328" data-in="28,478,206,116" text-anchor="middle">Refused. Not done.</text>
+<g data-shape="257,478,206,116" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M257 478h192l14 14v102h-206z"/><path d="M449 478v14h14" fill="none"/></g>
+<text x="360" y="521.78" font-size="16" fill="#1f2328" data-in="257,478,206,116" font-weight="650" text-anchor="middle">Delivery confirmed</text>
+<text x="360" y="541.6" font-size="15" fill="#1f2328" data-in="257,478,206,116" text-anchor="middle">Pay. Landed, unverified,</text>
+<text x="360" y="561.1" font-size="15" fill="#1f2328" data-in="257,478,206,116" text-anchor="middle">settled by a person.</text>
+<g data-shape="486,478,206,116" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M486 478h192l14 14v102h-206z"/><path d="M678 478v14h14" fill="none"/></g>
+<text x="589" y="521.78" font-size="16" fill="#1f2328" data-in="486,478,206,116" font-weight="650" text-anchor="middle">Full return</text>
+<text x="589" y="541.6" font-size="15" fill="#1f2328" data-in="486,478,206,116" text-anchor="middle">Lend. Done,</text>
+<text x="589" y="561.1" font-size="15" fill="#1f2328" data-in="486,478,206,116" text-anchor="middle">later undone.</text>
+<text x="28" y="646" font-size="16" fill="#1f2328" font-weight="650">A line can change when you read the same run again.</text>
+</svg>

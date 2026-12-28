@@ -1,16 +1,16 @@
 # Say something to a customer
 
-| What the customer needs | Choose | Who supplies the words |
-|---|---|---|
-| Opening hours | `run.say("hours")` | Your team |
-| How much was refunded | A statement about one action | Your team writes the sentence. The record fills the slots |
-| The exact returns policy | `run.quote(citation)` | The reviewer of a public document |
-| A personal explanation | A message with `Text.FOR_A_PERSON` | A writer proposes it. A person normally checks it before it goes |
-| An account of this run | `run.report()` | The platform reads stored actions, outcomes and early refusals |
+For builders. What may a reply say about the record?
 
-Start with the narrowest choice that says what you mean. "We requested
-a refill" and "the pharmacy filled it" need different evidence. A model
-can choose the wrong sentence, even when every word is true.
+![A team supplies the template, a matching refund supplies the amount and a reviewed page supplies an exact quotation. Only a statement with a sender sends a message outside the app.](../charts/statement-source.svg)
+
+“We asked for your refund” and “We refunded you” need different
+evidence. Give the agent a choice of statements that your team owns.
+A statement is fixed text or a template that draws values from a
+record. The agent can still choose an irrelevant one. Check what your interface
+displays. Showing a model's draft directly bypasses these controls.
+
+Both examples use local records.
 
 ## Fixed words
 
@@ -64,18 +64,24 @@ print(run.say("hours").text)
 The returns desk opens at nine on weekdays.
 ```
 
-The platform compiles each statement into a message capability.
-Name it in the pack and the run. A fixed statement has no `about`
-and takes no action id. It stays true only if someone maintains it.
+At startup the [statement compiler](../../src/causeway/sdk/speech.py)
+creates a message capability called `say.hours`. Allow it in the policy
+pack and the run. Fixed words cite no action and have no slots. Leave `about` unset.
+The reply still has its own action id.
+Assign someone to change the statement when the hours change.
 
 ## A value from the record
 
-Look in `shop/app.py`. The starter declares `about="refund.issue"` and
-`text="We refunded {amount} {currency}."`. The default is `When.DONE`.
-While an action waits for approval the run may read and reply.
-Use a statement with `When.WAITING` and no delivery callback to
-explain the wait. Another effect cannot start or wait for approval.
-Here a second run about the same customer tries to confirm too early.
+The [shop](../../src/causeway/templates/general/app.py) declares
+`about="refund.issue"` and `text="We refunded {amount} {currency}."`.
+A slot is a name in braces that the guard fills from one action.
+The default `When.DONE` requires a verified refund.
+
+While this request waits, the same run handle can still read and
+return a reply. Use `When.WAITING` without a delivery callback for a
+status message. The handle blocks another new external effect. This
+[restriction is local to the handle](../../tests/test_speech.py).
+Here a second run for the same customer tries to confirm too early.
 
 ```python run
 args = {"order_id": "ORD-1001", "customer_id": "CUS-1001", "amount": "25"}
@@ -126,55 +132,74 @@ CUS-1001 25.00 USD order.in_return_window: True (shop order/ORD-1001)
 We refunded 25 USD.
 ```
 
-The guard checks the source capability, tenant, subject and outcome.
-An effect needs a verified success for `DONE`. A read older than five
-minutes is stale. The guard checks again after a wait.
+The [guard](../../src/causeway/gateway/transaction_guard.py) checks
+the source capability (including registered former names), tenant,
+exact subject and outcome. A disposed
+source cannot supply new words. A successful read needs no verifier,
+but its receipt goes stale after five minutes. The guard resolves the
+words again before requesting the credential. Changed words at this
+point invalidate a reviewed preview.
 
-The platform checks slots against the source and the chosen outcome
-at build time. Only a list can use `When.PART_DONE`. A missing value at run time still stops the message.
+At start the [store](../../src/causeway/stores/_sql.py) checks for later
+retries and undo actions. For a live status display, refresh the status
+from the source record.
+
+### Choose the slots
+
+The compiler checks that each slot has a source. At run time a missing
+value stops the message. For another action use another statement.
 
 | Slot | Where the value comes from |
 |---|---|
-| `amount`, `currency` | The bound amount and its currency. The run's bounds apply. A confirmation spends nothing |
+| `amount`, `currency` | The bound amount and its currency. The run's bounds apply. The confirmation spends no more money |
 | `resource` | The bound id. It must have no white space and fit in 128 characters |
 | `items` | The length of the proposed list, even while it waits |
 | `items_done` | The verified count for a list with `When.DONE` or `When.PART_DONE` |
 | A named output | A declared output on a `When.DONE` receipt |
 
 For a named output give a full pattern, for example
-`slots={"deadline": r"\d{4}-\d{2}-\d{2}"}`. A name can contain spaces.
-Allow at most 80 characters. Braces, controls, line breaks and detected
+`slots={"deadline": r"\d{4}-\d{2}-\d{2}"}`. The value can contain
+spaces if the pattern allows them. Allow at most 80 characters. Braces, controls, line breaks and detected
 links stop the message. A date can fit the pattern and still be wrong.
 
-Only an [undo answer](../how-it-works/states.md#what-an-undo-changes) of `none` lets you cite the action.
-Even a partial return or a cancellation still in doubt can stop the statement.
-A cancellation outside the guard can go unnoticed.
+### Match the outcome
 
-One statement cites one action. For two sources use two statements.
-For other outcomes choose `When.WAITING`, `When.NOT_DONE`,
-`When.PART_DONE` or `When.UNKNOWN`. Never describe an unknown payment as unpaid.
+Use `When.PART_DONE` only for a [list](../how-it-works/lists.md) whose
+delivered items passed their checks. A missing or failed check on a
+delivered item leaves `When.UNKNOWN`. Never describe an unknown payment
+as unpaid.
 
-Before saying `When.NOT_DONE`, check for a later request. The guard
-refuses the statement if the same key was used again, or the same
-capability was asked again for the same subject, resource and written
-arguments. This includes a request still waiting for review. If every
-retry also came to nothing, the statement is allowed. Otherwise cite
-the later action. The first line reads “Not done. Asked again later.”
-and `ReportLine.retried` is true.
+A [later undo](../how-it-works/states.md#what-an-undo-changes) can make
+the old words misleading. Only an undo answer of `none` permits the
+citation. Even an open or partial undo can block it. A cancellation
+outside the guard can go unnoticed.
+
+Before saying `When.NOT_DONE`, check for another attempt. A later
+matching request can block the old denial even while awaiting review.
+Use the [run report](../how-it-works/reports.md) to follow retries.
+If every retry also came to nothing, the original refusal can be cited
+again.
 
 ### One delivery
 
-For the same principal, `run.say`, `dispatch` and the MCP server use the
-statement, cited action, channel and subject as the key across runs.
-Changing a tool call id cannot resend a confirmation. Words that cite no
-action go out once in each run, so a later conversation can use them again.
-For an intentional copy, trusted code can give `run.say` a new `key`.
-Keep it stable on retry.
+For the same requester, tenant and service audience, the default key for a statement
+about an action includes the statement name, action id, channel and
+subject. It works across runs on the same store with the same tag key.
+The tag key is the secret used to recognise repeats. Changing a
+[tool call id](../../src/causeway/adapters/tools.py) cannot resend
+the confirmation. The [MCP server](mcp-over-a-pipe.md) uses that
+dispatch path too.
+
+Fixed words and quotations also include the run id. A quotation uses
+the citation in the key. This lets a later conversation use the same
+words again. For an intentional copy, trusted code can supply a new
+`key` to `run.say`. Keep it stable on retry.
 
 Two partial refunds of one order can each have a confirmation.
-A `LimitScope.RESOURCE` count on the statement counts deliveries for
-the cited action's resource. A limit of one per day on the order
-would block the second confirmation that day.
+A `LimitScope.RESOURCE` count on the statement counts starts for
+the cited action's resource while they [count toward limits](../reference/store.md#limits-and-parties).
+A send in doubt can use the allowance. A limit of one in a rolling day on the order
+would block another confirmation within that window.
 
 ## A quotation
 
@@ -194,23 +219,19 @@ print(said.text, said.sources)
 Bring the receipt to the returns desk. ('handbook@1#returns',)
 ```
 
-The reply is the whole chunk. Its citation must resolve to exactly one
-public page for this tenant or `SHARED`. The purpose must fit. It may
-have no label, subject, resource or required entitlements. Review must
-still be current on the UTC date. Check the wording yourself before
-setting `reviewed_until`. The date cannot prove a review happened.
+The [retrieval gateway](../../src/causeway/knowledge/retrieval.py)
+returns the whole chunk. The exact citation must identify a page for
+this tenant or `SHARED`. It must be public, allowed for the purpose
+and reviewed through at least today's UTC date. It must have no label,
+subject, resource or required entitlements. Check the wording before
+setting `reviewed_until`. A date cannot prove a review happened.
 
-Two pages visible to one tenant cannot share a citation. Give each
-a distinct id or source version before loading them. Another tenant's
-private citation and a missing citation both give `no_such_source`
-in the evidence. The agent cannot tell them apart.
-
-Loading a revision leaves the older page live. To retire one, have a
-`platform-approver` sign in and call
-`platform.retrieval.withdraw(page.citation(), person=editor, reason="The return period changed")`.
-The store records who and why. Retrieval and quotation exclude that
-citation for the editor's tenant, even on a shared page. Give the
-replacement a new version. Withdrawal cannot recall an earlier answer.
+A new version leaves the older citation live. A person with the
+`platform-approver` role and a recent multi-factor sign-in can
+[withdraw](../../src/causeway/sdk/platform.py) the old citation for
+their tenant, including on a shared page. In English, give
+[a reason of at least four words](../../src/causeway/policy/pack.py).
+The store records who and why. Withdrawal cannot recall an earlier reply. See [knowledge and search](../how-it-works/knowledge.md).
 
 ## A letter someone reads
 
@@ -222,7 +243,7 @@ $ causeway init visits --profile healthcare | sed -n 1p
 wrote visits/README.md
 ```
 
-Open `visits/capabilities.py`. The message touches `MESSAGE`. Its body
+Open [the visit capabilities](../../src/causeway/templates/healthcare/capabilities.py). The message touches `MESSAGE`. Its body
 uses `text=Text.FOR_A_PERSON` with a limit of 600 characters. It binds
 a patient and a portal channel. The charge nurse can read the actual
 body in the approval packet.
@@ -253,61 +274,87 @@ portal Please arrive ten minutes early.
 Send a patient a message about their visit. Waiting. (act_01MAKB7FKC4M9FSRCEC696PBNA)
 ```
 
-Check [which typed parts need review](../how-it-works/decision.md#when-a-person-decides).
-For fixed alternatives register separate statements.
+Leave the request waiting. Check the patient, channel, wording,
+[link hosts and possible links](../how-it-works/data.md#patterns-and-links)
+and any marked invisible characters before voting. Send exactly the
+approved text to the address on file.
 
-Leave this request waiting. A reviewer should check the recipient,
-the text, link hosts and [possible links](../how-it-works/data.md#patterns-and-links)
-before voting. Check any marked joiners in the text too. Send exactly the approved words
-to the address held on file. A person can miss an error. A
-[waiver](write-a-policy-pack.md#when-a-vote-may-be-waived) can remove
-the built-in review. Here the healthcare profile also requires a vote
-at R3, so the message still waits. Where no other rule requires review,
-the message can go out without a vote. Even a vote proves only that
-the packet was opened and approved.
+A [waiver](write-a-policy-pack.md#when-a-vote-may-be-waived) can lift
+the built-in review. Other rules can still require it. In this example
+the healthcare profile also requires review of the R3 message. Where
+nothing else requires a vote, prose can go out without one. Even a vote
+cannot establish that the advice was right.
+
+### Try the same words with a sender
+
+The [clinic app](../../src/causeway/templates/healthcare/app.py) also
+registers those words as a fixed reminder. Try that separate path on a
+fresh clinic. Check the local portal record after a repeat.
+
+```python run
+from visits.facts import Clinic
+
+portal = Clinic()
+reminders = Platform.build(clinic_app(portal)).begin(
+    principal=message.principal, workload=WorkloadIdentity("visits", "1", "laptop"),
+    purpose=message.purpose, subject=message.arguments["patient_id"],
+    capabilities=frozenset({"say.reminder"}),
+)
+first = reminders.say("reminder", channel="portal")
+again = reminders.say("reminder", channel="portal")
+print(first.action_id == again.action_id)
+print(list(portal.reminders.values()))
+```
+
+```text output
+True
+[('PT-1001', 'Please arrive ten minutes early.')]
+```
+
+Without `deliver`, a statement just returns words to your app. With
+it, the callback receives the request (intent), the credential (grant)
+and the rendered text. After a verified send the app can also receive
+the reply. Use
+the supplied key. Return a `CapabilityResult` with a nonblank
+`external_ref`. The built-in verifier checks the reference. It cannot
+tell whether a patient read the reminder.
+
+For a timeout, the sender can provide `reconcile(intent, key)`.
+Recover the original reference. A bare yes leaves the send
+[unverified](../../tests/test_speech.py). Investigate before sending
+anything else.
 
 ## What actually went out
 
 ```python run
-print("Actions for the early refusal:", len(reply.report().lines))
+print(reply.report().text())
 print(run.report().text())
 ```
 
 ```text output
-Actions for the early refusal: 1
-Give opening hours. Done. (act_01MAKB7FB7EHPC3W2KE7ZZPE9Z)
-Refund part or all of an order. Done. (act_01MAKB7FBBEYF957017YJP2SCN)
-Confirm the verified refund. Done. (act_01MAKB7FBKDS7CC25QDTSHM4GB)
-Quote a reviewed public document. Done. (act_01MAKB7FBN16EFDV7ME3KCZRWX)
+Refused. Not done. (act_01MAXB2BJVEEM2GTVRCF6B02RV)
+Give opening hours. Done. (act_01MAXB2BJJJXT52EF88WJCYM30)
+Refund part or all of an order. Done. (act_01MAXB2BJPW153DZXTANQ1QGS7)
+Confirm the verified refund. Done. (act_01MAXB2BK0PQBPR0TZYY4NFPYC)
+Quote a reviewed public document. Done. (act_01MAXB2BK34F1RX960Q76KP6SR)
 ```
 
-The report takes no text. It uses the summary and version stored
-when each action was proposed. A recorded refusal before proposal
-gets a line saying “Refused. Not done.” without the submitted values.
-Read `ReportLine.undo` for [what happened later](../how-it-works/states.md#what-an-undo-changes).
-`ReportLine.undone` is true only for `all`. For a list settled by a person,
-the count excludes an item until the verifier confirms it. A missing check
-or a no on a delivered item gives `When.UNKNOWN` even for a partial list.
-Check who may see the summaries and ids before displaying them.
+The first line is the early refusal in the second run. The remaining
+lines come from the original run. “Done” for a reply without a sender
+means the guard prepared words for display. For the
+[full report](../how-it-works/reports.md), check later history too.
 
-For a reply, show `Said.text` only to the intended reader. Return
-`Said.for_agent` to the model so protected slots stay tokenised. A
-statement without `deliver` produces a reply here. It does not prove
-delivery to a customer's device. For an external send, the callback gets
-the intent, grant and rendered text. Return an external reference.
-Without one the guard cannot verify delivery.
+Show `Said.text` only to the intended reader. Give `Said.for_agent`
+to the model so protected slots stay masked. Choose the clearance of
+each channel. Allow `text` in policy and in the credential grant.
+A statement can also require its own approval.
 
-Allow `text` in both policy and the credential grant. If every path
-excludes it, the app cannot start. The guard checks permission before
-sending. A repeat about the same action can return the confirmation across
-builds without another delivery. The guard checks the source and current
-permissions again. A repeat can confirm a recorded delivery but return
-`[withheld]` if it cannot release the words. Do not send again.
+A matching repeat can confirm a recorded send across builds without
+another delivery. The [run](../../src/causeway/sdk/run.py) may return
+`[withheld]` when it cannot release the words, for example after a
+change of role. Do not send again.
 
-Compiled statements can speak even after a sensitive read because
-their words come from the template and checked slots. Set the right
-class on each channel. An explicit approval on the statement asks
-for review. Rules and labels can require it too.
+Keep a copy of the exact message in the sender's records. Use that copy
+to check what went out.
 
-If your interface displays raw model output, it bypasses these checks.
-[Connect your systems](connect-your-systems.md) · [All pages](../index.md)
+[All pages](../index.md) · [Connect your systems](connect-your-systems.md)

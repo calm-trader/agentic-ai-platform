@@ -22,7 +22,6 @@ from __future__ import annotations
 import ast
 import contextlib
 import dataclasses
-import importlib
 import importlib.util
 import io
 import json
@@ -249,9 +248,67 @@ def _label_table(profile: str) -> str:
 
 
 def _graph(app: str) -> str:
-    module = importlib.import_module(f"apps.{app}.app")
-    (workflow, *_) = module.build().workflows
-    return f"\n\n```mermaid\n{workflow.as_mermaid().strip()}\n```\n\n"
+    """The drawing module checks the edges against each app's workflow."""
+    sector, alt = {
+        "patient_access": (
+            "healthcare",
+            "The desk either passes the request to a person or releases the sections "
+            "and closes the request.",
+        ),
+        "client_service": (
+            "financial",
+            "Opening a dispute can lead straight to a message or go through credit "
+            "first. Both routes end after the message.",
+        ),
+        "benefits_casework": (
+            "government",
+            "The case can end with a request for evidence. Otherwise a draft goes "
+            "to a caseworker or on to issue.",
+        ),
+    }[app]
+    return f"\n\n![{alt}](../charts/flow-{sector}.svg)\n\n"
+
+
+@fact("daily.runs")
+def _daily_runs() -> str:
+    from causeway.sdk.app import Daily
+
+    return f"{Daily().runs:,}"
+
+
+@fact("daily.tokens")
+def _daily_tokens() -> str:
+    from causeway.sdk.app import Daily
+
+    return f"{Daily().model_tokens:,}"
+
+
+@fact("model.rest.failures")
+def _rest_failures() -> str:
+    from causeway.gateway.model_gateway import FAILURES_BEFORE_REST
+
+    return str(FAILURES_BEFORE_REST)
+
+
+@fact("model.rest.seconds")
+def _rest_seconds() -> str:
+    from causeway.gateway.model_gateway import REST_SECONDS
+
+    return str(REST_SECONDS)
+
+
+@fact("address.hours")
+def _address_hours() -> str:
+    from causeway.stores._sql import _ADDRESS_WINDOW
+
+    return f"{_ADDRESS_WINDOW.total_seconds() / 3600:g}"
+
+
+@fact("proposal.minutes")
+def _proposal_minutes() -> str:
+    from causeway.gateway.transaction_guard import PROPOSAL_LEASE
+
+    return f"{PROPOSAL_LEASE.total_seconds() / 60:g}"
 
 
 for _profile in ("healthcare", "financial", "government"):
