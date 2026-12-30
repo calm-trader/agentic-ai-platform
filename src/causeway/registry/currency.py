@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from ..errors import ValidationFailed
+from ..contracts.identity import Identity
 
 _PLACES = {
     code: places
@@ -25,24 +25,13 @@ _PLACES = {
 }
 
 
-def check_amount(amount: Decimal, currency: str) -> None:
-    """After normalisation, so trailing zeroes do not change the answer."""
-    places = _PLACES.get(currency.strip().upper())
-    if places is None:
-        return
-    whole, _, fraction = f"{amount:f}".partition(".")
-    if len(fraction) > places:
-        other = int(whole + fraction)
-        raise ValidationFailed(
-            f"amount: did you mean {amount:,f} or {other:,}? "
-            f"{currency} takes at most {places} decimal places: "
-            "check the amount and write it without thousands separators"
-        )
+def places(currency: str) -> int | None:
+    return _PLACES.get(Identity.currency(currency))
 
 
 def display_amount(amount: Decimal, currency: str | None) -> str:
     """Pad the minor units in a packet. Never round a stored or private amount."""
-    places = _PLACES.get((currency or "").strip().upper(), 2)
+    places = _PLACES.get(Identity.currency(currency) if currency else "", 2)
     whole, _, rest = f"{amount:,f}".partition(".")
     fraction = rest.ljust(places, "0")
     return whole + ("." + fraction if fraction else "")

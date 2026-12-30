@@ -22,20 +22,20 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 from ..canonical import canonical_json, one_spelling
-from ..contracts.action import resource_key
+from ..contracts.action import ActionIntent, named_ids, resource_key
 from ..contracts.evidence import EventDomain
-from ..contracts.policy import PublicCode
-from ..contracts.store import EventDraft
+from ..contracts.identity import party_key
+from ..contracts.policy import Obligation, PublicCode
+from ..contracts.store import ActionRecord, EventDraft
 from ..errors import ContractViolation
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..authority.signer import Signer
     from ..contracts.delegation import Delegation
-    from ..contracts.evidence import EvidenceEvent
     from ..contracts.identity import Principal
 
 PLATFORM: Final = "platform"
@@ -71,12 +71,12 @@ POLICY_DENIED: Final = "policy.denied"
 # The life of an action
 ACTION_PROPOSED: Final = "tool.action_proposed"
 ACTION_STARTED: Final = "tool.action_started"
-ITEM_DONE: Final = "tool.item_done"
-ACTION_PART_DONE: Final = "tool.action_part_done"
 ACTION_SUCCEEDED: Final = "tool.action_succeeded"
 ACTION_UNVERIFIED: Final = "tool.action_unverified"
 ACTION_UNKNOWN: Final = "tool.action_unknown"
 ACTION_NOT_EXECUTED: Final = "tool.action_not_executed"
+ACTION_OBSERVED: Final = "tool.action_observed"
+REPLY_OBSERVED: Final = "tool.reply_observed"
 ACTION_RECONCILED: Final = "tool.action_reconciled"
 ACTION_DUPLICATE: Final = "tool.action_duplicate"
 ACTION_STALE: Final = "tool.action_stale"
@@ -85,6 +85,7 @@ changed, or the run ended. ``why`` tells which."""
 
 # People
 APPROVAL_REQUESTED: Final = "human.approval_requested"
+CUSTODY_READ: Final = "human.custody_read"
 QUEUE_READ: Final = "human.queue_read"
 PACKET_OPENED: Final = "human.packet_opened"
 SETTLEMENT: Final = "human.settlement"
@@ -104,6 +105,7 @@ PROTECTED_READ: Final = "protected.read"
 PROTECTED_DISPOSED: Final = "protected.disposed"
 HOLD_SET: Final = "hold.set"
 HOLD_LIFTED: Final = "hold.lifted"
+EXPORT_REQUESTED: Final = "evidence.export_requested"
 EVIDENCE_EXPORTED: Final = "evidence.exported"
 
 SWITCH_CHANGED: Final = "switch.changed"
@@ -111,8 +113,11 @@ SWITCH_CHANGED: Final = "switch.changed"
 APP_PREFIX: Final = "app."
 """Events an application defines. They have no open fields at all."""
 
+CHECKPOINT: Final = "store.checkpoint"
 STORE_ONLY: Final = frozenset(
     {
+        CHECKPOINT,
+        CUSTODY_READ,
         ACTION_STARTED,
         PROTECTED_READ,
         PROTECTED_DISPOSED,
@@ -183,14 +188,15 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
             "code",
             "waivers",
             "waivers_ended",
-            # A digest of all rules, and until when workers with the rules before may go on.
+            # A digest of all rules. Older logs may also hold ``old_workers_until``, which is
+            # still shown and no longer decides anything.
             "release",
-            "old_workers_until",
             "proof",
             "waiting_under_other_build",
         }
     ),
-    RUN_STARTED: _VERSIONS,
+    CHECKPOINT: frozenset(),
+    RUN_STARTED: _VERSIONS | {"case_ref", "case_kind", "case_form"},
     RUN_PAUSED: _STANDING,
     RUN_RESUMED: _VERSIONS,
     RUN_FINISHED: _STANDING,
@@ -236,39 +242,41 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
             "output_tokens",
             "charged_tokens",
             "latency_ms",
+            "late",
         }
     ),
     # With a ``call_id`` if something was sent, and without one if nothing was.
     MODEL_REFUSED: frozenset(
-        {"model_id", "purpose", "public_code", "call_id", "charged_tokens", "latency_ms"}
+        {"model_id", "purpose", "public_code", "call_id", "charged_tokens", "latency_ms",
+         "lost", "late"}
     ),
     FALSIFICATION_RUN: frozenset({"suite", "verdict", "refuted"}),
     BOARD_DELIBERATED: frozenset({"outcome", "members"}),
     POLICY_EVALUATED: frozenset({"decision_id", "effect", "policy_version", "tier_reached"}),
     # No tier, rule, fact or signal here: each narrows down why it was refused.
-    POLICY_DENIED: frozenset({"public_code", "retryable"}),
-    ACTION_PROPOSED: frozenset({"capability", "capability_version", "purpose", "risk_tier"}),
+    POLICY_DENIED: frozenset({"public_code", "retryable", "closed"}),
+    ACTION_PROPOSED: frozenset({"capability", "capability_version", "purpose", "risk_tier",
+                                "parties"}),
     ACTION_STARTED: frozenset({"capability", "decision_id", "waiver"}),
-    ITEM_DONE: frozenset({"index", "outcome", "duration_ms"}),
-    ACTION_PART_DONE: frozenset({"capability", "items_done", "items", "duration_ms"}),
     ACTION_SUCCEEDED: _ACTION_DONE,
     ACTION_UNVERIFIED: _ACTION_DONE,
     ACTION_UNKNOWN: frozenset({"cause", "duration_ms"}),
     ACTION_NOT_EXECUTED: frozenset({"duration_ms"}),
-    ACTION_RECONCILED: frozenset(
-        {"landed", "verified", "items", "items_done", "settled_by_person"}
-    ),
-    ACTION_DUPLICATE: frozenset({"original_action_id"}),
+    REPLY_OBSERVED: frozenset({"fact", "verified"}),
+    ACTION_OBSERVED: frozenset({"fact"}),
+    ACTION_RECONCILED: frozenset({"landed", "verified", "read", "fact"}),
+    ACTION_DUPLICATE: frozenset({"original_action_id", "case_part"}),
     ACTION_STALE: frozenset({"public_code", "retryable"}),
     APPROVAL_REQUESTED: frozenset({"approval_id", "queue", "quorum"}),
     # Whose requests are waiting, or how one stands. ``returned`` is how many were listed.
+    CUSTODY_READ: frozenset({"scope", "target", "returned"}),
     QUEUE_READ: frozenset({"approval_id", "returned"}),
     PACKET_OPENED: frozenset({"approval_id", "packet_digest"}),
-    SETTLEMENT: frozenset({"happened", "index"}),
+    SETTLEMENT: frozenset({"happened"}),
     VOTE_CAST: frozenset({"approval_id", "outcome", "late"}),
     EMERGENCY_REVIEW_OPENED: frozenset({"approval_id", "queue", "review_by"}),
     RETRIEVAL_WITHDRAWN: frozenset({"page"}),
-    RETRIEVAL_PERFORMED: frozenset({"returned", "withheld", "pages"}),
+    RETRIEVAL_PERFORMED: frozenset({"returned", "withheld", "pages", "switches"}),
     MEMORY_READ: frozenset(
         {"scope", "purpose", "returned_count", "delegation_id", "public_code", "pages"}
     ),
@@ -284,19 +292,22 @@ OPEN_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     ),
     HOLD_SET: frozenset({"hold_id"}),
     HOLD_LIFTED: frozenset({"hold_id"}),
-    EVIDENCE_EXPORTED: frozenset({"format", "event_count", "include_protected"}),
+    EXPORT_REQUESTED: frozenset({"format", "include_protected"}),
+    EVIDENCE_EXPORTED: frozenset(
+        {"format", "event_count", "include_protected", "head", "request_sequence"}
+    ),
     SWITCH_CHANGED: frozenset({"scope", "off"}),
 }
 """Only what some code writes. ``tests/test_true_numbers.py`` fails for a field that nothing
 fills in: whoever reads the table would take the gap in the record for a zero."""
 
 _APP_TYPE = re.compile(r"app\.[a-z0-9_]+(\.[a-z0-9_]+)*")
-_SUBJECT_REF = re.compile(r"[0-9a-f]{64}")
+_SUBJECT_REF = re.compile(r"[0-9a-f]{64}(?:[0-9a-f]{64})?")
 
 
 def tag_key_check(tag: Callable[[str, str], str]) -> str:
     """The store and every platform start must agree on this value."""
-    return tag("idempotency", "causeway/tag-key")
+    return tag("idempotency", "causeway/tag-key/subject")
 
 
 def resource_tag(tag: Callable[[str, str], str], tenant: str, value: str) -> str:
@@ -309,39 +320,51 @@ def page_tag(tag: Callable[[str, str], str], tenant: str, citation: str) -> str:
     return tag("subject", canonical_json(["page", tenant, citation]))
 
 
-def item_progress(history: Iterable[EvidenceEvent]) -> dict[str, tuple[int, str]]:
-    """Only a recorded, verified prefix can be skipped after a crash."""
-    progress: dict[str, tuple[int, str]] = {}
-    for event in history:
-        action = event.action_id
-        if not action or event.event_type != ITEM_DONE:
-            continue
-        done, stopped = progress.get(action, (0, ""))
-        if stopped:
-            continue
-        result = str(event.payload["outcome"])
-        if event.payload["index"] != done or result != "done":
-            progress[action] = done, result
-        else:
-            progress[action] = done + 1, ""
-    return progress
+def disclosure(
+    record: ActionRecord, fields: frozenset[str] | None, *, certain: bool,
+) -> list[EventDraft]:
+    """The sender's report, or an explicitly uncertain ceiling when no report arrived."""
+    if Obligation.RECORD_DISCLOSURE.value not in record.obligations:
+        return []
+    intent = record.intent
+    ceiling = record.outbound if record.outbound is not None else record.permitted
+    payload: dict[str, Any] = {"purpose": intent.purpose, "certain": certain and fields is not None}
+    return [EventDraft(
+        domain=EventDomain.TOOL, run_id=intent.run_id, tenant=intent.tenant,
+        action_id=intent.action_id, actor=intent.principal_id, subject_ref=record.subject_tag,
+        event_type=DISCLOSURE_RECORDED, payload=payload, retention_class=record.retention_class,
+        protected={
+            "subject": intent.subject, "recipient": intent.destination or intent.principal_id,
+            "what": sorted(fields if fields is not None else ceiling or ()),
+        },
+    )]
 
 
 def subject_ref(signer: Signer, *, tenant: str, subject: str) -> str:
-    """The keyed reference to one person, for ``EventDraft.subject_ref``.
+    """Exact reference with a shared prefix for history, custody and holds."""
+    return subject_form(signer.tag, tenant, subject)
 
-    Everyone who writes or looks one up must build it the same way, or a person's
-    history comes back incomplete with nothing to show for it. The tenant is part of
-    it, so two tenants' records about customer 1001 stay apart. An id that holds the
-    separator is written another way, or ``a|b`` and ``c`` would be ``a`` and ``b|c``. That
-    form has two separators at the start and the ordinary one has a single one, so they
-    never meet, and what is on file about ordinary ids is still found. An accent counts the
-    same in both of its spellings, or half of a history would be missing.
-    """
+
+def subject_form(tag: Callable[[str, str], str], tenant: str, subject: str) -> str:
     tenant, subject = one_spelling(tenant), one_spelling(subject)
-    if "|" in tenant or "|" in subject:
-        return signer.tag("subject", f"||{json.dumps([tenant, subject])}")
-    return signer.tag("subject", f"{tenant}|{subject}")
+
+    def exact(value: str) -> str:
+        if "|" in tenant or "|" in value:
+            return tag("subject", f"||{json.dumps([tenant, value])}")
+        return tag("subject", f"{tenant}|{value}")
+
+    shared = party_key(subject)
+    return exact(shared) + (exact(subject) if shared != subject else "")
+
+
+def party_forms(tag: Callable[[str, str], str], intent: ActionIntent) -> set[str]:
+    """All links used by custody, including the other people named in a record."""
+    return {subject_form(tag, intent.tenant, value) for value in named_ids(intent, change=True)}
+
+
+def hold_target(form: str) -> str:
+    check_subject_ref(form)
+    return form[:64]
 
 
 def undo_tag(
@@ -485,8 +508,9 @@ def _check_value(event_type: str, key: str, value: Any) -> None:
         if len(value) > MAX_OPEN_STRING:
             raise ContractViolation(
                 f"{event_type}: open field {key!r} is over {MAX_OPEN_STRING} characters"
+                ": use a shorter identifier"
             )
         if key not in _RUN_IDS and any(char.isspace() for char in value):
             raise ContractViolation(
-                f"{event_type}: open field {key!r} looks like free text; use an identifier"
+                f"{event_type}: open field {key!r} looks like free text: use an identifier"
             )

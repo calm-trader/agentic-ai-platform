@@ -130,10 +130,13 @@ def test_nobody_can_hand_the_guard_a_decision() -> None:
             "arguments",
             "delegation",
             "idempotency_key",
+            "part",  # the saved case and step supply the rest of the key
             "agent_note",
             "advice",
+            "board",
+            "repeat_only",  # it can only refuse: no new work after the envelope ended
         },
-        "resume": {"action_id", "run_id"},
+        "resume": {"action_id", "run_id", "caller", "board"},
         "reconcile": {"action_id"},
         "recover": set(),
         "mark_unknown": {"action_id", "by", "reason"},
@@ -141,7 +144,7 @@ def test_nobody_can_hand_the_guard_a_decision() -> None:
         "end_run": {"run_id", "tenant"},
         "sweep": {"every"},
     }
-    reads = {"simulate", "vault", "stuck", "beyond_reconciling", "waiting_under"}
+    reads = {"simulate", "vault", "stuck", "beyond_reconciling", "known"}
     public = {
         name
         for name, item in vars(TransactionGuard).items()
@@ -181,7 +184,7 @@ def test_minor_units(desk: Desk, code: str, good: str, bad: str) -> None:
     with pytest.raises(ValidationFailed, match=r"decimal places.*write") as refusal:
         cap.normalise(dict(REFUND, amount=bad))
     if code == "USD":
-        assert "52.439" in str(refusal.value) and "52,439" in str(refusal.value)
+        assert bad not in str(refusal.value) and "52,439" not in str(refusal.value)
         assert desk.refused(lambda: desk.run().act(
             "refund_deposit", dict(REFUND, amount=bad), key="bad"
         )) == "validation_failed"

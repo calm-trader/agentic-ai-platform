@@ -43,7 +43,7 @@ def test_new_controls_have_attacks() -> None:
 
     assert {
         "CW-POL-08", "CW-ID-07", "CW-ID-09", "CW-DATA-08", "CW-DATA-09",
-        "CW-RUN-12", "CW-RUN-13", "CW-HUM-11", "CW-OPS-04",
+        "CW-RUN-12", "CW-HUM-11", "CW-OPS-04",
     } <= ATTACKS.keys()
 
 
@@ -71,6 +71,25 @@ def test_a_reference_is_not_a_fact_an_emergency_can_waive() -> None:
     assert not report.failures, report.failures
     assert {r.check_id for r in report.results if r.capability == read.id and r.status == "pass"
             } >= checks
+
+
+def test_reference_age() -> None:
+    from dataclasses import replace
+
+    from causeway.conformance import run_conformance
+
+    spec = conform_kit.build()
+    def shared(cap):
+        if cap.id != "refund.pay":
+            return cap
+        member, account, *rest = cap.arguments
+        return replace(cap, arguments=(member, replace(account, resolves="refund.due"), *rest))
+
+    app = replace(spec, capabilities=tuple(map(shared, spec.capabilities)))
+    report = run_conformance(app, only={"CW-FACT-02"})
+    assert not report.failures, report.failures
+    assert any(r.check_id == "CW-FACT-02" and "age checked: refund.due" in r.detail
+               for r in report.results)
 
 
 def test_a_prohibited_call_can_still_have_a_short_id() -> None:

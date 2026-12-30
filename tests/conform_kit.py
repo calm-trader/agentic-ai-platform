@@ -227,18 +227,7 @@ def allow(capability: str, role: str, **demands: Any) -> Rule:
     )
 
 
-def retire() -> Capability:
-    return replace(
-        change_account(), id="berths.retire", summary="Retire the listed berths",
-        arguments=(MEMBER, ArgumentSpec("berths", ArgumentType.STRING_LIST, "Berths",
-                                       pattern=r"B-[0-9]{3}")),
-        bindings=ArgumentBindings(subject="member", items="berths"),
-        max_items=3, reconciler=touch("reconciler"),
-    )
-
-
 RULES = (
-    allow("berths.retire", "steward"),
     allow("say.paid", "treasurer"),
     allow("member.read", "steward"),
     allow("account.change", "treasurer"),
@@ -281,8 +270,6 @@ SAMPLES = (
         SERVICE,
         "TI-0042",
     ),
-    Sample("berths.retire", {"member": "TI-0042", "berths": ["B-123", "B-456"]},
-           STEWARD, SERVICE),
     Sample(
         "account.change",
         {"member": "TI-0042", "account_ref": "acc-007", "number": "55512345"},
@@ -331,7 +318,6 @@ def build(**changes: Any) -> AppSpec:
             pay_refund(),
             share_contact(),
             purge_member(),
-            retire(),
         ),
         statements=(
             Statement("paid", "1", "Club treasurer", "Confirm the refund", DOMAIN,

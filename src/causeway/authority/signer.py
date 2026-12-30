@@ -1,6 +1,6 @@
 """One signer for everything the platform signs.
 
-Delegations, votes, anchors and policy packs all use it, and every signature names
+Policy packs have a digest. Delegations, votes and anchors use signatures. Each names
 its context. A signature made over a vote is therefore never valid as a signature
 over a delegation, even if someone finds two bodies that encode the same.
 
@@ -79,6 +79,11 @@ def signing_input(context: str, body: Any) -> bytes:
     return f"causeway/1/sign/{context}\n".encode() + canonical_bytes(body)
 
 
+def row_tag(key: bytes, row: bytes) -> str:
+    """Authenticate the complete encoded row in the ledger."""
+    return hmac.digest(key, row, "sha256").hex()
+
+
 def keyed_tag(key: bytes, context: str, value: str) -> str:
     """The tag computation every signer shares."""
     if context not in TAG_CONTEXTS:
@@ -119,13 +124,12 @@ class HmacSigner:
         *,
         tag_key: bytes | None = None,
     ) -> None:
-        self._made_up = not keys
-        self._keys = dict(keys) if keys else {active_key_id: secrets.token_bytes(MIN_KEY_BYTES)}
-        for key_id, key in self._keys.items():
-            check_key(f"key {key_id!r}", key)
-        if active_key_id not in self._keys:
-            raise ConfigurationError(f"active key {active_key_id!r} is not in the keyring")
-        self._active_key_id = active_key_id
+        self._made_up = keys is None
+        self._keys: dict[str, bytes] = {}
+        initial = dict(keys) if keys is not None else {
+            active_key_id: secrets.token_bytes(MIN_KEY_BYTES)
+        }
+        self._install(initial, active_key_id)
         if tag_key is None:
             if len(self._keys) > 1:
                 raise ConfigurationError("with several keys, say which tag_key to use")
@@ -159,26 +163,43 @@ class HmacSigner:
         """Whether a key is plainly not random. A platform in production refuses that."""
         return any(is_weak(key) for key in (self._tag_key, *self._keys.values()))
 
+    @staticmethod
+    def _check_entry(key_id: str, secret: bytes) -> None:
+        if not isinstance(key_id, str) or not key_id.strip():
+            raise ConfigurationError("key id: blank: use a nonempty key id")
+        check_key(f"key {key_id!r}", secret)
+
     def add_key(self, key_id: str, secret: bytes) -> None:
         """Add a key for verification without signing with it.
 
         A platform looks at ``weak_key`` only when it starts. So a signer whose keys are
         good takes no weak one later.
         """
+        self._check_entry(key_id, secret)
         if key_id in self._keys:
             raise ConfigurationError(f"key {key_id!r} exists; a new key needs a new id")
-        check_key(f"key {key_id!r}", secret)
         if is_weak(secret) and not self.weak_key:
             raise ConfigurationError(
                 f"key {key_id!r} is not random; make one with secrets.token_bytes(32)"
             )
-        self._keys[key_id] = secret
+        self._install({key_id: secret})
 
     def rotate_to(self, key_id: str) -> None:
         """Sign with ``key_id`` from now on. Older signatures still verify."""
         if key_id not in self._keys:
             raise ConfigurationError(f"cannot rotate to unknown key {key_id!r}")
-        self._active_key_id = key_id
+        self._install({}, key_id)
+
+    def _install(self, keys: Mapping[str, bytes], active: str | None = None) -> None:
+        if not keys and not self._keys:
+            raise ConfigurationError("keys: empty keyring: use at least one named key")
+        for name, secret in keys.items():
+            self._check_entry(name, secret)
+        if not self._keys and (active is None or active not in keys):
+            raise ConfigurationError(f"active key {active!r} is not in the keyring")
+        self._keys.update(keys)
+        if active is not None:
+            self._active_key_id = active
 
     def sign(self, context: str, body: Any) -> tuple[str, str]:
         """Return ``(signature, key_id)`` for ``body`` in ``context``."""

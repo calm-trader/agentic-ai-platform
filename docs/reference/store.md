@@ -17,6 +17,33 @@ The tables below describe the [built-in schema](../../src/causeway/stores/_sql.p
 A different database must keep the [Store contract](../../src/causeway/contracts/store.py).
 It can use a different layout.
 
+## Who changes each record
+
+| Record | Where the decision lives |
+|---|---|
+| Action, delivery, verification, sent statement or quotation | [Action](../../src/causeway/life/action.py) folds reports, settlements and late replies. A correction is another action. |
+| Approval, vote and review | [Approval](../../src/causeway/life/approval.py) counts signed votes and checks deadlines and spending. |
+| Run and workflow checkpoint | [Run](../../src/causeway/life/run.py) derives the state from events and facts. |
+| Model reservation and charge | [Model call](../../src/causeway/life/model.py) accounts for replies and losses. |
+| Current build | [Release](../../src/causeway/life/release.py) reads starts in order. |
+| Sign-in | [Sign-in](../../src/causeway/life/signin.py) decides which session can close the run. |
+| Holds, retention and disposal | [Custody](../../src/causeway/life/custody.py) gives the reason and date for each record. |
+
+The following records each have a single writer and a local check. They
+need no separate state table. No second record derives its state from them.
+A reader cannot start work by reporting a value. The store checks admission
+under its lock.
+
+| Record | Writer and check |
+|---|---|
+| Stop switch | [Stores](../../src/causeway/stores/_sql.py) use `set_switch` and `_switched_off`. |
+| Page | [Retrieval](../../src/causeway/knowledge/retrieval.py) ingests a page and records withdrawal once per request. Reads and quotes check withdrawal again under the store lock. |
+| Working note | [Memory](../../src/causeway/knowledge/memory.py) changes one map and checks `is_live` before use. |
+| Run token vault | [Transaction guard](../../src/causeway/gateway/transaction_guard.py) creates and drops the vault after checking the run. |
+| Backup | [SQLite](../../src/causeway/stores/sqlite.py) marks the stopped copy and removes the mark on verified activation. |
+| Signing key | [Signer](../../src/causeway/authority/signer.py) installs keys and selects the active key locally. |
+| Schedule and read marks | [Stores](../../src/causeway/stores/_sql.py) use `_set` for settings and `_mark` for labels and classes. Custody reads the promised minimum. `marks_since` checks the time of a read. |
+
 ## Choose where the record lives
 
 [MemoryStore](../../src/causeway/stores/memory.py) opens a private SQLite
@@ -39,9 +66,8 @@ and operator controls. Keep it away from untrusted callers.
 
 Opening a writable store can create a file. For an investigation use the
 [read-only evidence check](../../src/causeway/cli/reading.py) on an existing
-file. This reader also recognises forms 7, 8 and 9. Work and backup require
-the current form. For an older store use its original software to settle open
-work and export evidence. Preserve the file and follow the
+file. Inspection, work and backup all require form 11. For an older
+store use its original software to settle open work and export evidence. Preserve the file and follow the
 [format change procedure](../guides/take-it-to-production.md#when-you-take-a-newer-version).
 See the [store fixtures](../../tests/test_store_forms.py).
 
@@ -78,8 +104,8 @@ reviewer decides. The approval, if required, is spent later.
 ### When a key still belongs to an action
 
 The unique index covers tenant, capability, requester id and non-null key
-while the status belongs to `HOLDS_KEY`. That includes success, partial
-delivery and doubt. The code checks former names too. A clear non-effect
+while the status belongs to `HOLDS_KEY`. That includes success and
+doubt. The code checks former names too. A clear non-effect
 can release the key while the nonce stays spent. A prior human refusal
 can still matter to a new request. See [action states](../how-it-works/states.md)
 and the [key tests](../../tests/test_store_contract.py).
@@ -101,8 +127,8 @@ instead of deriving another spelling of an id.
 A digest is a short value computed from a record. A vote must match the
 packet and action digests. A second live yes from the same person is refused.
 Other eligible people can vote on the same packet.
-A reviewer can renew an expired yes or withdraw a yes with a no. The earlier
-vote remains. The [reviewer](../../src/causeway/human/decisions.py)
+A yes ends at the question deadline. A reviewer may withdraw a live yes
+with a no. The earlier vote remains. The [reviewer](../../src/causeway/human/decisions.py)
 must open the packet again before changing the answer. `cast_before` checks whether that person voted since the caller
 looked. A no on a waiting request closes the action in the vote transaction.
 Check earlier denials and competing requests when opening the next item.
@@ -170,23 +196,21 @@ SQLite triggers reject updates and deletes on events. Code checks
 [open fields](events.md) and reserves store-only events such as starts and
 disposal. Events such as a vote or success must accompany their change.
 An early denial can stand alone. To page forward pass the last sequence
-as `after`. Check the [whole history](../how-it-works/evidence.md) before
+as `after`. Use a nonnegative integer for `after` and a positive integer
+for `limit`. A cursor beyond the largest possible sequence returns an empty
+page. A larger limit allows all remaining matches. Check the [whole history](../how-it-works/evidence.md) before
 drawing conclusions from one run. The chain cannot authenticate all the
 working tables.
 
-### Progress and settlement
+### Delivery and settlement
 
-Record later item starts with `start_item`. Keep a count as well as the time
-because two clock readings can be equal. Save `tool.item_done` and any reply
-reference together. The reference belongs on the action. A salted digest in protected detail
-lets the store compare a repeated append after the next item starts. A retry of the same event with the same reference returns the first
-link while that detail is available. A different event or reference for
-that item is refused.
+Save the reply with `observe`. The reference belongs on the action.
+A lookup records its Boolean delivery answer and an observation event
+before verification. A late worker gets a refusal even when the store
+kept its answer. Check the current row before taking further action.
 
 Settlement checks the current row and writes the person's decision with
-the event. A pending list check uses the receipt's `items_done` as the index.
-`verify_settled` can save a partial reply without advancing that count. Only a
-successful check advances it. See [partial lists](../how-it-works/lists.md).
+the event. Delivery confirmed by a person still needs verification.
 
 ## Runs, stops and retention
 
@@ -201,14 +225,25 @@ sensitivity level the run has seen.
 | `runs` | `run_id` | A workflow saves a checkpoint and time. Disposal can reduce an ended run to its status. |
 | `run_labels` | `run_id`, `label` | `add_run_labels` combines the labels and updates the time for those seen again. |
 | `run_classes` | `run_id`, `data_class` | `raise_run_class` records non-public classes and returns the highest class seen. |
-| `switches` | `scope` | `set_switch` adds or removes a stop and writes an event. A stop persists until lifted. |
+| `switches` | `scope` | `set_switch` adds or removes a stop and writes an event. A capability stop covers all its names through [renames](../guides/releases.md#keep-name-history) until lifted. |
 | `holds` | `kind`, `target`, `hold_id` | `set_hold` records a hold or its release with an event. Other holds on the run or subject remain. |
+| `people` | `run_id`, `form` | Exact keyed references preserve history searches. A shared party key groups spellings for holds. |
+| `disposals` | `kind`, `ref` | Each piece has a disposal time and its own pending cleanup flag. |
+| `custody_delta` | None | Triggers record additions and removals until the event commits them. |
+| `custody_total` | None | One row holds a count and digest covering settings, holds, people, disposal and protected references. An index finds the event that last changed them. Full verification rebuilds the total. |
 | `settings` | `name` | Startup checks ownership and sets retention. Starts can extend the longest limit window. Disposal flags pending file cleanup. |
 
+Keep application data in the system that owns it. Supply checkpoint facts
+without a status. Include the event that ends a run in the same write.
+
 A workflow calls `swap_run` to compare the previous checkpoint and save
-the next one with an optional event. If they differ, reload before trying
-again. Operator cancellation also compares the recorded action states.
-An ended run refuses further saves.
+the next one. Admit a step, charge it and record any start or resume event
+in that same transaction. A mismatch refuses the runner. Operator cancellation
+also compares the recorded action states. Check for an ended run in each
+transaction admitting work. An ended run refuses further saves. Before
+[repeating a case](../how-it-works/runtime.md#when-a-worker-disappears),
+`actions(case=...)` finds earlier actions through their runs. The existing
+key lookup decides each repeat, including after disposal of the checkpoint.
 
 Disposal of a checkpoint leaves the read marks in place. To find related
 runs, `marks_since` looks for runs whose first event issued a delegation
@@ -275,6 +310,17 @@ ok   CW-STO-25  what is open can be listed, with its age, and who else is there 
 
 For example, a new connection should see the approval saved by the
 first. Both may try to spend it. Only one may succeed.
+
+The contract exercises each public Store method. It checks that a refusal
+in one conversation still appears in the next review, and that a read
+leaves marks for the right person even after the run ends. It checks that
+a settlement preserves the reference and any pending verification.
+
+For a durable store, CW-STO-08 asks the opener for a fresh connection
+after calling any `close()` the store offers. Returning the same object
+or raising on close fails the check. A store without `close()` can show
+that a new connection sees the data. The check cannot tell whether a
+pool kept a connection open or whether a server process actually stopped.
 
 Pass the opener through `--open-store` to conformance or the gate. Use a
 factory returning the built platform. [CW-APP-02](../../src/causeway/conformance/_wiring.py)

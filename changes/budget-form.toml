@@ -1,0 +1,41 @@
+never = "A tool counter or a rounded elapsed time must never stand in for a complete saved budget."
+harm = "A resumed worker could lose earlier charges."
+strength = 3
+why_not_stronger = "A caller can supply a checkpoint after start."
+attacked = "not yet"
+settings = "does not apply: the ceilings and their declaration do not change"
+outside = "does not apply: only the framework writes this account and its snapshots"
+
+[honest]
+"complete checkpoint" = "tests/test_join_account.py::test_live_clock"
+
+[ways_in]
+act = "tests/test_c1.py::test_refund"
+workflow = "tests/test_join_account.py::test_last_step"
+adapters = "tests/test_join_account.py::test_late_time"
+other_run = "tests/test_join_account.py::test_live_clock"
+undo = "does not apply: the same ledger pays for every call"
+person = "does not apply: no operator command restores a budget"
+
+[later]
+repeated = "tests/test_join_account.py::test_restart"
+restarted = "tests/test_join_account.py::test_restart"
+stopped_half_way = "tests/test_join_account.py::test_unfinished"
+waits_for_a_person = "tests/test_join_account.py::test_live_clock"
+two_releases = "tests/test_join_account.py::test_old_budget"
+disposed = "does not apply: disposal cannot resume the run"
+
+[silence]
+missing = "tests/test_join_account.py::test_old_budget"
+unknown = "tests/test_join_account.py::test_unfinished"
+part = "tests/test_join_account.py::test_old_budget"
+
+[same]
+"how saved charges enter the ledger" = "causeway.runtime.budgets:BudgetLedger._read"
+
+[[guard]]
+file = "src/causeway/runtime/budgets.py"
+line = 'raise ContractViolation("budget: incomplete account: restore a current budget snapshot")'
+without = 'return'
+red = ["tests/test_join_account.py::test_old_budget"]
+green = ["tests/test_join_account.py::test_live_clock"]

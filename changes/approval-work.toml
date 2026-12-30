@@ -1,0 +1,59 @@
+never = "A review must not close the original action and a no on an ordinary request must close it."
+harm = "A review could cancel work already done or a refusal could leave a payment open."
+strength = 3
+why_not_stronger = "Only the store holding the vote lock knows the latest action and votes."
+attacked = "not yet"
+settings = "does not apply: approval settings still use the existing contract"
+
+[honest]
+"last instant" = "tests/test_properties_approval.py::TestHistories::test_last_instant"
+"late review" = "tests/test_properties_approval.py::TestHistories::test_review"
+"two leads" = "tests/test_people.py::test_two_leads_half_an_hour_apart_can_release_an_action"
+
+[ways_in]
+act = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+workflow = "tests/test_wait.py::test_workflow"
+adapters = "tests/test_wait.py::test_wait"
+other_run = "tests/test_wait.py::test_helper"
+undo = "does not apply: undo uses the ordinary start"
+person = "tests/test_people.py::test_a_yes_can_become_a_no_and_a_no_stays"
+
+[later]
+repeated = "tests/test_properties_approval.py::TestHistories::test_histories"
+restarted = "tests/test_properties_approval.py::TestHistories::test_race"
+stopped_half_way = "tests/test_properties_approval.py::TestHistories::test_rollback"
+waits_for_a_person = "tests/test_wait.py::test_deadlines"
+two_releases = "tests/test_people.py::test_stale_votes"
+disposed = "tests/test_store_disposal.py::test_a_disposed_item_can_no_longer_be_decided"
+
+[silence]
+missing = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+unknown = "tests/test_people.py::test_unknown_vote"
+part = "tests/test_review_people.py::test_a_review_for_two_is_kept_until_it_is_answered"
+
+[same]
+"where the question stands" = "causeway.life.approval:derive"
+"which event can change it" = "causeway.life.approval:apply"
+"same reviewer" = "causeway.contracts.identity:person_key"
+
+[outside]
+real_form = "tests/test_people.py::test_packet_reader"
+odd_text = "tests/test_properties_approval.py::TestHistories::test_histories"
+fewer_rights = "tests/test_wait.py::test_rights"
+large = "does not apply: one packet and its votes under the lock"
+unsigned = "tests/test_properties_approval.py::TestHistories::test_digest"
+who_pays = "tests/test_properties_approval.py::TestHistories::test_race"
+
+[[guard]]
+file = "src/causeway/life/approval.py"
+line = 'return "record" if item.after_the_fact else "close"'
+without = 'return "record"'
+red = ["tests/test_people.py::test_denial_closes_in_the_vote"]
+green = ["tests/test_people.py::test_two_leads_half_an_hour_apart_can_release_an_action"]
+
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "if review:\n            self._check_reviewer(item, approver.id)"
+without = "if False:\n            self._check_reviewer(item, approver.id)"
+red = ["tests/test_people.py::test_whoever_approved_an_emergency_does_not_review_it"]
+green = ["tests/test_people.py::test_emergency_review_after_release"]

@@ -1,0 +1,62 @@
+# Different questions need different records. A grouped history key cannot be an owner.
+# Keep the pure inputs for RUN, GUARD, STORE, MODEL and RULES together. No store commands.
+# only correct words. Check against the observed states.
+"never" = "History spelling must never grant ownership, merge requests or turn unknown evidence into a verdict."
+"harm" = "A repeat could expose another run or a caller could repeat an effect."
+"strength" = 3
+"why_not_stronger" = "The value or filesystem state is known only when the caller supplies it."
+"attacked" = "Independent BASE reviewer. Enum containers, mutable callers, tags, time and reader edge cases fixed. No serious findings on recheck."
+"ways_in" = "does not apply: shared primitives have no action entry point"
+"later" = "does not apply: pure values hold no state between calls"
+"settings" = "does not apply: there is no deployment switch"
+
+[honest]
+"ordinary repeat" = "tests/test_inputs.py::test_request_keys"
+"private units" = "tests/test_inputs.py::test_private_units"
+
+[silence]
+"missing" = "tests/test_inputs.py::test_owner_keys"
+"unknown" = "tests/test_guard_crash.py::test_killed_while_lending"
+"part" = "tests/test_inputs.py::test_recorded_states"
+
+[same]
+"whose run" = "causeway.contracts.identity:Identity.owner"
+"which request" = "causeway.contracts.identity:Identity.request"
+"which currency" = "causeway.contracts.identity:Identity.currency"
+
+[outside]
+"real_form" = "tests/test_inputs.py::test_request_keys"
+"odd_text" = "tests/test_inputs.py::test_owner_keys"
+"large" = "does not apply: each key identifies one request"
+"fewer_rights" = "does not apply: no permission dependent read"
+"unsigned" = "does not apply: input conveys no authority"
+"who_pays" = "does not apply: no shared budget or state"
+
+[[guard]]
+"file" = "src/causeway/contracts/identity.py"
+"line" = "subject=subject, purpose=purpose"
+"without" = "subject=subject_key(subject), purpose=purpose"
+"red" = ["tests/test_inputs.py::test_owner_keys"]
+"green" = ["tests/test_inputs.py::test_request_keys"]
+
+[[guard]]
+"file" = "src/causeway/contracts/identity.py"
+"line" = "return standard if standard in _PLACES else code"
+"without" = "return code"
+"red" = ["tests/test_inputs.py::test_currency_codes"]
+"green" = ["tests/test_inputs.py::test_private_units"]
+
+[[guard]]
+"file" = "src/causeway/registry/capability.py"
+"line" = 'strict.boolean(self.irreversible, f"{self.id}.irreversible")'
+"without" = "pass"
+"red" = ["tests/test_inputs.py::test_bad_switch"]
+"green" = ["tests/test_c4.py::test_refund"]
+
+# Mutable authority stops at the actual signed body.
+[[guard]]
+file = "src/causeway/contracts/delegation.py"
+line = 'strict.members(values, name, strict.text, kind=frozenset, empty=True)'
+without = "pass"
+red = ["tests/test_inputs.py::test_signed_inputs_are_immutable"]
+green = ["tests/test_inputs.py::test_evidence_values"]

@@ -4,9 +4,9 @@
     python replay.py --platform my_team.app:live --run run_123 \\
         --protected --reader j.doe --tenant acme --reason "Incident 42: wrong recipient"
 
-Reads open events only, unless ``--protected`` is given with a reader, the tenant they belong
-to and a reason. Detail of another tenant stays closed. Each protected read is written into
-the same ledger, so read the live store, not a copy.
+Reads open events and checks pending review ids. Use ``--protected`` with a reader, their tenant
+and a reason to read restricted detail. Detail of another tenant stays closed. The live store
+records each protected read.
 ``--reconcile`` asks the downstream system about an unknown action and settles it. It needs
 ``--platform``, because only the team's own wiring can ask.
 
@@ -16,8 +16,9 @@ Exit codes: 0 the story is complete, 1 something is unknown or broken, 2 not che
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Iterator
-from contextlib import closing
+from contextlib import closing, nullcontext, redirect_stdout
 from pathlib import Path
 from typing import Any
 
@@ -48,25 +49,42 @@ def main() -> int:
     options.add_argument("--reason", default="", help="why, for the record")
     options.add_argument("--reconcile", action="store_true", help="settle the unknown actions")
     args = options.parse_args()
+    if any(value is not None and not value.strip() for value in (args.action, args.run)):
+        raise CannotCheck("incident: empty id: give a nonblank run or action id")
     if args.protected and not all(v.strip() for v in (args.reader, args.tenant, args.reason)):
         raise CannotCheck("--protected needs --reader, --tenant and --reason. Nothing was read.")
     if args.reconcile and not args.platform:
         raise CannotCheck("--reconcile needs --platform. Nothing was changed.")
 
-    platform = load(args.platform) if args.platform else None
+    platform = load(args.platform) if args.platform is not None else None
     if platform is not None and not isinstance(platform, Platform):
         raise CannotCheck(f"{args.platform} did not return a Platform")
     if platform is not None:
         return told(args, platform, platform.store)
-    with closing(opened(args.store)) as store:
-        return told(args, None, store)
+    return told(args, None, None)
 
 
-def told(args: argparse.Namespace, platform: Platform | None, store: Store) -> int:
+def told(
+    args: argparse.Namespace, platform: Platform | None, store: Store | None,
+) -> int:
+    """A file reader can still report a changed file when it closes."""
+    with redirect_stdout(sys.stderr):
+        close = store is None
+        if store is None:
+            store = opened(args.store, writable=args.protected)
+        with closing(store) if close else nullcontext(store):
+            findings, notes = story(args, platform, store)
+    return finish("Incident replay", findings, as_json=args.json, notes=notes)
+
+
+def story(
+    args: argparse.Namespace, platform: Platform | None, store: Store,
+) -> tuple[list[Finding], list[str]]:
     """What happened, from one store."""
+    head = store.head()
     broken = damage(store)
     everything = store.events()
-    run_id = args.run or run_of(everything, args.action)
+    run_id = args.run if args.run is not None else run_of(everything, args.action)
     mine = [event for event in everything if event.run_id == run_id]
     if not mine:
         raise CannotCheck(f"there is no evidence for run {run_id!r}")
@@ -82,28 +100,36 @@ def told(args: argparse.Namespace, platform: Platform | None, store: Store) -> i
             )
         )
     if args.reconcile and platform is not None and not broken:
-        findings += settled(platform, reconstruct(store, run_id), args.action)
+        run_ = reconstruct(store, run_id)
+        unchanged(store, head)
+        findings += settled(platform, run_, args.action)
+        head = store.head()
         mine = [event for event in store.events() if event.run_id == run_id]
     chosen = [e for e in mine if args.action in (None, e.action_id) or e.action_id is None]
     notes = [f"run {run_id}, {len(mine)} events", "", "What happened"]
     notes += [line(event) for event in chosen]
     if not broken:
-        findings += unknowns(reconstruct(store, run_id), chosen, args.action)
+        findings += unknowns(reconstruct(store, run_id), chosen, args.action, store)
         notes += ["", "Who saw or received data about the same person", *seen(store, chosen)]
     notes += ["", "To stop it, narrowest first (a person decides and runs this)", *switches(chosen)]
+    unchanged(store, head)
     if args.protected:
         # Only what the question is about. Reading more would be a disclosure of its own.
         about = [e for e in chosen if args.action in (None, e.action_id)]
         notes += ["", f"Protected detail, read by {args.reader}", *protected(store, about, args)]
     notes += ["", "Not visible here: access outside the guard, and events nobody wrote."]
-    return finish("Incident replay", findings, as_json=args.json, notes=notes)
+    return findings, notes
 
 
-def opened(path: Path) -> SqliteStore:
-    """An existing store. Opening a wrong path or an empty file would create an empty one."""
-    if not path.is_file() or path.stat().st_size == 0:
-        raise CannotCheck(f"there is no store at {path}")
-    return SqliteStore(path)
+def unchanged(store: Store, head: object) -> None:
+    """Use a stable chain until the store can give us a snapshot."""
+    if store.head() != head:
+        raise CannotCheck("incident: evidence changed during replay: run the check again")
+
+
+def opened(path: Path, *, writable: bool = False) -> Store:
+    """Only a protected read needs to record access."""
+    return SqliteStore.open_existing(path, writable=writable)
 
 
 def damage(store: Store) -> str:
@@ -133,26 +159,47 @@ def line(event: EvidenceEvent) -> str:
 
 
 def unknowns(
-    run_: RunReconstruction, chosen: list[EvidenceEvent], action: str | None
+    run_: RunReconstruction, chosen: list[EvidenceEvent], action: str | None, store: Store,
 ) -> Iterator[Finding]:
     """What cannot be said from this evidence."""
-    for action_id in run_.to_reconcile:
-        if action in (None, action_id):
+    for key, item in run_.actions.items():
+        if action in (None, key) and "delivery" in item:
+            yield Finding("UNVERIFIED", key, item["delivery"], "Do not send again.", blocks=False)
+    unresolved = set(run_.to_reconcile)
+    unresolved.update(key for key, item in run_.actions.items()
+                      if item.get("verified") is False and item.get("settled_by_person"))
+    for action_id in sorted(unresolved):
+        if action not in (None, action_id):
+            continue
+        item = run_.actions[action_id]
+        if item.get("landed") is True:
+            state = "failed" if item.get("verified") is False else "pending"
+            yield Finding("UNVERIFIED", action_id, f"landed, verification {state}",
+                          "Check the delivery against the record. Do not send again.")
+        else:
             yield Finding(
                 "OUTCOME-UNKNOWN",
                 action_id,
                 "it started, and nobody confirmed whether it landed",
                 "Do not retry it. Ask the downstream system, then run --reconcile.",
             )
-    voted = {e.payload.get("approval_id") for e in chosen if e.event_type == names.VOTE_CAST}
-    for event in chosen:
-        if event.event_type == names.EMERGENCY_REVIEW_OPENED and (
-            event.payload.get("approval_id") not in voted
+    for call in run_.open_model_calls:
+        if action is None or any(
+            event.action_id == action and event.payload.get("call_id") == call for event in chosen
         ):
+            yield Finding("MODEL-OPEN", call, "the model never answered", "Check the call record.")
+    started = {e.action_id for e in chosen if e.event_type == names.ACTION_STARTED}
+    reviews = [e for e in chosen if e.event_type == names.EMERGENCY_REVIEW_OPENED
+               and e.action_id in started]
+    if not reviews:
+        return
+    pending = {item.approval_id for item in store.approvals() if item.after_the_fact}
+    for event in reviews:
+        if event.payload["approval_id"] in pending:
             yield Finding(
                 "REVIEW-OPEN",
                 str(event.action_id),
-                "an emergency was used and nobody reviewed it",
+                "an emergency was used and its review is still open",
                 "Someone other than the requester reviews it now.",
             )
 
@@ -166,6 +213,7 @@ def seen(store: Store, chosen: list[EvidenceEvent]) -> list[str]:
             lines.append(
                 f"  person {number}: {entry.at:%Y-%m-%d %H:%M:%S} {entry.on_behalf_of} "
                 f"{entry.kind} {entry.capability or entry.event_type} [{entry.run_id}]"
+                + (f" {entry.delivery}" if entry.delivery else "")
             )
     return lines or ["  no event names a person"]
 
@@ -207,16 +255,13 @@ def settled(platform: Platform, run_: RunReconstruction, action: str | None) -> 
             continue
         try:
             receipt = platform.guard.reconcile(action_id)
+            if receipt.verified is False:
+                continue  # The final reconstruction reports failed verification.
             answer = "it did land"
-            if receipt.items is not None:
-                answer = f"{receipt.items_done} of {receipt.items} landed"
         except NotExecuted:
             answer = "it did not land"
-            tags = platform.store.action(action_id).item_tags
-            if tags:
-                answer = f"0 of {len(tags)} landed"
         except OutcomeUnknown:
-            answer = "the other system cannot tell"
+            continue  # The final reconstruction reports what still needs checking.
         yield Finding("RECONCILED", action_id, answer, "Tell the people affected.", blocks=False)
 
 

@@ -1,0 +1,219 @@
+never = "A command must not claim a result for another selection, an unanswered check or a failed close."
+harm = "An operator could repeat a delivery or authorise a release on missing evidence."
+strength = 3
+why_not_stronger = "The evidence and the result of closing the store arrive during the command."
+attacked = "not yet"
+
+[honest]
+"ordinary read and decisive refusal" = "tests/test_verdict_q2.py::test_decided"
+"named reviewer" = "tests/test_verdict_q2.py::test_signed"
+"closed incident" = "tests/test_verdict_q2.py::test_closed"
+"distinct facts" = "tests/test_verdict_q2.py::test_facts"
+"verified count" = "tests/test_verdict_q2.py::test_waiting"
+"ordinary lint warning" = "tests/test_verdict_q2.py::test_warning"
+
+[ways_in]
+act = "does not apply: the command reads the result after the action"
+workflow = "does not apply: no workflow calls a command"
+adapters = "does not apply: adapters do not parse command options"
+other_run = "tests/test_verdict_q2.py::test_rotation"
+undo = "does not apply: reports never undo effects"
+person = ["tests/test_verdict_q2.py::test_landed", "tests/test_verdict_q2.py::test_repeated"]
+
+[later]
+repeated = "tests/test_verdict_q2.py::test_landed"
+restarted = "tests/test_verdict_q2.py::test_rotation"
+stopped_half_way = "tests/test_verdict_q2.py::test_failed_close"
+waits_for_a_person = "tests/test_verdict_q2.py::test_placeholder"
+two_releases = "tests/test_verdict_q2.py::test_waiting"
+disposed = "tests/test_verdict_q2.py::test_erased"
+
+[silence]
+missing = "tests/test_verdict_q2.py::test_partial"
+unknown = "tests/test_verdict_q2.py::test_closed_store"
+part = "tests/test_verdict_q2.py::test_notebook"
+
+[same]
+"which decision" = "causeway.conformance.assessment:review"
+"which prohibition" = "causeway.conformance.runner:_is_prohibited"
+"which file" = "causeway.cli.proof:waiver_path"
+
+[settings]
+left_out = "tests/test_verdict_q2.py::test_missing_case"
+cannot_work = "tests/test_verdict_q2.py::test_external"
+
+[outside]
+real_form = "tests/test_verdict_q2.py::test_decimal"
+odd_text = "tests/test_verdict_q2.py::test_signed"
+fewer_rights = "tests/test_verdict_q2.py::test_notebook"
+large = "does not apply: no size or display cutoffs change"
+unsigned = "tests/test_verdict_q2.py::test_placeholder"
+who_pays = "tests/test_verdict_q2.py::test_repeated"
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "or record.landed_unverified"
+without = "or False"
+red = ["tests/test_verdict_q2.py::test_landed"]
+green = ["tests/test_verdict_q2.py::test_replayed"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = "if head.sequence == 0:"
+without = "if count is not None:\n        with closing(StoreToCheck(path)) as again:\n            count = again.other_builds(build)\n    if head.sequence == 0:"
+red = ["tests/test_verdict_q2.py::test_rotation"]
+green = ["tests/test_verdict_q2.py::test_waiting"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = "if store.head() != head:"
+without = "if False:"
+red = ["tests/test_verdict_q2.py::test_changed_head"]
+green = ["tests/test_verdict_q2.py::test_waiting"]
+
+[[guard]]
+file = "src/causeway/cli/__init__.py"
+line = "if option_string and self.dest in seen:"
+without = "if False:"
+red = ["tests/test_verdict_q2.py::test_repeated"]
+green = ["tests/test_verdict_q2.py::test_facts"]
+
+[[guard]]
+file = "src/causeway/cli/look.py"
+line = "if partial or missing_signals:"
+without = "if False:"
+red = ["tests/test_verdict_q2.py::test_partial"]
+green = ["tests/test_verdict_q2.py::test_decided"]
+
+[[guard]]
+file = "src/causeway/cli/look.py"
+line = "except StoreUnavailable:"
+without = "except KeyboardInterrupt:"
+red = ["tests/test_verdict_q2.py::test_closed_store"]
+green = ["tests/test_verdict_q2.py::test_decided"]
+
+[[guard]]
+file = "skills/causeway-incident-replay/scripts/_support.py"
+line = "_opened.close()"
+without = "pass"
+red = ["tests/test_verdict_q2.py::test_failed_close"]
+green = ["tests/test_verdict_q2.py::test_closed"]
+
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = "return bool(finding.rule == \"CWL004\")"
+without = "return False"
+red = ["tests/test_verdict_q2.py::test_notebook"]
+green = ["tests/test_verdict_q2.py::test_warning"]
+
+[[guard]]
+file = "skills/causeway-policy-review/scripts/check_policy.py"
+line = "signals=CLEAR | signals,"
+without = "signals=CLEAR | case.get(\"signals\", {}),"
+red = ["tests/test_verdict_q2.py::test_decimal"]
+green = ["tests/test_verdict_q2.py::test_integer"]
+
+[[guard]]
+file = "skills/causeway-policy-review/scripts/check_policy.py"
+line = "prohibited = _is_prohibited(spec, capability)"
+without = "prohibited = capability.risk_tier.value == 5"
+red = ["tests/test_verdict_q2.py::test_prohibited"]
+green = ["tests/test_verdict_q2.py::test_missing_case"]
+
+[[guard]]
+file = "src/causeway/cli/proof.py"
+line = "if not path.is_relative_to(root):"
+without = "if not path.is_relative_to(root): return path.name\n    if False:"
+red = ["tests/test_verdict_q2.py::test_external"]
+green = ["tests/test_verdict_q2.py::test_local"]
+
+# Independent look. V101 also reaches the production proof. V051 applies to
+# a single unverified item, not the suffix. V098 must retain a denial's scores.
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = "close_stores()"
+without = "pass"
+red = ["tests/test_verdict_q2.py::test_no_proof_after_failed_close"]
+green = ["tests/test_verdict_q2.py::test_factory_proof"]
+
+[[guard]]
+file = "src/causeway/cli/look.py"
+line = 'hint = str(data["signals"] or "not asked")'
+without = 'hint = "not asked"'
+red = ["tests/test_verdict_q2.py::test_denied_score"]
+green = ["tests/test_verdict_q2.py::test_decided"]
+
+# Report an erased delivery without reopening it.
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if record.unanswered_delivery:"
+without = "if False:"
+red = ["tests/test_verdict_q2.py::test_erased"]
+green = ["tests/test_verdict_q2.py::test_landed"]
+
+[[guard]]
+file = "skills/causeway-incident-replay/scripts/replay.py"
+line = 'if item.get("landed") is True:'
+without = "if False:"
+red = ["tests/test_verdict_q2.py::test_replayed"]
+green = ["tests/test_skills_checks.py::test_incident_public"]
+
+[[guard]]
+file = "skills/causeway-policy-review/scripts/check_policy.py"
+line = "if prohibited and Reason.PROHIBITED_AUTONOMY not in refusals:"
+without = "if False:"
+red = ["tests/test_verdict_q2.py::test_wrong_refusal"]
+green = ["tests/test_verdict_q2.py::test_prohibited"]
+
+# Check the final public record even after an item leaves the queue.
+[[guard]]
+file = "skills/causeway-incident-replay/scripts/replay.py"
+line = 'if item.get("verified") is False and item.get("settled_by_person")'
+without = 'if False'
+red = ["tests/test_settled_disposal.py::test_failed_check"]
+green = ["tests/test_verdict_q2.py::test_replayed"]
+
+# A rule may use any reason text. Only the engine tier identifies a missing
+# signal, and only an effect can witness permission. A statement needs a receipt.
+[[guard]]
+file = "src/causeway/cli/look.py"
+line = "and decision.tier_reached is DecisionTier.L2_TRANSACTIONAL_RISK"
+without = "and True"
+red = ["tests/test_verdict_q2.py::test_named_denial"]
+green = ["tests/test_verdict_q2.py::test_partial"]
+
+[[guard]]
+file = "skills/causeway-policy-review/scripts/check_policy.py"
+line = "effects = {effect for effect, _ in seen}"
+without = "effects = {word for pair in seen for word in pair}"
+red = ["tests/test_verdict_q2.py::test_reason_is_not_permission"]
+green = ["tests/test_verdict_q2.py::test_integer"]
+
+[[guard]]
+file = "skills/causeway-policy-review/scripts/check_policy.py"
+line = "if capability.id in recorded:"
+without = "if capability.id in recorded and not _is_prohibited(spec, capability):"
+red = ["tests/test_verdict_q2.py::test_recorded_statement"]
+green = ["tests/test_verdict_q2.py::test_integer"]
+
+[[guard]]
+file = "skills/causeway-incident-replay/scripts/replay.py"
+line = "with redirect_stdout(sys.stderr):"
+without = "with nullcontext():"
+red = ["tests/test_verdict_q2.py::test_noisy_lookup"]
+green = ["tests/test_skills_checks.py::test_incident_public"]
+
+[[guard]]
+file = "skills/causeway-incident-replay/scripts/_support.py"
+line = "_opened.callback(_close, loaded)"
+without = "_opened.callback(loaded.close)"
+red = ["tests/test_verdict_q2.py::test_noisy_close"]
+green = ["tests/test_verdict_q2.py::test_replayed"]
+
+# A mistyped score must name the option, even when decimal conversion fails.
+[[guard]]
+file = "src/causeway/cli/look.py"
+line = "except InvalidOperation as exc:"
+without = "except KeyboardInterrupt as exc:"
+red = ["tests/test_verdict_q2.py::test_signal_text"]
+green = ["tests/test_verdict_q2.py::test_decided"]

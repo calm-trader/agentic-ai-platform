@@ -9,7 +9,7 @@ never = "Nobody approves their own request under another spelling, and no usable
 harm = "Whoever owns the money: it leaves with one pair of eyes, or is paid again by hand."
 strength = 3
 why_not_stronger = "Both values come from outside while it runs: the sign-in and the reply."
-attacked = "An independent reviewer who did not write the change found inconsistent person limits, a premature final refusal and a missed match with a typed payee. All three were repaired."
+attacked = "not yet"
 
 [honest]
 "two accounts that differ in a leading zero" = "tests/test_person_and_reference.py::test_two_people"
@@ -38,7 +38,7 @@ disposed = "does not apply: the stored id is the plain one that was stored befor
 [silence]
 missing = "tests/test_delivery.py::test_missing_id"
 unknown = ["tests/test_delivery.py::test_settled_lookup", "tests/test_limit_key.py::test_a_no_without_the_id_is_not_final"]
-part = "tests/test_guard_items.py::test_item_reference"
+part = "tests/test_receipt_progress.py::test_missing_id_after_settlement"
 
 [same]
 "is this the same person" = "causeway.contracts.identity:person_key"
@@ -59,7 +59,7 @@ who_pays = "does not apply: both cost a few letters of work for the caller"
 
 [[guard]]
 file = "src/causeway/contracts/identity.py"
-line = 'return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", person).casefold())'
+line = 'return strict.comparison(person)'
 without = "return party_key(person)"
 red = ["tests/test_person_and_reference.py::test_one_person_two_spellings", "tests/test_person_and_reference.py::test_two_people"]
 green = ["tests/test_party_delivery.py::test_one_settler"]
@@ -93,8 +93,8 @@ red = ["tests/test_limit_key.py::test_a_typed_payee_may_be_the_approver"]
 green = ["tests/test_person_and_reference.py::test_two_people"]
 
 [[guard]]
-file = "src/causeway/gateway/transaction_guard.py"
-line = "if attempt.lost_ref and answer is False:"
+file = "src/causeway/life/action.py"
+line = "if lost_ref and answer is False:"
 without = "if False:"
 red = ["tests/test_limit_key.py::test_a_no_without_the_id_is_not_final"]
 green = ["tests/test_limit_key.py::test_a_no_with_the_whole_reply_is_final"]

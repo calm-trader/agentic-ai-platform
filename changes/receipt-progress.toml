@@ -1,18 +1,16 @@
-never = "A retry must never count a rejected item, use another item's reply or record the same progress twice."
+never = "A retry must never promote a rejected result or change the original reply."
 harm = "Someone could repeat a delivery or rely on a result that failed its check."
 strength = 3
 why_not_stronger = "Only the write transaction can see which result another worker saved first."
-attacked = "An independent reviewer who did not write the change found lost fields, a stale pending reason and a retry affected by a changed default. These were repaired. Exact retries, late answers and wrong slots were checked on new records."
+attacked = "not yet"
 
 [honest]
 "a lost reply still needs its record after an id is saved" = "tests/test_receipt_progress.py::test_lost_record_after_timeout"
 "a pending check can still pass" = "tests/test_receipt_progress.py::test_pending_yes"
 "a known id survives another lookup" = "tests/test_receipt_progress.py::test_known_id"
-"each later item gets its own event" = "tests/test_receipt_progress.py::test_each_item"
-"the pending item can supply its reply" = "tests/test_receipt_progress.py::test_pending_reply"
 
 [ways_in]
-act = "tests/test_receipt_progress.py::test_repeat_progress"
+act = "tests/test_receipt_progress.py::test_pending_yes"
 workflow = "tests/test_guard_run.py::test_verification_in_a_resumed_step"
 adapters = "tests/test_delivery.py::test_display"
 other_run = "tests/test_receipt_progress.py::test_late_answer"
@@ -20,24 +18,22 @@ undo = "tests/test_delivery.py::test_booking"
 person = "tests/test_receipt_progress.py::test_missing_id_after_settlement"
 
 [later]
-repeated = ["tests/test_receipt_progress.py::test_repeat_progress", "tests/test_receipt_progress.py::test_no_reply_progress"]
-restarted = "tests/test_receipt_progress.py::test_retry_after_restart"
+repeated = "tests/test_receipt_progress.py::test_late_answer"
+restarted = "tests/test_delivery_decision.py::test_reopen"
 stopped_half_way = "tests/test_delivery.py::test_interrupted"
-waits_for_a_person = "tests/test_receipt_progress.py::test_wrong_reply"
-two_releases = ["tests/test_guard_stuck.py::test_another_version_cannot_say_what_became_of_it", "tests/test_receipt_progress.py::test_retry_after_default_change"]
+waits_for_a_person = "tests/test_receipt_progress.py::test_known_id"
+two_releases = ["tests/test_guard_stuck.py::test_another_version_cannot_say_what_became_of_it", "tests/test_receipt_progress.py::test_pending_yes"]
 disposed = "tests/test_package1.py::test_receipt_disposal"
 
 [silence]
 missing = ["tests/test_receipt_progress.py::test_missing_id_after_settlement", "tests/test_receipt_progress.py::test_id_only_lookup"]
 unknown = "tests/test_receipt_progress.py::test_late_answer"
-part = "tests/test_receipt_progress.py::test_repeat_progress"
+part = "tests/test_receipt_progress.py::test_pending_yes"
 
 [same]
 "does the receipt still need a verdict" = "causeway.contracts.store:ActionRecord.verification_pending"
-"can the result still change" = "causeway.stores._rules:moved"
-"which id belongs to this item" = "causeway.gateway.transaction_guard:_verify_again"
-"does this repeat a saved event" = "causeway.stores._sql:SqlStore._progress"
-"which settled item needs a reply" = "causeway.stores._sql:SqlStore.verify_settled"
+"can the result still change" = "causeway.life.action:move"
+"which id belongs to this request" = "causeway.gateway.transaction_guard:_resume"
 
 [settings]
 left_out = "does not apply: the store checks every receipt without a setting"
@@ -45,71 +41,43 @@ cannot_work = "does not apply: no setting changes the order of writes"
 
 [outside]
 real_form = "tests/test_delivery.py::test_settled_lookup"
-odd_text = "tests/test_receipt_progress.py::test_conflicting_progress"
+odd_text = "tests/test_delivery.py::test_bad_lookup_id"
 fewer_rights = "tests/test_guard_results.py::test_reconcile_respects_the_grant_and_masks_output"
 large = "tests/test_delivery.py::test_long_id"
 unsigned = "tests/test_guard_results.py::test_reconcile_checks_the_record"
-who_pays = "tests/test_receipt_progress.py::test_each_item"
+who_pays = "tests/test_receipt_progress.py::test_late_answer"
 
 [[guard]]
-file = "src/causeway/stores/_rules.py"
-line = "if expected is ActionStatus.UNVERIFIED and not record.verification_pending:"
+file = "src/causeway/life/action.py"
+line = "if state.check == \"failed\" and type(event) is str and event in _VERDICT_REQUIRED:"
 without = "if False:"
-red = ["tests/test_receipt_progress.py::test_late_answer"]
+red = ["tests/test_outcome.py::test_cannot_reverse_no"]
 green = ["tests/test_receipt_progress.py::test_pending_yes"]
 
 [[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "if saved and (record.landed_unverified or record.settled_by_person):"
-without = "if saved and known is not None:"
+line = "None if not ask"
+without = "None if record.given_ref is None"
 red = ["tests/test_receipt_progress.py::test_missing_id_after_settlement"]
 green = ["tests/test_receipt_progress.py::test_known_id"]
 
 [[guard]]
-file = "src/causeway/stores/_sql.py"
-line = "return previous  # A committed retry."
-without = "return None"
-red = ["tests/test_receipt_progress.py::test_repeat_progress", "tests/test_receipt_progress.py::test_retry_after_restart"]
-green = ["tests/test_receipt_progress.py::test_each_item"]
-
-[[guard]]
-file = "src/causeway/stores/_sql.py"
-line = "if canonical_json(self._progress_draft(db, previous)) != canonical_json(draft):"
-without = "if False:"
-red = ["tests/test_receipt_progress.py::test_conflicting_progress", "tests/test_receipt_progress.py::test_no_reply_progress"]
-green = ["tests/test_receipt_progress.py::test_repeat_progress"]
-
-[[guard]]
-file = "src/causeway/stores/_sql.py"
-line = "if reply and (type(index) is not type(pending) or index != pending):"
-without = "if False:"
-red = ["tests/test_receipt_progress.py::test_wrong_reply"]
-green = ["tests/test_receipt_progress.py::test_pending_reply"]
-
-[[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "if saved and (record.landed_unverified or record.settled_by_person):"
-without = "if saved and known is None:"
+line = "None if not ask"
+without = "None if record.given_ref is not None"
 red = ["tests/test_receipt_progress.py::test_known_id"]
 green = ["tests/test_receipt_progress.py::test_missing_id_after_settlement"]
 
 [[guard]]
-file = "src/causeway/contracts/store.py"
-line = "if self.receipt and self.receipt.verified is not None:"
-without = "if False:"
+file = "src/causeway/life/action.py"
+line = "if self.redacted or self.facts.disputed or self.facts.check != \"pending\":"
+without = "if self.redacted or self.facts.disputed:"
 red = ["tests/test_receipt_progress.py::test_saved_no_with_old_reason"]
 green = ["tests/test_receipt_progress.py::test_pending_yes"]
 
 [[guard]]
-file = "src/causeway/stores/_sql.py"
-line = "draft.retention_class or previous.retention_class"
-without = "draft.retention_class"
-red = ["tests/test_receipt_progress.py::test_retry_after_default_change"]
-green = ["tests/test_receipt_progress.py::test_each_item"]
-
-[[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "output={**saved.output, **recovered.output}"
-without = "output=recovered.output"
+line = "attempt.output, record.given_ref, fields[\"disclosed\"], fields[\"subject\"],"
+without = "{}, record.given_ref, fields[\"disclosed\"], fields[\"subject\"],"
 red = ["tests/test_receipt_progress.py::test_id_only_lookup"]
 green = ["tests/test_receipt_progress.py::test_lost_record_after_timeout"]

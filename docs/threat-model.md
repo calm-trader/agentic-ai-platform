@@ -59,7 +59,7 @@ others. Check this with the records team.
 | A later build's wording in place of the original action summary | [test_report.py::test_historical_report](../tests/test_report.py) |
 | A second payment charged by a confirmation | [test_speech.py::test_a_confirmation_does_not_spend_again](../tests/test_speech.py) |
 | A `Text` value meaning a command | [test_interface.py::test_choices](../tests/test_interface.py) |
-| A lasting note through the task-note writer | [test_memory_plane.py::test_no_public_method_writes_a_lasting_note](../tests/test_memory_plane.py) |
+| A working note addressed to another run | [test_memory_plane.py::test_retired_scope](../tests/test_memory_plane.py) |
 | A platform event written through the application's store view or note writer | [test_true_numbers.py::test_an_application_cannot_record_a_platform_event](../tests/test_true_numbers.py) |
 
 ### Refused before the action starts
@@ -89,7 +89,6 @@ Use these tests to check a particular assumption. The [control guide](how-it-wor
 | An unresolved reference | [test_guard_steps.py::test_reference_unresolved](../tests/test_guard_steps.py) |
 | A new confirmation after an undo or while it is still open | [test_speech.py::test_done_ends_at_the_declared_undo](../tests/test_speech.py), [test_done_is_not_said_while_its_undo_is_open](../tests/test_speech.py) |
 | Another effect while one waits in the workflow step | [test_speech.py::test_while_waiting](../tests/test_speech.py) |
-| Waiving review for a list without item checks | [test_guard_items.py::test_waiver_cannot_replace_item_checks](../tests/test_guard_items.py) |
 | A second payment on the same resource and currency while delivery is uncertain | [test_limits.py::test_payment_waits_for_an_open_outcome](../tests/test_limits.py) |
 | A vote carried across a change to an imported local module | [test_code_digest.py::test_a_changed_import_ends_an_approval](../tests/test_code_digest.py) |
 | Resuming a waiting approval on a different build | [test_guard_last_moment.py::test_a_new_build_ends_what_waits](../tests/test_guard_last_moment.py) |
@@ -137,7 +136,6 @@ may never detect either mistake.
 | Before releasing a read | Withhold a different person's record | [test_guard_results.py::test_another_persons_record_is_not_released](../tests/test_guard_results.py) |
 | After a write | Mark a reported mismatch unverified. The change may have landed | [test_guard_results.py::test_a_wrong_write_is_unverified](../tests/test_guard_results.py) |
 | During recovery | Keep a failed check even when delivery is confirmed | [test_guard_results.py::test_landed_is_not_verified](../tests/test_guard_results.py) |
-| Between list items | Stop before the next call. An item in flight can finish | [test_guard_items.py::test_a_switch_between_items_ends_part_done](../tests/test_guard_items.py) |
 | On a model reply | Drop an answer from an unexpected model name. The input already left | [test_model_gateway.py::test_model_changed](../tests/test_model_gateway.py) |
 
 ## What is left
@@ -160,8 +158,7 @@ and [address tests](../tests/test_address_votes.py).
 A shared document may contain private words. An internal search can
 send text outside. A change to someone’s rights can be misdeclared as
 a reversible edit. An allowed message can contain a false promise.
-A note retained without review can carry a document’s instruction into
-later work. Check the [knowledge path](how-it-works/knowledge.md).
+A working note can repeat a document’s instruction later in the same run. Check the [knowledge path](how-it-works/knowledge.md).
 
 **Release evidence.** The [proof](../src/causeway/sdk/release.py) is unsigned.
 A person with write access could fabricate it. The [gate](../src/causeway/cli/check.py)

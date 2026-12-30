@@ -164,3 +164,11 @@ def test_no_other_module_uses_hmac() -> None:
         if re.search(r"^\s*(import hmac|from hmac)", path.read_text(), re.MULTILINE)
     }
     assert users == {"authority/signer.py"}
+
+
+def test_empty_key_id() -> None:
+    _, public = EcdsaSigner.generate()
+    signer = EcdsaSigner(active_key_id="one", public_keys={"one": public})
+    assert signer.public_key() == public
+    with pytest.raises(ConfigurationError, match="key"):
+        signer.public_key("")

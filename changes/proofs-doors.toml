@@ -1,0 +1,82 @@
+never = "A notebook or a promise to fill in a sign-off must never count as evidence."
+harm = "A team could approve code it never reviewed or rely on a missing person's decision."
+strength = 2
+why_not_stronger = "The reviewer supplies paths and text at the time of the check."
+attacked = "Independent PROOFS reviewer caught a bare .ipynb and incomplete sign-offs. Retest passed."
+ways_in = "does not apply: local lint and review commands never start actions"
+later = "does not apply: each invocation reads the files again and saves no approval"
+
+[honest]
+"Python with a waiver" = "tests/test_proofs_doors.py::test_checked"
+"named reviewer" = "tests/test_proofs_doors.py::test_decided"
+"ordinary intake" = "tests/test_skills_checks.py::test_named_approver"
+
+[silence]
+missing = "tests/test_lint_source.py::test_a_path_with_no_python_fails"
+unknown = "tests/test_proofs_doors.py::test_named_file"
+part = "tests/test_proofs_doors.py::test_skipped"
+
+[same]
+"does this path hold Python" = "causeway.lint.coverage:find_python_files"
+"is the answer still a placeholder" = "causeway.cli.proof:answered"
+
+[settings]
+left_out = "tests/test_skills_checks.py::test_the_empty_template_is_all_open_questions"
+cannot_work = "tests/test_proofs_doors.py::test_unanswered"
+
+[outside]
+real_form = "tests/test_proofs_doors.py::test_named_file"
+odd_text = "tests/test_proofs_doors.py::test_unanswered"
+fewer_rights = "tests/test_lint_source.py::test_lost_folder"
+large = "does not apply: no change to a size limit or truncation"
+unsigned = "tests/test_proofs_doors.py::test_unanswered"
+who_pays = "does not apply: local reviews have no shared account"
+
+[[guard]]
+file = "src/causeway/lint/coverage.py"
+line = "if suffix in _SOURCE and file.is_file():"
+without = "if named or (suffix in _SOURCE and file.is_file()):"
+red = ["tests/test_proofs_doors.py::test_named_file"]
+green = ["tests/test_proofs_doors.py::test_checked"]
+
+[[guard]]
+file = "src/causeway/lint/coverage.py"
+line = "file.lower().endswith(_SOURCE + _OPAQUE_FILES)"
+without = "file.lower().endswith(_SOURCE)"
+red = ["tests/test_proofs_doors.py::test_skipped"]
+green = ["tests/test_proofs_doors.py::test_checked"]
+
+[[guard]]
+file = "src/causeway/lint/coverage.py"
+line = "elif named or file.name.lower().endswith(_OPAQUE_FILES):"
+without = "elif named or suffix in _OPAQUE_FILES:"
+red = ["tests/test_proofs_doors.py::test_bare_notebook"]
+green = ["tests/test_proofs_doors.py::test_checked"]
+
+[[guard]]
+file = "src/causeway/lint/declarations.py"
+line = "found: list[Finding] = list(places.problems)"
+without = "found: list[Finding] = [p for p in places.problems if p.rule != 'CWL004']"
+red = ["tests/test_proofs_doors.py::test_declarations"]
+green = ["tests/test_proofs_doors.py::test_clear_declarations"]
+
+[[guard]]
+file = "src/causeway/cli/proof.py"
+line = "or UNFINISHED.search(value)"
+without = "or False"
+red = ["tests/test_proofs_doors.py::test_unanswered", "tests/test_proofs_doors.py::test_intake", "tests/test_proofs_doors.py::test_widening", "tests/test_verdict_q2.py::test_placeholder", "tests/test_verdict_q2.py::test_widening", "tests/test_skills_checks.py::test_unfinished_items"]
+green = ["tests/test_proofs_doors.py::test_decided", "tests/test_verdict_q2.py::test_signed", "tests/test_skills_checks.py::test_named_approver"]
+
+[[guard]]
+file = "src/causeway/cli/proof.py"
+line = '^\W*to\s+be\b|\b(pending'
+without = '\b(pending'
+red = ["tests/test_proofs_doors.py::test_unanswered"]
+green = ["tests/test_verdict_q2.py::test_signed"]
+
+[[guard]]
+file = "skills/causeway-design-intake/scripts/check_intake.py"
+line = "all(answered(item) for item in value)"
+without = "all(isinstance(item, str) and item.strip() for item in value)"
+red = ["tests/test_skills_checks.py::test_unfinished_items"]
+green = ["tests/test_skills_checks.py::test_named_approver"]

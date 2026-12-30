@@ -17,12 +17,12 @@
     {
       "id": "allow-open-dispute",
       "effect": "allow",
-      "capabilities": ["dispute.open"],
+      "capabilities": ["dispute.open", "dispute.read"],
       "principal_roles": ["dispute-agent"],
       "purposes": ["dispute_resolution"],
       "facts": [{"name": "transaction_is_customers"}],
       "retention_class": "consumer_dispute_2y",
-      "description": "Dispute staff open a dispute on the customer's own transaction.",
+      "description": "Dispute staff open or read a dispute on the customer's own transaction.",
       "source": "reg-e-disputes"
     },
     {

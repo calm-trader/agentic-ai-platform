@@ -1,0 +1,21 @@
+never = "An arbitrarily large valid page must never fail in the database driver."
+harm = "An investigator cannot read the event history."
+strength = 1
+why_not_stronger = "The store binds only representable sizes."
+attacked = "review_store. The independent reviewer checked huge and filtered pages on both stores. No serious finding."
+ways_in = "does not apply: this is an event query without actions"
+later = "does not apply: the conversion has no persistent state"
+silence = "does not apply: optional arguments retain their documented None defaults"
+settings = "does not apply: page arguments are per query"
+same = "does not apply: these are positions in a page"
+outside = "does not apply: Python integers are the native input, exercised beyond the SQLite limit"
+
+[honest]
+"ordinary cursor" = "tests/test_store_telling.py::test_a_page_starts_where_it_should_and_reads_nothing_before"
+
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = "return min(value, 2**63 - 1)"
+without = "return value"
+red = ["tests/test_store_switches.py::test_large_page"]
+green = ["tests/test_store_telling.py::test_a_page_starts_where_it_should_and_reads_nothing_before"]

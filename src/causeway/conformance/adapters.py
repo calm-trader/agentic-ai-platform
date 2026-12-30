@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from decimal import Decimal
@@ -18,10 +19,12 @@ from ..policy.grounds import exceptions
 from ..protect.detect import detect
 from ..registry.capability import Capability, CapabilityResult
 from ..sdk.app import AppSpec
-from .bench import START, Bench, Case, Failed, NotApplicable, Setup, require
+from ..sdk.speech import Statement, When
+from .assessment import CheckKey
+from .bench import Bench, Call, Case, Failed, NotApplicable, Setup, require
 from .report import NOT_TESTED, CheckResult
-from .runner import _cases, _start, _stray
-from .variants import accepts, similar
+from .runner import _allowed, _cases, _start, _stray
+from .variants import accepts, fresh, similar
 
 _TITLES = {
     "CW-ADP-01": "the sample works on the test system",
@@ -39,7 +42,12 @@ class _Real(Bench):
         self.results: list[CapabilityResult] = []
         self.verified: list[ActionIntent] = []
         self.refused = False
+        self.source: str | None = None
         super().__init__(case, Setup())
+
+    def _spec(self) -> AppSpec:
+        # Only this opt-in review can run a real statement sender.
+        return replace(super()._spec(), statements=self.case.spec.statements)
 
     def _stub(self, capability: Capability) -> Capability:
         handler = capability.handler
@@ -70,25 +78,32 @@ class _Real(Bench):
 
     def ordinary(self) -> str:
         outcome = self.finish(self.call())
-        require(outcome.kind == "done" and len(self.results) == self.case.calls,
+        require(outcome.kind == "done" and len(self.results) == 1,
                 "the sample failed: check its handler, preview and verifier")
         if self.case.capability.verifier is not None:
             require(self.verified == self.calls, "verifier skipped: verify each handler call")
-        reconcile = self.case.capability.reconciler
-        if reconcile:
-            for intent in self.calls:
-                answer = reconcile(intent, intent.idempotency_key)
-                if isinstance(answer, CapabilityResult):
-                    verify = self.case.capability.verifier
-                    require((answer.subject is None or same_subject(answer.subject, intent.subject))
-                            and answer.tenant in (None, intent.tenant)
-                            and (verify is None or verify(intent, answer) is True),
-                            "the recovered record failed its checks: return this call's record")
-                    self.results.append(answer)
-                else:
-                    require(answer is True,
-                            "the reconciler did not confirm the sample: check the downstream key")
+        recovered = _confirm(self.case.capability, self.calls[0])
+        if recovered is not None:
+            self.results.append(recovered)
+        self.source = outcome.action_id
         return "handler and all declared verification and reconciliation worked"
+
+    def deliver(self, words: Statement) -> str:
+        name = f"say.{words.id}"
+        cap = self.platform.registry.get(name)
+        args = {"channel": min(words.channels)}
+        if words.about:
+            if not self.source or words.when is not When.DONE:
+                raise NotApplicable(f"{NOT_TESTED}no matching source outcome")
+            args["action"] = self.source
+        if subject := cap.bindings.subject:
+            args[subject] = self.call().subject or ""
+        call = self.call(capability=name, arguments=args, key=f"deliver-{words.id}")
+        outcome = self.finish(call)
+        if outcome.kind != "done" or not outcome.receipt or not outcome.receipt.external_ref:
+            raise Failed("delivery not confirmed: check the sender and the sample")
+        _confirm(cap, self.platform.store.action(outcome.receipt.action_id).intent)
+        return "the sender returned a delivery reference"
 
     def other_person(self) -> str:
         cap = self.case.capability
@@ -96,15 +111,10 @@ class _Real(Bench):
         call = self.call()
         if not name or not call.subject:
             raise NotApplicable("no subject to change")
-        resource = cap.bindings.resource or cap.bindings.items
+        resource = cap.bindings.resource
         if not resource or resource == name:
             raise NotApplicable("subject only, no record to swap")
-        known = sorted({
-            s.subject for s in self.case.spec.samples
-            if s.capability == cap.id and s.subject and not same_subject(call.subject, s.subject)
-            and s.principal.tenant == call.principal.tenant
-            and s.arguments.get(resource) != call.arguments.get(resource)
-        })
+        known = _others(self.case, call)
         # An invented id can expose a handler that echoes the request. Its
         # refusal alone cannot show it checked who owns an existing record.
         arg = next(a for a in cap.arguments if a.name == name)
@@ -114,23 +124,21 @@ class _Real(Bench):
             if not same_subject(call.subject, subject) and accepts(cap, args):
                 break
         else:
-            raise NotApplicable("ownership not tested: add a second sample for another person")
-        outcome = self.finish(replace(call, subject=subject, arguments=args, key=(
-            "other-person" if call.key else None
-        )))
+            raise NotApplicable(f"{NOT_TESTED}add a second sample for another person")
+        outcome = self.finish(self.call(subject=subject, arguments=args))
         if not self.calls:
-            raise NotApplicable("the guard stopped the probe before the handler")
+            raise NotApplicable(f"{NOT_TESTED}the guard stopped the probe before the handler")
         require(self.refused and outcome.kind == "not_executed" and not self.results,
                 "the handler accepted another subject: check ownership before acting")
         if cap.risk_tier.has_side_effect:
-            if not cap.reconciler:
-                raise NotApplicable("the handler refused but no reconciler can confirm no change")
+            if cap.reconciler is None:
+                raise NotApplicable(f"{NOT_TESTED}no reconciler can confirm no change")
             intent = self.calls[0]
             require(cap.reconciler(intent, intent.idempotency_key) is False,
                     "no change could not be confirmed: check the refused key")
         if not known:
             raise NotApplicable(
-                "only an invented subject was refused, ownership not tested: "
+                f"{NOT_TESTED}only an invented subject was refused, ownership not tested: "
                 "add a second sample with another person's record"
             )
         return "the handler refused another sampled person's record without a change"
@@ -149,6 +157,22 @@ class _Real(Bench):
         if missing := sorted(fields - seen):
             raise NotApplicable(f"{NOT_TESTED}give a sample returning {', '.join(missing)}")
         return f"checked {', '.join(sorted(seen))} before masking"
+
+
+def _confirm(cap: Capability, intent: ActionIntent) -> CapabilityResult | None:
+    reconcile = cap.reconciler
+    if reconcile is not None:
+        answer = reconcile(intent, intent.idempotency_key)
+        if isinstance(answer, CapabilityResult):
+            verify = cap.verifier
+            require((answer.subject is None or same_subject(answer.subject, intent.subject))
+                    and answer.tenant in (None, intent.tenant)
+                    and (verify is None or verify(intent, answer) is True),
+                    "the recovered record failed its checks: return this call's record")
+            return answer
+        require(answer is True,
+                "the reconciler did not confirm the sample: check the downstream key")
+    return None
 
 
 def _values(value: Any) -> Iterator[str]:
@@ -211,48 +235,109 @@ def _control(
     return refused
 
 
-def _facts(spec: AppSpec, cases: list[Case]) -> Iterator[CheckResult]:
+def _others(case: Case, call: Call) -> list[str]:
+    resource = case.capability.bindings.resource
+    return sorted({
+        s.subject for s in case.spec.samples
+        if s.capability == call.capability and s.subject
+        and not same_subject(call.subject, s.subject)
+        and s.principal.tenant == call.principal.tenant and resource
+        and s.arguments.get(resource) != call.arguments.get(resource)
+    })
+
+
+def _ownership(
+    providers: dict[str, FactProvider], records: list[FactRequest], known: list[str],
+) -> str:
+    # A status such as "approved" may still hold. The required facts together
+    # must not vouch for a different subject on the same record.
+    for request in records:
+        other = known[0] if known else fresh("no-such-person", {request.subject or ""})
+        reply = providers[request.name].fetch(replace(request, subject=other))
+        if reply is None or reply.holds is False:
+            return "refused another sampled subject" if known else "refused an invented subject"
+    raise Failed("the facts accepted another subject: check ownership on the sample record")
+
+
+def _probes(spec: AppSpec, cases: list[Case]) -> Iterator[tuple[str, Callable[[], str]]]:
     largest = max(cases, key=lambda c: c.baseline.ran.intent.amount or Decimal(0))
     intent = largest.baseline.ran.intent
     directory = FactDirectory(spec.fact_providers)
     general = directory.general_facts(spec.profile.general_facts)
     amounts = directory.covers_amount()
+    providers = {name: p for p in spec.fact_providers for name in p.names}
     # A resume can ask the same question twice. Keep every distinct sample.
-    requests: dict[str, dict[str, FactRequest]] = {}
-    conditions: dict[str, tuple[FactCondition, ...]] = {}
+    requests: dict[str, list[tuple[FactRequest, bool, tuple[FactCondition, ...]]]] = {}
     for case in cases:
         needed = case.conditions()
-        for request in case.baseline.bench.world.facts.requests:
-            requests.setdefault(request.name, {})[request.digest] = request
-            conditions[request.digest] = tuple(
+        distinct = {r.digest: r for r in case.baseline.bench.world.facts.requests}
+        records = [r for r in distinct.values() if r.subject and r.resource
+                   and r.name in case.baseline.facts and r.name not in general]
+        if records:
+            others = _others(case, case.baseline.bench.call())
+            group = ", ".join(r.name for r in records)
+            yield group, partial(_ownership, providers, records, others)
+        for request in distinct.values():
+            checks = tuple(
                 c for c in (*needed, *exceptions(needed)) if c.name == request.name
             ) or (FactCondition(request.name),)
+            requests.setdefault(request.name, []).append(
+                (request, request.name in case.baseline.facts, checks)
+            )
     for provider in spec.fact_providers:
         for name in sorted(provider.names):
-            samples = list(requests.get(name, {}).values())
+            samples = requests.get(name, [])
             ordinary = samples or [
-                fact_request(name, intent, fields=frozenset(), now=START)
+                (fact_request(name, intent, fields=frozenset(),
+                              now=largest.baseline.bench.world.clock.now), False,
+                 (FactCondition(name),))
             ]
-            for request in ordinary:
+            for request, required, checks in ordinary:
                 if name not in general:
                     invented = replace(request, subject="no-such-person", resource="no-such-record")
                     probe = partial(_ask, provider, invented, "invented ids")
-                    yield _result("CW-ADP-02", name, probe)
+                    yield name, probe
                 excessive = None
                 if name in amounts and samples and request.amount and intent.amount:
                     excessive = intent.amount * 1000
-                if name in general or excessive:
-                    checks = conditions.get(request.digest, (FactCondition(name),))
-                    yield _result("CW-ADP-02", name,
-                                  partial(_control, provider, request, checks, excessive))
-            if name in amounts and not any(r.amount for r in samples):
-                yield CheckResult(
-                    "CW-ADP-02", _TITLES["CW-ADP-02"], name, "not_applicable",
-                    f"{NOT_TESTED}{name} has no sample amount: add a monetary sample",
-                )
+                if required or name in general or excessive:
+                    yield name, partial(_control, provider, request, checks, excessive)
+            if name in amounts and not any(r.amount for r, _, _ in samples):
+                yield name, partial(_missing_amount, name)
+
+
+def _missing_amount(name: str) -> str:
+    raise NotApplicable(f"{NOT_TESTED}{name} has no sample amount: add a monetary sample")
+
+
+def adapter_plan(spec: AppSpec) -> frozenset[CheckKey]:
+    """Prepare every probe using stand-ins before any provider or handler runs."""
+    cases = [c for c in _cases(spec) if not _start(c)]
+    planned = Counter((check, sample.capability) for sample in spec.samples
+                      for check in ("CW-ADP-01", "CW-ADP-03", "CW-ADP-04"))
+    if cases:
+        planned.update(("CW-ADP-02", name) for name, _ in _probes(spec, cases))
+        if not any(p.names for p in spec.fact_providers):
+            planned["CW-ADP-02", spec.name] += 1
+        offered = {c.id for c in _allowed(spec, cases[0].baseline.bench.platform.registry.all())}
+        for words in spec.statements:
+            if words.deliver is not None and f"say.{words.id}" in offered:
+                planned["CW-ADP-01", f"say.{words.id}"] += 1
+    return frozenset(CheckKey("adapters", check, name, str(index))
+                     for (check, name), count in planned.items() for index in range(count))
 
 
 def check_adapters(spec: AppSpec) -> list[CheckResult]:
+    numbers: Counter[tuple[str, str | None]] = Counter()
+    rows = []
+    for row in _execute(spec):
+        key = row.check_id, row.capability
+        rows.append(replace(row, case_id=str(numbers[key])))
+        numbers[key] += 1
+    return rows
+
+
+def _execute(spec: AppSpec) -> list[CheckResult]:
     """Every sample, including additional examples of the same capability."""
     results = []
     cases = []
@@ -282,13 +367,31 @@ def check_adapters(spec: AppSpec) -> list[CheckResult]:
                 ))
         return results
     # A handler may use up a balance that another sample needs as a control.
-    facts = list(_facts(spec, cases))
-    for case in cases:
+    facts = [_result("CW-ADP-02", name, probe) for name, probe in _probes(spec, cases)]
+    swaps = [_result("CW-ADP-03", c.capability.id, _Real(c).other_person) for c in cases]
+    sources: dict[str | None, _Real] = {}
+    for case, swap in zip(cases, swaps, strict=True):
         name = case.capability.id
         real = _Real(case)
         results.append(_result("CW-ADP-01", name, real.ordinary))
+        if results[-1].status == "pass":
+            sources.setdefault(name, real)
+            sources.setdefault(None, real)
+        elif swap.status == "pass":
+            swap = replace(swap, status="not_applicable",
+                           detail=f"{NOT_TESTED}ordinary request failed: give a working sample")
         results.append(_result("CW-ADP-04", name, real.open_outputs))
-        results.append(_result("CW-ADP-03", name, _Real(case).other_person))
+        results.append(swap)
+    offered = {cap.id for cap in _allowed(spec, cases[0].baseline.bench.platform.registry.all())}
+    for words in spec.statements:
+        name = f"say.{words.id}"
+        if name not in offered:
+            continue
+        if words.deliver is not None and (sender := sources.get(words.about)):
+            results.append(_result("CW-ADP-01", name, partial(sender.deliver, words)))
+        elif words.deliver is not None:
+            results.append(CheckResult("CW-ADP-01", _TITLES["CW-ADP-01"], name,
+                                       "not_applicable", f"{NOT_TESTED}no source for delivery"))
     results.extend(facts or [
         CheckResult("CW-ADP-02", _TITLES["CW-ADP-02"], spec.name,
                     "not_applicable", "no declared facts")

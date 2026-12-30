@@ -12,7 +12,6 @@ from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import ConfigurationError, ValidationFailed
 from causeway.registry import (
-    OPEN,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
@@ -91,7 +90,7 @@ def test_undo() -> None:
     original = write(bindings=ArgumentBindings(subject="order_id"))
     for undo, remedy in [
         (write(id="undo", touches=Touches.NOTHING, compensation_capability=None), "name a write"),
-        (write(id="undo", compensation_capability="change"), "bind a resource or items"),
+        (write(id="undo", compensation_capability="change"), "bind a resource"),
     ]:
         with pytest.raises(ConfigurationError, match=remedy):
             CapabilityRegistry([original, undo]).freeze()
@@ -135,38 +134,12 @@ def test_each_kind_asks_a_person() -> None:
     assert replace(message, arguments=(ID, note)).asks_a_person
 
 
-@pytest.mark.parametrize("name", ["say.notice", "memory.keep"])
+@pytest.mark.parametrize(
+    "name", ["say.notice", "memory.keep", "memory.forget", "memory_keep", "memory_forget"]
+)
 def test_only_the_framework_can_use_reserved_names(name: str) -> None:
     with pytest.raises(ConfigurationError, match="reserved: choose another id"):
         write(id=name)
-
-
-def test_lists() -> None:
-    ids = replace(ID, type=ArgumentType.STRING_LIST)
-    options = dict(arguments=(ids,), bindings=ArgumentBindings(items="order_id"),
-                   max_items=2, reconciler=lambda *_: None)
-    for change, remedy in [
-        (dict(arguments=(ID,)), "required STRING_LIST with a pattern"),
-        (dict(arguments=(replace(ids, required=False),)), "required STRING_LIST with a pattern"),
-        (dict(arguments=(replace(ids, pattern=None),)), "required STRING_LIST with a pattern"),
-        (dict(max_items=None), "set max_items"),
-        (dict(max_items=0), "set max_items"),
-        (dict(reconciler=None), "supply a reconciler"),
-        (dict(outputs=(OutputSpec("count", OPEN),)), "remove the outputs"),
-        (dict(touches=Touches.NOTHING), "bind items on a write"),
-        (dict(bindings=replace(PAY, items="order_id")), "pay each one as its own action"),
-    ]:
-        with pytest.raises(ConfigurationError, match=remedy):
-            write(**(options | change))
-    cap = write(**options)
-    given = {"order_id": ["O-3", "O-1"]}
-    assert cap.normalise(given) == cap.as_written(given) == given
-    for values, reason in [(["O-1", "O-1"], "duplicate_item"),
-                           (["O-1", " O-1"], "validation_failed"),
-                           (["O-1", "O-2", "O-3"], "too_many_items")]:
-        with pytest.raises(ValidationFailed) as caught:
-            cap.normalise({"order_id": values})
-        assert caught.value.reason_code == reason
 
 
 def test_compiled_is_private() -> None:
@@ -188,17 +161,6 @@ def test_unbound_money_in_a_read() -> None:
     assert write(touches=Touches.NOTHING, arguments=(number,))
     with pytest.raises(ConfigurationError, match="looks like money: bind the amount"):
         write(arguments=(replace(number, minimum=0, maximum=10),))
-
-
-def test_a_repeat_with_an_extra_item_cannot_match_the_approval() -> None:
-    cap = write(
-        arguments=(replace(ID, type=ArgumentType.STRING_LIST),),
-        bindings=ArgumentBindings(items="order_id"), max_items=2, reconciler=lambda *_: None,
-    )
-    first = {"order_id": ["O-1", "O-2"]}
-    repeated = {"order_id": ["O-2", "O-1", "O-2"]}
-    assert cap.as_written(first) != cap.as_written(repeated)
-    assert cap.as_written({"order_id": ["[id:b]", "[id:a]"]})["order_id"] == ["[id:b]", "[id:a]"]
 
 
 @pytest.mark.parametrize("resource", [True, False])
@@ -247,24 +209,13 @@ def test_one_day_is_too_short() -> None:
         money(limits=(replace(TOTAL, window=timedelta(days=1)),))
 
 
-def test_one_item() -> None:
-    cap = write(
-        arguments=(replace(ID, type=ArgumentType.STRING_LIST),),
-        bindings=ArgumentBindings(items="order_id"), max_items=1, reconciler=lambda *_: None,
-    )
-    assert cap.normalise({"order_id": ["O-1"]}) == {"order_id": ["O-1"]}
-
-
 def test_unknown_effect_is_not_a_read() -> None:
     with pytest.raises(ConfigurationError) as caught:
         Capability(
             id="orders", version="1", domain="orders", owner="team", summary="Change orders",
-            arguments=(replace(ID, type=ArgumentType.STRING_LIST),),
-            bindings=ArgumentBindings(items="order_id"),
+            arguments=(ID,), bindings=ArgumentBindings(resource="order_id"),
         )
     assert "say what it touches" in str(caught.value)
-    assert "set max_items" in str(caught.value)
-    assert "a read cannot run a list" not in str(caught.value)
 
 
 @pytest.mark.parametrize("kind", [ArgumentType.INTEGER, ArgumentType.DECIMAL])
@@ -387,3 +338,126 @@ def test_resolving_the_resource_cannot_undo_a_message() -> None:
         irreversible=True, compensation_capability=None,
     )
     assert "cannot be undone" in built_in_reasons(message, LabelScheme(), ())[0]
+
+
+def _pair(code: str) -> int:
+    from guard_kit import REFUND, Desk, MemoryStore, ToolLibrary, tool_capabilities
+
+    library = ToolLibrary()
+    pay = next(c for c in tool_capabilities(library) if c.id == "refund_deposit")
+
+    def change(cap: Capability) -> Capability:
+        if cap.id not in ("refund_deposit", "sell_tool"):
+            return cap
+        unit = "EUR" if cap.id == pay.id else code
+        return replace(pay, id=cap.id, bindings=replace(pay.bindings, fixed_currency=unit),
+                       limits=(replace(TOTAL, max_amount=Decimal(60)),))
+
+    with MemoryStore() as store:
+        desk = Desk(store, library, change=change)
+        for name in ("refund_deposit", "sell_tool"):
+            _, pause = desk.approved(name, REFUND, key=name)
+            desk.resume(pause)
+        return len(library.landed)
+
+
+def test_shared_currency_limit() -> None:
+    from causeway.errors import PolicyDenied
+
+    with pytest.raises(PolicyDenied, match="limit_reached"):
+        _pair("eur")
+
+
+def test_separate_currencies() -> None:
+    assert _pair("USD") == 2
+
+
+def _chosen(unit: str) -> str:
+    code = ArgumentSpec("code", ArgumentType.ENUM, "Currency", choices=(unit,))
+    cap = money(arguments=(ID, AMOUNT, code),
+                bindings=replace(PAY, fixed_currency=None, currency="code"))
+    given = {"amount": 1, "order_id": "O-1", "code": unit}
+    result = cap.normalise(given)
+    assert result["code"] == unit
+    return cap.as_written(given)["code"]
+
+
+def test_dynamic_currency() -> None:
+    assert _chosen("eur") == "EUR"
+
+
+def test_private_currency() -> None:
+    assert _chosen("pts") == "pts"
+    assert _chosen("PTS") == "PTS"
+
+
+async def _async_check(data: Any) -> None:
+    raise ValidationFailed("not a working day")
+
+
+def test_async_validator() -> None:
+    class Async:
+        async def __call__(self, data: Any) -> None:
+            await _async_check(data)
+
+    for validator in (_async_check, Async()):
+        with pytest.raises(ConfigurationError, match=r"semantic_validators.*synchronous"):
+            write(semantic_validators=(validator,))
+
+
+def test_sync_validator() -> None:
+    seen = []
+    cap = write(semantic_validators=(seen.append,))
+    given = {"order_id": "O-1"}
+    assert cap.normalise(given) == given
+    assert seen == [given]
+
+
+def test_hidden_coroutine() -> None:
+    class Later:
+        def __await__(self):
+            yield
+
+    cap = write(semantic_validators=(lambda _: Later(),))
+    with pytest.raises(ConfigurationError, match=r"validator.*returned an awaitable"):
+        cap.normalise({"order_id": "O-1"})
+
+
+def test_fixed_currency() -> None:
+    assert ArgumentBindings(fixed_currency="eur").fixed_currency == "EUR"
+
+
+def test_lazy_validator() -> None:
+    def deferred(_):
+        yield False
+
+    async def delayed(_):
+        yield False
+
+    for check in (deferred, delayed, lambda _: False):
+        with pytest.raises(ConfigurationError, match="validator"):
+            write(semantic_validators=(check,)).normalise({"order_id": "O-1"})
+
+
+def test_address_switch() -> None:
+    with pytest.raises(ConfigurationError, match="holds_address"):
+        write(arguments=(replace(ID, holds_address="false"),))
+
+
+def test_typed_floor() -> None:
+    with pytest.raises(ConfigurationError, match="required_auth_strength"):
+        write(required_auth_strength=False)
+    with pytest.raises(ConfigurationError, match="risk_tier"):
+        write(risk_tier=2)
+
+
+def test_unused_menu() -> None:
+    for kind in (ArgumentType.BOOLEAN, ArgumentType.INTEGER):
+        flag = ArgumentSpec("flag", kind, "Number", choices=("yes",))
+        with pytest.raises(ConfigurationError, match="choices"):
+            write(arguments=(flag,))
+
+
+def test_empty_lookup_name() -> None:
+    with pytest.raises(ConfigurationError, match="resolves"):
+        write(arguments=(replace(ID, resolves=""),))

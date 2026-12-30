@@ -72,6 +72,10 @@ class EvidenceEvent:
     """Digest of the protected payload plus a random salt kept beside it. Without the
     salt, a short value such as a PIN could be guessed back from its digest."""
 
+    run_rows: dict[str, str] = field(default_factory=dict)
+    action_rows: dict[str, str] = field(default_factory=dict)
+    """Keyed digests of the action rows written with this event, including a disposal batch."""
+
     @property
     def event_hash(self) -> str:
         """The digest of this event's contents, including its predecessor."""
@@ -91,5 +95,7 @@ class EvidenceEvent:
                 "retention_class": self.retention_class,
                 "protected_ref": self.protected_ref,
                 "protected_digest": self.protected_digest,
+                "run_rows": self.run_rows,
+                "action_rows": self.action_rows,
             }
         )

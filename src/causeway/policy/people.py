@@ -37,9 +37,7 @@ def built_in_reasons(
         waiver and moment < waiver.ends_at
         for waiver in (pack.waiver_for(capability) for pack in packs)
     ):
-        if capability.unresolved_items:
-            found.append(f"{capability.bindings.items} has no resolves fact for each item")
-        elif capability.irreversible:
+        if capability.irreversible:
             found.append(f"it cannot be undone and is {tier.label}")
         elif capability.unchecked_resource:
             found.append(f"{capability.bindings.resource} is unchecked: name a fact with resolves=")

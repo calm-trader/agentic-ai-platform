@@ -1,0 +1,83 @@
+never = "The same declaration must not get another meaning through a document, a worker setting or a fallback link."
+harm = "A team could lose a reviewed request, ship an unreadable pack or rely on an unavailable backup."
+strength = 2
+why_not_stronger = "Python passes these declarations and installed source files to the builder at run time."
+attacked = "Independent policy reviewer found two client descriptor failures and a retired-pair regression. Recheck passed."
+ways_in = "does not apply: these decisions precede any action and are shared by all callers"
+outside = "does not apply: local Python settings and declarations have no remote sender"
+
+[honest]
+"Both ends of the amount range" = "tests/test_rules_boundaries.py::test_round_trip"
+"Another live card" = "tests/test_rules_boundaries.py::test_live"
+"A named callback" = "tests/test_code_digest.py::test_same_binding"
+
+[later]
+repeated = "tests/test_rules_boundaries.py::test_round_trip"
+restarted = "tests/test_rules_boundaries.py::test_workers"
+stopped_half_way = "does not apply: the declaration check writes nothing to the store"
+waits_for_a_person = "tests/test_code_digest.py::test_selected_handler"
+two_releases = "tests/test_code_digest.py::test_stale_code"
+disposed = "does not apply: no new stored values"
+
+[silence]
+missing = "tests/test_model_gateway.py::test_unknown_residency"
+unknown = "tests/test_code_digest.py::test_no_file_no_approval"
+part = "tests/test_rules_boundaries.py::test_retired"
+
+[same]
+"How large is the amount" = "causeway.strict:fits_decimal"
+"Which function did the app select" = "causeway.registry.code:_Sources._callback"
+"Can a card substitute" = "causeway.registry.models:ModelCard._fallback_problem"
+
+[settings]
+left_out = "tests/test_rules_boundaries.py::test_region"
+cannot_work = "tests/test_rules_boundaries.py::test_python_limit"
+
+[[guard]]
+file = "src/causeway/strict.py"
+line = "value.adjusted() < MAX_DECIMAL_PLACES"
+without = "value.adjusted() <= MAX_DECIMAL_PLACES"
+red = ["tests/test_rules_boundaries.py::test_document_limit"]
+green = ["tests/test_rules_boundaries.py::test_round_trip"]
+
+[[guard]]
+file = "src/causeway/policy/pack.py"
+line = 'strict.amount(self.amount_over, f"{owner}.amount_over")'
+without = "pass"
+red = ["tests/test_rules_boundaries.py::test_python_limit"]
+green = ["tests/test_rules_boundaries.py::test_round_trip"]
+
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = 'if code.co_name == "<lambda>" and line in _shared_lambdas(Path(code.co_filename)):'
+without = "if True:"
+red = ["tests/test_rules_boundaries.py::test_workers"]
+green = ["tests/test_code_digest.py::test_same_line"]
+
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = "if column is None:"
+without = "if False:"
+red = ["tests/test_rules_boundaries.py::test_ambiguous"]
+green = ["tests/test_code_digest.py::test_same_line"]
+
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = "if isinstance(callback, (FunctionType, MethodType, BuiltinFunctionType, type))"
+without = 'if hasattr(callback, "__qualname__")'
+red = ["tests/test_rules_boundaries.py::test_proxy"]
+green = ["tests/test_code_digest.py::test_same_binding"]
+
+[[guard]]
+file = "src/causeway/registry/models.py"
+line = "if self.retired:\n            return \"retired fallback: remove or replace the link\""
+without = "if False:\n            return 'retired'"
+red = ["tests/test_rules_boundaries.py::test_retired"]
+green = ["tests/test_rules_boundaries.py::test_live"]
+
+[[guard]]
+file = "src/causeway/registry/models.py"
+line = 'if self.residency.strip().casefold() == "unspecified" or self.residency != other.residency:'
+without = 'if self.residency != other.residency:'
+red = ["tests/test_model_gateway.py::test_unknown_residency", "tests/test_rules_boundaries.py::test_region"]
+green = ["tests/test_rules_boundaries.py::test_live"]

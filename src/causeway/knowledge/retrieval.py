@@ -16,12 +16,15 @@ Everything retrieved is untrusted input. A document is data, never policy.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
+from .. import strict
+from ..canonical import CanonicalEncodingError, utc
 from ..contracts.delegation import Delegation, SignedDelegation
 from ..contracts.evidence import EventDomain
 from ..contracts.identity import DataClass, Principal, same_subject
@@ -35,8 +38,9 @@ from ..protect.detect import format_problem, one_break
 from ..protect.vault import WITHHELD, Path, TokenVault
 from ..registry.models import ModelCard
 from ..required import UNSET, missing
-from .access import EnvelopeCheck, class_within, mark_subject_read, open_envelope
+from .access import EnvelopeCheck, class_within, open_envelope
 
+PageRule = Callable[[SignedDelegation, datetime], bool]
 SHARED = "*"
 """The tenant of reference material every tenant may read."""
 
@@ -70,12 +74,34 @@ class Chunk:
     any purpose, which is not allowed for a labelled chunk."""
 
     reviewed_until: date | None = None
+    read_via: str | None = None
+    """The registered read that covers this entire page about a person."""
 
     def __post_init__(self) -> None:
         if not isinstance(self.tenant, str) or not self.tenant.strip():
             raise missing(
                 f"chunk {self.id!r}", "say whose document this is: tenant='...', or tenant=SHARED"
             )
+        for field_name, values in (("entitlements", self.entitlements), ("tags", self.tags),
+                                   ("purposes", self.purposes)):
+            strict.members(values, f"chunk.{field_name}", strict.text, kind=frozenset, empty=True)
+        for name, part in (("source_id", self.source_id), ("source_version", self.source_version),
+                           ("id", self.id)):
+            strict.text(part, f"chunk.{name}")
+            if "@" in part or "#" in part:
+                raise ConfigurationError(f"chunk.{name}: reserved separator: leave out @ and #")
+        strict.text(self.owner, "chunk.owner")
+        strict.optional_text(self.text, "chunk.text")  # a blank page is a page
+        for name in ("subject", "resource", "label", "read_via"):
+            strict.optional(strict.text)(getattr(self, name), f"chunk.{name}")
+        if not isinstance(self.classification, DataClass):
+            raise ConfigurationError("chunk.classification: invalid class: use a DataClass")
+        try:
+            object.__setattr__(self, "updated_at", utc(self.updated_at))
+        except CanonicalEncodingError as exc:
+            raise ConfigurationError(
+                "chunk.updated_at: invalid time: give an aware datetime"
+            ) from exc
         if self.reviewed_until is not None and type(self.reviewed_until) is not date:
             raise ConfigurationError(
                 f"chunk {self.id!r}: invalid date: write reviewed_until=date(year, month, day)"
@@ -96,7 +122,7 @@ class RetrievalResult:
     query: str = field(repr=False)
     chunks: tuple[Chunk, ...]
     withheld: int | None
-    """How many of the tenant's own chunks this run may not see, or ``None`` when the
+    """How many impersonal tenant pages this run may not see, or ``None`` when the
     deployment does not say. It does not depend on the query. If it did, asking about
     one word at a time would reveal what the hidden documents contain."""
     purpose: str
@@ -175,6 +201,7 @@ class RetrievalGateway:
         labels: LabelScheme | None = None,
         purposes: PurposeRegistry | None = None,
         check: EnvelopeCheck | None = None,
+        page_rule: Callable[[str, str, str | None], PageRule] | None = None,
         report_withheld: bool = True,
         store: Store | None = None,
         tag: Callable[[str, str], str] | None = None,
@@ -185,10 +212,12 @@ class RetrievalGateway:
         self._labels = labels or LabelScheme()
         self._purposes = purposes
         self._check = check
-        self._report_withheld = report_withheld
+        self._report_withheld = strict.boolean(report_withheld, "report_withheld")
         self._store = store
         self._tag = tag
         self._authorize = authorize
+        self._rule = page_rule
+        self._reads: dict[str, dict[str, PageRule]] = {}
         self._chunks: list[Chunk] = []
         self._pages: dict[str, dict[str, Chunk]] = {}
         self._lock = Lock()
@@ -222,6 +251,15 @@ class RetrievalGateway:
         problems += filter(None, map(format_problem, (text, chunk.citation())))
         if problems:
             raise ConfigurationError(f"chunk {chunk.id!r}: " + "; ".join(problems))
+        rule = None
+        if chunk.subject is not None:
+            if self._rule is None or chunk.read_via is None:
+                raise ConfigurationError(
+                    "chunk.subject: no read policy: set read_via to a registered subject read"
+                )
+            rule = self._rule(chunk.read_via, chunk.subject, chunk.label)
+        elif chunk.read_via is not None:
+            raise ConfigurationError("chunk.read_via: missing subject: name the person")
         citation = chunk.citation()
         with self._lock:
             pages = self._pages.setdefault(citation, {})
@@ -231,6 +269,8 @@ class RetrievalGateway:
                     "give each page a different id or source_version and use "
                     "retrieval.withdraw to retire an old page"
                 )
+            if rule is not None and chunk.read_via is not None:
+                self._reads.setdefault(chunk.tenant, {})[chunk.read_via] = rule
             pages[chunk.tenant] = chunk
             self._chunks.append(chunk)
 
@@ -268,30 +308,36 @@ class RetrievalGateway:
         }
 
     def reviewed(self, citation: str, *, tenant: str, purpose: str, now: datetime) -> str:
+        return self.reviewed_page(citation, tenant=tenant, purpose=purpose, now=now).text
+
+    def _current(self, chunk: Chunk, tenant: str, withdrawn: set[str]) -> bool:
+        return (not withdrawn or not self._tag
+                or events.page_tag(self._tag, tenant, chunk.citation()) not in withdrawn)
+
+    def reviewed_page(self, citation: str, *, tenant: str, purpose: str, now: datetime) -> Chunk:
         """A reply channel has no clearance. Quote public reference material only."""
         pages = self._pages.get(citation, {})
         page = pages.get(tenant) or pages.get(SHARED)
-        if page is None:
+        if page is None or page.subject is not None:
             raise PolicyDenied(
                 "quotation: no such source: cite a page returned by run.retrieve",
                 reason_code="no_such_source",
             )
         if (
             page.reviewed_until is not None
-            and (not self._tag or events.page_tag(self._tag, tenant, citation)
-                 not in self._withdrawn(tenant))
+            and self._current(page, tenant, self._withdrawn(tenant))
             and page.reviewed_until >= now.astimezone(UTC).date()
             and page.classification is DataClass.PUBLIC and page.label is None
-            and page.subject is None and page.resource is None and not page.entitlements
+            and page.resource is None and not page.entitlements
             and (not page.purposes or any(self._covers(p, purpose) for p in page.purposes))
         ):
-            return page.text
+            return page
         raise PolicyDenied(
             "quotation: no current public review: cite one public page with reviewed_until set",
             reason_code="source_not_reviewed",
         )
 
-    def _query(
+    def _prepare(
         self,
         text: str,
         *,
@@ -300,18 +346,16 @@ class RetrievalGateway:
         limit: int = 5,
         now: datetime | None = None,
         reader: ModelCard | None = None,
-        _charge: Callable[[int], None] | None = None,
+        declared: frozenset[str] | None = None,
     ) -> RetrievalResult:
-        """Search the chunks this run may see. For ``run.retrieve``, which marks the run,
-        counts the pages, asks the stop switches and records the read.
-
-        Tenant, person, purpose, subject and scope come from ``delegation``, never from
-        the caller. ``allowed_labels`` adds labelled chunks, for a capability that was
-        authorized to read them; the default finds none. ``reader`` is the model that gets
-        the text, and leaves out every class that its card does not allow.
-        """
-        if limit < 1:
-            raise ContractViolation("a query needs a limit of at least one")
+        """Select candidate pages for trusted code. No charge, marks or delivery yet."""
+        try:
+            limit = strict.integer(1)(limit, "limit")
+        except ConfigurationError:
+            raise ContractViolation("limit: invalid count: use a positive integer") from None
+        terms = set(re.findall(r"[^\W_]+", _search_text(text)))
+        if not terms:
+            raise ContractViolation("query: no words: include a letter or number")
         for label in allowed_labels:
             self._labels.get(label)
         moment = now or datetime.now(UTC)
@@ -322,40 +366,59 @@ class RetrievalGateway:
         visible: list[Chunk] = []
         withheld = 0
         withdrawn = self._withdrawn(body.tenant)
-        for chunk in self._chunks:
+        # Ask once per source for the signed subject, even on a miss. Neither the
+        # number of pages nor their order determines which facts we ask for.
+        with self._lock:
+            rules = sorted(self._reads.get(body.tenant, {}).items())
+            chunks_here = tuple(self._chunks)
+        permitted = {name for name, rule in rules
+                     if (declared is None or name in declared) and rule(delegation, moment)}
+        for chunk in chunks_here:
+            if chunk.subject is not None and chunk.read_via not in permitted:
+                continue
             # Another tenant's chunk is not "withheld". It does not exist for this run.
             if chunk.tenant not in (SHARED, body.tenant):
                 continue
-            if withdrawn and self._tag and events.page_tag(
-                self._tag, body.tenant, chunk.citation()
-            ) in withdrawn:
+            if not self._current(chunk, body.tenant, withdrawn):
                 continue
-            if self._permitted(chunk, body, allowed_labels) and _may_read(reader, chunk):
+            if self._permitted(chunk, body, allowed_labels) and self._may_read(reader, chunk):
                 visible.append(chunk)
             elif self._countable(chunk):
                 withheld += 1
 
-        terms = {word for word in text.lower().split() if len(word) > 3}
         scored = [
-            (sum(1 for term in terms if term in chunk.text.lower()), chunk) for chunk in visible
+            (sum(term in folded for term in terms), chunk)
+            for chunk in visible if (folded := _search_text(chunk.text))
         ]
         matched = sorted(
             (pair for pair in scored if pair[0]), key=lambda pair: (-pair[0], pair[1].id)
         )
         chunks = tuple(chunk for _, chunk in matched[:limit])
-        # A search refused by the budget hands out nothing and marks nothing.
-        if _charge is not None:
-            _charge(len(chunks))
-        if self._store is not None and any(
-            c.subject is not None or c.resource is not None for c in chunks
-        ):
-            mark_subject_read(self._store, body.run_id)
         return RetrievalResult(
             query=text,
             chunks=chunks,
             withheld=withheld if self._report_withheld else None,
             purpose=body.purpose,
             retrieved_at=moment,
+        )
+
+    def _independent(self, chunk: Chunk) -> bool:
+        """Only a label's own minimum is already covered by its clearance."""
+        return (chunk.label is None
+                or chunk.classification != self._labels.get(chunk.label).min_class)
+
+    def _read_class(self, chunks: Iterable[Chunk]) -> DataClass:
+        return max((c.classification for c in chunks if self._independent(c)),
+                   key=lambda level: level.rank, default=DataClass.PUBLIC)
+
+    def _may_read(self, reader: ModelCard | None, chunk: Chunk) -> bool:
+        if reader is None:
+            return True
+        labels = (frozenset({chunk.label}) if chunk.label and not self._independent(chunk)
+                  else frozenset[str]())
+        return reader.allows_class(chunk.classification, labels) or (
+            chunk.classification is DataClass.PUBLIC
+            and reader.allows_class(DataClass.INTERNAL, labels)
         )
 
     def _permitted(
@@ -396,19 +459,12 @@ class RetrievalGateway:
 
     def _countable(self, chunk: Chunk) -> bool:
         """Only this tenant's own chunks, and none whose existence is the secret."""
-        if chunk.tenant == SHARED:
+        if chunk.tenant == SHARED or chunk.subject is not None:
             return False
         return (
             chunk.label is None or self._labels.get(chunk.label).fallback is not Fallback.WITHHOLD
         )
 
 
-def _may_read(reader: ModelCard | None, chunk: Chunk) -> bool:
-    """Whether the model's card allows the class. What is public may go wherever internal
-    material may."""
-    if reader is None:
-        return True
-    labels = frozenset({chunk.label}) if chunk.label is not None else frozenset[str]()
-    return reader.allows_class(chunk.classification, labels) or (
-        chunk.classification is DataClass.PUBLIC and reader.allows_class(DataClass.INTERNAL, labels)
-    )
+def _search_text(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()

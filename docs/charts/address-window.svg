@@ -1,21 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="924" viewBox="0 0 720 924" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
 <title>When does a payment need a fresh decision?</title>
-<desc>Within 72 hours a matching change or possible restoration needs an independent reviewer. A later item start makes an earlier packet stale. The store checks at start.</desc>
+<desc>Within 72 hours a matching change or possible restoration needs an independent reviewer. A new matching change can make an earlier packet stale.</desc>
 <rect x="1" y="1" width="718" height="922" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
-<path d="M28 227h262.44" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M429.56 227h262.44" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M28 536h261.037" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M430.963 536h261.037" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 246h262.44" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M429.56 246h262.44" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 555h261.037" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M430.963 555h261.037" stroke="#cfccc3" stroke-width="1.2"/>
 <path d="M105 122V859" stroke="#cfccc3" stroke-width="2"/>
 <path d="M275 122V859" stroke="#cfccc3" stroke-width="2"/>
 <path d="M445 122V859" stroke="#cfccc3" stroke-width="2"/>
 <path d="M615 122V859" stroke="#cfccc3" stroke-width="2"/>
 <path d="M28 875h664" stroke="#cfccc3" stroke-width="1.2"/>
-<path data-arrow="1" d="M615.0 194.0L452.0 194.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,194.0 455.0,198.5 455.0,189.5" fill="#1f2328"/>
-<path data-arrow="1" d="M275.0 273.0L438.0 273.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,273.0 435.0,268.5 435.0,277.5" fill="#1f2328"/>
-<path data-arrow="1" d="M445.0 337.0L282.0 337.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,337.0 285.0,341.5 285.0,332.5" fill="#1f2328"/>
-<path data-arrow="1" d="M275.0 439.0L112.0 439.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="105.0,439.0 115.0,443.5 115.0,434.5" fill="#1f2328"/>
-<path data-arrow="1" d="M105.0 503.0L268.0 503.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,503.0 265.0,498.5 265.0,507.5" fill="#1f2328"/>
+<path data-arrow="1" d="M615.0 213.0L452.0 213.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,213.0 455.0,217.5 455.0,208.5" fill="#1f2328"/>
+<path data-arrow="1" d="M275.0 292.0L438.0 292.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,292.0 435.0,287.5 435.0,296.5" fill="#1f2328"/>
+<path data-arrow="1" d="M445.0 356.0L282.0 356.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,356.0 285.0,360.5 285.0,351.5" fill="#1f2328"/>
+<path data-arrow="1" d="M275.0 458.0L112.0 458.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="105.0,458.0 115.0,462.5 115.0,453.5" fill="#1f2328"/>
+<path data-arrow="1" d="M105.0 522.0L268.0 522.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,522.0 265.0,517.5 265.0,526.5" fill="#1f2328"/>
 <path data-arrow="1" d="M615.0 620.0L452.0 620.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,620.0 455.0,624.5 455.0,615.5" fill="#1f2328"/>
 <path data-arrow="1" d="M275.0 684.0L438.0 684.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="445.0,684.0 435.0,679.5 435.0,688.5" fill="#1f2328"/>
 <path data-arrow="1" d="M445.0 767.0L282.0 767.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="275.0,767.0 285.0,771.5 285.0,762.5" fill="#1f2328"/>
@@ -27,23 +27,23 @@
 <g data-shape="366,68,158,54" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M366 76v38a79 8 0 0 0 158 0v-38a79 8 0 0 0 -158 0a79 8 0 0 0 158 0"/></g>
 <text x="445" y="108.28" font-size="16" fill="#1f2328" data-in="366,68,158,54" font-weight="650" text-anchor="middle">Action store</text>
 <g data-shape="536,68,158,54" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="536" y="68" width="158" height="54" rx="4"/><rect x="536" y="68" width="7" height="54" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="615" y="100.28" font-size="16" fill="#1f2328" data-in="536,68,158,54" font-weight="650" text-anchor="middle">List guard</text>
-<text x="530" y="164" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Start a list that could</text>
-<text x="530" y="183" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">restore an address</text>
-<text x="360" y="232" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">Under 72 hours</text>
-<text x="360" y="262" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Find matching parties</text>
-<text x="360" y="307" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Return the warning</text>
-<text x="360" y="326" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">and latest item start</text>
-<text x="190" y="371" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Show the warning.</text>
-<text x="190" y="390" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Exclude the requester</text>
-<text x="190" y="409" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">and approvers of the</text>
-<text x="190" y="428" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">change.</text>
-<text x="190" y="473" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Independent reviewer</text>
-<text x="190" y="492" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">approves this packet</text>
-<text x="360" y="541" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">Before payment</text>
-<text x="530" y="571" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Start another</text>
-<text x="530" y="590" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">item. Restart the</text>
-<text x="530" y="609" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">warning clock.</text>
+<text x="615" y="100.28" font-size="16" fill="#1f2328" data-in="536,68,158,54" font-weight="650" text-anchor="middle">Change guard</text>
+<text x="530" y="164" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Start a change</text>
+<text x="530" y="183" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">that could restore</text>
+<text x="530" y="202" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">an address</text>
+<text x="360" y="251" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">Under 72 hours</text>
+<text x="360" y="281" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Find matching parties</text>
+<text x="360" y="326" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Return the warning</text>
+<text x="360" y="345" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">and the start time</text>
+<text x="190" y="390" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Show the warning.</text>
+<text x="190" y="409" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Exclude the requester</text>
+<text x="190" y="428" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">and approvers of the</text>
+<text x="190" y="447" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">change.</text>
+<text x="190" y="492" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Independent reviewer</text>
+<text x="190" y="511" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">approves this packet</text>
+<text x="360" y="560" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">Before payment</text>
+<text x="530" y="590" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Start a new</text>
+<text x="530" y="609" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">matching change.</text>
 <text x="360" y="654" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Try to start</text>
 <text x="360" y="673" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">the payment</text>
 <text x="360" y="718" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">The packet</text>

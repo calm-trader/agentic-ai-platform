@@ -19,7 +19,7 @@ example describes the production setting. The starter runs locally.
 | Registration | [V1](#v1-say-what-a-tool-touches). Understate payment risk | Reject the declaration |
 | Startup | [V8](#v8-check-the-production-build). Supply proof for different source files | Refuse production startup |
 | Before a call | [V5](#v5-one-approval-for-one-build). Reuse a vote on another build | Stop before the handler runs |
-| After a call | [V6](#v6-check-the-result-and-stop-between-items). Report a write to the wrong record | Mark the effect unverified |
+| After a call | [V6](#v6-check-the-result). Report a write to the wrong record | Mark the effect unverified |
 | Code review | [V4](#v4-words-to-a-person-are-an-effect). Display a raw reply | Lint can flag some paths |
 
 These controls apply to actions that go through the guard. The examples below
@@ -103,8 +103,7 @@ action. Confirmation cannot charge the amount again.
 
 **At startup and on a call.** Slots must fit the source and outcome.
 The guard checks the cited record against the run’s limits. A claim that a
-payment succeeded needs a verified receipt. The proposed list has a length
-even while waiting. Only the result tells how many passed their checks.
+payment succeeded needs a verified receipt.
 A [later undo](states.md#what-an-undo-changes) can prevent a new confirmation.
 
 A quotation needs a current public source. A missing citation and another
@@ -137,7 +136,7 @@ calling the handler.
 source roots for dynamic imports. A setting, callback value or remote
 service can change under the [same build](approvals.md).
 
-## V6. Check the result and stop between items
+## V6. Check the result
 
 [KF-25](../known-failures.md#stopped-before-the-harm) describes possible exposure across
 organisations, with no sign anyone viewed the data. In [KF-29](../known-failures.md#stopped-before-the-harm)
@@ -149,10 +148,6 @@ enforce the credential's actual rights. A read reporting the wrong subject or te
 release. A [mismatched write](../../tests/test_guard_results.py) can already
 have landed. Enforce ownership in the receiving system.
 
-For a declared [list](lists.md), the guard checks for a stop between items. The guard rejects duplicates,
-including ids the [party comparison](contracts.md#which-spelling-counts)
-groups by case or leading zeros. Check each item with
-a `resolves` fact or have a person review the ordered list.
 
 **During recovery.** Confirming delivery cannot erase a failed check.
 The key stays held and the amount still counts inside the window.
@@ -160,7 +155,7 @@ For a single payment, confirmed delivery can clear the block on another
 payment within limits even while the original step needs [settlement](states.md#getting-out-of-unknown).
 
 **Limit.** A chat message does not set a stop switch. A switch cannot
-recall an item in flight. A mistaken lookup that reports no effect can
+recall a call in flight. A mistaken lookup that reports no effect can
 free a key.
 
 ## V7. What was read limits what can leave
@@ -174,8 +169,8 @@ It includes [recent marks from related runs](../../src/causeway/protect/egress.p
 It checks recognised links against allowed destinations and looks for
 credentials in ids as well as prose.
 
-An internal task note can use the task writer. A lasting note must use
-the [guarded memory path](../../tests/test_memory_plane.py).
+[Working notes](knowledge.md#choose-who-can-recall-a-note) end with the run.
+Keep information needed later on the record it belongs to, through its own capability.
 
 **Limit.** Reviewers can miss [possible links or hidden formatting](data.md).
 A handler can send an internal search outside. A destination can have
@@ -205,7 +200,7 @@ approval. The account came from one source and was not confirmed.
 
 **In the domain pack.** A [`no_person` waiver](../../src/causeway/policy/pack.py)
 names a capability, id, owner role, reason and end date. It cannot cover
-a system action with text or an `items` list without `resolves`.
+a system action with text.
 
 **Before start.** The waiver lifts only default review. Other rules may
 still ask for a vote. If the decision relied on the waiver, the store

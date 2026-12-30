@@ -1,0 +1,85 @@
+never = "A model call cannot charge one budget without the other or settle twice."
+harm = "Another agent could spend a reservation that is still owed."
+strength = 3
+why_not_stronger = "The UTC day, switches and competing reservations are known only at the write."
+attacked = "Independent source review and reread. A dropped end event could erase the reservation. See test_dropped_end and test_model_checkpoint."
+# A pending id and its original day replace the stored open-call count.
+# ModelReservation carries the selected day, signed caller and clearance into
+# the write instead of ambient state, early marks and a separate day debit.
+
+[honest]
+"ordinary call" = "tests/test_true_numbers.py::test_settlement_and_unknown_usage"
+
+[ways_in]
+act = "tests/test_core_start.py::test_live_model"
+workflow = "tests/test_true_numbers.py::test_settlement_and_unknown_usage"
+adapters = "does not apply: the same SDK method serves adapter calls"
+other_run = "tests/test_core_start.py::test_reader_release"
+undo = "does not apply: no separate undo path"
+person = "tests/test_core_start.py::test_locked_day"
+
+[later]
+repeated = "tests/test_core_start.py::test_settle_once"
+restarted = "tests/test_true_numbers.py::test_a_call_that_died_with_its_process_stays_paid_for"
+stopped_half_way = "tests/test_core_start.py::test_atomic_bill"
+waits_for_a_person = "does not apply: the provider answers the call and the reservation survives a pause"
+two_releases = "tests/test_core_start.py::test_reader_release"
+disposed = "does not apply: no access to disposed records"
+
+[silence]
+missing = "tests/test_core_start.py::test_missing_call"
+unknown = "tests/test_model_gateway.py::test_judge_usage_fault"
+part = "tests/test_model_gateway.py::test_partial_charge"
+
+[same]
+"who owns this run" = "causeway.contracts.identity:Identity.owner"
+
+[settings]
+left_out = "does not apply: the change adds no configurable settings"
+cannot_work = "does not apply: the change adds no configurable settings"
+
+[outside]
+real_form = "tests/test_true_numbers.py::test_settlement_and_unknown_usage"
+odd_text = "tests/test_model_gateway.py::test_reply_text_fault"
+fewer_rights = "tests/test_core_start.py::test_reader_terms"
+large = "does not apply: no new batch operation"
+unsigned = "tests/test_core_start.py::test_direct_call"
+who_pays = "tests/test_core_start.py::test_atomic_bill"
+
+[[guard]]
+file = "src/causeway/life/model.py"
+line = "phase = derive(last)"
+without = "phase = \"lost\" if derive(last) == \"answered\" else derive(last)"
+red = ["tests/test_core_start.py::test_settle_once"]
+green = ["tests/test_true_numbers.py::test_settlement_and_unknown_usage"]
+
+# The run and event have already been written when the daily entry changes.
+# Roll them both back if that last write fails.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._put_run(db, key, codec.dumps(day))"
+without = "pass"
+red = ["tests/test_core_start.py::test_atomic_bill"]
+green = ["tests/test_core_start.py::test_settle_once"]
+
+# A counter must never move on a checkpoint or a missing call record.
+[[guard]]
+file = "src/causeway/life/model.py"
+line = "if not call and event.event_type != REFUSED:"
+without = "if False:"
+red = ["tests/test_core_start.py::test_missing_call"]
+green = ["tests/test_core_start.py::test_live_model"]
+
+[[guard]]
+file = "src/causeway/life/model.py"
+line = "elif not state or dict(state) != {"
+without = "elif False and dict(state) != {"
+red = ["tests/test_core2.py::test_dropped_end"]
+green = ["tests/test_core_start.py::test_live_model"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "billing.opening(was, state)"
+without = "pass"
+red = ["tests/test_core2.py::test_model_checkpoint"]
+green = ["tests/test_core2.py::test_cancel_pending"]

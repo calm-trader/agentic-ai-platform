@@ -1,0 +1,124 @@
+never = "A superseded pipe cannot end its successor by expiring or pay on a clock correction, and a reported end agrees with the saved end."
+harm = "An approved payment can go out after an operator thinks it was stopped, or a completed payment can look denied."
+strength = 3
+why_not_stronger = "A second worker can renew or finish between receiving the message and writing the end."
+attacked = "Independent review and recheck on 05f1e1f with GUARD2 edits."
+
+[honest]
+"new sign-in still pays" = "tests/test_session_end.py::test_overlap"
+"normal completion" = "tests/test_session_end.py::test_finish"
+
+[ways_in]
+act = "tests/test_session_end.py::test_finish"
+workflow = "tests/test_session_end.py::test_switch"
+adapters = "tests/test_session_end.py::test_rewind"
+other_run = "tests/test_session_end.py::test_overlap"
+undo = "does not apply: an undo is another action of the same session"
+person = "tests/test_session_end.py::test_close"
+
+[later]
+repeated = "tests/test_session_end.py::test_switch"
+restarted = "tests/test_session_end.py::test_idle"
+stopped_half_way = "tests/test_session_end.py::test_expiry_race"
+waits_for_a_person = "tests/test_session_end.py::test_rewind"
+two_releases = "tests/test_session_end.py::test_switch"
+disposed = "tests/test_guard_round2.py::test_disposed"
+
+[silence]
+missing = "tests/test_adapters_mcp.py::test_a_durable_store_needs_to_know_when_the_person_signed_in"
+unknown = "tests/test_guard_round2.py::test_close_race"
+part = "tests/test_session_end.py::test_expiry_race"
+
+[same]
+"which sign-in owns automatic expiry" = "causeway.runtime.budgets:observe_session"
+"which end commits" = "causeway.stores._sql:SqlStore.swap_run"
+
+[settings]
+left_out = "tests/test_adapters_mcp.py::test_a_durable_store_needs_a_session_with_an_id"
+cannot_work = "tests/test_session_end.py::test_close"
+
+[outside]
+real_form = "tests/test_session_end.py::test_overlap"
+odd_text = "tests/test_session_end.py::test_rewind"
+fewer_rights = "tests/test_session_end.py::test_close"
+large = "tests/test_guard_round2.py::test_frame"
+unsigned = "tests/test_core2.py::test_signed_resume"
+who_pays = "tests/test_session_end.py::test_expiry_race"
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = 'or raw["owner"]["capabilities"] != sorted(session.capabilities)'
+without = "or False"
+red = ["tests/test_session_end.py::test_close"]
+green = ["tests/test_guard_round2.py::test_close"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if sessions.close(account, proof[\"signin\"], proof[\"automatic\"]) == \"ignore\":"
+without = "if False:"
+red = ["tests/test_session_end.py::test_expiry_race"]
+green = ["tests/test_session_end.py::test_idle"]
+
+[[guard]]
+file = "src/causeway/life/signin.py"
+line = 'return "expired", None'
+without = 'return "admit", None'
+red = ["tests/test_session_end.py::test_rewind"]
+green = ["tests/test_session_end.py::test_ceiling"]
+
+[[guard]]
+file = "src/causeway/adapters/session.py"
+line = "if self._closed:"
+without = "if self._closed or self._run is None:"
+red = ["tests/test_session_end.py::test_idle"]
+green = ["tests/test_session_end.py::test_overlap"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "self.platform._cleanup(self.run_id, self.tenant, self._delegation)"
+without = "self.platform.memory.forget_run(delegation=self._delegation)"
+red = ["tests/test_session_end.py::test_switch"]
+green = ["tests/test_session_end.py::test_finish"]
+
+
+[[guard]]
+file = "src/causeway/adapters/session.py"
+line = 'if not raw or runs.next_work(raw) == "closed":'
+without = "if not raw:"
+red = ["tests/test_guard_round2.py::test_renewed_status"]
+green = ["tests/test_session_end.py::test_overlap"]
+
+[[guard]]
+file = "src/causeway/adapters/session.py"
+line = 'session=self._session)'
+without = "session=self._session, expiry=self._signed_in)"
+red = ["tests/test_guard_round2.py::test_close", "tests/test_guard_round2.py::test_close_race"]
+green = ["tests/test_repeats.py::test_server_close_ends_the_session_once"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if self._session(db, caller, signed, now) != \"admit\":"
+without = "if False:"
+red = ["tests/test_session_end.py::test_broker"]
+green = ["tests/test_session_end.py::test_finish"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "self._session_live(attempt.caller, self._clock())"
+without = "pass"
+red = ["tests/test_session_end.py::test_delay"]
+green = ["tests/test_session_end.py::test_overlap"]
+
+[[guard]]
+file = "src/causeway/life/signin.py"
+line = "elif stamp < held[0]:"
+without = "elif False:"
+red = ["tests/test_session_end.py::test_ceiling"]
+green = ["tests/test_session_end.py::test_rewind"]
+
+[[guard]]
+file = "src/causeway/adapters/session.py"
+line = "if opening and self._run is None:"
+without = "if False:"
+red = ["tests/test_session_end.py::test_first_expired"]
+green = ["tests/test_session_end.py::test_finish"]

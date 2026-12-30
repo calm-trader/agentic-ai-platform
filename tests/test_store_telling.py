@@ -29,7 +29,10 @@ def test_a_state_cannot_change_without_its_event(kind: Any, tmp_path: Path) -> N
 
     checks = ["CW-STO-03", "CW-STO-09", "CW-STO-23"]
     report = run_store_contract(opened, only=checks)
-    assert not report.failures, report.as_text()
+    # The complete contract remains open when only these checks were requested.
+    assert sorted((r.check_id, r.status) for r in report.results) == [
+        (name, "pass") for name in sorted(checks)
+    ], report.as_text()
 
 
 def test_the_table_of_moves_names_real_events() -> None:
@@ -42,8 +45,8 @@ def test_a_success_cannot_be_written_down_by_itself(store: Any) -> None:
     store.create_action(item, asked(item))
     before = store.head()
     for alone in (
-        told(item, S.STARTED, S.SUCCEEDED),
-        told(item, S.STARTED, S.UNKNOWN),
+        told(item, events.ACTION_SUCCEEDED),
+        told(item, events.ACTION_UNKNOWN),
         draft(events.VOTE_CAST, action_id=item.intent.action_id),
     ):
         with pytest.raises(ContractViolation):
@@ -151,37 +154,8 @@ def test_a_move_can_still_bring_other_events_of_its_own(store: Any) -> None:
     begin(store, item)
     extra = draft(events.DISCLOSURE_RECORDED, action_id=item.intent.action_id)
     store.move_action(
-        item.intent.action_id,
-        expected=S.STARTED,
-        to=S.UNKNOWN,
-        events=[told(item, S.STARTED, S.UNKNOWN), extra],
+        item.intent.action_id, revision=store.action(item.intent.action_id).revision,
+        events=[told(item, events.ACTION_UNKNOWN), extra],
     )
-    move(store, item, S.NOT_EXECUTED, was=S.UNKNOWN)
+    move(store, item, "tool.action_reconciled", payload={"landed": False})
     assert store.action(item.intent.action_id).status is S.NOT_EXECUTED
-
-
-def test_a_count_cannot_stand_in_for_a_settlement(store: Any) -> None:
-    item = record(items_argument="tags")
-    store.create_action(item, asked(item))
-    begin(store, item)
-    move(store, item, S.UNKNOWN, was=S.STARTED)
-    claim = told(item, S.UNKNOWN, S.SUCCEEDED,
-                 payload={"items_done": 2, "landed": True, "verified": False})
-    with pytest.raises(ContractViolation, match=r"count.*settle"):
-        store.move_action(item.intent.action_id, expected=S.UNKNOWN, to=S.SUCCEEDED, events=[claim])
-    assert store.action(item.intent.action_id).status is S.UNKNOWN
-
-
-def test_reconciliation_counts_match_the_outcome(store: Any) -> None:
-    from dataclasses import replace
-
-    from store_helpers import receipt_for
-
-    item = replace(record(items_argument="tags"), item_tags=("one", "two"))
-    store.create_action(item, asked(item))
-    begin(store, item)
-    move(store, item, S.UNKNOWN, was=S.STARTED)
-    receipt = replace(receipt_for(item), items=2, items_done=1, verified=True)
-    with pytest.raises(ContractViolation, match=r"counts.*receipt"):
-        move(store, item, S.SUCCEEDED, was=S.UNKNOWN, receipt=receipt)
-    assert store.action(item.intent.action_id).status is S.UNKNOWN

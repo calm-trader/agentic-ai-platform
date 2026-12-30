@@ -308,7 +308,7 @@ def setup():
 
 
 def test_unknown_outcome(tmp_path: Path) -> None:
-    from tools.change._results import check_report
+    from causeway.conformance._results import check_report
 
     node = "tests/test_case.py::test_guard[green - local]"
     path = tmp_path / "proof.json"
@@ -446,6 +446,17 @@ def test_private_copy(
     assert prove(small_guard) is None
 
 
+def test_missing_selection(small_guard, monkeypatch, capsys):
+    from tools.change import __main__ as cli
+
+    # The function exists but pytest cannot find this combination of parameters.
+    small_guard["red"] = ["tests/test_case.py::test_guard[absent]"]
+    monkeypatch.setattr(cli, "read", lambda path: {"guard": [small_guard]})
+    monkeypatch.setattr(cli, "problems", lambda card: [])
+    assert cli.main(["prove", "example.toml"]) == 1
+    assert "pytest stopped" in capsys.readouterr().out
+
+
 def test_filtered_cases(small_guard: dict[str, Any], tmp_path: Path,
                         monkeypatch: pytest.MonkeyPatch) -> None:
     file = tmp_path / "tests/test_case.py"
@@ -519,3 +530,75 @@ def test_external_card(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     link.symlink_to(outside)
     with pytest.raises(ValueError, match="outside the repository"):
         read(link)
+
+
+def test_wrong_owner() -> None:
+    assert change._same_problem("tools.change:NoSuchOwner._inside")
+
+
+def test_right_owner() -> None:
+    assert change._same_problem("tools.change:_inside") is None
+    assert change._same_problem("tools.change:Missing") is not None
+
+
+def test_nested_owner() -> None:
+    assert change._same_problem("causeway.stores._sql:SqlStore.add_vote") is None
+    assert change._same_problem("causeway.stores._sql:add_vote") is None
+    assert change._same_problem("causeway.stores._sql:Other.SqlStore.add_vote")
+
+
+def test_proof_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tools.change import __main__ as command
+
+    def pool(workers: int) -> ThreadPoolExecutor:
+        assert 1 <= workers <= 3
+        return ThreadPoolExecutor(workers)
+
+    monkeypatch.setattr(command, "ThreadPoolExecutor", pool)
+    monkeypatch.setattr(command, "prove", lambda guard: None)
+    assert command.main(["prove", "changes/change-proof.toml"]) == 0
+
+
+def _assertions(root: Path) -> None:
+    from causeway.conformance._results import run_tests
+
+    (root / "test_cost.py").write_text(
+        "import pytest\n"
+        "@pytest.mark.parametrize('amount', [3, 4])\n"
+        "def test_cost(amount):\n    assert amount == 4\n"
+    )
+    node = "test_cost.py::test_cost"
+    answers, _ = run_tests(root, [node])
+    assert answers == {node + "[3]": True, node + "[4]": False}
+
+
+def test_plain_assertions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts=--assert=plain\n")
+    monkeypatch.setenv("PYTHONOPTIMIZE", "1")
+    _assertions(tmp_path)
+
+
+def test_rewritten_assertions(tmp_path: Path) -> None:
+    _assertions(tmp_path)
+
+
+@pytest.mark.parametrize("point", ["collection_finish", "runtest_teardown", "sessionfinish"])
+def test_interrupted_report(tmp_path: Path, point: str) -> None:
+    from causeway.conformance._results import run_tests
+
+    (tmp_path / "test_cost.py").write_text("def test_cost(): assert 4 == 4\n")
+    hook = f"def pytest_{point}(): os._exit(9)"
+    if point == "sessionfinish":
+        hook = (
+            "def pytest_sessionfinish(session):\n"
+            "    if session.config.option.collectonly: return\n"
+            "    path = session.config.getoption('--proof-report')\n"
+            "    with open(path, 'w') as report: report.write('[[')"
+        )
+    (tmp_path / "conftest.py").write_text(
+        f"import os, pytest\n@pytest.hookimpl(trylast=True)\n{hook}\n"
+    )
+    with pytest.raises(RuntimeError, match=r"pytest stopped|cannot read"):
+        run_tests(tmp_path, ["test_cost.py::test_cost"])

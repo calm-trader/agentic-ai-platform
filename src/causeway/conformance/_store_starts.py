@@ -17,7 +17,7 @@ from typing import Any
 
 from ..contracts.human import DecisionOutcome
 from ..contracts.limits import LimitCheck, LimitScope
-from ..contracts.store import ENDED_RUNS, ActionRecord, ActionStatus, Store
+from ..contracts.store import ActionRecord, Store
 from ..errors import (
     ApprovalRequired,
     ContractViolation,
@@ -30,6 +30,7 @@ from ..errors import (
     ReplayDetected,
 )
 from ..evidence import events
+from ..life import action as life
 from . import _store_records as make
 from ._store_bench import Place, allowed, both, meanwhile, promise, refused, winners
 from .bench import fail
@@ -45,7 +46,10 @@ PAYEE = "add_payee"
 )
 def _one_transaction(place: Place) -> str:
     store = place.store
-    item, approval = make.waiting(store, "supervisor-1")
+    original = make.proposed(store)
+    approval = make.approval(original)
+    item = make.move(store, original, events.APPROVAL_REQUESTED, item=approval)
+    make.cast(store, approval, "supervisor-1")
     other = make.proposed(store)
     begin = partial(make.start, store, item, approval)
     for what, event in (
@@ -78,8 +82,7 @@ def _one_transaction(place: Place) -> str:
         "a move to started without begin_action, where nothing is checked,",
         lambda: store.move_action(
             other.intent.action_id,
-            expected=ActionStatus.PROPOSED,
-            to=ActionStatus.STARTED,
+            revision=other.revision,
             events=[make.started(other)],
         ),
         ContractViolation,
@@ -106,17 +109,18 @@ def _one_transaction(place: Place) -> str:
     seen = place.second().action(item.intent.action_id)
     if said != seen:
         fail("begin_action returns something else than it stored")
-    if (seen.status, seen.approval_id, seen.updated_at, seen.decision_id, seen.signals) != (
-        ActionStatus.STARTED,
+    if not life.follows(seen, "start") or (seen.approval_id, seen.updated_at, seen.decision_id,
+                                  seen.signals) != (
         approval.approval_id,
         now,
         "decision-1",
         {"odd": 0.25},
     ):
         fail("a started action lacks its status, approval, time or changes")
-    if (seen.released, seen.clear_labels) != (frozenset({"name"}), frozenset({"account"})):
+    if (seen.released is not None or seen.permitted != frozenset({"name"})
+            or seen.clear_labels != frozenset({"account"})):
         fail("a started action does not say what it may give out, or what is in clear")
-    if (seen.written, seen.request_tag) != (item.written, item.request_tag):
+    if (seen.written, seen.request_tag) != (original.written, original.request_tag):
         fail("a started action lost what the agent wrote, or the tag that repeats are compared by")
     if not store.approval(approval.approval_id)[2]:
         fail("the action started and its approval is not spent")
@@ -134,14 +138,14 @@ def _one_approval(place: Place) -> str:
     refused(
         store,
         "a start without the approval that the action waits for",
-        lambda: begin(item, expected=ActionStatus.WAITING),
+        lambda: begin(item),
         ContractViolation,
         about=[item],
     )
     refused(
         store,
         "a start from a state the action is not in",
-        lambda: begin(item, approval, expected=ActionStatus.PROPOSED),
+        lambda: begin(item, approval, revision=item.revision - 1),
         ReplayDetected,
         about=[item],
     )
@@ -149,7 +153,7 @@ def _one_approval(place: Place) -> str:
     refused(
         store,
         "an approval of another action",
-        lambda: begin(other, approval, expected=ActionStatus.PROPOSED),
+        lambda: begin(other, approval),
         DigestMismatch,
         about=[item, other],
     )
@@ -167,7 +171,7 @@ def _one_approval(place: Place) -> str:
     refused(
         store,
         "a review after the fact, used as an approval,",
-        lambda: begin(other, review, expected=ActionStatus.PROPOSED),
+        lambda: begin(other, review),
         ContractViolation,
         about=[other],
     )
@@ -184,19 +188,19 @@ def _one_approval(place: Place) -> str:
         begins = [partial(make.start, each, raced, asked) for each in (one, two)]
         if winners("two starts with one approval", begins, ReplayDetected) > 1:
             fail("two connections started one action with one approval, so it ran twice")
-        _started_at_most_once(one, raced)
+        _started_once(one, raced)
     return "it fitted no other action, and one of two rivals started"
 
 
-def _started_at_most_once(store: Store, record: ActionRecord) -> None:
+def _started_once(store: Store, record: ActionRecord) -> None:
     starts = [
         event
         for event in store.events(run_id=record.intent.run_id)
         if (event.event_type, event.action_id)
         == (events.ACTION_STARTED, record.intent.action_id)
     ]
-    if len(starts) > 1:
-        fail("one action started twice")
+    if len(starts) != 1 or not life.follows(store.action(record.intent.action_id), "start"):
+        fail("the start race did not leave one stored winner and its event")
 
 
 @promise("CW-STO-11", "a start needs enough votes that are good now, and nobody who says no")
@@ -292,10 +296,20 @@ def _stopped(place: Place) -> str:
         flip(scope, off=False)
         allowed("a start while only another capability is off", partial(begin, item, approval))
 
-    for status in sorted(ENDED_RUNS):
+    blocked, _ = make.waiting(store, run_id="run-blocked")
+    def end(key: str, event: str) -> None:
+        if not other.swap_run(key, {}, was=None, event=make.event(event, run_id=key)):
+            fail("the end did not take effect")
+
+    refused(store, "completion with a waiting action",
+            lambda: end("run-blocked", events.RUN_FINISHED),
+            PolicyDenied, about=[blocked], code="work_open")
+    end("run-done", events.RUN_FINISHED)
+    refused(store, "a new proposal in a completed run",
+            lambda: make.proposed(store, run_id="run-done"), PolicyDenied, code="run_ended")
+    for status, event in (("cancelled", "run.cancel"), ("failed", events.RUN_FAILED)):
         item, approval = make.waiting(store, "supervisor-1", run_id=f"run-{status}")
-        other.save_run(item.intent.run_id, {"status": "running"})
-        other.save_run(item.intent.run_id, {"status": status})
+        end(item.intent.run_id, event)
         refused(
             store,
             f"a start in a run that is {status}",
@@ -305,7 +319,7 @@ def _stopped(place: Place) -> str:
             code="run_ended",
         )
     going = make.proposed(store, run_id="run-going")
-    other.save_run("run-going", {"status": "running"})
+    other.swap_run("run-going", {"step": 1}, was=None)
     allowed("a start in a run that goes on", lambda: begin(going))
 
     item, approval = make.waiting(store, "supervisor-1", run_id="run-raced")
@@ -313,7 +327,7 @@ def _stopped(place: Place) -> str:
         place,
         "the end of the run",
         lambda clock: begin(item, approval, clock=clock),
-        lambda: other.save_run("run-raced", {"status": "cancelled"}),
+        lambda: end("run-raced", "run.cancel"),
         PolicyDenied,
     )
     item, approval = make.waiting(store, "supervisor-1")
@@ -439,7 +453,7 @@ def _both_halves(place: Place) -> str:
     behind = partial(store.people_behind, item.intent.action_id, frozenset({PAYEE}))
     if behind() != {make.PERSON}:
         fail("people_behind does not name exactly who did the conflicting step here")
-    make.move(other, undone, ActionStatus.DENIED)
+    make.move(other, undone, events.POLICY_DENIED)
     if behind():
         fail("a step in another tenant, on another resource or refused counts against somebody")
     allowed("a start nobody else did a step for", lambda: begin(item, approval))
@@ -452,7 +466,26 @@ def _both_halves(place: Place) -> str:
         lambda: step("account-5", "supervisor-1"),
         PolicyDenied,
     )
+    _payment_history(store, other)
     return "the asker and the approver were compared again at the start"
+
+
+def _payment_history(store: Store, other: Store) -> None:
+    first = replace(make.action(capability=PAYEE), writes_address=True)
+    store.create_action(first, [make.proposal(first)])
+    started = make.start(store, first)
+    link = (PAYEE, first.compensation, first.undoes, True)
+    if not any(link in links for links in other.address_links(frozenset({make.TENANT}))):
+        fail("address_links missed a started address change")
+    later = replace(make.action(resource=first.intent.resource), checks_address=True)
+    store.create_action(later, [make.proposal(later)])
+    warnings = partial(other.address_warnings, later.intent.action_id, make.now())
+    if warnings(frozenset()) != ((started, started.started_at),):
+        fail("address_warnings missed the recent change for this party")
+    refused(store, "an open payment", partial(other.check_payment, later.intent),
+            PolicyDenied, code="outcome_open")
+    make.move(store, started, events.ACTION_SUCCEEDED)
+    other.check_payment(later.intent)
 
 
 @promise("CW-STO-15", "a limit is counted exactly, at the start, over every connection")
@@ -480,8 +513,7 @@ def _limits(place: Place) -> str:
         """A payment that has started already."""
         at = changes.pop("at", now)
         record = make.proposed(other, **changes)
-        make.start(other, record, at=at)
-        return record
+        return make.start(other, record, at=at)
 
     # Exactly up to the limit. As binary fractions these three are more than their sum.
     who = {"principal_id": "clerk-sum"}
@@ -499,10 +531,10 @@ def _limits(place: Place) -> str:
     item = make.proposed(store, **who)
     once = make.limit(item, max_count=1)
     over("the count", item, once)
-    make.finish(other, old, ActionStatus.UNKNOWN)
+    old = make.move(other, old, events.ACTION_UNKNOWN)
     over("an unknown outcome counts", item, once)
     over("the end of the window", item, once, at=now + once.limit.window - TICK)
-    make.move(other, old, ActionStatus.NOT_EXECUTED, was=ActionStatus.UNKNOWN)
+    make.move(other, old, events.ACTION_RECONCILED, payload={"landed": False})
     fits("it is certain that the other did not happen", item, once)
     after = make.proposed(store, **who)
     fits("a new window", after, once, at=now + once.limit.window + TICK)
@@ -521,9 +553,10 @@ def _limits(place: Place) -> str:
     for scope, name in scopes.items():
         mine = {"principal_id": "clerk-scope", "tenant": "tenant-scope", name: f"one-{scope}"}
         paid(**{**mine, name: f"other-{scope}"})
-        paid(**{**mine, "capability": "refund"})
+        make.move(other, paid(**{**mine, "capability": "refund"}), events.ACTION_SUCCEEDED)
         item = make.proposed(store, **mine)
         fits(f"only others acted, per {scope}", item, make.limit(item, scope, max_count=1))
+        make.move(store, store.action(item.intent.action_id), events.ACTION_SUCCEEDED)
         item = make.proposed(store, **mine)
         over(f"per {scope}", item, make.limit(item, scope, max_count=1))
     money = {"principal_id": "clerk-money"}
@@ -551,7 +584,8 @@ def _limits(place: Place) -> str:
             about=[item],
         )
     for scope in (LimitScope.SUBJECT, LimitScope.RESOURCE):  # the agent writes these
-        paid(principal_id="clerk-case", **{scopes[scope]: "Case-1a"})
+        prior = paid(principal_id="clerk-case", **{scopes[scope]: "Case-1a"})
+        make.move(other, prior, events.ACTION_SUCCEEDED)
         item = make.proposed(store, **{scopes[scope]: "CASE-1A"})
         over(f"per {scope} in capitals", item, make.limit(item, scope, max_count=1))
     for wrong in ({"amount": None, "currency": None}, {"amount": amount(-20)}):
@@ -566,7 +600,7 @@ def _limits(place: Place) -> str:
             about=[item],
         )
     _limit_races(place)
-    return "sums were exact, and two connections did not share the last of a limit"
+    return "sums were exact, and one caller took the last of a limit"
 
 
 def _limit_races(place: Place) -> None:
@@ -578,12 +612,16 @@ def _limit_races(place: Place) -> None:
 
     def in_total(who: str, item: ActionRecord) -> None:
         check = make.limit(item, max_amount=Decimal(100))
-        if place.store.spend([check], now=make.now())[who][1] > 1:
+        spent = place.store.spend([check], now=make.now())[who]
+        if spent[1] > 1:
             fail("two connections each started a payment of 60, under a limit of 100 for both")
+
+        if spent != (Decimal(60), 1):
+            fail("the limit race did not leave one stored winner")
 
     for number, (one, two) in enumerate(both(place)):
         items, limits = pair(f"clerk-race-{number}")
-        winners(
+        won = winners(
             "two starts for the last of a limit",
             [
                 partial(make.start, store, item, limits=limits(item))
@@ -591,6 +629,8 @@ def _limit_races(place: Place) -> None:
             ],
             LimitReached,
         )
+        if won > 1:
+            fail("two connections each started a payment of 60, under a limit of 100 for both")
         in_total(f"clerk-race-{number}", items[0])
     (first, second), limits = pair("clerk-meanwhile")
     other = place.second()

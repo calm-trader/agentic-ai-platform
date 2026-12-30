@@ -24,14 +24,14 @@ LISTS = {
 names = member(r"\w{1,8}-[0-9]{4,5}", any_script=True)
 
 
-def desk(store, scope):
+def desk(store, scope, days=1):
     def change(cap):
         cap = names(cap)
         if cap.id != "lend_tool":
             return cap
         if scope is LimitScope.RESOURCE:
             cap = replace(cap, bindings=replace(cap.bindings, resource="member_id"))
-        return replace(cap, limits=(Limit(scope, timedelta(days=1), max_count=2),))
+        return replace(cap, limits=(Limit(scope, timedelta(days=days), max_count=2),))
 
     return Desk(store, change=change)
 

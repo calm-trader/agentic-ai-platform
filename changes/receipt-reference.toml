@@ -1,21 +1,20 @@
-never = "A delivery must never lose, replace or lend its typed reply id to another item."
-# A failed progress or final write must retain the original id.
-# Ignore a conflicting lookup id. Only the original reply identifies this delivery.
-# Still check subject and tenant. Fill an absent id from a recovered reply.
+never = "A delivery must never lose, replace or lend its typed reply id to another request."
+# A conflict needs another decision. Keep the first valid reply for this delivery.
+# Check subject and tenant even when the reply comes from a lookup.
 # Both types use the default decimal conversion ceiling of 4300 characters.
 # A lower interpreter limit can also refuse a number. Leave the outcome open for lookup.
 harm = "An operator could leave completed work unverified or repeat a manual lookup."
 strength = 3
 why_not_stronger = "Only the downstream reply supplies the reference and a verdict may come later."
-attacked = "An independent reviewer who did not write the change checked the settled lookup after repairs for lost or replaced reply ids. The last look found nothing serious on that path."
+attacked = "not yet"
 
 # A checked lookup belongs to its delivery even if a person settled it.
 # A timeout leaves the settled count and verdict alone.
 [honest]
 "a person confirms a delivery before lookup" = "tests/test_delivery.py::test_settled_lookup"
-"a later item can learn its own id" = "tests/test_delivery.py::test_lookup_supplies_second_id"
-"lookup supplies a missing id" = "tests/test_delivery.py::test_missing_id"
-"the next item starts fresh" = "tests/test_delivery.py::test_next_item"
+"a lookup respects the recorded id" = "tests/test_delivery.py::test_lookup"
+"first valid reply after an unusable id" = "tests/test_delivery.py::test_missing_id"
+"the original reference remains" = "tests/test_delivery.py::test_lookup"
 "the store protects a known reply" = "tests/test_delivery.py::test_fixed_reference"
 "open lists keep both labels and omit nested records" = "tests/test_package1.py::test_row_labels"
 "decimal repeats after waiting for a person" = "tests/test_package1.py::test_late_decimal_after_restart"
@@ -42,10 +41,10 @@ disposed = "tests/test_package1.py::test_receipt_disposal"
 [silence]
 missing = "tests/test_guard_results.py::test_retry_after_a_lost_reply"
 unknown = ["tests/test_security_team.py::test_a_verifier_that_asks_later_gets_the_real_reference", "tests/test_delivery.py::test_settled_lookup"]
-part = ["tests/test_guard_items.py::test_item_reference", "tests/test_delivery.py::test_settled_lookup"]
+part = ["tests/test_receipt_progress.py::test_id_only_lookup", "tests/test_delivery.py::test_settled_lookup"]
 
 [same]
-"which delivery owns the checked id" = "causeway.stores._sql:SqlStore._delivery"
+"which delivery owns the checked id" = "causeway.life.action:observe"
 "which reference did the system supply" = "causeway.gateway.transaction_guard:_reply"
 "what does the receipt show" = "causeway.gateway.transaction_guard:_shown_ref"
 
@@ -63,20 +62,20 @@ who_pays = "tests/test_guard_transitions.py::test_an_effect_that_was_later_confi
 
 [[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "known if known is not None else result.external_ref"
-without = "result.external_ref"
+line = "and reference != record.given_ref)"
+without = "and False)"
 red = ["tests/test_delivery.py::test_lookup"]
 green = ["tests/test_delivery.py::test_missing_id"]
 
 [[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "**attempt.reply,  # Keep the reply on a failed close."
-without = "**{},"
-red = ["tests/test_delivery.py::test_interrupted"]
-green = ["tests/test_guard_items.py::test_item_reference"]
+line = "retry(\n            self._store, record, lambda: self._observe(record, attempt, lookup=False)\n        )"
+without = "record"
+red = ["tests/test_outcome.py::test_before_check"]
+green = ["tests/test_guard_results.py::test_a_landed_read_still_needs_the_record"]
 
 [[guard]]
-file = "src/causeway/stores/_rules.py"
+file = "src/causeway/life/action.py"
 line = "if record.given_ref is not None and ref != record.given_ref:"
 without = "if False:"
 red = ["tests/test_delivery.py::test_fixed_reference"]
@@ -104,15 +103,8 @@ red = ["tests/test_package1.py::test_receipt_disposal", "tests/test_package1.py:
 green = ["tests/test_security_team.py::test_a_verifier_that_asks_later_gets_the_real_reference"]
 
 [[guard]]
-file = "src/causeway/gateway/transaction_guard.py"
-line = "if ref is not None or attempt.act.item_index is not None:"
-without = "if ref is not None:"
-red = ["tests/test_delivery.py::test_lookup_supplies_second_id"]
-green = ["tests/test_guard_items.py::test_item_reference"]
-
-[[guard]]
-file = "src/causeway/stores/_sql.py"
-line = "self._save_action(db, current)  # Keep the partial reply."
-without = "pass"
+file = "src/causeway/life/action.py"
+line = "current = replace(current, given_ref=ref)"
+without = "current = current if current.settled_by_person else replace(current, given_ref=ref)"
 red = ["tests/test_delivery.py::test_settled_lookup"]
-green = ["tests/test_delivery.py::test_lookup_supplies_second_id"]
+green = ["tests/test_delivery.py::test_lookup"]

@@ -15,6 +15,9 @@ or without having used it.
 
 ## After a restart
 
+Action recovery leaves workflow ownership alone. A workflow still marked
+`running` must [close before a new run starts for the case](runtime.md#when-a-worker-disappears).
+
 Stop other workers and pause incoming work. With exclusive access to the original
 store, call `platform.guard.recover()`. If starts or proposals need recovery, the
 guard checks for local work on those actions and for other open connections.
@@ -27,7 +30,7 @@ quiet until the check and recovery finish.
 | `waiting` | Sweeps expired waits. A live wait can survive. | Use the original request and check the build and votes. |
 | `started` | Writes `unknown` and returns the changed record | Look up the effect. The approval stays spent. |
 | `unknown` or `unverified` | Leaves it in place | Inspect delivery and verification separately. |
-| A final state | Leaves it in place | Read the receipt if present. Check list progress. |
+| A final state | Leaves it in place | Read the receipt if present. |
 
 Recovery changes one action at a time. If it stops halfway through,
 inspect the whole store again. The returned records cover only newly
@@ -49,10 +52,6 @@ It never calls the action handler. For a single effect, read the answer as follo
   fields the verifier may need. Retry a pending check after an outage. A confirmed
   delivery cannot turn a failed verification into a pass.
 
-On a [list](lists.md), lookup normally concerns the first item without recorded
-success. If a person already confirmed that delivery, a pending check still concerns
-that item. Verification cannot send the rest. Check `items_done` even when the
-action says `part_done` or `succeeded`.
 
 [Recovery and lookup code](../../src/causeway/gateway/transaction_guard.py) ·
 [Store transactions](../reference/store.md)
@@ -62,14 +61,32 @@ action says `part_done` or `succeeded`.
 A full disk can leave a start without an outcome while the service runs on.
 `platform.guard.stuck()` lists candidates, oldest progress first. It omits work
 active in this process. With another connection open, progress must be more than
-15 minutes old. On a list, recording an item result resets the timer.
-Starting the next item leaves the timer running.
+15 minutes old.
 
 A slow worker may still act. Only after checking that it stopped, use
 `platform.guard.mark_unknown` with the action id, operator id and reason.
 Then reconcile that action. A premature lookup might
 free the key just before the original call lands.
 [Worker checks](../../tests/test_guard_stuck.py)
+
+## A lookup that never answered
+
+A worker can die while it asks the other system. Under its lock, the store
+lets a new lookup or a person take over if nobody else can be running the
+lookup, or if the claim is more than 15 minutes old by the store clock.
+Otherwise the answer is `lookup in progress`. Before settling, check the
+source system. A slow worker can still answer.
+
+The guard keeps late answers, including a verifier’s verdict. After disposal
+it records only that a reply arrived. Opposite answers hold the key again
+until a person settles the conflict. When a lookup was abandoned, settlement
+warns the reviewer to check the source system now. A mistaken no can let
+a payment go out twice.
+If a retry has taken the key, a late yes makes the earlier action unverified.
+Both answers stay in the log. The newer action keeps the key and any receipt.
+A waiting retry stays waiting. Nothing else can start under that key until a
+person settles the earlier dispute.
+[Slow and killed workers](../../tests/test_late_answer.py)
 
 ## After a new version
 
@@ -78,8 +95,8 @@ Use the original version or a successor whose `reconciles_versions` includes it.
 First prove the successor looks in the same system with the same keys.
 `platform.guard.beyond_reconciling()` looks at starts, unknowns and
 unverified actions. It flags missing capabilities and incompatible effect
-versions. It can miss a capability of the same version without a lookup.
-It also skips final list states with pending checks. Read the receipts too.
+versions. It warns
+when the lookup needed to finish a check has been removed.
 
 If only the old build can answer, use the [single action recovery procedure](../guides/releases.md#recover-one-old-action).
 It does not sweep the store. Resume the [workflow](runtime.md) separately after

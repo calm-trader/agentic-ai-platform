@@ -15,6 +15,7 @@ from causeway.contracts.risk import RiskTier, Touches
 from causeway.errors import ApprovalRequired, ConfigurationError, PolicyDenied
 from causeway.evidence import events
 from causeway.registry.capability import (
+    RETURN_OF,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
@@ -116,7 +117,8 @@ def test_only_the_record_names_the_count_limit(store: Any) -> None:
         run.act("lend_tool", LEND, key="k-3")
     assert str(denied.value) == denied.value.reason_code == "limit_reached"
     event, = desk.events(events.POLICY_DENIED)
-    assert event.payload == {"public_code": "limit_reached", "retryable": False}
+    # Replay can see the action closed. The name and amount of the limit remain private.
+    assert event.payload == {"public_code": "limit_reached", "retryable": False, "closed": True}
     detail = store.protected(event.protected_ref, reader=AUDITOR, reason="test")
     assert detail["detail"] == "subject count limit reached: max_count=3 over 1 day"
 
@@ -156,7 +158,7 @@ def test_each_currency_has_the_limit_that_names_it(scope: LimitScope) -> None:
                 ArgumentSpec("amount", ArgumentType.DECIMAL, "Deposit"),
                 named(ArgumentType.ENUM, "EUR", "USD"),
             ),
-            touches=Touches.MONEY,
+            touches=Touches.MONEY, irreversible=True, compensation_capability=None,
             risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
             bindings=replace(item.bindings, amount="amount", currency="currency"),
             limits=limits,
@@ -260,6 +262,32 @@ def test_payment_waits_for_an_open_outcome(store: Any, resource: bool) -> None:
     assert len(desk.library.landed) == 2
 
 
+def test_shared_payee(store: Any) -> None:
+    from causeway.errors import OutcomeUnknown
+
+    def change(cap: Capability) -> Capability:
+        if cap.id != "refund_deposit":
+            return cap
+        return replace(cap, bindings=replace(cap.bindings, resource="payee"),
+                       arguments=(*cap.arguments, ArgumentSpec("payee", ArgumentType.STRING,
+                                                               "Recipient", pattern=r"P-\d+")))
+
+    desk = Desk(store, change=change)
+    first = dict(REFUND, payee="P-1")
+    _, pause = desk.approved(arguments=first)
+    desk.library.confirms = False
+    with pytest.raises(OutcomeUnknown):
+        desk.resume(pause)
+    desk.library.confirms = True
+    assert desk.refused(lambda: desk.run().act("refund_deposit", first, key="same")) == (
+        "outcome_open"
+    )
+    other = dict(first, member_id="M-1002")
+    _, second = desk.approved(arguments=other, key="other", run=desk.run(subject="M-1002"))
+    assert desk.resume(second).verified
+    assert len(desk.library.landed) == 2
+
+
 def test_only_an_open_payment_holds_its_currency(store: Any) -> None:
     from causeway.errors import OutcomeUnknown
 
@@ -313,7 +341,7 @@ def test_a_landed_payment_allows_its_undo(store: Any) -> None:
         if cap.id == "refund_deposit":
             return replace(cap, irreversible=False, compensation_capability="take_back")
         if cap.id == "take_back":
-            return replace(refund, id="take_back", summary="Undo a refund")
+            return replace(refund, id="take_back", arguments=(*refund.arguments, RETURN_OF))
         return cap
 
     desk = Desk(store, library, change=change)
@@ -324,7 +352,7 @@ def test_a_landed_payment_allows_its_undo(store: Any) -> None:
     with pytest.raises(OutcomeUnknown, match="landed"):
         desk.guard.reconcile(first.action_id)
     library.confirms = True
-    _, undo = desk.approved("take_back", REFUND, key="undo")
+    _, undo = desk.approved("take_back", dict(REFUND, return_of=first.action_id), key="undo")
     assert desk.resume(undo).verified
     assert library.did("take_back") == 1
 
@@ -391,7 +419,8 @@ def test_amount_floor() -> None:
     Desk(MemoryStore(), rules=(ask, stop), change=fields_only("refund_deposit", small))
 
 
-def returns(store: Any, top: str, *more: Limit, reciprocal: bool = True) -> Desk:
+def returns(store: Any, top: str, *more: Limit, reciprocal: bool = True,
+            ceiling: str = "100", **options: Any) -> Desk:
     from guard_kit import ToolLibrary, tool_capabilities
 
     library = ToolLibrary()
@@ -400,72 +429,253 @@ def returns(store: Any, top: str, *more: Limit, reciprocal: bool = True) -> Desk
     def change(cap: Capability) -> Capability:
         if cap.id == "refund_deposit":
             return replace(cap, irreversible=False, compensation_capability="take_back",
-                           limits=(per_month("100"),))
+                           max_amount=Decimal(100), limits=(per_month(ceiling),))
         if cap.id == "take_back":
             return replace(refund, id=cap.id, irreversible=not reciprocal,
+                           arguments=(*refund.arguments, RETURN_OF), max_amount=Decimal(100),
                            compensation_capability=refund.id if reciprocal else None,
                            limits=(per_month(top), *more))
+        return cap
+
+    return Desk(store, library, change=change, **options)
+
+
+def test_return_declaration(store: Any) -> None:
+    from guard_kit import ToolLibrary, tool_capabilities
+
+    pay = next(c for c in tool_capabilities(ToolLibrary()) if c.id == "refund_deposit")
+
+    def change(cap: Capability) -> Capability:
+        if cap.id == pay.id:
+            return replace(cap, irreversible=False, compensation_capability="take_back")
+        return replace(pay, id=cap.id) if cap.id == "take_back" else cap
+
+    with pytest.raises(ConfigurationError, match=(
+        "take_back: must name one refund_deposit action: add RETURN_OF to arguments "
+        r"and pass return_of=receipt\.action_id"
+    )):
+        Desk(store, change=change)
+    with pytest.raises(ConfigurationError, match="use RETURN_OF"):
+        replace(pay, arguments=(*pay.arguments, replace(RETURN_OF, required=False)))
+
+
+def test_orphan_return(store: Any) -> None:
+    from guard_kit import fields_only
+
+    def change(cap: Capability) -> Capability:
+        return replace(cap, arguments=(*cap.arguments, RETURN_OF))
+
+    with pytest.raises(ConfigurationError, match="no original for RETURN_OF"):
+        Desk(store, change=fields_only("refund_deposit", change))
+
+
+def pay(desk: Desk, key: str, amount: int = 50) -> str:
+    _, pause = desk.approved(arguments=dict(REFUND, amount=str(amount)), key=key)
+    return desk.resume(pause).action_id
+
+
+def give_back(desk: Desk, target: str, amount: str, key: str) -> str:
+    args = dict(REFUND, return_of=target, amount=amount)
+    _, pause = desk.approved("take_back", args, key=key)
+    return desk.resume(pause).action_id
+
+
+def test_pay_again(store: Any) -> None:
+    desk = returns(store, "100")
+    for key in ("first", "second"):
+        target = pay(desk, key)
+        give_back(desk, target, "50.00", "undo-" + key)
+        assert store.action_history(store.action(target)).undo == "all"
+
+
+def charge_desk(store: Any, *, output: bool = False) -> Desk:
+    from guard_kit import ToolLibrary, tool_capabilities
+
+    library = ToolLibrary()
+    pay = next(c for c in tool_capabilities(library) if c.id == "refund_deposit")
+    order = ArgumentSpec("order", ArgumentType.STRING, "Order", pattern=r"O-\d+")
+    charge = ArgumentSpec("reference", ArgumentType.STRING, "Charge", pattern=r"C-\d+")
+
+    def lookup(intent: Any, key: str | None) -> CapabilityResult:
+        ref = intent.arguments["order"].replace("O-", "C-")
+        if output:
+            return CapabilityResult({"reference": ref})
+        return CapabilityResult(external_ref=ref)
+
+    def collect(intent: Any, grant: Any) -> CapabilityResult:
+        library.write(intent, grant)
+        return lookup(intent, grant.idempotency_key)
+
+    def change(cap: Capability) -> Capability:
+        if cap.id == pay.id:
+            return replace(pay, arguments=(*pay.arguments, order),
+                           bindings=replace(pay.bindings, resource=order.name),
+                           irreversible=False, compensation_capability="take_back",
+                           handler=collect, reconciler=lookup)
+        if cap.id == "take_back":
+            return replace(pay, id=cap.id, arguments=(*pay.arguments, charge, RETURN_OF),
+                           bindings=replace(pay.bindings, resource=charge.name))
         return cap
 
     return Desk(store, library, change=change)
 
 
+def collect_order(desk: Desk, order: str) -> str:
+    _, pause = desk.approved(arguments=dict(REFUND, order=order), key=order)
+    return desk.resume(pause).action_id
+
+
+def refund_charge(desk: Desk, payment: str, charge: str, amount: str, key: str) -> None:
+    args = dict(REFUND, return_of=payment, reference=charge, amount=amount)
+    _, pause = desk.approved("take_back", args, key=key)
+    assert desk.resume(pause).verified
+
+
+@pytest.mark.parametrize("output", [False, True], ids=["external_ref", "declared_output"])
+def test_charge_refund(store: Any, output: bool) -> None:
+    desk = charge_desk(store, output=output)
+    payment = collect_order(desk, "O-1")
+    refund_charge(desk, payment, "C-1", "15", "part")
+    assert store.action_history(store.action(payment)).undo == "part"
+    assert desk.refused(lambda: refund_charge(
+        desk, payment, "C-1", "25.01", "over"
+    )) == "limit_reached"
+    refund_charge(desk, payment, "C-1", "25", "rest")
+    assert store.action_history(store.action(payment)).undo == "all"
+    assert desk.library.did("take_back") == 2
+
+
+def refusal_detail(desk: Desk) -> str:
+    event = desk.events(events.POLICY_DENIED)[-1]
+    return desk.store.protected(event.protected_ref, reader=AUDITOR, reason="review")["detail"]
+
+
+def test_other_charge(store: Any) -> None:
+    desk = charge_desk(store)
+    first = collect_order(desk, "O-1")
+    collect_order(desk, "O-2")
+    with pytest.raises(PolicyDenied) as denied:
+        refund_charge(desk, first, "C-2", "40", "wrong")
+    assert denied.value.public_code == "invalid_request"
+    assert refusal_detail(desk) == (
+        "return: the payment is for another record: bind the same record or its payment reference"
+    )
+    assert desk.library.did("take_back") == 0
+
+
+def test_lost_charge(store: Any) -> None:
+    from causeway.errors import OutcomeUnknown
+    from guard_kit import raising
+
+    desk = charge_desk(store)
+    desk.library.after = raising(TimeoutError())
+    with pytest.raises(OutcomeUnknown) as lost:
+        collect_order(desk, "O-1")
+    desk.library.after = lambda: None
+    payment = lost.value.action_id
+    with pytest.raises(PolicyDenied) as denied:
+        refund_charge(desk, payment, "C-1", "40", "early")
+    assert denied.value.public_code == "invalid_request"
+    assert refusal_detail(desk) == "return: payment outcome unknown: settle the payment first"
+    assert desk.library.did("take_back") == 0
+    assert desk.guard.reconcile(payment).verified
+    refund_charge(desk, payment, "C-1", "40", "settled")
+    assert store.action_history(store.action(payment)).undo == "all"
+
+
+@pytest.mark.parametrize("count", [1, 2, 10])
+def test_named_payments(store: Any, count: int) -> None:
+    from random import Random
+
+    desk = returns(store, "2000", ceiling="2000")
+    ids = [pay(desk, str(i), 100) for i in range(count)]
+    order = list(range(count))
+    Random(count).shuffle(order)
+    for i in order:
+        give_back(desk, ids[i], f"{i + 1}.00", f"part-{i}")
+        assert store.action_history(store.action(ids[i])).undo == "part"
+    for i in reversed(order):
+        assert desk.refused(lambda i=i: give_back(
+            desk, ids[i], f"{99 - i}.01", f"over-{i}"
+        )) == "limit_reached"
+        give_back(desk, ids[i], str(99 - i), f"rest-{i}")
+        assert store.action_history(store.action(ids[i])).undo == "all"
+        assert desk.refused(lambda i=i: give_back(
+            desk, ids[i], "0.01", f"again-{i}"
+        )) == "limit_reached"
+    assert desk.library.did("take_back") == 2 * count
+    store.verify()
+
+
+def test_wrong_payment(store: Any) -> None:
+    from causeway.ids import new_action_id
+
+    desk = returns(store, "1000")
+    original = pay(desk, "paid")
+    back = give_back(desk, original, "1", "back")
+    for target in (new_action_id(), back):
+        with pytest.raises(PolicyDenied) as denied:
+            give_back(desk, target, "1", target)
+        assert denied.value.public_code == "invalid_request"
+        assert refusal_detail(desk) == (
+            "return: no matching payment: check the original receipt's action_id and currency"
+        )
+    assert desk.library.did("take_back") == 1
+    give_back(desk, original, "49", "rest")
+
+
 @pytest.mark.parametrize("top", ["100", "1000"])
 def test_a_return_frees_only_what_came_back(store: Any, top: str) -> None:
     desk = returns(store, top)
-
-    def move(cap: str, amount: int, key: str) -> None:
-        _, pause = desk.approved(cap, dict(REFUND, amount=str(amount)), key=key)
-        assert desk.resume(pause).verified
-
-    move("refund_deposit", 60, "paid")
-    move("take_back", 60, "returned")
-    assert desk.refused(lambda: desk.run().act("take_back", REFUND, key="extra")) == "limit_reached"
-    move("refund_deposit", 40, "correct")
-    move("refund_deposit", 60, "more")
-    move("take_back", 10, "partial")
+    first = pay(desk, "paid", 60)
+    give_back(desk, first, "10", "partial")
+    give_back(desk, first, "50", "returned")
+    assert desk.refused(lambda: give_back(desk, first, "1", "extra")) == "limit_reached"
+    pay(desk, "correct", 40)
+    pay(desk, "more")
     assert desk.refused(lambda: desk.run().act(
         "refund_deposit", dict(REFUND, amount="11"), key="over"
     )) == "limit_reached"
-    move("refund_deposit", 10, "exact")
+    pay(desk, "exact", 10)
     check = LimitCheck(per_month("100"), desk.run().tenant, None, "M-1001", None, "EUR")
     assert store.spend([check], now=desk.now)[check.key] == (Decimal(100), 6)
 
 
 def test_two_approved_returns_cannot_take_the_same_payment(store: Any) -> None:
     desk = returns(store, "1000", reciprocal=False)
-    assert desk.refused(lambda: desk.run().act("take_back", REFUND, key="early")) == "limit_reached"
-    event = desk.events(events.POLICY_DENIED)[-1]
-    detail = store.protected(event.protected_ref, reader=AUDITOR, reason="test")
-    assert "check earlier returns and reduce the amount" in detail["detail"]
-    desk.resume(desk.approved()[1])
-    _, one = desk.approved("take_back", REFUND, key="one")
-    _, two = desk.approved("take_back", REFUND, key="two")
+    target = pay(desk, "paid", 40)
+    args = dict(REFUND, return_of=target)
+    _, one = desk.approved("take_back", args, key="one")
+    _, two = desk.approved("take_back", args, key="two")
     assert desk.resume(one).verified
     assert desk.refused(lambda: desk.resume(two)) == "limit_reached"
+    assert desk.library.did("take_back") == 1
 
 
 @pytest.mark.parametrize("scope", [LimitScope.SUBJECT, LimitScope.PRINCIPAL, LimitScope.TENANT])
 def test_a_return_still_has_its_own_ceiling(store: Any, scope: LimitScope) -> None:
     daily = Limit(scope, timedelta(days=1), max_amount=Decimal(50))
     desk = returns(store, "1000", daily, reciprocal=False)
-    desk.resume(desk.approved(arguments=dict(REFUND, amount="60"))[1])
-    back = dict(REFUND, amount="30")
+    target = pay(desk, "pay", 60)
+    back = dict(REFUND, amount="30", return_of=target)
     desk.resume(desk.approved("take_back", back, key="one")[1])
     assert desk.refused(lambda: desk.run().act("take_back", back, key="two")) == "limit_reached"
-    desk.resume(desk.approved("take_back", dict(REFUND, amount="20"), key="rest")[1])
+    give_back(desk, target, "20", "rest")
 
 
 def test_a_renamed_return_still_frees_the_payment(store: Any) -> None:
     from test_repeats import rename
 
     desk = returns(store, "1000", reciprocal=False)
-    desk.resume(desk.approved(arguments=dict(REFUND, amount="60"))[1])
+    target = pay(desk, "pay", 60)
     rename(desk, take_back="give_back", refund_deposit="repay")
 
     def move(cap: str, amount: int, key: str) -> Any:
         run = desk.run(capabilities=desk.platform.registry.ids())
-        _, pause = desk.approved(cap, dict(REFUND, amount=str(amount)), run=run, key=key)
+        args = dict(REFUND, amount=str(amount))
+        if cap == "give_back":
+            args["return_of"] = target
+        _, pause = desk.approved(cap, args, run=run, key=key)
         return desk.resume(pause)
 
     assert desk.refused(lambda: move("repay", 50, "early")) == "limit_reached"
@@ -482,9 +692,20 @@ def quantity(cap: Capability) -> Capability:
     if cap.id == "lend_tool":
         limits = (Limit(LimitScope.RESOURCE, timedelta(days=30), max_count=3,
                         max_total=40, of="quantity"),)
-    return replace(cap, arguments=(*cap.arguments[:2], ArgumentSpec(
+    extra = (RETURN_OF,) if cap.id == "take_back" else ()
+    return replace(cap, arguments=(*cap.arguments[:2], *extra, ArgumentSpec(
         "quantity", ArgumentType.INTEGER, "Units", minimum=1, maximum=20,
     )), limits=limits)
+
+
+def test_unmeasurable_return(store: Any) -> None:
+    def change(cap: Capability) -> Capability:
+        if cap.id == "take_back":
+            return replace(cap, arguments=(*cap.arguments, RETURN_OF))
+        return quantity(cap)
+
+    with pytest.raises(ConfigurationError, match="add a required INTEGER argument named quantity"):
+        Desk(store, change=change)
 
 
 def test_split_quantity(store: Any) -> None:
@@ -492,20 +713,24 @@ def test_split_quantity(store: Any) -> None:
 
     desk = Desk(store, change=quantity)
     args = dict(member_id="M-1001", tool_id="T-042", quantity=20)
-    for key in ("first", "second"):
-        dispatch(desk.run(), "lend_tool", args, key=key)
+    first = desk.run().act("lend_tool", args, key="first")
+    part = dict(args, quantity=5, return_of=first.action_id)
+    dispatch(desk.run(), "take_back", part, key="return")
+    second = desk.run().act("lend_tool", args, key="second")
     assert desk.library.did("lend_tool") == 2
     answer = dispatch(desk.run(), "lend_tool", args, key="over")
     assert answer.get("code") == "limit_reached", answer
     event = desk.events(events.POLICY_DENIED)[-1]
     detail = store.protected(event.protected_ref, reader=AUDITOR, reason="test")
     assert "max_total=40 over 30 days: reduce the quantity or wait" in detail["detail"]
-    desk.run().act("take_back", dict(args, quantity=5), key="return")
+    assert desk.refused(lambda: desk.run().act(
+        "take_back", dict(args, return_of=first.action_id), key="too-many"
+    )) == "limit_reached"
     assert desk.refused(lambda: desk.run().act(
         "lend_tool", dict(args, quantity=6), key="six"
     )) == "limit_reached"
     desk.run().act("lend_tool", dict(args, quantity=5), key="five")
-    desk.run().act("take_back", args, key="back")
+    desk.run().act("take_back", dict(args, return_of=second.action_id), key="back")
     assert desk.refused(lambda: desk.run().act("lend_tool", args, key="fourth")) == "limit_reached"
 
 
@@ -522,21 +747,28 @@ def test_an_unverified_return_does_not_free_money(store: Any) -> None:
     from causeway.errors import OutcomeUnknown
 
     desk = returns(store, "1000", reciprocal=False)
-    desk.resume(desk.approved(arguments=dict(REFUND, amount="60"))[1])
+    target = pay(desk, "pay", 60)
     desk.library.confirms = False
-    with pytest.raises(OutcomeUnknown):
-        desk.resume(desk.approved("take_back", REFUND, key="back")[1])
+    with pytest.raises(OutcomeUnknown) as lost:
+        give_back(desk, target, "40", "back")
+    with pytest.raises(OutcomeUnknown, match="landed"):
+        desk.guard.reconcile(lost.value.action_id)
     check = LimitCheck(per_month("100"), desk.run().tenant, None, "M-1001", None, "EUR")
     assert store.spend([check], now=desk.now)[check.key] == (Decimal(60), 2)
+    desk.library.confirms = True
+    assert desk.refused(lambda: give_back(desk, target, "20.01", "over")) == "limit_reached"
+    give_back(desk, target, "20", "rest")
 
 
 def test_return_in_a_new_window_cannot_free_another_payment(store: Any) -> None:
     desk = returns(store, "100")
-    desk.resume(desk.approved(arguments=dict(REFUND, amount="60"))[1])
+    target = pay(desk, "pay", 60)
     desk.wait(days=31)
-    desk.resume(desk.approved("take_back", dict(REFUND, amount="60"), key="return")[1])
+    _, back = desk.approved("take_back", dict(REFUND, amount="60", return_of=target), key="return",
+                            signed_in=desk.now)
+    desk.resume(back)
     for key in ("a", "b"):
-        desk.resume(desk.approved(key=key)[1])
+        desk.resume(desk.approved(key=key, signed_in=desk.now)[1])
     reason = desk.refused(lambda: desk.run().act("refund_deposit", REFUND, key="c"))
     assert reason == "limit_reached"
 
@@ -551,7 +783,7 @@ def test_a_quantity_limit_needs_both_parts(bad: dict[str, Any]) -> None:
 
 
 def test_plain_payments_need_no_history(monkeypatch: pytest.MonkeyPatch) -> None:
-    from causeway.contracts.store import ActionRecord, ActionStatus
+    from causeway.contracts.store import ActionRecord
     from causeway.stores import codec
     from store_helpers import NOW, begin, check, move, proposed, receipt_for, record, started
 
@@ -561,7 +793,7 @@ def test_plain_payments_need_no_history(monkeypatch: pytest.MonkeyPatch) -> None
         item = replace(record(subject=f"member-{n}"), compensation="return", subject_tag=tag)
         store.create_action(item, proposed(item))
         begin(store, item, event=replace(started(item), subject_ref=tag))
-        move(store, item, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED,
+        move(store, item, "tool.action_succeeded",
              receipt=receipt_for(item))
 
     loads = codec.loads
@@ -583,8 +815,8 @@ def test_plain_payments_need_no_history(monkeypatch: pytest.MonkeyPatch) -> None
 def test_spend_matches_full_history(reciprocal: bool) -> None:
     from random import Random
 
-    from causeway.contracts.store import ActionStatus, net_total
-    from causeway.errors import LimitReached
+    from causeway.contracts.store import net_total
+    from causeway.errors import LimitReached, ValidationFailed
     from store_helpers import (
         NOW,
         SIGNER,
@@ -604,9 +836,11 @@ def test_spend_matches_full_history(reciprocal: bool) -> None:
 
     for seed in range(10):
         rng = Random(seed)
-        store = MemoryStore(clock=lambda: NOW)
-        store.use_default_retention("short", tag=SIGNER.tag)
+        clock = [NOW]
+        store = MemoryStore(clock=lambda clock=clock: clock[0])
+        store.use_default_retention("short", days={"short": 1}, tag=SIGNER.tag)
         recent = set()
+        originals = {}
         for n in range(30):
             subject = rng.randrange(7)
             tag = f"{subject:064x}"
@@ -622,17 +856,22 @@ def test_spend_matches_full_history(reciprocal: bool) -> None:
                 subject_tag=tag, touches=frozenset({Touches.MONEY}),
                 former_tags={old: (None, "tag")} if new else {},
                 compensation=(pay if reciprocal else None) if refund else back,
+                return_of=originals.get((subject, resource), "missing") if refund else None,
                 undo_tags=frozenset({resource}),
             )
-            store.create_action(item, proposed(item))
+            # The proposal is dated under this test's schedule too.
+            store.create_action(item, [replace(proposed(item)[0], retention_class="short")])
             if n == 29:
                 break  # Include a proposal, which might itself be a return.
-            begin(store, item, now=NOW - timedelta(hours=29-n),
-                  event=replace(started(item), subject_ref=tag))
+            item = begin(store, item, now=NOW - timedelta(hours=29-n),
+                         event=replace(started(item), subject_ref=tag))
+            if not refund:
+                originals[subject, resource] = item.intent.action_id
             if n > 5:
                 recent.add(item.intent.action_id)
-            move(store, item, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED,
+            move(store, item, "tool.action_succeeded",
                  receipt=receipt_for(item), retention_class=rng.choice(["short", "long"]))
+        clock[0] += timedelta(days=2)
         store.dispose(before=NOW + timedelta(days=1), retention_class="short", authority="test")
         history = store.actions()[:-1]
         assert any(r.redacted for r in history)
@@ -648,8 +887,8 @@ def test_spend_matches_full_history(reciprocal: bool) -> None:
                 }
                 try:
                     expected = net_total(history, counted, item, limit, names)
-                except LimitReached:
-                    with pytest.raises(LimitReached, match="exceeds what is outstanding"):
+                except (LimitReached, ValidationFailed) as exc:
+                    with pytest.raises(type(exc), match=str(exc)):
                         store.spend([limit], now=NOW, undo_names=names)
                 else:
                     assert store.spend([limit], now=NOW, undo_names=names)[limit.key] == (
@@ -666,3 +905,84 @@ def test_plain_units_keep_their_written_name() -> None:
     limit = replace(check(item, of="$units", max_total=5), amount=Decimal(3))
     begin(store, item, limits=[limit])
     assert store.spend([limit], now=NOW)[limit.key] == (Decimal(3), 1)
+
+
+def pay_twice(first: str, later: str) -> list[str]:
+    from guard_kit import ToolLibrary, tool_capabilities
+
+    library = ToolLibrary()
+    pay = next(c for c in tool_capabilities(library) if c.id == "refund_deposit")
+
+    def change(cap: Capability) -> Capability:
+        if cap.id not in {pay.id, "sell_tool"}:
+            return cap
+        code = first if cap.id == pay.id else later
+        return replace(pay, id=cap.id, bindings=replace(pay.bindings, fixed_currency=code),
+                       limits=(per_month("60"),))
+
+    with MemoryStore() as store:
+        desk = Desk(store, library, change=change)
+        desk.resume(desk.approved()[1])
+        try:
+            desk.resume(desk.approved("sell_tool", REFUND, key="next")[1])
+        except PolicyDenied as denied:
+            assert denied.reason_code == "limit_reached"
+        return [r.intent.currency for r in store.actions() if r.start_sequence]
+
+
+def test_one_currency_across_capabilities() -> None:
+    from store_helpers import record
+
+    assert record(currency="eur").intent.currency == "EUR"
+    assert pay_twice("EUR", "eur") == ["EUR"]
+    assert pay_twice("eur", "EUR") == ["EUR"]
+
+
+@pytest.mark.parametrize("other", [("EUR", "USD"), ("coin", "COIN")])
+def test_distinct_currencies(other: tuple[str, str]) -> None:
+    assert pay_twice(*other) == list(other)
+
+
+def count_only(cap: Capability) -> Capability:
+    cap = quantity(cap)
+    if cap.id != "lend_tool":
+        return cap
+    return replace(cap, limits=(replace(cap.limits[0], max_total=None, of=None),))
+
+
+def test_new_quantity_limit(store: Any) -> None:
+    from guard_kit import SELL
+
+    old = Desk(store, change=count_only)
+    args = dict(SELL, quantity=20)
+    for key in ("first", "second"):
+        assert old.run().act("lend_tool", args, key=key).verified
+    new = Desk(store, change=quantity)
+    assert new.refused(lambda: new.run().act("lend_tool", args, key="third")) == "limit_reached"
+    assert new.library.did("lend_tool") == 0
+
+
+def test_currency_of_a_direct_check() -> None:
+    from store_helpers import NOW, begin, check, proposed, record
+
+    with MemoryStore() as store:
+        item = record(currency="eur")
+        store.create_action(item, proposed(item))
+        limit = replace(check(item, max_amount=Decimal(60)), currency="eur")
+        begin(store, item, limits=[limit])
+        assert store.spend([limit], now=NOW)[limit.key] == (Decimal("40.10"), 1)
+
+
+def test_new_quantity_with_return(store: Any, monkeypatch: Any) -> None:
+    from guard_kit import SELL
+
+    old = Desk(store, change=count_only)
+    args = dict(SELL, quantity=20)
+    monkeypatch.setattr(store, "_clock", lambda: old.now)
+    first = old.run().act("lend_tool", args, key="first")
+    back = old.run().act("take_back", dict(args, quantity=5, return_of=first.action_id), key="back")
+    new = Desk(store, change=quantity)
+    assert store.action(first.action_id).quantities == {"quantity": 20}
+    assert store.action(back.action_id).quantities == {"quantity": 5}
+    assert new.run().act("lend_tool", args, key="second").verified
+    assert new.run().act("lend_tool", dict(args, quantity=5), key="rest").verified

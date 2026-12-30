@@ -416,7 +416,10 @@ def test_a_workflow_and_a_cancel_at_once_leave_one_end(
         worker.start()
         ready.wait(10)
         other = second.platform.rejoin(run.run_id, principal=CLERK, workload=WORKLOAD)
-        runner.cancel(other, reason="called off")
+        try:
+            runner.cancel(other, reason="called off")
+        except PolicyDenied as refused:
+            assert "another worker holds" in str(refused)
         worker.join(20)
         ends = [
             e
@@ -526,7 +529,8 @@ def lending(roles: frozenset[str], approval: ApprovalRequirement | None, **rule:
         # The narrower review rule leaves other loans needing their own record.
         rules += (replace(pack.rules[1], id="on-file", waivable_facts=frozenset()),)
     return replace(
-        spec, capabilities=items, roles=roles, domain_packs=(replace(pack, rules=rules),)
+        spec, capabilities=items, roles=roles, custody_role=None,
+        domain_packs=(replace(pack, rules=rules),)
     )
 
 

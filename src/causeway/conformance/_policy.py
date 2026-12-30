@@ -363,6 +363,7 @@ def stale_facts(case: Case) -> str:
     conditions = case.conditions()
     ages = {c.name: c.max_age for c in (*conditions, *exceptions(conditions))}
     bench = case.bench()
+    aged: list[str] = []
     for name in names:
         plans: dict[str, Callable[[FactRequest], Fact | None]] = {
             "has expired": lambda r: replace(_yes(r), expires_at=r.at),
@@ -372,17 +373,23 @@ def stale_facts(case: Case) -> str:
             ),
         }
         age = ages.get(name)
+        too_old = "is older than the rule allows"
         if age is not None:
-            plans["is older than the rule allows"] = _observed(age + timedelta(seconds=1))
+            plans[too_old] = _observed(age + timedelta(seconds=1))
         for what, planned in plans.items():
             bench.world.facts.answers = {name: planned}
             bench.must_refuse(
                 f"{name!r} {what}",
                 lambda bench=bench: bench.submit(bench.call()),  # type: ignore[misc]
-                case.missing_reason(name),
+                case.missing_reason(name, aged=what == too_old),
                 before="approval",
             )
-    return f"old, expired, future and misdirected answers refused for {len(names)} facts"
+        if age is not None:
+            aged.append(name)
+    detail = f"expired, future and misdirected answers refused for {len(names)} facts"
+    if aged:
+        detail += f". age checked: {', '.join(sorted(aged))}"
+    return detail
 
 
 @check("CW-FACT-03")
@@ -456,7 +463,7 @@ def every_field(case: Case) -> str:
         waiting = bench.submit(call, escalate=True)
         if waiting.kind == "refused" and call is not ordinary:
             continue  # Asking for everything is more than the policy allows. That is fine.
-        require(waiting.kind == "waiting", f"the call did not wait: {bench.explain(waiting)}")
+        require(waiting.kind == "waiting", f"the call did not wait: {waiting.says()}")
         bench.approve(waiting)
         bench.must_resume(waiting)
         granted = bench.world.ran[-1].grant.fields or frozenset()

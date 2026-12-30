@@ -1,0 +1,116 @@
+never = "A store cannot pass on missing history, an untested read or dispatch, or a restart that failed."
+harm = "A team could install a store that forgets protected reads or sends another payment."
+strength = 3
+why_not_stronger = "The opener and the results on its actual connections can only be checked by running it."
+attacked = "not yet"
+ways_in = "does not apply: the store and app reports share run_store_contract on isolated test data"
+
+[honest]
+"memory store" = "tests/test_proofs_store.py::test_keeps"
+"a new durable connection" = "tests/test_proofs_store.py::test_reopens"
+
+[later]
+repeated = "tests/test_proofs_store.py::test_broken"
+restarted = "tests/test_proofs_store.py::test_reused"
+stopped_half_way = "tests/test_proofs_store.py::test_failed_close"
+waits_for_a_person = "tests/test_proofs_store.py::test_broken"
+two_releases = "does not apply: a contract run tests one class on fresh data"
+disposed = "tests/test_conformance_store_witnesses.py::test_dated_disposal"
+
+[silence]
+missing = "tests/test_proofs_store.py::test_every_method"
+unknown = "tests/test_proofs_store.py::test_failed_close"
+part = "tests/test_proofs_store.py::test_broken"
+
+[same]
+"is this a new connection" = "causeway.conformance._store_bench:Place.second"
+"what the store refused and what it changed" = "causeway.conformance._store_bench:refused"
+
+[settings]
+left_out = "tests/test_proofs_store.py::test_broken"
+cannot_work = "tests/test_proofs_store.py::test_broken"
+
+[outside]
+real_form = "tests/test_proofs_store.py::test_keeps"
+odd_text = "does not apply: isolated fixtures use the protocol's typed arguments"
+fewer_rights = "tests/test_proofs_store.py::test_broken"
+large = "tests/test_conformance_store_witnesses.py::test_normal_pages"
+unsigned = "does not apply: the check writes and reads its own synthetic store records"
+who_pays = "tests/test_proofs_store.py::test_reopens"
+
+[[guard]]
+file = "src/causeway/conformance/_store_basics.py"
+line = "_retry_history(store, denied, rival)"
+without = "pass"
+red = ["tests/test_proofs_store.py::test_broken[action_history]"]
+green = ["tests/test_proofs_store.py::test_keeps[2]"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_basics.py"
+line = "_denial(store, place.second())"
+without = "pass"
+red = ["tests/test_proofs_store.py::test_broken[approval_snapshot]", "tests/test_proofs_store.py::test_broken[refusal]", "tests/test_proofs_store.py::test_broken[denials]"]
+green = ["tests/test_proofs_store.py::test_keeps[4]"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_basics.py"
+line = "if store.snapshot(records=True) != Snapshot(store.head(), store.events()):"
+without = "if False:"
+red = ["tests/test_proofs_store.py::test_broken[snapshot]"]
+green = ["tests/test_proofs_store.py::test_keeps[5]"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_basics.py"
+line = "_read_marks(one, two)"
+without = "pass"
+red = ["tests/test_proofs_store.py::test_broken[begin_run]", "tests/test_proofs_store.py::test_broken[owns_run]", "tests/test_proofs_store.py::test_broken[bind_clock]", "tests/test_proofs_store.py::test_broken[commit_read]", "tests/test_proofs_store.py::test_broken[marks_since]"]
+green = ["tests/test_proofs_store.py::test_keeps[7]"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_starts.py"
+line = "_payment_history(store, other)"
+without = "pass"
+red = ["tests/test_proofs_store.py::test_broken[check_payment]", "tests/test_proofs_store.py::test_broken[address_links]", "tests/test_proofs_store.py::test_broken[address_warnings]"]
+green = ["tests/test_proofs_store.py::test_keeps[14]"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_upkeep.py"
+line = "_owner(store, other)"
+without = "pass"
+red = ["tests/test_proofs_store.py::test_broken[stamp]"]
+green = ["tests/test_proofs_store.py::test_keeps[18]"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_bench.py"
+line = "self.store = self.second()"
+without = "self.store = self.connect()"
+red = ["tests/test_proofs_store.py::test_reused"]
+green = ["tests/test_proofs_store.py::test_reopens"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_bench.py"
+line = "if error := self.close():"
+without = "if (error := self.close()) and False:"
+red = ["tests/test_proofs_store.py::test_failed_close"]
+green = ["tests/test_proofs_store.py::test_reopens"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_basics.py"
+line = "store.bind_clock(body.audience, lambda: body.issued_at + tick)"
+without = "pass"
+red = ["tests/test_proofs_store.py::test_neighbour[clock]"]
+green = ["tests/test_proofs_store.py::test_keeps[7]"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_basics.py"
+line = "or marks(another, body.issued_at) != (frozenset(), DataClass.PUBLIC)"
+without = "or False"
+red = ["tests/test_proofs_store.py::test_neighbour[subject]"]
+green = ["tests/test_proofs_store.py::test_keeps[7]"]
+
+[[guard]]
+file = "src/causeway/conformance/stores.py"
+line = "and status != \"fail\":"
+without = "and False:"
+red = ["tests/test_proofs_store.py::test_last_close"]
+green = ["tests/test_proofs_store.py::test_reopens"]

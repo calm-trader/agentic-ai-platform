@@ -13,18 +13,17 @@ from ..contracts.action import ActionIntent
 from ..contracts.delegation import Constraints, SignedDelegation
 from ..contracts.human import ApprovalItem, EvidencePacket, Vote
 from ..contracts.identity import Principal
-from ..contracts.risk import Touches
-from ..contracts.store import COUNTS_TOWARD_LIMITS, ActionRecord
+from ..contracts.store import ActionRecord
+from ..life import action as life
 
 
 def action(record: ActionRecord, *, action_digest: str) -> ActionRecord:
     """The blanked action. ``action_digest`` is the one taken when it was created."""
     intent = record.intent
     # Keep a payment for future returns, but never the amount quoted in a message.
-    money = (Touches.MONEY in record.touches if record.touches is not None
-             else bool(record.compensation or record.undo_tags or record.settled_by_person))
-    payment = money and record.status in COUNTS_TOWARD_LIMITS
-    return replace(
+    counted = life.account(record) == "count"
+    payment = record.payment and counted
+    return life.erase(
         record,
         # Built field by field. A field added later is then blank until someone
         # decides here that it may be kept.
@@ -44,27 +43,20 @@ def action(record: ActionRecord, *, action_digest: str) -> ActionRecord:
         ),
         delegation=_delegation(record.delegation, intent.capability),
         signals={},
+        board=None,
         obligations=frozenset(),
         agent_note="",
         written={},
         given_ref=None,
-        pending_fields={},
-        given_item=None,
-        quantities=record.quantities if record.status in COUNTS_TOWARD_LIMITS else {},
+        pending_fields={}, outbound=None,
+        quantities=record.quantities if counted else {},
         read_labels=frozenset(),
         reason_code="",
-        released=None,
+        released=None, permitted=None, rendering=None,
         clear_labels=None,
         checks_address=False,
-        receipt=None
-        if record.receipt is None
-        else replace(
-            record.receipt, output={}, output_digest=None, external_ref=None,
-            notes=("landed",) if "landed" in record.receipt.notes else (),
-        ),
         # A return of an unknown amount cannot prove a payment was reversed.
         amount_disposed=record.amount_disposed or (intent.amount is not None and not payment),
-        redacted=True,
         action_digest=action_digest,
     )
 
@@ -82,6 +74,7 @@ def _delegation(signed: SignedDelegation, capability: str) -> SignedDelegation:
             constraints=Constraints(),
             nonce="",
             parent_hash=None,
+            root_owner="",
             idempotency_key=None,
             labels=frozenset(),
             subject=None,

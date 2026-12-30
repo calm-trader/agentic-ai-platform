@@ -9,16 +9,13 @@ from typing import Any
 import pytest
 
 from causeway.authority import HmacSigner
-from causeway.contracts.action import ResultClass
 from causeway.contracts.facts import Fact, FactCondition, FactRequest
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.limits import Limit, LimitScope
-from causeway.contracts.policy import Obligation
 from causeway.contracts.store import ActionStatus
 from causeway.errors import (
     ApprovalRequired,
     NotExecuted,
-    OutcomeUnknown,
     PolicyDenied,
     ProfileViolation,
 )
@@ -44,7 +41,6 @@ from guard_kit import (
     tool_capabilities,
 )
 from test_begin_required import small_app
-from test_guard_items import ASK, IDS, Loans
 from test_guard_obligations import plain_profile
 from test_guard_steps import Sources, references
 from test_profile_government import SaysYes, file_note, note_taker
@@ -128,7 +124,7 @@ def test_an_expired_waiver_needs_no_amount_fact_at_start(store: Any) -> None:
     permit = waiver()
     desk = Desk(store, waivers=(permit,), now=permit.ends_at)
     run = desk.run(replace(CLERK, authenticated_at=desk.now))
-    desk.approved(run=run)
+    desk.approved(run=run, signed_in=desk.now)
     assert run.act("refund_deposit", REFUND, key="k-1").verified
     assert "waiver" not in desk.events(events.ACTION_STARTED)[0].payload
 
@@ -154,7 +150,7 @@ def test_the_waiver_ends_while_the_broker_works(store: Any) -> None:
     assert desk.broker.minted == 1 and not desk.events(events.ACTION_STARTED)
     assert not desk.library.grants and not desk.queue()
     _, pause = desk.waiting(run=run)
-    desk.vote(pause.approval_id)
+    desk.vote(pause.approval_id, signed_in=desk.now)
     assert run.act("refund_deposit", REFUND, key="k-1").verified
 
 
@@ -221,43 +217,6 @@ def test_changed_code_needs_a_new_vote(store: Any, tmp_path: Path) -> None:
     assert new.library.did("refund_deposit") == 1
 
 
-@pytest.mark.parametrize("lost_reply", [False, True])
-def test_a_switch_after_two_items(store: Any, lost_reply: bool) -> None:
-    loans = Loans()
-    review = Rule(
-        "ask", RuleEffect.REQUIRE, capabilities=frozenset({"lend_tool"}),
-        obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL}),
-    )
-    desk = Desk(store, loans, rules=(review,), change=fields_only("lend_tool", loans.batch))
-
-    def stop() -> None:
-        if len(loans.landed) == 2:
-            desk.platform.set_switch("all", off=True, by="ops", reason="stop")
-            if lost_reply:
-                raise TimeoutError()
-
-    loans.after = stop
-    run, pause = desk.approved("lend_tool", ASK)
-    if lost_reply:
-        with pytest.raises(OutcomeUnknown):
-            run.act("lend_tool", ASK, key="k-1")
-        assert desk.status(pause.action_id) is ActionStatus.UNKNOWN
-    else:
-        done = run.act("lend_tool", ASK, key="k-1")
-        assert done.result_class is ResultClass.PART_DONE and done.items_done == 2
-    desk.platform.set_switch("all", off=False, by="ops", reason="resume")
-    if lost_reply:
-        with pytest.raises(OutcomeUnknown):
-            run.act("lend_tool", ASK, key="k-1")
-    else:
-        assert run.act("lend_tool", ASK, key="k-1") == done
-    settled = desk.guard.reconcile(pause.action_id)
-    assert settled.result_class is ResultClass.PART_DONE and settled.items_done == 2
-    assert [i.item for i in loans.calls] == list(IDS[:2])
-    assert [i.item for i, _ in loans.asked] == ([IDS[1]] if lost_reply else [])
-    assert len(desk.events(events.ACTION_STARTED)) == 1
-
-
 def test_the_read_outlasts_the_run_for_one_person(store: Any) -> None:
     desk = Desk(store, profile=plain_profile(), agent_model="offline-judge")
     store._clock = lambda: desk.now
@@ -272,7 +231,7 @@ def test_the_read_outlasts_the_run_for_one_person(store: Any) -> None:
         who = replace(person, authenticated_at=desk.now)
         run = desk.run(who, subject=subject)
         args = {**NOTICE, "member_id": subject}
-        desk.approved("send_notice", args, run=run, key=subject)
+        desk.approved("send_notice", args, run=run, key=subject, signed_in=desk.now)
         assert run.act("send_notice", args, key=subject).verified
         if subject == "M-1002":
             desk.wait(minutes=2)

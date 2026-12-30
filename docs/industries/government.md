@@ -47,8 +47,8 @@ $ python -m apps.benefits_casework.scenarios | sed -n '3,7p;21,23p'
 1. A person decides
    Tried:    The agent read a case, drafted a reduction and asked to issue it.
    Happened: It waited. After official-3 approved that exact notice, NTC-90001-v1 went out.
-   Why:      A decision that takes something away always stops for a named official. The agent only ever saw a token where the income was.
-   Evidence: 25 events, chain verified
+   Why:      A decision that takes something away always stops for a named official. The bureau added the income. The agent never read the amount.
+   Evidence: 84 events, chain verified
 4. A computer match nobody checked
    Tried:    A wage file suggested hidden income. The agent asked to reduce the benefit, although the notice did not even mention the match.
    Happened: Refused: fact_missing:match_contest_period_closed. A month later, refused again: fact_missing:match_independently_verified. Once a person had checked it with the employer, the request went to an official.
@@ -105,7 +105,7 @@ reasons are fair. Read [the account and its limits](../known-failures.md).
 ```console run
 $ causeway failures --app apps.benefits_casework.app:build --only KF-12 | sed -n 1,2p | cut -d '|' -f1,2
 benefits-casework replaced handlers, verifiers, reconcilers, previews, validators, facts, judge and broker
-KF-12  Alleged unfair tenant score that nobody could overrule  KC-06 determination.issue_adverse S3 waits for a person (roles: caseworker) | OUT. That a person decides: S3
+all applicable checks passed
 ```
 
 ## What your organisation still does

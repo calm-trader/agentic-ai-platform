@@ -3,7 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import replace
 from datetime import timedelta
-from threading import Barrier
 
 import pytest
 
@@ -83,8 +82,9 @@ def test_ended():
             run.act("lend_tool", LEND, key="one")
         run.end()
         (record,) = store.actions(status=S.UNKNOWN)
+        assert store.load_run(run.run_id)["status"] == "cancelled"
         assert recover(d, record.intent.action_id).verified
-        assert store.load_run(run.run_id)["status"] == "completed"
+        assert store.load_run(run.run_id)["status"] == "cancelled"
         assert d.library.did("lend_tool") == 1
 
 
@@ -114,24 +114,24 @@ def test_disposed():
 def test_workflow(helper):
     def serve(run, data):
         worker = run.spawn(capabilities=frozenset({"lend_tool"})) if helper else run
-        worker.act("lend_tool", LEND, key="one")
+        worker.act("lend_tool", LEND, part="one")
         return StepOutcome.finish(done=True)
 
     with MemoryStore() as store:
         d = Desk(store)
         d.library.after = raising(TimeoutError())
         runner, run = one_step(serve, "lend_tool"), d.run()
-        assert runner.start(run).status.value == "blocked"
+        assert runner.start(run, initial={"case": "A"}).status.value == "blocked"
         d.library.after = lambda: None
         (record,) = store.actions(status=S.UNKNOWN)
         assert recover(d, record.intent.action_id).verified
-        assert runner.resume(run).data == {"done": True} and d.library.did("lend_tool") == 1
+        assert runner.resume(run).data == {"case": "A", "done": True}
+        assert d.library.did("lend_tool") == 1
         store.verify()
 
 
 def test_parallel(tmp_path):
     path = tmp_path / "race.db"
-    barrier = Barrier(2, timeout=10)
     with SqliteStore(path) as store:
         d = Desk(store)
         action = in_doubt(d)
@@ -143,14 +143,28 @@ def test_parallel(tmp_path):
                 assert before == store.head()
             else:
                 raise AssertionError(env)
-        d.library.remembers = lambda present: (barrier.wait(), present)[1]
+        from threading import Event
+        entered, release = Event(), Event()
+
+        def wait(present):
+            entered.set()
+            assert release.wait(10)
+            return present
+
+        d.library.remembers = wait
 
         def check(_):
             with SqliteStore(path) as other:
                 return result(lambda: recover(d, action, store=other))
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            assert sorted(pool.map(check, range(2))) == ["ContractViolation", "success"]
+            first = pool.submit(check, 0)
+            try:
+                assert entered.wait(10)
+                assert pool.submit(check, 1).result() == "OutcomeUnknown"
+            finally:
+                release.set()
+            assert first.result() == "success"
         assert d.status(action) == S.SUCCEEDED
         assert len(d.events(events.ACTION_RECONCILED)) == 1
         assert recover(d, action).verified and d.library.did("lend_tool") == 1
@@ -170,6 +184,10 @@ def test_stopped(tmp_path):
                 assert target.switched_off(["all"])
                 assert recover(d, action, store=target).verified
                 assert target.switched_off(["all"])
-                assert target.head().sequence == before.sequence + 1
+                # The lookup takes its claim in the ledger before the reply.
+                assert target.head().sequence == before.sequence + 3
+                assert [e.event_type for e in target.events(after=before.sequence)] == [
+                    events.ACTION_OBSERVED, events.REPLY_OBSERVED, events.ACTION_RECONCILED,
+                ]
                 target.verify()
         assert d.library.did("lend_tool") == 1

@@ -10,10 +10,10 @@ from apps.patient_access.capabilities import READ_CHART, REFILL
 from draw import MUTED, SMALL, Chart, Journey
 
 from causeway.authority.issuer import DEFAULT_LIFETIME
+from causeway.contracts.human import ApprovalRequirement
 from causeway.contracts.policy import Effect
 from causeway.contracts.store import ActionStatus
 from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS
-from causeway.human.decisions import DEFAULT_VALIDITY, DEFAULT_WINDOW
 from causeway.policy.diff import ChangeKind, diff
 from causeway.policy.pack import PackKind, RuleEffect, load_pack
 from causeway.registry.capability import ArgumentSpec, ArgumentType
@@ -34,8 +34,8 @@ COMMIT_GROUPS: Groups = (
     ("recheck_world", "recheck_switches"),
     ("mint_credential", "open_emergency_review"),
     ("commit_start",),
-    ("run_handler", "check_result", "verify_effect"),
-    ("release_output", "record_outcome"),
+    ("run_handler", "check_result", "release_output"),
+    ("verify_effect", "record_outcome"),
 )
 
 
@@ -114,9 +114,10 @@ def commit_action() -> Chart:
     j.send(1, 2, "Outside the transaction, the handler checks the order and requests a refill.")
     j.send(2, 1, "Return a reference.")
     j.do(1, "guard", "Check the result", "Compare any returned subject and tenant.", wide=1.6)
+    j.send(1, 0, "Filter the output and save the first reply.")
     j.send(1, 2, "Is the request key on file?")
     j.send(2, 1, "Yes. The clinic recorded the request.")
-    j.send(1, 0, "After filtering output, save the outcome and receipt.")
+    j.send(1, 0, "Save the outcome and receipt.")
     j.time("Alternative if the handler lost the reply before verification")
     j.send(1, 0, f"Try to record {ActionStatus.UNKNOWN}.")
     c.note(j.end(), "If the reply is lost, check the clinic record. Starting again could "
@@ -195,7 +196,7 @@ def action_identity() -> Chart:
     for x in (194, 526):
         c.arrow((x, 130), (x, 168), dashed=True)
     c.guard(28, 170, 312, 100, "Look up the caller key",
-            "Use the gateway, tenant, capability and requester to find its holder.")
+            "Match gateway, tenant, capability, requester and customer.")
     c.guard(380, 170, 312, 100, "Bind the actual values",
             "Restore and validate. Bind applicant, permit and fee in USD.")
     c.arrow((184, 272), (184, 306))
@@ -257,10 +258,9 @@ def approval_build() -> Chart:
     j.do(1, "refuse", "Changed handler source", "Different build. Resume stops before the handler.",
          wide=1.6)
     j.send(1, 2, "Close the waiting action as stale.")
-    hours = DEFAULT_WINDOW.total_seconds() / 3600
-    minutes = DEFAULT_VALIDITY.total_seconds() / 60
-    c.note(j.end(), f"By default, the request lasts {hours:g} hours. A yes lasts up to "
-                    f"{minutes:g} minutes and cannot extend that window.")
+    hours = ApprovalRequirement("privacy").window.total_seconds() / 3600
+    c.note(j.end(), f"By default, the request lasts {hours:g} hours. "
+                    "Every yes ends at the same deadline as the question.")
     return c
 
 

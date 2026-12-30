@@ -10,7 +10,7 @@ import json
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -56,6 +56,7 @@ from guard_kit import (
     fields_only,
     raising,
 )
+from store_helpers import checkpoint as run_checkpoint
 
 NAME, EMAIL = "Wilhelmina Ostrander", "wil@example.org"
 """What ``read_member`` holds and the agent only ever sees as tokens."""
@@ -84,14 +85,28 @@ class Client:
             "io.modelcontextprotocol/protocolVersion": CURRENT,
             "io.modelcontextprotocol/clientCapabilities": {},
         }
-        if key:
+        if key is not None:
             meta[CALL_KEY] = key
         params = {"name": name, "arguments": arguments, "_meta": meta}
         line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
         answer = self.server.answer(line.encode())
         assert answer is not None
+        if "error" in answer:
+            return dict(answer["error"])
         found: dict[str, Any] = answer["result"]["structuredContent"]
         return found
+
+
+@pytest.mark.parametrize("key", ["", None, "one"])
+def test_client_call_key(desk: Desk, key: str | None) -> None:
+    answer = Client(desk).call("lend_tool", LEND, key)
+    if key == "":
+        assert answer == {"code": -32602,
+                          "message": "causeway/call-key must be a string of 1 to 200 characters"}
+        assert not desk.library.landed
+    else:
+        assert answer["status"] == "done"
+        assert desk.library.did("lend_tool") == 1
 
 
 def takes_labels(item: Capability) -> Capability:
@@ -294,7 +309,7 @@ def payments(item: Capability) -> Capability:
                 accepts_labels=PERSONAL,
             ),
         ),
-        touches=Touches.MONEY,
+        touches=Touches.MONEY, irreversible=True, compensation_capability=None,
         risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
         bindings=ArgumentBindings(subject="member_id", resource="member_id",
                                   amount="amount", fixed_currency="EUR"),
@@ -371,10 +386,10 @@ def reading() -> Desk:
     return Desk(MemoryStore(), rules=(READS_WAIT,), change=lambda c: replace(c, approval=AUTHORITY))
 
 
-def approve_all(desk: Desk) -> None:
+def approve_all(desk: Desk, *, signed_in: datetime | None = None) -> None:
     for item in desk.queue():
         if not desk.store.approval(item.approval_id)[1]:
-            desk.vote(item.approval_id)
+            desk.vote(item.approval_id, signed_in=signed_in)
 
 
 def test_an_approved_read_finishes_over_mcp(reading: Desk) -> None:
@@ -598,13 +613,13 @@ def test_a_checkpoint_is_swapped_only_if_nobody_else_saved(
     kind: str, tmp_path: Path, open_store: Callable[[Path], SqliteStore]
 ) -> None:
     store = MemoryStore() if kind == "memory" else open_store(tmp_path / "s.db")
-    one, two = {"status": "running", "n": Decimal("1.0")}, {"status": "running", "n": 2}
+    one, two = {"n": Decimal("1.0")}, {"n": 2}
     assert not store.swap_run("r", one, was=two)
     assert store.load_run("r") is None
     assert store.swap_run("r", one, was=None)
     assert not store.swap_run("r", two, was=None)
     assert store.load_run("r") == one
-    assert store.swap_run("r", {**two, "status": "completed"}, was=store.load_run("r"))
+    run_checkpoint(store, "r", {**two}, "run.finished")
     with pytest.raises(ContractViolation, match="has ended"):
         store.swap_run("r", one, was=store.load_run("r"))
     stored = store.load_run("r")
@@ -672,7 +687,7 @@ def test_an_approval_outlives_the_session(desk: Desk) -> None:
     desk.wait(hours=2)
     assert "session has ended" in client.call("read_member", READ)["next"]
     assert desk.status(waiting["action_id"]) is ActionStatus.WAITING
-    approve_all(desk)
+    approve_all(desk, signed_in=desk.now)
     again = Client(desk, principal=replace(CLERK, authenticated_at=desk.now))
     assert again.call("refund_deposit", REFUND)["status"] == "done"
     desk.wait(hours=2)
@@ -796,13 +811,16 @@ def test_renamed_loan_and_return(store: Any) -> None:
     loan = original.act("lend_tool", LEND, key="one")
     for key in ("two", "three"):
         original.act("lend_tool", LEND, key=key)
+    reopened = desk.run(run_id=original.run_id)
     run = rename(desk, lend_tool="lend", take_back="give_back")
     assert run.say("hours", action=loan.action_id).text == "You hold T-042."
     assert desk.refused(lambda: run.act("lend", LEND, key="four")) == "limit_reached"
     run.act("give_back", BACK, key="return")
     assert desk.refused(lambda: run.say("hours", action=loan.action_id)) == "wrong_outcome"
-    old = desk.run(run_id=original.run_id, capabilities=desk.platform.registry.ids())
-    assert "Done, later undone" in old.report().text()
+    with pytest.raises(ContractViolation, match="run id: original details differ: reopen"):
+        desk.run(run_id=original.run_id, capabilities=desk.platform.registry.ids())
+    assert "Done, later undone" in original.report().text()
+    assert "Done, later undone" in reopened.report().text()
 
 
 def test_old_worker_cannot_repeat_a_renamed_payment(desk: Desk) -> None:
@@ -810,7 +828,8 @@ def test_old_worker_cannot_repeat_a_renamed_payment(desk: Desk) -> None:
     new = rename(desk, refund_deposit="repay")
     _, pause = desk.approved("repay", run=new)
     desk.resume(pause)
-    assert old.act("refund_deposit", REFUND, key="k-1").action_id == pause.action_id
+    assert desk.refused(lambda: old.act("refund_deposit", REFUND, key="k-1")) == "stale_code"
+    assert new.act("repay", REFUND, key="k-1").action_id == pause.action_id
     assert len(desk.library.landed) == 1
 
 

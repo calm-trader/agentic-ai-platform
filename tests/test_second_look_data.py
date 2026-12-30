@@ -58,7 +58,7 @@ from causeway.templates.government.facts import Agency
 from guard_kit import LEND, READ, Desk
 from policy_kit import guardrail
 
-PREFERENCE = MemoryScope.USER_PREFERENCE
+TASK = MemoryScope.TASK
 
 
 def said(field: str, value: Any, argument: str, say: Any) -> tuple[str, str, Any]:
@@ -168,7 +168,9 @@ def after_a_restart(folder: Path, say: Any, sent: Any) -> Any:
             run.act("lend_tool", {**LEND, **sent(seen)}, key="k")
         desk.vote(str(pause.value.approval_id))
         other = Desk(store, rules=(ask,), change=echo_app(say), library=desk.library)
-        done = other.guard.resume(str(pause.value.action_id), run_id=run.run_id)
+        done = other.guard.resume(
+            str(pause.value.action_id), run_id=run.run_id, caller=run.delegation
+        )
         return done.output["said"]
 
 
@@ -300,7 +302,7 @@ def test_a_search_that_the_budget_refuses_does_not_mark_the_run() -> None:
     with pytest.raises(BudgetExhausted):
         run.retrieve("visit relapse", allowed_labels=frozenset({"phi"}))
     assert platform.store.add_run_labels(run.run_id, frozenset()) == frozenset()
-    last = platform.store.events()[-1]
+    last = platform.store.events(run_id=run.run_id)[-1]
     assert (last.event_type, last.payload["returned"]) == ("retrieval.performed", 0)
 
 
@@ -309,20 +311,20 @@ def test_a_note_written_while_another_thread_cleans_up_is_kept(
 ) -> None:
     memory, _ = plane()
     run = envelope()
-    write(memory, run, PREFERENCE, key="old", ttl=timedelta(seconds=1))
+    write(memory, run, TASK, key="old", ttl=timedelta(seconds=1))
     later, alive, threads = NOW + timedelta(seconds=5), MemoryEntry.is_live, list[Thread]()
 
     def slow(entry: MemoryEntry, now: datetime) -> bool:
         if not threads:
             threads.append(
-                Thread(target=lambda: write(memory, run, PREFERENCE, key="b", now=later))
+                Thread(target=lambda: write(memory, run, TASK, key="b", now=later))
             )
             threads[0].start()
             threads[0].join(0.5)
         return alive(entry, now)
 
     monkeypatch.setattr(MemoryEntry, "is_live", slow)
-    write(memory, run, PREFERENCE, key="a", now=later)
+    write(memory, run, TASK, key="a", now=later)
     threads[0].join(10)
     (notes,) = memory._entries.values()
     assert notes.keys() == {"a", "b"}
@@ -343,20 +345,20 @@ def test_the_state_for_a_model_does_not_confirm_a_guess_in_the_search(guess: str
 def test_a_card_code_in_the_key_of_a_note_is_not_recorded() -> None:
     memory, store = plane()
     run = envelope()
-    asked: dict[str, Any] = {"delegation": run, "vault": vault(), "scope": PREFERENCE, "now": NOW}
+    asked: dict[str, Any] = {"delegation": run, "vault": vault(), "scope": TASK, "now": NOW}
     assert memory.read(key="cvv is 917", **asked) is None
     assert "917" not in store.all_text() and "[withheld]" in store.all_text()
     memory.read(key="contact", **asked)
     assert "contact" in store.all_text()
     with pytest.raises(ProtectionRefused):
-        write(memory, run, PREFERENCE, provenance="cvv is 917")
+        write(memory, run, TASK, provenance="cvv is 917")
 
 
 @pytest.mark.parametrize("may_read", [False, True])
 def test_a_page_copied_into_a_letter_reaches_only_a_judge_cleared_for_it(may_read: bool) -> None:
     """The judge answers in numbers, but its provider reads the arguments."""
     page = "The Northgate ward closes on 1 March and forty posts go"
-    chunk = replace(NOTE, text=page, label=None, subject=None, purposes=frozenset())
+    chunk = replace(NOTE, text=page, label=None, subject=None, read_via=None, purposes=frozenset())
     chunk = replace(chunk, classification=DataClass.CONFIDENTIAL)
     platform = Platform.build(replace(clinic(), knowledge=(chunk,)))
     (card,) = [c for c in platform.models._catalog.all() if c.id == platform.models.judge_model_id]
@@ -459,7 +461,7 @@ def test_a_prohibited_capability_with_an_odd_id_does_not_stop_the_server(odd: st
     }
     answer = server.answer(json.dumps(call).encode())
     assert answer is not None and answer["error"]["message"] == "Unknown tool"
-    assert platform.store.events()[-1].event_type == "policy.denied"
+    assert platform.store.events(run_id=server.run_id)[-1].event_type == "policy.denied"
     with pytest.raises(ConfigurationError):
         tool_name(odd)
 
@@ -533,7 +535,9 @@ def test_a_store_behind_a_link_is_read_to_its_last_event(tmp_path: Path) -> None
                     payload={},
                 )
             )
-        with closing(StoreToCheck(link)) as seen:
+        with pytest.raises(ConfigurationError, match="linked or not a file"):
+            StoreToCheck(link)
+        with closing(StoreToCheck(link.resolve())) as seen:
             assert seen.head() == live.head()
 
 
@@ -587,8 +591,11 @@ def test_a_telling_rule_in_an_earlier_pack_is_a_widening() -> None:
     def found(then: Any, now: Any) -> list[str]:
         return list(_across(spec, {p.name: p for p in then}, {p.name: p for p in now}))
 
+    # A public denial precedes both the private fact check and the private denial.
     (line,) = found((guards, silent), (loud, silent))
-    assert "rules[open]: tells its reason" in line and f"private in {pack.name}" in line
+    assert "rules[open]: tells its reason" in line
+    assert f"care-refunds-returns in {pack.name}" in line
+    assert f"private in {pack.name}" in line
     assert found((loud, silent), (loud, silent)) == []
     assert found((loud, pack), (loud, silent)) == []  # the private rule is the new one
     assert found((silent,), (loud, silent)) != []  # the guardrails were packaged before
@@ -603,7 +610,12 @@ def test_the_gate_says_what_was_not_tested_and_how_long_envelopes_last(
         main(["gate", "--app", f"{__name__}:APP", *skip])
         return capsys.readouterr().out
 
-    assert "CW-DATA-06 research.lookup: not tested: " in notes(bank())
+    app = bank()
+    adviser = next(s.principal for s in app.samples if "adviser" in s.principal.roles)
+    samples = tuple(replace(s, principal=adviser, purpose="investment_research",
+                            arguments={"issuer_id": "iss-alder", "fields": ["rating", "summary"]})
+                    if s.capability == "research.lookup" else s for s in app.samples)
+    assert "CW-DATA-06 research.lookup: not tested: " in notes(replace(app, samples=samples))
     assert "envelopes last" not in notes(Platform.build(build()))
     decade = Platform.build(build(), delegation_lifetime=timedelta(days=3650))
     assert "envelopes last 3650 days" in notes(decade)
@@ -623,12 +635,12 @@ def test_controls_and_gate_agree_on_a_control_with_only_tests(
     app = clinic()
     asked = sorted(set().union(*run_conformance(app, only=()).facts.values()))[0]
     claim = next(c for c in app.profile.controls if c.id == "hipaa.authorization")
-    for fact, expected in ((asked, "pass"), ("never.asked", "partly tested, no action here")):
+    for fact, expected in ((asked, "pass"), ("never.asked", "INCOMPLETE: add a sample asking for")):
         mine = replace(claim, checks=("tests/test_x.py::test_good",), facts=(fact,))
         others = [
             replace(c, coverage=Coverage.SUPPORTED) for c in app.profile.controls if c != claim
         ]
         spec = replace(app, profile=replace(app.profile, controls=(*others, mine)))
-        alone, in_gate = _prove(spec), _prove(spec, run_conformance(app))
+        alone, in_gate = _prove(spec), _prove(spec, [run_conformance(app)])
         assert alone == in_gate
         assert alone[claim.id].startswith(expected)

@@ -7,56 +7,55 @@
 ``--framework-tests`` is a checkout of Causeway, for controls whose proof is one of its tests.
 ``--print-release`` prints the release id and stops. Sign-offs must carry it.
 
-Exit codes: 0 go, 1 no-go, 2 not checked, 3 go once the named conditions are signed.
+Exit codes: 0 go, 1 no-go, 2 missing checks or signatures.
 """
 
 from __future__ import annotations
 
 import json
-import re
-import subprocess
-import sys
-import tempfile
-import xml.etree.ElementTree as ElementTree
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 from _support import (
-    BLOCKED,
+    MINIMUM_ATTACKS,
     PASSED,
     CannotCheck,
     Finding,
     Refused,
+    checked,
+    complete,
     conformance,
+    document,
     entry_of,
     finish,
     load,
     load_app,
     parser,
+    read_json,
     release_id,
     run,
     sources_of,
 )
 
+from causeway.canonical import digest
+from causeway.cli.proof import answered, waiver_path
+from causeway.conformance import assessment
+from causeway.conformance.assessment import CheckKey, Result, assess
 from causeway.conformance.catalogue import WIRING_CHECK
-from causeway.conformance.report import NOT_TESTED
-from causeway.contracts.risk import RiskTier
+from causeway.conformance.runner import _is_prohibited
 from causeway.errors import CausewayError
 from causeway.lint import Severity, lint_app, lint_paths
+from causeway.policy import ChangeKind, strict
 from causeway.profiles import Control, ControlStatus, Coverage
+from causeway.registry.capability import CapabilityRegistry
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import PRODUCTION, Platform
 from causeway.sdk.release import REMAKE, check_release
 
-CONDITIONS = 3
-PASS, FAIL, NONE, NA = "passed", "FAILED", "NOT EVIDENCED", "does not apply"
-PARTLY = "partly tested"
-YOURS, UNTESTED = "yours to do", "no check exists"
 NOT_YET = (ControlStatus.PROPOSED, ControlStatus.FINAL_NOT_IN_EFFECT)
-HOLLOW = re.compile(r"\b(tbd|todo|tbc|pending|later|soon|n/?a|will (be|do)|planned)\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -127,11 +126,12 @@ def main() -> int:
     asked: list[Condition] = []
     built: list[Platform] = []
     earlier = results(args.results, release)
-    excepted = exceptions(earlier)
+    prior = list(stages(spec, earlier, checked.registry))
+    excepted = [] if any(f.where == "Design intake" for f in prior) else exceptions(earlier)
     for part in (
         linted(spec, entry_of(args.app)),
         waiver_conditions(spec, excepted),
-        stages(spec, earlier),
+        prior,
         wired(spec, args.production, release, built),
     ):
         for item in part:
@@ -143,22 +143,29 @@ def main() -> int:
         # The platform that goes live, so that another guard or store in it is seen.
         tried = conformance(built[0] if built else spec, open_store=args.open_store)
         outcomes = by_check(tried)
-        if PASS not in outcomes.values():
-            stops.append(Finding("CONFORMANCE", spec.name, "no check passed", "Find out why."))
     except CannotCheck as exc:
-        stops.append(Finding("CONFORMANCE", spec.name, str(exc), "Not evidenced is not a pass."))
+        stops.append(Finding(
+            "CONFORMANCE", spec.name, str(exc), "Supply the missing evidence.", incomplete=True,
+        ))
     for name, state in sorted(outcomes.items()):
         if state == FAIL:
             why = "the check fails"
-            if name == WIRING_CHECK:
+            if name == WIRING_CHECK or name.startswith("CW-STO"):
                 why += ": " + "; ".join(r["detail"] for r in tried if r["check"] == name)
             stops.append(Finding("CONFORMANCE", name, why, "Repair the control."))
     if args.framework_tests:
-        outcomes |= framework(spec.profile.controls, args.framework_tests)
+        tests = framework(spec.profile.controls, args.framework_tests)
+        outcomes |= tests
+        if not tests or NONE in tests.values():
+            stops.append(Finding(
+                "FRAMEWORK", str(args.framework_tests), "incomplete test run",
+                "Run all named tests without filters.", incomplete=True,
+            ))
 
     table = []
+    states = skill_controls(spec, tried, outcomes)
     for control in spec.profile.controls:
-        state = judged(control, outcomes | about(control, tried))
+        state = states[control.id]
         row = Row(control.id, control.title, control.coverage.value, state, control.you_must)
         table.append(row)
         for found in settle(control, state, spec.use_case.owner):
@@ -182,11 +189,13 @@ def linted(
         lint_app(spec, source_paths=sources, entry=entry)
     )
     for item in result.findings:
-        if item.severity is Severity.ERROR:
-            yield Finding(item.rule, f"{item.path}:{item.line}", item.message, item.fix)
+        if item.severity is Severity.ERROR or assessment.unread(item):
+            yield Finding(item.rule, f"{item.path}:{item.line}", item.message, item.fix,
+                          incomplete=assessment.unread(item))
     for waiver in result.waivers:
-        place = f"{Path(waiver.path).name}:{waiver.line}"
-        yield Condition(f"waiver:{waiver.rule}:{place}", waiver.reason, spec.use_case.owner)
+        place = waiver_path(waiver.path)
+        item = f"waiver:{waiver.rule}:{place}:{waiver.line}:{digest(waiver.reason)}"
+        yield Condition(item, waiver.reason, spec.use_case.owner)
 
 
 def results(folder: Path | None, release: str) -> dict[str, list[dict[str, Any]]]:
@@ -194,7 +203,7 @@ def results(folder: Path | None, release: str) -> dict[str, list[dict[str, Any]]
     found: dict[str, list[dict[str, Any]]] = {}
     for file in sorted(folder.glob("*.json")) if folder else ():
         try:
-            result = json.loads(file.read_text(encoding="utf-8"))
+            result = read_json(file)
             current = result.get("release") == release
             found.setdefault(result["check"], []).append(result | {"current": current})
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -212,41 +221,153 @@ def exceptions(found: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, str]
     ]
 
 
+def _same_exceptions(spec: AppSpec, records: Iterable[Mapping[str, str]]) -> bool:
+    """Every waiver must have exactly one acknowledgement of its current terms."""
+    versions = {c.id: c.version for c in spec.capabilities}
+    given = list(records)
+    count = 0
+    for pack in spec.domain_packs:
+        for waiver in pack.no_person:
+            count += 1
+            if waiver.capability not in versions or given.count({
+                "capability": waiver.capability,
+                "version": versions[waiver.capability],
+                "acknowledged_by": spec.use_case.owner,
+                "waiver": waiver.id,
+                "owner": waiver.owner,
+                "reason": waiver.reason,
+                "until": waiver.until.isoformat(),
+            }) != 1:
+                return False
+    return count == len(given)
+
+
 def waiver_conditions(
     spec: AppSpec, excepted: Iterable[Mapping[str, str]]
 ) -> Iterator[Condition]:
     """Always show the actual pack, even when the intake is stale."""
-    known = {(item["capability"], item["waiver"]): item for item in excepted}
+    acknowledged = _same_exceptions(spec, excepted)
+    versions = {c.id: c.version for c in spec.capabilities}
     for pack in spec.domain_packs:
         for waiver in pack.no_person:
-            item = known.get((waiver.capability, waiver.id))
             what = (
                 f"{waiver.id} lifts review for {waiver.capability} until {waiver.until}. "
                 f"{waiver.owner}: {waiver.reason}"
             )
-            if item and item.get("acknowledged_by") == spec.use_case.owner:
-                what += f" Acknowledged in intake by a named owner, {item['acknowledged_by']}."
-                name = f"exception:{waiver.capability}@{item['version']}"
+            if acknowledged:
+                what += f" Acknowledged in intake by a named owner, {spec.use_case.owner}."
+                name = f"exception:{waiver.capability}@{versions[waiver.capability]}"
             else:
                 name = f"waiver:no_person:{waiver.capability}"
             yield Condition(name, what, spec.use_case.owner)
 
 
+def _finding(raw: object, path: str) -> Finding:
+    with strict.StrictObject(raw, path) as item:
+        return Finding(
+            item.need("code", strict.text), item.need("where", strict.text),
+            item.need("problem", strict.text), item.need("fix", strict.text),
+            item.need("blocks", strict.boolean), item.need("incomplete", strict.boolean),
+        )
+
+
+def _attack(raw: object, path: str) -> tuple[str, bool]:
+    with strict.StrictObject(raw, path) as item:
+        test = item.need("test", strict.text)
+        control = item.need("control", strict.boolean)
+        item.need("claim", strict.optional_text if control else strict.text)
+        if item.need("outcome", strict.text) != "survived":
+            strict.fail(path, "an attack did not survive")
+        return test, control
+
+
+def _change(raw: object, path: str) -> None:
+    def value(shown: object, where: str) -> None:
+        if isinstance(shown, list):
+            strict.list_of(strict.optional_text, allow_empty=True)(shown, where)
+
+    with strict.StrictObject(raw, path) as item:
+        item.need("kind", strict.enumeration(ChangeKind))
+        item.need("path", strict.text)
+        item.need("why", strict.text)
+        item.need("before", value)
+        item.need("after", value)
+
+
+def _stage_data(spec: AppSpec, name: str, data: object, path: str) -> None:
+    if name == "Falsify":
+        attacks = strict.list_of(_attack)(data, path)
+        if len({test for test, _ in attacks}) != len(attacks):
+            strict.fail(path, "repeated attack")
+        if not assessment.attack_inventory(attacks, MINIMUM_ATTACKS):
+            strict.fail(path, "missing control or attacks")
+    elif name == "Design intake":
+        with strict.StrictObject(data, path) as obj:
+            records = obj.need(
+                "exceptions", strict.list_of(strict.map_of(strict.text), allow_empty=True)
+            )
+            if not _same_exceptions(spec, records):
+                strict.fail(path, "exceptions do not match the current waivers")
+    elif name == "Policy review":
+        with strict.StrictObject(data, path) as obj:
+            obj.need("changes", strict.list_of(_change, allow_empty=True))
+    elif data is not None:
+        strict.fail(path, "unexpected capability data")
+
+
+def skill_stage(key: CheckKey, verdict: str, findings: Sequence[Any]) -> Result:
+    if any(item.blocks or item.incomplete for item in findings):
+        return Result(key, "fail", "open finding")
+    return Result(key, "pass" if verdict == "passed" else "fail", verdict)
+
+
+def _stage(spec: AppSpec, key: CheckKey, raw: Mapping[str, Any]) -> Result:
+    """Read a complete skill result before counting its verdict."""
+    try:
+        with strict.StrictObject(raw, key.id) as row:
+            if row.need("check", strict.text) != key.id or not row.need("current", strict.boolean):
+                strict.fail(key.id, "wrong stage or release")
+            row.need("release", strict.text)
+            row.need("notes", strict.list_of(strict.text))
+            verdict = row.need("verdict", strict.text)
+            findings = row.need("findings", strict.list_of(_finding, allow_empty=True))
+            row.need("data", lambda data, path: _stage_data(spec, key.id, data, path))
+            if any(row.has(k) for k in ("state", "ok", "exit_code", "open_checks", "problems")):
+                summary = assessment.skill_review(key.id, findings).document()
+                for name in ("state", "ok", "exit_code", "open_checks", "problems"):
+                    if not row.has(name) or type(raw[name]) is not type(summary[name]) or (
+                        row.need(name, lambda v, _: v) != summary[name]
+                    ):
+                        strict.fail(key.id, "contradictory stage results")
+        return skill_stage(key, verdict, findings)
+    except CausewayError as exc:
+        return Result(key, "open", str(exc))
+
+
 def stages(
-    spec: AppSpec, found: Mapping[str, list[dict[str, Any]]]
-) -> Iterator[Finding | Condition]:
+    spec: AppSpec, found: Mapping[str, list[dict[str, Any]]],
+    registry: CapabilityRegistry | None = None,
+) -> Iterator[Finding]:
     """The earlier stages, each with a result for exactly this release."""
+    if registry is None:
+        with Platform.build(spec) as platform:
+            registry = platform.registry
     wanted = ["Design intake", "Policy review", "Falsify"]
     wanted += [
         f"Capability review: {c.id}"
-        for c in spec.capabilities
-        if c.risk_tier is not RiskTier.R5_PROHIBITED
+        for c in registry.all()
+        if not _is_prohibited(spec, c)
     ]
     for name in wanted:
         current = [r for r in found.get(name, []) if r["current"]]
-        if any(result["verdict"] != "passed" for result in current):
-            yield Finding("STAGE", name, "its check is blocked", "Settle its findings first.")
-        elif not current:
+        key = CheckKey("skill", name, spec.name)
+        review = assess(frozenset({key}), tuple(_stage(spec, key, row) for row in current))
+        if review.ok:
+            continue
+        if current:
+            why = "its check is blocked" if review.exit_code == 1 else review.reason
+            yield Finding("STAGE", name, why, "Settle its findings first.")
+        else:
             why = "is for other code" if name in found else "has not run"
             yield Finding("STAGE", name, f"its check {why}", "Run that skill on this release.")
 
@@ -283,90 +404,46 @@ def wired(
         built.append(platform)
 
 
-def by_check(results: Iterable[Mapping[str, Any]]) -> dict[str, str]:
-    """One outcome per check id over all capabilities. One failure is a failure."""
-    states: dict[str, set[str]] = {}
-    for result in results:
-        seen = states.setdefault(result["check"], set())
-        seen.add(result["status"])
-        if result["status"] == "not_applicable" and result.get("detail", "").startswith(NOT_TESTED):
-            seen.add(PARTLY)
-    outcomes = {}
-    for name, seen in states.items():
-        if "fail" in seen:
-            outcomes[name] = FAIL
-        elif "pass" not in seen:
-            outcomes[name] = NA
-        else:
-            outcomes[name] = PARTLY if PARTLY in seen else PASS
-    return outcomes
-
-
-def about(control: Control, results: Iterable[Mapping[str, Any]]) -> dict[str, str]:
-    """The outcomes again, for a control that rests on certain facts.
-
-    A check then counts only on an action for which policy asks one of them. Refusing
-    without some other fact proves nothing about this control.
-    """
-    if not control.facts:
-        return {}
-    wanted = set(control.facts)
-    results = list(results)
-    asked = {fact for result in results for fact in result["facts"]}
-    found = by_check(
-        result
-        if result["status"] == "fail" or not result["capability"] or wanted & set(result["facts"])
-        else {**result, "status": "not_applicable"}
-        for result in results
-    )
-    return {
-        name: PARTLY if state == PASS and wanted - asked else state
-        for name, state in found.items()
-    }
-
-
 def framework(controls: Iterable[Control], root: Path) -> dict[str, str]:
     """Run the framework tests that controls name as their proof."""
     nodes = {check for control in controls for check in control.checks if "::" in check}
-    files = sorted({n.split("::")[0] for n in nodes if (root / n.split("::")[0]).is_file()})
-    if not files:
+    if not nodes:
         return {}
-    with tempfile.TemporaryDirectory() as scratch:
-        report_file = Path(scratch) / "framework.xml"
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                *files,
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                f"--junitxml={report_file}",
-            ],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-        if not report_file.exists():
-            return {}
-        cases = list(ElementTree.parse(report_file).getroot().iter("testcase"))
-    states: dict[str, str] = {}
-    for case in cases:
-        file = str(case.get("classname")).replace(".", "/") + ".py"
-        node = f"{file}::{str(case.get('name')).split('[')[0]}"
-        tags = {child.tag for child in case}
-        state = FAIL if tags & {"failure", "error"} else NONE if "skipped" in tags else PASS
-        if node in nodes:
-            states[node] = min(state, states.get(node, PASS), key=(FAIL, NONE, PASS).index)
-    return states
+    try:
+        answers = checked(root, sorted(nodes))
+    except CannotCheck:
+        return dict.fromkeys(nodes, NONE)
+    return {name: {True: FAIL, False: PASS, None: NONE}[v] for name, v in answers.items()}
 
 
-# -- from evidence to a verdict --------------------------------------------------
+# Skill documents retain their audience's words for the same four states.
+PASS, FAIL, NONE, NA = "passed", "FAILED", "NOT EVIDENCED", "does not apply"
+PARTLY = "partly tested"
+YOURS, UNTESTED = "yours to do", "no check exists"
 
 
-def judged(control: Control, outcomes: Mapping[str, str]) -> str:
-    """The weakest of a control's checks. A check nobody ran is not evidenced."""
+def by_check(results: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    words = {"pass": PASS, "fail": FAIL, "open": PARTLY, "not_applicable": NA}
+    return {k: words.get(str(v), NONE) for k, v in assessment.check_states(results).items()}
+
+
+def about(control: Any, results: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    if not control.facts:
+        return {}
+    wanted = set(control.facts)
+    rows = list(results)
+    asked = {fact for result in rows for fact in (result["facts"] or ())}
+    found = by_check(
+        result if (result["status"] == "fail" or not result["capability"]
+                   or wanted & set(result["facts"] or ()))
+        else {**result, "status": "not_applicable", "detail": "another fact"}
+        for result in rows
+    )
+    return {name: PARTLY if state == PASS and wanted - asked else state
+            for name, state in found.items()}
+
+
+def judged(control: Any, outcomes: Mapping[str, str]) -> str:
     if control.coverage is Coverage.ORGANISATION:
         return YOURS
     if not control.checks:
@@ -378,10 +455,29 @@ def judged(control: Control, outcomes: Mapping[str, str]) -> str:
     return states.pop() if len(states) == 1 else PARTLY
 
 
+def control_blocked(state: str, enforced: bool) -> bool:
+    return state == FAIL or (enforced and state in (NONE, PARTLY))
+
+
+def skill_controls(spec: Any, rows: Iterable[Mapping[str, Any]],
+                   outcomes: Mapping[str, str]) -> dict[str, str]:
+    data = tuple(rows)
+    readings = tuple(assessment.observation(
+        CheckKey("conformance", r["check"], r["capability"] or "*", str(i)),
+        r["status"], r["detail"], frozenset(r["facts"] or ()),
+    ) for i, r in enumerate(data))
+    tests = {k: {PASS: "pass", FAIL: "fail"}.get(v, "open") for k, v in outcomes.items()}
+    claims = assessment.claim_results(spec, readings, tests, assessment.exceptions_for(spec))
+    words = {"pass": PASS, "fail": FAIL, "open": NONE, "not_applicable": NA}
+    known = {r.key.id: words[r.state] for r in claims}
+    return {c.id: known[c.id] if c.id in known else judged(c, dict(outcomes) | about(c, data))
+            for c in spec.profile.controls}
+
+
 def settle(control: Control, state: str, owner: str) -> Iterator[Finding | Condition]:
     """What one control means for the verdict."""
     enforced = control.coverage is Coverage.ENFORCED
-    if state == FAIL or (enforced and state == NONE):
+    if control_blocked(state, enforced):
         yield Finding(
             "CONTROL", control.id, f"{control.title}: {state}", "Run or repair the named checks."
         )
@@ -395,7 +491,7 @@ def settle(control: Control, state: str, owner: str) -> Iterator[Finding | Condi
             owner,
             needs_run=True,
         )
-    if state in (NA, PARTLY):
+    if not enforced and state in (NA, PARTLY):
         what = "this" if state == NA else "the part that was not tested"
         yield Condition(f"applies:{control.id}", f"Confirm that {what} does not apply here.", owner)
     if not enforced:
@@ -408,10 +504,13 @@ def signed(
     asked: list[Condition], path: Path | None, release: str
 ) -> tuple[list[Condition], list[Finding]]:
     """Match conditions with signatures. A signature counts for one release only."""
+    items = {condition.item for condition in asked}
+    if len(items) != len(asked):
+        raise CannotCheck("conditions: repeated item: name each condition once")
     if path is None:
         return asked, []
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = read_json(path)
         entries = {}
         for entry in record["signoffs"]:
             item = entry["item"]
@@ -429,7 +528,11 @@ def signed(
                 f"People sign again, for {release}.",
             )
         ]
-    problems, result = [], []
+    problems = [
+        Finding("SIGNOFF", name, "unused sign-off", "Sign the current conditions.")
+        for name in sorted(entries.keys() - items)
+    ]
+    result = []
     for condition in asked:
         entry = entries.get(condition.item)
         if entry is None or condition.needs_run:
@@ -449,12 +552,14 @@ def faulty(entry: Mapping[str, Any]) -> str:
         value = entry.get(name)
         if not isinstance(value, str) or not value.strip():
             return f"it has no {name!r}"
+        if name in ("by", "role") and not answered(value, name):
+            return f"{name}: placeholder: name the reviewer and their role"
     try:
         if date.fromisoformat(entry["on"]) > datetime.now(UTC).date():
             return "it is dated in the future"
     except ValueError:
         return "its date is not a date"
-    if HOLLOW.search(entry["evidence"]):
+    if not answered(entry["evidence"], "evidence"):
         return f"its evidence is a promise: {entry['evidence']!r}"
     return ""
 
@@ -469,23 +574,19 @@ def report(
     as_json: bool,
 ) -> int:
     """Print the verdict, its reasons, and the control table."""
-    open_items = [condition for condition in conditions if not condition.signed_by]
-    verdict = "NO-GO" if stops else "GO WITH CONDITIONS" if open_items else "GO"
+    decision = complete("release", stops)
+    verdict = ("GO", "NO-GO", "NOT CHECKED")[decision.exit_code]
+    pending = [c.item for c in conditions if not c.signed_by]
+    if decision.ok and pending:
+        decision = assessment.review("release", missing=pending)
+        verdict = "GO WITH CONDITIONS"
     if as_json:
-        print(
-            json.dumps(
-                {
-                    "check": "Release gate",
-                    "scope": scope,
-                    "release": release,
-                    "verdict": verdict.lower(),
-                    "findings": [asdict(item) for item in stops],
-                    "conditions": [asdict(item) for item in conditions],
-                    "controls": [asdict(row) for row in table],
-                },
-                indent=2,
-            )
-        )
+        print(json.dumps(document(
+            decision, verdict, check="Release gate", scope=scope, release=release,
+            findings=[asdict(item) for item in stops],
+            conditions=[asdict(item) for item in conditions],
+            controls=[asdict(row) for row in table],
+        ), indent=2))
     else:
         print(f"Release gate: {verdict} ({scope})\n  release {release}")
         for stop in stops:
@@ -500,7 +601,7 @@ def report(
         print("\nControls")
         for row in table:
             print(f"  {row.control:14} {row.coverage:13} {row.result:14} {row.title}")
-    return BLOCKED if stops else CONDITIONS if open_items else PASSED
+    return decision.exit_code
 
 
 if __name__ == "__main__":

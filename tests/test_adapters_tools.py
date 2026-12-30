@@ -346,10 +346,10 @@ def test_a_store_that_fails_after_the_effect_is_not_reported_as_nothing_happened
     store: Any = run.platform._store
     move = store.move_action
 
-    def fails(action_id: str, *, expected: ActionStatus, **rest: Any) -> Any:
-        if expected is ActionStatus.STARTED:
+    def fails(action_id: str, **rest: Any) -> Any:
+        if store.action(action_id).status is ActionStatus.STARTED:
             raise StoreUnavailable("disk full")
-        return move(action_id, expected=expected, **rest)
+        return move(action_id, **rest)
 
     monkeypatch.setattr(store, "move_action", fails)
     result = resume(run, waiting["action_id"])
@@ -400,40 +400,6 @@ def test_independent_approvals_in_one_session(desk: Any) -> None:
     assert resume(run, two["action_id"])["status"] == "done"
 
 
-@pytest.mark.parametrize("verified", [None, False])
-def test_partial_delivery_needs_a_check(
-    desk: Any, monkeypatch: pytest.MonkeyPatch, verified: bool | None,
-) -> None:
-    from causeway.contracts.action import ResultClass
-    from guard_kit import LEND
-
-    run = desk.run()
-    partial = replace(run.act("lend_tool", LEND, key="one"), items=3, items_done=1,
-                      result_class=ResultClass.PART_DONE, verified=verified, notes=("landed",))
-    monkeypatch.setattr(AgentRun, "act", lambda *a, **kw: partial)
-    reply = dispatch(run, "lend_tool", LEND, "loan")
-    assert reply["status"] == "unknown" and reply["code"] == "outcome_unknown"
-    assert reply["verified"] is verified and reply["items_done"] == 1
-    assert "Do not repeat" in reply["next"] and "output" not in reply
-
-
-@pytest.mark.parametrize("tokens", [False, True])
-def test_list_schema(tokens: bool) -> None:
-    from guard_kit import tool_capabilities
-    from test_guard_items import Loans
-
-    loans = Loans()
-    cap = loans.batch(next(c for c in tool_capabilities(loans) if c.id == "lend_tool"))
-    member, tools = cap.arguments
-    if tokens:
-        tools = replace(tools, accepts_labels=frozenset({"personal"}))
-    tool, = export_tools([replace(cap, arguments=(member, tools))])
-    field = tool.schema["properties"]["tools"]
-    array = field["anyOf"][0] if tokens else field
-    assert array["minItems"] == 1 and array["maxItems"] == 3 and array["uniqueItems"] is True
-    json.dumps(tool.schema)
-
-
 def test_amount_ceiling() -> None:
     amount = export_tools(build().capabilities)[1].schema["properties"]["amount"]
     assert "maximum=100" in amount["description"]
@@ -450,3 +416,121 @@ def test_unknown_receipt(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     reply = dispatch(run, "lend_tool", LEND, "loan")
     assert reply["status"] == "unknown" and reply["code"] == "outcome_unknown"
     assert "Do not call" in reply["next"] and "output" not in reply
+
+
+def test_lost_store() -> None:
+    shop = Shop()
+    run = start(build(shop))
+    action = dispatch(run, "refund_issue", REFUND, "c1")["action_id"]
+    approve(run)
+    assert resume(run, action)["status"] == "done"
+    assert dispatch(run, "refund_issue", REFUND, "c1")["code"] == "duplicate"
+    run.platform.close()
+    for result in (resume(run, action), dispatch(run, "refund_issue", REFUND, "c1")):
+        assert result["status"] == "unknown"
+        assert "Do not call" in result["next"]
+    assert len(shop.refunds) == 1
+
+
+def test_visible_name() -> None:
+    from causeway.adapters.mcp import McpServer
+    from causeway.adapters.session import Session
+    from test_adapters_mcp import META
+
+    spec = build()
+    read, write = spec.capabilities
+    retired = replace(write, id="order_read", risk_tier=RiskTier.R5_PROHIBITED, handler=None)
+    run = start(replace(spec, capabilities=(read, write, retired)),
+                capabilities=frozenset({read.id, retired.id}))
+    (tool,) = export_tools([read, retired])
+    assert dispatch(run, tool.name, ORDER, "call")["status"] == "done"
+    assert dispatch(run, read.id, ORDER, "call2")["status"] == "done"
+    held = run.delegation.body
+    server = McpServer(run.platform, Session(held.principal, held.workload, held.purpose,
+                       capabilities=held.capabilities, subject="CUS-1001"))
+    params = {"name": tool.name, "arguments": ORDER, "_meta": META}
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+    reply = server.answer(json.dumps(message).encode())
+    assert reply and reply["result"]["structuredContent"]["status"] == "done"
+
+
+def test_withheld_hint() -> None:
+    from causeway.registry.capability import OutputSpec
+
+    spec = build()
+    read, write = spec.capabilities
+    read = replace(read, outputs=(OutputSpec("name", "secret"), *read.outputs[1:]),
+                   labels=read.labels | {"secret"})
+    (tool,) = export_tools([read])
+    run = start(replace(spec, capabilities=(read, write)), capabilities=READ_ONLY)
+    reply = dispatch(run, tool.name, ORDER, "read")
+    assert reply["output"]["name"] == "[withheld]"
+    assert reply["output"]["email"].startswith("[PERSONAL:")
+    assert "[withheld]" in tool.description and "token" in tool.description
+
+
+@pytest.mark.parametrize("at", ["guard", "audit"])
+def test_outage_during_repeat(monkeypatch: pytest.MonkeyPatch, at: str) -> None:
+    shop = Shop()
+    run = start(build(shop))
+    action = dispatch(run, "refund_issue", REFUND, "c1")["action_id"]
+    approve(run)
+    assert resume(run, action)["status"] == "done"
+    store = run.platform._store
+    read, append = store.action, store.append
+    calls = 0
+
+    def lookup(key):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise StoreUnavailable("busy")
+        return read(key)
+
+    def record(event, **kwargs):
+        if event.event_type == events.ACTION_DUPLICATE:
+            raise StoreUnavailable("busy")
+        return append(event, **kwargs)
+
+    if at == "guard":
+        monkeypatch.setattr(store, "action", lookup)
+        result = resume(run, action)
+    else:
+        monkeypatch.setattr(store, "append", record)
+        result = dispatch(run, "refund_issue", REFUND, "c1")
+    if at == "guard":
+        assert result["status"] == "unknown" and "Do not call" in result["next"]
+    else:
+        assert result["status"] == "done" and result["action_id"] == action
+        assert result["code"] == PublicCode.DUPLICATE.value
+    assert read(action).status is ActionStatus.SUCCEEDED and len(shop.refunds) == 1
+
+
+def test_long_neighbour() -> None:
+    spec = build()
+    read, write = spec.capabilities
+    other = replace(read, id="long." + "r" * 65)
+    run = start(replace(spec, capabilities=(read, write, other)),
+                capabilities=frozenset({read.id, other.id}))
+    assert dispatch(run, "order_read", ORDER, "one")["status"] == "done"
+    with pytest.raises(ConfigurationError, match="cannot be a tool name"):
+        export_tools([read, other])
+
+
+def test_stale_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.errors import PolicyDenied
+
+    run = start(build(Shop()))
+    action = dispatch(run, "refund_issue", REFUND, "c1")["action_id"]
+    approve(run)
+    assert resume(run, action)["status"] == "done"
+
+    def deny(*args: Any, **kwargs: Any) -> None:
+        refusal = PolicyDenied("policy changed", reason_code="stale_code")
+        refusal.action_id = action
+        refusal.disclosed = True
+        raise refusal
+
+    monkeypatch.setattr(AgentRun, "act", deny)
+    result = dispatch(run, "refund_issue", REFUND, "c1")
+    assert "Nothing" not in result["next"] and "new key" not in result["next"]

@@ -6,46 +6,56 @@ import threading
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
-from typing import Any, Final
+from typing import Any
 
-from ..contracts.evidence import EvidenceEvent
-from ..contracts.store import ONLY_WITH_ITS_CHANGE, TOLD_BY, ActionRecord, ActionStatus, Store
+from ..contracts.action import ResultClass
+from ..contracts.evidence import EventDomain, EvidenceEvent
+from ..contracts.risk import RiskTier
+from ..contracts.store import ONLY_WITH_ITS_CHANGE, ActionRecord, Store, queued, report
 from ..errors import ContractViolation
 from ..evidence import events
+from ..life import action as life
 from . import _store_records as make
 from ._store_bench import Place, allowed, chain_length, promise, refused, together, until_free
 from .bench import _plain, fail
 
-_S = ActionStatus
-_TO: Final = {
-    _S.PROPOSED: (),
-    _S.WAITING: (_S.WAITING,),
-    _S.STARTED: (_S.STARTED,),
-    _S.UNVERIFIED: (_S.STARTED, _S.UNVERIFIED),
-    _S.UNKNOWN: (_S.STARTED, _S.UNKNOWN),
-}
-"""How an action gets to each state that something can follow."""
 
-
-def _brought_to(store: Store, status: ActionStatus) -> ActionRecord:
+def _attempt(store: Store, *path: str) -> ActionRecord:
     record = make.proposed(store)
-    was = _S.PROPOSED
-    for step in _TO[status]:
-        if step is _S.STARTED:
-            make.start(store, record)
-        elif step is _S.WAITING:
-            make.move(store, record, step, item=make.approval(record))
-        elif step is _S.UNVERIFIED:
-            make.move(store, record, step, was=was, reason_code="not_checked")
+    for kind in path:
+        if kind == events.ACTION_STARTED:
+            record = make.start(store, record)
+        elif kind == events.APPROVAL_REQUESTED:
+            record = make.move(store, record, kind, item=make.approval(record))
         else:
-            make.move(store, record, step, was=was)
-        was = step
+            record = make.move(store, record, kind, payload={"verified": None}
+                               if kind == events.ACTION_UNVERIFIED else {})
     return record
+
+
+def _single_delivery(store: Store, seen: Store) -> None:
+    """A person's answer settles delivery. Verification still needs the original reply."""
+    record = replace(make.action(), tier=RiskTier.R3_CUSTOMER_IMPACT)
+    store.create_action(record, [make.proposal(record)])
+    make.move(store, make.start(store, record), events.ACTION_UNKNOWN)
+    action_id = record.intent.action_id
+    pending = seen.action(action_id)
+    reply = report(store, pending, given_ref=0)
+    if reply.given_ref != 0 or reply != seen.action(action_id):
+        fail("observe lost the receipt reference")
+    vote = make.event(events.SETTLEMENT, domain=EventDomain.HUMAN, actor="supervisor-1",
+                      action_id=action_id, payload={"happened": True})
+    store.settle_action(reply, vote, reply.make_receipt(ResultClass.UNKNOWN, None), 1)
+    settled = seen.action(action_id)
+    if (not settled.accepted_by_person or not settled.verification_pending
+            or settled.given_ref != 0):
+        fail("settle_action lost the delivery or its pending check")
 
 
 @promise("CW-STO-23", "no action changes its state without the one event that says so")
 def _told(place: Place) -> str:
     store, seen = place.store, place.second()
+    _single_delivery(store, seen)
     item = make.action()
     refused(
         store,
@@ -55,14 +65,31 @@ def _told(place: Place) -> str:
         about=[item],
     )
     other = make.proposed(store, run_id="run-other")
-    for (was, to), kind in TOLD_BY.items():
-        if to is _S.STARTED:
-            continue  # CW-STO-09 looks at that one
-        record = _brought_to(store, was)
-        asked = make.approval(record) if to is _S.WAITING else None
-        right = make.told(record, was, to, asked)
+    ask, start = events.APPROVAL_REQUESTED, events.ACTION_STARTED
+    lost, report = events.ACTION_UNKNOWN, events.ACTION_UNVERIFIED
+    cases: list[tuple[tuple[str, ...], str, str, dict[str, Any]]] = [
+        ((), ask, "ask", {}), ((), events.POLICY_DENIED, "deny", {}),
+        ((ask,), events.ACTION_STALE, "expire", {}),
+        ((ask,), events.POLICY_DENIED, "deny", {}),
+        ((start,), events.ACTION_SUCCEEDED, "read", {}),
+        ((start,), report, "unanswered", {"verified": None}),
+        ((start,), lost, "interrupt", {}),
+        ((start,), events.ACTION_NOT_EXECUTED, "absent", {}),
+    ]
+    for reply in lost, report:
+        for word, payload in (
+            ("pass", {"landed": True, "verified": True}),
+            ("delivered_fail", {"landed": True, "verified": False}),
+            ("absent", {"landed": False}),
+        ):
+            cases.append(((start, reply), events.ACTION_RECONCILED, word, payload))
+    for path, kind, word, data in cases:
+        record = _attempt(store, *path)
+        asked = make.approval(record) if kind == ask else None
+        right = make.event(kind, action_id=record.intent.action_id,
+                           payload={"approval_id": asked.approval_id} if asked else data)
         move: Callable[..., Any] = partial(
-            store.move_action, record.intent.action_id, expected=was, to=to, approval=asked
+            store.move_action, record.intent.action_id, approval=asked, revision=record.revision,
         )
         wrong: list[tuple[str, list[Any]]] = [
             ("no event", []),
@@ -72,35 +99,37 @@ def _told(place: Place) -> str:
             ("an event in another run", [replace(right, run_id="run-other")]),
             ("an event of another tenant", [replace(right, tenant="tenant-2")]),
         ]
-        wrong += [
-            (f"the event {name}", [replace(right, event_type=name, payload={})])
-            for name in sorted(set(TOLD_BY.values()) - {kind})
-        ]
         if kind == events.ACTION_RECONCILED:
-            lie = {"landed": to is not _S.SUCCEEDED}
+            lie = {"landed": False, "verified": True}
             wrong.append(("an event that says the opposite", [replace(right, payload=lie)]))
         for what, drafts in wrong:
             refused(
                 store,
-                f"a move from {was} to {to} with {what}",
+                f"a move after {path} with {word} with {what}",
                 partial(move, events=drafts),
                 ContractViolation,
                 about=[record],
             )
-        allowed(f"a move from {was} to {to} with its event", partial(move, events=[right]))
+        if report in path and word == "absent":
+            # A lookup cannot cancel a report. A signed settlement can.
+            refused(store, "a no over a report", partial(move, events=[right]),
+                    ContractViolation, about=[record])
+            continue
+        allowed(f"a move after {path} with {word} with its event", partial(move, events=[right]))
         found = seen.action(record.intent.action_id)
         last = seen.events()[-1]
-        if (found.status, last.event_type, last.action_id) != (to, kind, found.intent.action_id):
-            fail(f"after a move from {was} to {to} the state and the evidence differ")
+        if not life.follows(found, word) or (last.event_type, last.action_id) != (
+            kind, found.intent.action_id,
+        ):
+            fail(f"after a move after {path} with {word} the state and the evidence differ")
     waits = make.proposed(store)
     refused(
         store,
         "an action that waits for a question nobody was asked",
         lambda: store.move_action(
             waits.intent.action_id,
-            expected=_S.PROPOSED,
-            to=_S.WAITING,
-            events=[make.told(waits, _S.PROPOSED, _S.WAITING)],
+            revision=waits.revision,
+            events=[make.event(ask, action_id=waits.intent.action_id)],
         ),
         ContractViolation,
         about=[waits],
@@ -108,7 +137,7 @@ def _told(place: Place) -> str:
     refused(
         store,
         "a question that is opened by a move to something else",
-        lambda: make.move(store, waits, _S.DENIED, item=make.approval(waits)),
+        lambda: make.move(store, waits, events.POLICY_DENIED, item=make.approval(waits)),
         ContractViolation,
         about=[waits],
     )
@@ -148,12 +177,15 @@ def _pages(place: Place) -> str:
     if one.events(after=0, limit=5) != ():
         fail("a page of an empty chain holds something")
 
+    expected = [
+        (n + 1, f"run-{n % 2}", f"clerk-{n}", events.RUN_STARTED) for n in range(total)
+    ]
     written = threading.Event()
 
     def write() -> None:
         try:
-            for number in range(total):
-                draft = make.event(events.RUN_STARTED, run_id=f"run-{number % 2}")
+            for _, run_id, actor, kind in expected:
+                draft = make.event(kind, run_id=run_id, actor=actor)
                 until_free(partial(one.append, draft))
         finally:
             written.set()
@@ -166,6 +198,8 @@ def _pages(place: Place) -> str:
         while len(got) <= total:
             last = written.is_set()
             page = two.events(after=got[-1].sequence if got else 0, limit=4)
+            if len(page) > 4:
+                fail("a page does not hold as many events as its limit allows")
             got.extend(page)
             if last and not page:
                 return
@@ -173,7 +207,8 @@ def _pages(place: Place) -> str:
     for error in together([write, read]):
         if error is not None:
             fail(f"reading while another writes raised {type(error).__name__}: {_plain(error)}")
-    if tuple(got) != one.events():
+    observed = [(e.sequence, e.run_id, e.actor, e.event_type) for e in got]
+    if observed != expected or tuple(got) != one.events():
         fail("the pages together are not the chain: an event is missing, double or out of order")
     if len(one.events(after=0, limit=4)) != 4:
         fail("a page does not hold as many events as its limit allows")
@@ -196,27 +231,39 @@ def _open_actions(place: Place) -> str:
     seen = place.second()
     if place.durable and (store.alone() or seen.alone()):
         fail("two connections are open and one was told that it is alone, so it may recover")
-    records = {status: _brought_to(store, status) for status in _TO}
-    again = _brought_to(store, _S.STARTED)
-    lines = seen.overview({_S.STARTED})
+    start = events.ACTION_STARTED
+    records = [_attempt(store, *path) for path in (
+        (), (events.APPROVAL_REQUESTED,), (start,), (start, events.ACTION_UNKNOWN),
+        (start, events.ACTION_UNVERIFIED),
+    )]
+    again = _attempt(store, start)
+    lines = queued(seen, "dispatch")
     if [line.action_id for line in lines] != [
-        records[_S.STARTED].intent.action_id,
+        records[2].intent.action_id,
         again.intent.action_id,
     ]:
         fail("overview() does not list every action of a state, the longest in it first")
-    for line in seen.overview(set(ActionStatus)):
+    all_lines = queued(seen, "all")
+    expected = [r.intent.action_id for r in (*records, again)]
+    if [line.action_id for line in all_lines] != expected:
+        fail("overview() of all states missed, repeated or reordered an action")
+    for line in all_lines:
         full = seen.action(line.action_id)
         intent = full.intent
-        if (line.run_id, line.tenant, line.capability, line.capability_version) != (
+        if (line.run_id, line.tenant, line.capability, line.capability_version, line.since) != (
             intent.run_id,
             intent.tenant,
             intent.capability,
             intent.capability_version,
-        ) or (line.status, line.since) != (full.status, full.updated_at):
+            full.updated_at,
+        ) or not life.same_projection(full, line.status, False, line.verification_pending):
             fail("a line of overview() is not what is stored about that action")
-    wanted = {records[_S.UNKNOWN].intent.action_id, records[_S.UNVERIFIED].intent.action_id}
-    if {line.action_id for line in seen.overview([_S.UNKNOWN, _S.UNVERIFIED])} != wanted:
+    wanted = [r.intent.action_id for r in records[3:]]
+    if [line.action_id for line in queued(seen, "lookup")] != wanted:
         fail("overview() of two states is not the actions of both")
     if seen.overview(()) != ():
         fail("overview() of no state lists something")
-    return "open actions were listed by age, and a second connection was noticed"
+    scope = (
+        "a second connection was noticed" if place.durable else "one connection was tested"
+    )
+    return f"open actions were listed by age, and {scope}"

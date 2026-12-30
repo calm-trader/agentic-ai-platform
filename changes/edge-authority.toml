@@ -1,0 +1,135 @@
+# Host admission is enforced on the service. CORE owns production wiring. Read votes and the action together.
+"never" = "A clock change, a missing answer or a split read must never extend authority or misstate a decision."
+"harm" = "A late approval can release an action or hide a veto."
+"strength" = 3
+"why_not_stronger" = "Only the running service sees these records and requests."
+"attacked" = "An independent EDGE reviewer checked the changes and reviewed the repairs again. No serious finding remained in the repaired paths."
+
+[honest]
+"equal authority" = "tests/test_delegation_attenuation.py::test_equal_scope"
+"real cancellation" = "tests/test_second_look.py::test_a_tally_says_that_the_run_was_cancelled"
+"signed delivery" = "tests/test_webhook.py::test_a_signed_delivery_comes_in"
+
+[ways_in]
+"act" = "tests/test_people.py::test_elapsed_votes"
+"workflow" = "does not apply: the workflow uses the same issuer"
+"adapters" = ["tests/test_adapters_mcp.py::test_resources_and_destinations_survive_renewal","tests/test_webhook.py::test_local_clock"]
+"other_run" = "tests/test_delegation_attenuation.py::test_a_child_cannot_outlive_its_parent"
+"undo" = "does not apply: no independent approval clock for undo"
+"person" = ["tests/test_people.py::test_packet_reader","tests/test_people.py::test_veto_snapshot"]
+
+[later]
+"repeated" = "tests/test_people.py::test_spent"
+"restarted" = "tests/test_adapters_mcp.py::test_a_session_ends_an_hour_after_the_sign_in_whenever_the_server_starts"
+"stopped_half_way" = "tests/test_people.py::test_veto_snapshot"
+"waits_for_a_person" = "tests/test_people.py::test_elapsed_votes"
+"two_releases" = "tests/test_people.py::test_stale_votes"
+"disposed" = "does not apply: no retention change or new stored copy"
+
+[silence]
+"missing" = "tests/test_adapters_mcp.py::test_session_names_capabilities"
+"unknown" = "tests/test_people.py::test_unknown_vote"
+"part" = "tests/test_people.py::test_two_leads_half_an_hour_apart_can_release_an_action"
+
+[same]
+"what votes count" = "causeway.human.decisions:count_votes"
+"what time" = "causeway.canonical:utc"
+
+[settings]
+"left_out" = "tests/test_adapters_mcp.py::test_a_durable_store_needs_a_session_with_an_id"
+"cannot_work" = ["tests/test_people.py::test_bad_window","tests/test_adapters_mcp.py::test_bad_session","tests/test_delegation_attenuation.py::test_zero_grant"]
+
+[outside]
+"real_form" = "tests/test_webhook.py::test_local_clock"
+"odd_text" = "tests/test_webhook.py::test_headers_come_as_each_server_gives_them"
+"fewer_rights" = "tests/test_people.py::test_packet_reader"
+"large" = "does not apply: no new list or paging boundary"
+"unsigned" = "tests/test_webhook.py::test_everything_else_is_refused"
+"who_pays" = "tests/test_people.py::test_veto_snapshot"
+
+[[guard]]
+"file" = "src/causeway/authority/issuer.py"
+"line" = "if lifetime is None else lifetime"
+"without" = "if not lifetime else lifetime"
+"red" = ["tests/test_delegation_attenuation.py::test_zero_grant"]
+"green" = ["tests/test_delegation_attenuation.py::test_equal_scope"]
+
+[[guard]]
+"file" = "src/causeway/authority/issuer.py"
+"line" = "moment = utc(now) if now is not None else datetime.now(UTC)\n        check_principal"
+"without" = "moment = now if now is not None else datetime.now(UTC)\n        check_principal"
+"red" = ["tests/test_delegation_attenuation.py::test_elapsed_grant"]
+"green" = ["tests/test_delegation_attenuation.py::test_equal_scope"]
+
+[[guard]]
+"file" = "src/causeway/human/decisions.py"
+# Also call prepare with local time. The guard already passes UTC.
+"line" = "now = utc(now)\n        requirement = capability"
+"without" = "requirement = capability"
+"red" = ["tests/test_people.py::test_elapsed_votes"]
+"green" = ["tests/test_people.py::test_spent"]
+
+[[guard]]
+"file" = "src/causeway/life/approval.py"
+"line" = "if spent:\n        return Count(apply(Standing.APPROVED, \"spend\", item)"
+"without" = "if spent:\n        return Count(Standing.EXPIRED"
+"red" = ["tests/test_people.py::test_spent"]
+"green" = ["tests/test_second_look.py::test_a_tally_says_that_the_run_was_cancelled"]
+
+[[guard]]
+"file" = "src/causeway/human/decisions.py"
+"line" = "before, action = self._store.approval_snapshot(approval_id)"
+"without" = "before = self._store.approval(approval_id); action = self._store.action(before[0].action_id)"
+"red" = ["tests/test_people.py::test_veto_snapshot"]
+"green" = ["tests/test_people.py::test_spent"]
+
+[[guard]]
+"file" = "src/causeway/life/approval.py"
+"line" = "if type(outcome) is not DecisionOutcome or"
+"without" = "if type(outcome) is not DecisionOutcome:\n        outcome = DecisionOutcome.APPROVED\n    if"
+"red" = ["tests/test_people.py::test_unknown_vote"]
+"green" = ["tests/test_people.py::test_spent"]
+
+[[guard]]
+"file" = "src/causeway/human/decisions.py"
+"line" = "self._can_read(reader, item.requirement.queue, item.tenant) is True"
+"without" = "True"
+"red" = ["tests/test_people.py::test_packet_reader"]
+"green" = ["tests/test_people.py::test_spent"]
+
+[[guard]]
+"file" = "src/causeway/human/decisions.py"
+"line" = 'duration(sign_in_window, "approval.sign_in_window")'
+"without" = "sign_in_window"
+"red" = ["tests/test_people.py::test_bad_window"]
+"green" = ["tests/test_people.py::test_spent"]
+
+[[guard]]
+"file" = "src/causeway/adapters/session.py"
+"line" = "strict.duration(self.lifetime, \"session.lifetime\")"
+"without" = "pass"
+"red" = ["tests/test_adapters_mcp.py::test_bad_session"]
+"green" = ["tests/test_adapters_mcp.py::test_current_list"]
+
+[[guard]]
+"file" = "src/causeway/authority/issuer.py"
+"line" = "same or narrower"
+"without" = "narrower"
+"red" = ["tests/test_delegation_attenuation.py::test_equal_scope"]
+"green" = ["tests/test_delegation_attenuation.py::test_a_child_cannot_outlive_its_parent"]
+
+# Review found the spent view named earlier voters whose yes had lapsed.
+[[guard]]
+file = "src/causeway/life/approval.py"
+line = 'action.approvers if count.standing is Standing.SPENT else'
+without = 'action.approvers if False else'
+red = ["tests/test_people.py::test_spent_deciders"]
+green = ["tests/test_people.py::test_spent"]
+
+# The class overview must agree with attenuate.
+[[guard]]
+file = "src/causeway/authority/issuer.py"
+line = 'root and child delegation envelopes'
+without = 'root and narrowed delegation envelopes'
+red = ["tests/test_delegation_attenuation.py::test_equal_scope"]
+green = ["tests/test_delegation_attenuation.py::test_elapsed_grant"]

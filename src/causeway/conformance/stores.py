@@ -10,6 +10,9 @@ the same name it opens a *second connection to the same data*. That is how two s
 share one ledger, and how a server finds its data after a restart. Point it at a test
 database: the names are random, they begin with ``cw_``, and nothing is cleaned up.
 
+For a custom store, give the opener a ``set_time(store, instant)`` method that moves
+the fixture clock to the supplied UTC instant. The built-in stores have a test clock.
+
 Give the same function to ``run_conformance(platform, store=...)``. ``CW-APP-02`` accepts
 a store that is not shipped here only if its very class passed this contract in that run.
 
@@ -26,11 +29,14 @@ from __future__ import annotations
 import textwrap
 from collections.abc import Collection
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from ..errors import ConfigurationError
 from . import _store_basics, _store_starts, _store_upkeep, _store_watching
-from ._store_bench import STORE_CHECKS, OpenStore, Place
+from ._store_bench import STORE_CHECKS as _registered
+from ._store_bench import OpenStore, Place
+from .assessment import CheckKey, Report, Result, assess, mark, store_totals
 from .bench import Failed, NotApplicable, _plain
 from .report import CheckResult, Status
 
@@ -38,6 +44,10 @@ __all__ = ["STORE_CHECKS", "OpenStore", "StoreReport", "run_store_contract"]
 
 _MODULES = (_store_basics, _store_starts, _store_upkeep, _store_watching)
 """Imported because importing them registers their checks."""
+
+STORE_CHECKS = MappingProxyType(_registered)
+REQUIRED = frozenset(f"CW-STO-{number:02}" for number in range(1, 26))
+"""The contract owns the inventory even if a module fails to register a check."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +71,7 @@ class StoreReport:
         return {
             "store": self.store,
             "durable": self.durable,
-            "ok": self.ok,
+            **self.verdict.document(),
             "checks": [
                 {"check_id": r.check_id, "title": r.title, "status": r.status, "detail": r.detail}
                 for r in self.results
@@ -71,22 +81,31 @@ class StoreReport:
     @property
     def ok(self) -> bool:
         """Whether every check ran and none failed."""
-        return {r.check_id for r in self.results} == set(STORE_CHECKS) and not self.failures
+        return self.verdict.ok
+
+    @property
+    def verdict(self) -> Report:
+        expected = frozenset(CheckKey("store", name, self.store) for name in REQUIRED)
+        restart = CheckKey("store", "CW-STO-08", self.store)
+        required = expected if self.durable else expected - {restart}
+        results = tuple(
+            Result(CheckKey("store", r.check_id, self.store), r.status, r.detail)
+            for r in self.results
+        )
+        return assess(expected, results, required=required)
 
     def as_text(self) -> str:
         """The report for a person."""
-        ran = [result for result in self.results if result.status != "not_applicable"]
         lines = [
             f"Store contract of {self.store}",
             "=" * 40,
-            f"{len(ran)} promises tested, {len(self.failures)} broken.",
+            store_totals(self.verdict.results),
             "Not tested: power loss, rows edited behind the store's back, what stays on the disk",
             "after disposal, more than one machine, and other settings than the ones used here.",
             "",
         ]
-        mark = {"pass": "ok  ", "fail": "FAIL", "not_applicable": "n/a "}
         for result in self.results:
-            lines.append(f"{mark[result.status]} {result.check_id}  {result.title}")
+            lines.append(f"{mark(result.status)} {result.check_id}  {result.title}")
             if result.status != "pass":
                 lines += textwrap.wrap(
                     result.detail, 96, initial_indent=" " * 16, subsequent_indent=" " * 16
@@ -102,7 +121,10 @@ def run_store_contract(
     A store that raises something unexpected fails that check. It is never a pass. ``only``
     limits the run to some check ids, for work on one of them. Such a report is not ``ok``.
     """
-    wanted = frozenset(STORE_CHECKS if only is None else only)
+    if set(STORE_CHECKS) != REQUIRED:
+        wrong = sorted(REQUIRED.symmetric_difference(STORE_CHECKS))
+        raise ConfigurationError(f"store checks: wrong ids {wrong}: register each contract id once")
+    wanted = frozenset(REQUIRED if only is None else only)
     if unknown := sorted(wanted - set(STORE_CHECKS)):
         raise ConfigurationError(f"there are no store checks {unknown}")
     kinds: set[type] = set()
@@ -111,21 +133,25 @@ def run_store_contract(
     for check_id, (title, attack) in STORE_CHECKS.items():
         if check_id not in wanted:
             continue
-        status: Status
+        status: Status = "fail"
         place: Place | None = None
         try:
             place = Place(open_store, kinds)
             durable = durable and place.durable
-            status, detail = "pass", attack(place)
+            detail = attack(place)
+            if not isinstance(detail, str) or not detail.strip():
+                raise Failed(f"{check_id}: missing result: report what ran")
+            status = "pass"
         except NotApplicable as exc:
-            status, detail = "not_applicable", str(exc)
+            status = "not_applicable" if check_id == "CW-STO-08" and not durable else "fail"
+            detail = str(exc)
         except Failed as exc:
             status, detail = "fail", str(exc)
         except Exception as exc:
             status, detail = "fail", f"the check stopped on {type(exc).__name__}: {_plain(exc)}"
         finally:
-            if place is not None:
-                place.close()
+            if place is not None and (error := place.close()) and status != "fail":
+                status, detail = "fail", error
         results.append(CheckResult(check_id, title, None, status, detail))
     # With more than one class, no single one passed everything.
     kind = next(iter(kinds)) if len(kinds) == 1 else None

@@ -1,6 +1,57 @@
 # Changelog
 
-## 0.3.0 (not released yet)
+## 0.4.0 (early version)
+
+This early version of Causeway is for trials and pilots with invented
+data and is not ready for production.
+See [Checks and limits](docs/how-it-works/checks-and-limits.md) for
+what independent readers found.
+
+### Before upgrading
+
+- **Start with a new store.** This version needs SQLite form 11, even to
+  check a database. Use the version that made an older file to settle
+  open work and export its history. Keep that version, its keys and the
+  original file. Follow the [upgrade guide](docs/guides/take-it-to-production.md#when-you-take-a-newer-version).
+- **Ask for one change at a time.** Replace lists and the “part done”
+  result with one request, key and receipt per record. Reviewers can
+  still see several requests in one queue.
+- **One worker runs a workflow.** Workers can serve different runs.
+  After a crash an authorised person closes the old run. Start a new
+  one for the same [case](docs/how-it-works/runtime.md). Name each
+  effect within its step. Finished actions keep their receipts even
+  when a colleague takes over. Read current values from the service
+  that owns them. Ordinary Python in the new run can execute again.
+- **Notes last one run.** To keep information for later, give the system
+  that owns the record a capability to save it.
+- **Name the payment you are returning.** Declare `RETURN_OF` and pass
+  the payment's action id as `return_of`. A return can no longer be
+  spread across several payments to the same payee.
+
+### What changes in use
+
+- Settings, arguments, facts and replies are checked where they enter.
+  For example, the text “false” cannot stand for a yes-or-no value.
+- A question and its votes now share [one deadline](docs/how-it-works/approvals.md).
+  The default is four hours. Set `ApprovalRequirement.window` for
+  longer reviews. Reviewers can see which votes expired.
+- Tool replies say when to wait, repeat the same request, use a new
+  key, ask a person or stop. If a changed form needs a new key, the old
+  question must have closed without a start. A lost reply still needs
+  a lookup. Conflicting answers stop further attempts under that key.
+- Search checks permission to read about the person named on a page.
+  Declare the source with `read_via`. Disclosure history includes other
+  recorded parties. A reader named on a packet is excluded by default.
+- A records officer can [check custody](docs/guides/disposal.md) by run,
+  action or subject. The answer includes holds and cleanup still due.
+  Deletion works by class and date.
+- Store checks use SQLite's log. A busy store can wait. Disk errors and
+  a replaced worker give more precise warnings. Use [the backup command](docs/guides/backup.md)
+  and check open keys before reopening a restored copy.
+- See [who owns each record](docs/how-it-works/records.md) and
+  [what was tried and what stays open](docs/how-it-works/checks-and-limits.md).
+
+## 0.3.0
 
 Guardrails as part of the framework. It is not compatible with 0.2, and a store made by 0.2 is refused.
 
@@ -18,7 +69,7 @@ each whether it could happen in an application built on 0.2. Too often it could,
   cannot put a word into them.
 - An approval belongs to one build of the code. After a change it has to be given again.
 - A list of items runs one at a time and stops between two of them. The new state is "part done".
-- What a person's runs have read counts for 24 hours, over all their runs. A lasting note is a guarded action.
+- What a person's runs have read counts for 24 hours, over all their runs. Notes are local to one run. Save shared information on the record through its own capability.
 - A production start needs a release proof from `causeway gate --proof`, a sign-in check and your own credential broker.
 - A ceiling on runs and model tokens for each person and day.
 - `causeway failures` tries the reported failures on your application. `causeway gate --adapters` runs your real
@@ -42,9 +93,8 @@ each whether it could happen in an application built on 0.2. Too often it could,
   It counts the subject, resource and arguments marked `names_party=True`.
   Payments and decisions check all possible ids unless marked `names_party=False`.
   [How to declare parties](docs/guides/build-a-capability.md#which-values-need-protection).
-- `AppSpec.overlap` lets workers of the release before finish, for up to seven days. Without it a worker with other
-  rules gets `stale_code` as soon as a newer release has started, also after a
-  restart. Going back is a new version.
+- Only one [release](docs/guides/releases.md) can start work for an app. Remove `AppSpec.overlap`.
+  Earlier workers can settle started calls. Going back requires a fresh version and the old names.
 - `ApprovalRequirement` has `max_per_hour`, 60 by default, `decider_arguments`, and `named_may_decide`, off by default.
 - If a model fails, the next one in `fallbacks` is asked, under the same rules. Three failures in a row rest it for a minute.
 - [Signed webhooks](docs/guides/connect-your-systems.md#take-in-a-webhook), with a key that lets a repeated delivery act once.
@@ -69,7 +119,7 @@ each whether it could happen in an application built on 0.2. Too often it could,
 - [Undos](docs/how-it-works/states.md#what-an-undo-changes) must match the subject. Only `none` permits a new
   statement. Reports distinguish `part`, `all`, `open` and `unclear`.
 - A new SQLite format [starts on an empty file](docs/guides/take-it-to-production.md#when-you-take-a-newer-version).
-  Evidence checks still read forms 7 and 8.
+  Use the original version to check older stores, including forms 7 and 8.
 - A late lookup can correct the fields shown in a subject’s disclosure history.
 - A person's no gives `denied` on repeat in the run. Reviewers see earlier noes. Three in 24 hours
   give `limit_reached`. An expired request does not count.
@@ -77,7 +127,6 @@ each whether it could happen in an application built on 0.2. Too often it could,
   still blocks the step until a person settles it.
 - Waiting costs no active time. A disconnect leaves a live MCP session open. The same request
   can resume after a restart even when the old tokens are gone.
-- A lasting note after a personal read stays with the subject. After a restart the same words can be kept again.
 - `Fact.holds` requires `True` or `False`. A message resource that also binds the subject needs no second check.
 - Totals are net of verified returns, and a return cannot exceed what is still out. An amount must fit its currency.
 - `max_amount` in a delegation limits payments. Reads and bookings go through. Bounds on currency and channel work alike.

@@ -1,0 +1,100 @@
+never = "An outage or missing answer must never become a claim that nothing happened."
+harm = "An operator could repeat a completed effect or leave a failed step running."
+strength = 3
+why_not_stronger = "The caller, configured host and committed state meet at run time."
+attacked = "Independent source review and reread. Checked missing detail, malformed payloads, invalid step data and delivery with a private reference. See test_bad_payload, test_bad_data and test_delivery_marker."
+
+[honest]
+"lost store" = "tests/test_adapters_tools.py::test_lost_store"
+
+[ways_in]
+act = "tests/test_core2.py::test_duplicate"
+workflow = "tests/test_core2.py::test_bad_step"
+adapters = "tests/test_adapters_tools.py::test_outage_during_repeat"
+other_run = "tests/test_core2_history.py::test_concurrent_reports"
+undo = "does not apply: reversal is a separate proposal through the same guard"
+person = "tests/test_people.py::test_people_settle_a_payment"
+
+[later]
+repeated = "tests/test_core2.py::test_duplicate"
+restarted = "tests/test_core2_history.py::test_removed_lookup"
+stopped_half_way = "tests/test_core2_history.py::test_close_interrupted"
+waits_for_a_person = "tests/test_adapters_mcp.py::test_late_payment"
+two_releases = "tests/test_core2_history.py::test_removed_lookup"
+disposed = "tests/test_core2.py::test_missing_detail"
+
+[silence]
+missing = "tests/test_core2.py::test_bad_step"
+unknown = "tests/test_adapters_tools.py::test_lost_store"
+part = "tests/test_scalar_controls.py::test_dispose"
+
+[same]
+"where is the shared decision made" = "causeway.gateway.transaction_guard:TransactionGuard._settled"
+
+[settings]
+left_out = "tests/test_core2.py::test_existing"
+cannot_work = "tests/test_core2.py::test_existing_old"
+
+[outside]
+real_form = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+odd_text = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+fewer_rights = "tests/test_core2.py::test_reduced_after_settlement"
+large = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+unsigned = "tests/test_core2.py::test_bad_payload"
+who_pays = "tests/test_core2.py::test_watched_mark"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if life.repeat(prior) not in (\"restore\", \"receipt\"):"
+without = "if True:"
+red = ["tests/test_core2.py::test_duplicate"]
+green = ["tests/test_adapters_tools.py::test_lost_store"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "except CanonicalEncodingError:"
+without = "except ZeroDivisionError:"
+red = ["tests/test_guard_run.py::test_unencodable"]
+green = ["tests/test_guard_run.py::test_a_refusal_before_the_guard_is_on_record"]
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = "data = codec.loads(codec.dumps(outcome.data), dict)"
+without = "data = {}"
+red = ["tests/test_core2.py::test_bad_data"]
+green = ["tests/test_core2.py::test_bad_step"]
+
+[[guard]]
+file = "src/causeway/gateway/store_watch.py"
+line = "        \"swap_run\","
+without = "        \"unused\","
+red = ["tests/test_core2.py::test_watched_mark"]
+green = ["tests/test_core2.py::test_duplicate"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "_Reader(db).verify()"
+without = "pass"
+red = ["tests/test_core2.py::test_missing_detail"]
+green = ["tests/test_store_contract.py::test_disposal_leaves_the_chain_whole"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "except (ConfigurationError, RecursionError):\n        value = _UNREADABLE"
+without = "except (ConfigurationError, RecursionError):\n        value = {}"
+red = ["tests/test_core2.py::test_bad_payload"]
+green = ["tests/test_core2.py::test_read_handle"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "_check_form(path, _version(db))"
+without = "pass"
+red = ["tests/test_core2.py::test_existing_old"]
+green = ["tests/test_core2.py::test_read_handle"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "duplicate = replace(duplicate, external_ref=None, notes=(\"landed\",))"
+without = "duplicate = replace(duplicate, external_ref=None)"
+red = ["tests/test_core2.py::test_delivery_marker"]
+green = ["tests/test_core2.py::test_duplicate"]

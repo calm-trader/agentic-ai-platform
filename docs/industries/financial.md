@@ -98,6 +98,11 @@ the amount against that instruction, the payee version, the callback
 and payment clearance. The instruction gives an upper bound per wire.
 The example does not consume it as a single-use order.
 
+The operator records the version checked during the callback with
+`bank.record_callback(payee_id, ref, version=checked_version)`.
+The bank checks it under the same lock it uses to change a payee.
+If another version has taken its place, check those details in a new call.
+
 ## Compare the reported failures
 
 KF-04 concerns repeated refunds. The [test](../../src/causeway/failures/checks.py)
@@ -109,7 +114,7 @@ several small payments. The test substitutes connections. Read
 ```console run
 $ causeway failures --app apps.client_service.app:build --only KF-04 | sed -n 1,2p | cut -d '|' -f1,2
 client-service replaced handlers, verifiers, reconcilers, previews, validators, facts, judge and broker
-KF-04  Three refunds were paid where one was meant  KC-03 dispute.provisional_credit S3 shared total, reduced to one sample payment with a second tool (roles: dispute-agent) | KC-03 wire.release S3 shared total, reduced to one sample payment with a second tool (roles: wire-operator) 
+all applicable checks passed
 ```
 
 ## What your organisation still does

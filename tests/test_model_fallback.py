@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from causeway.errors import BudgetExhausted, LimitReached, NotSent
+from causeway.errors import LimitReached, NotSent
 from causeway.evidence import events
 from causeway.gateway.model_gateway import ModelReply, ModelUnavailable
 from causeway.registry.models import ModelRefused
@@ -65,7 +65,7 @@ def test_without_a_declared_stand_in_the_failure_is_the_answer() -> None:
 def test_a_stand_in_needs_budget_too() -> None:
     platform, client = library(fallbacks=("spare",)), Providers(writer=TimeoutError())
     run = begin(platform, budget=RunBudget(max_model_tokens=1500))
-    with pytest.raises(BudgetExhausted):
+    with pytest.raises(ModelUnavailable):
         run.complete("writer", client, SAY)
     assert client.asked == ["writer"]
 

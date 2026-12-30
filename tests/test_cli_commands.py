@@ -233,10 +233,11 @@ def test_a_check_that_does_not_apply_is_an_open_condition(
     (tmp_path / "idle_app.py").write_text(f"import {__name__} as t\napp = t.IDLE\n")
     left_out = ("--skip", "lint", "--skip", "policy", "--skip", "evidence")
     code, document = run("gate", "--app", "idle_app:app", *left_out)
-    assert code == 0
-    assert "claim: not tested for this app" in document["open_conditions"]
-    _, shown = run("controls", "--app", "idle_app:app", "--run")
-    assert "claim: not tested for this app" in shown["open_conditions"]
+    assert code == 2 and not document["ok"]
+    assert idle in str(document["open_conditions"]) and "claim" in str(document["open_conditions"])
+    code, shown = run("controls", "--app", "idle_app:app", "--run")
+    assert code == 2 and not shown["ok"]
+    assert idle in str(shown["open_conditions"]) and "claim" in str(shown["open_conditions"])
 
 
 def test_simulate_writes_nothing_to_a_live_store(
@@ -257,7 +258,7 @@ def test_simulate_writes_nothing_to_a_live_store(
     ask = ("policy", "simulate", "--app", "live_app:live", "refund.issue")
     assert run("capabilities", "--app", "live_app:live")[0] == 0  # opened, before the count
     before = _rows(path)
-    assert run(*ask, "--all-facts")[0] == 0
+    assert run(*ask, "--all-facts")[0] == 2
     assert run(*ask)[0] == 1
     assert run(*ask, "--subject", "CUS-1002")[0] == 1
     after = _rows(path)
@@ -273,15 +274,24 @@ def _rows(path: Path) -> dict[str, list[Any]]:
         return {name: db.execute(f"SELECT * FROM {name}").fetchall() for name in names}
 
 
+def test_simulate_public_refusal(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["policy", "simulate", "--app", APP, "refund.issue", "--role", "visitor"]
+    assert main(args) == 1
+    text = capsys.readouterr().out
+    assert "public code: not_permitted" in text and "permitted fields: []" in text
+    assert "partial decision" not in text
+
+
 def test_simulate_answers_and_changes_nothing(run: Run) -> None:
     ask = ("policy", "simulate", "--app", APP, "refund.issue")
     code, document = run(*ask, "--all-facts")
-    assert (code, document["effect"]) == (0, "review")
+    assert (code, document["effect"]) == (2, "review")
     assert "require_human_approval" in document["obligations"]
     code, document = run(*ask)
     assert code == 1 and "fact" in document["reason_code"]
     assert run(*ask, "--all-facts", "--fact", "order.in_return_window=false")[0] == 1
-    assert run(*ask, "--all-facts", "--role", "visitor")[0] == 1
+    code, refused = run(*ask, "--all-facts", "--role", "visitor")
+    assert (code, refused["public_code"], refused["permitted_fields"]) == (1, "not_permitted", [])
     assert run(*ask, "--all-facts", "--auth", "single_factor")[0] == 1
     signals = ("--signal", "injection_probability=0.99", "--signal", "egress_probability=0")
     assert run(*ask, "--all-facts", *signals)[0] == 1
@@ -420,14 +430,14 @@ def test_an_enforced_claim_without_a_proof_that_runs_is_a_failure(
         "tests/test_x.py::test_good": "pass",
         "tests/test_x.py::test_bad": "FAIL",
         "tests/test_x.py::test_one_of_two": "FAIL",
-        "tests/test_x.py::test_skipped": "FAIL",
-        "tests/test_x.py::test_half": "FAIL",
-        "tests/test_x.py::test_known_hole": "FAIL",
+        "tests/test_x.py::test_skipped": "INCOMPLETE",
+        "tests/test_x.py::test_half": "INCOMPLETE",
+        "tests/test_x.py::test_known_hole": "INCOMPLETE",
         "tests/test_x.py::TestAll": "pass",
-        "tests/test_gone.py::test_good": "FAIL",
-        "--collect-only": "FAIL",
-        "tests/../../x.py::test_good": "FAIL",
-        "we looked at it": "FAIL",
+        "tests/test_gone.py::test_good": "INCOMPLETE",
+        "--collect-only": "INCOMPLETE",
+        "tests/../../x.py::test_good": "INCOMPLETE",
+        "we looked at it": "INCOMPLETE",
     }
     for check, expected in said.items():
         assert _prove(with_control(check))["claim"].startswith(expected), check
@@ -442,7 +452,7 @@ def test_a_control_is_not_proven_by_the_half_of_its_checks_that_ran() -> None:
         - {"CW-APP-02"}
     )[0]
     said = _prove(with_control("CW-ID-01", idle))["claim"]
-    assert said == f"partly tested, without all of {idle}"
+    assert said == f"INCOMPLETE: {idle}: add a fitting sample"
     assert _prove(with_control("CW-ID-01"))["claim"] == "pass"
 
 
@@ -450,12 +460,13 @@ def test_a_claim_about_a_fact_is_not_proven_by_an_app_that_never_asks_for_it() -
     """The starters release nothing to an outsider, so they say nothing about that consent."""
     starter = importlib.import_module("causeway.templates.healthcare.app").build()
     said = _prove(starter)
-    assert said["hipaa.authorization"] == said["part2.consent"] == "not tested for this app"
+    assert said["hipaa.authorization"] == said["part2.consent"]
+    assert said["part2.consent"] == "no reachable condition in this policy"
     office = importlib.import_module("causeway.templates.government.app").build()
-    assert _prove(office)["GOV-PA-01"] == "not tested for this app"
+    assert _prove(office)["GOV-PA-01"] == "no reachable condition in this policy"
     said = _prove(importlib.import_module("apps.patient_access").build())
     assert said["hipaa.authorization"] == "pass"
-    assert said["part2.consent"].startswith("partly tested, no action here asks for consent.part2_")
+    assert said["part2.consent"] == "pass"
     assert _prove(importlib.import_module("apps.benefits_casework").build())["GOV-PA-01"] == "pass"
 
 
@@ -548,6 +559,23 @@ def acted(store: Any, signer: Any) -> Platform:
     return platform
 
 
+def test_store_as_export(run: Run, tmp_path: Path) -> None:
+    path = tmp_path / "ledger"
+    with closing(SqliteStore(path)) as store:
+        acted(store, HmacSigner({"k1": bytes(range(32))}, "k1"))
+        code, document = run("evidence", "verify", str(path))
+        assert code == 2 and "use --store FILE" in str(document)
+        assert run("evidence", "verify", "--store", str(path))[0] == 0
+
+
+def test_empty_store_words(run: Run, tmp_path: Path) -> None:
+    path = tmp_path / "empty"
+    path.touch(mode=0o644)
+    path.chmod(0o644)
+    code, document = run("evidence", "verify", "--store", str(path))
+    assert code == 2 and "empty file: choose an existing Causeway store" in str(document)
+
+
 def test_evidence_verify(run: Run, tmp_path: Path) -> None:
     private, public = EcdsaSigner.generate()
     signer = EcdsaSigner(active_key_id="k", private_key=private, tag_key=b"t" * 32)
@@ -586,7 +614,6 @@ def test_an_auditor_checks_an_export_without_the_platform(
     seen = store.head().sequence
     store.close()
     away = tmp_path / "auditor"
-    away.mkdir()
     (tmp_path / "private.pem").write_bytes(private)
     (tmp_path / "signed_shop.py").write_text(
         "import pathlib\n"
@@ -601,8 +628,8 @@ def test_an_auditor_checks_an_export_without_the_platform(
         "    return Platform.build(build(), store=SqliteStore(here / 'store.db'), signer=signer)\n"
     )
     monkeypatch.syspath_prepend(str(tmp_path))
-    note = ("evidence", "anchor", str(away / "anchor.json"), "--app", "signed_shop:platform")
-    code, document = run(*note, "--public-key", str(away / "key.pem"))
+    note = ("evidence", "anchor", str(away), "--app", "signed_shop:platform", "--bundle")
+    code, document = run(*note)
     anchored = document["anchored_at"]
     assert code == 0 and anchored >= seen
     assert run(*note)[0] == 2, "an anchor is never written over"
@@ -615,7 +642,9 @@ def test_an_auditor_checks_an_export_without_the_platform(
         before = again.head().sequence
     code, document = run(*export, "--by", "auditor-1", "--reason", "yearly sample")
     assert code == 0 and document["events"] == before + 1, "taking the copy is on the record"
-    assert "evidence.exported" in (away / "chain.jsonl").read_text()
+    assert "evidence.export_requested" in (away / "chain.jsonl").read_text()
+    with SqliteStore(path) as written:
+        assert written.events()[-1].event_type == "evidence.exported"
     assert "Robin" not in (away / "chain.jsonl").read_text()
     path.unlink()
 
@@ -646,6 +675,7 @@ def test_a_shared_secret_has_no_public_half_to_give_away(
     out, key = tmp_path / "anchor.json", tmp_path / "key.pem"
     note = ("evidence", "anchor", str(out), "--app", "adapters_app:platform")
     assert run(*note, "--public-key", str(key))[0] == 2 and not key.exists()
+    assert run(*note, "--bundle")[0] == 2 and not out.exists()
     assert run(*note)[0] == 0
     out.write_text(out.read_text().replace("causeway-anchor/1", "causeway-anchor/9"))
     with pytest.raises(ValueError):
@@ -729,7 +759,7 @@ def test_a_store_is_checked_while_it_is_in_use_and_after(
 # -- reconcile ------------------------------------------------------------------
 
 
-def approved_refund(platform: Platform) -> ApprovalRequired:
+def approved_refund(platform: Platform):
     """Ask for a refund and let the right person say yes to it."""
     work = platform.begin(
         principal=staff("agent-1", "care_agent"),
@@ -751,7 +781,7 @@ def approved_refund(platform: Platform) -> ApprovalRequired:
         packet_digest=item.packet_digest,
         now=platform.clock(),
     )
-    return pause.value
+    return pause.value, work.delegation
 
 
 def test_reconcile_asks_the_other_system(
@@ -783,9 +813,9 @@ def test_reconcile_asks_the_other_system(
     key.write_text("0123456789abcdef" * 4)
     key.chmod(0o600)
     platform = Platform.build(slow_shop.build(), store=store, signer=read_key(key))
-    pause = approved_refund(platform)
+    pause, caller = approved_refund(platform)
     with pytest.raises(OutcomeUnknown):
-        platform.guard.resume(pause.action_id, run_id=pause.run_id)
+        platform.guard.resume(pause.action_id, run_id=pause.run_id, caller=caller)
     store.close()
 
     ask = ("reconcile", "--app", "slow_shop:build", "--store", str(path))
@@ -803,7 +833,9 @@ def test_reconcile_asks_the_other_system(
     (tmp_path / "bank.txt").write_text("yes")
     code, document = run(*ask, pause.action_id)
     assert code == 0 and document["actions"][0]["result"] == "happened"
-    assert run(*ask) == (0, {"ok": True, "actions": [], "stuck": [], "running": []})
+    code, empty = run(*ask)
+    assert code == empty["exit_code"] == 0 and empty["ok"]
+    assert empty["actions"] == empty["stuck"] == empty["running"] == []
 
 
 def test_an_action_that_nobody_finished_is_shown_and_can_be_settled(
@@ -815,11 +847,11 @@ def test_an_action_that_nobody_finished_is_shown_and_can_be_settled(
     key.chmod(0o600)
     with SqliteStore(path) as store:
         platform = Platform.build(build(), store=store, signer=read_key(key))
-        pause = approved_refund(platform)
+        pause, caller = approved_refund(platform)
         action_id = pause.action_id
         monkeypatch.setattr(store, "move_action", raising(StoreUnavailable("the disk is full")))
         with pytest.raises(OutcomeUnknown):
-            platform.guard.resume(action_id, run_id=pause.run_id)
+            platform.guard.resume(action_id, run_id=pause.run_id, caller=caller)
         ask = ("reconcile", "--app", APP, "--store", str(path), "--key-file", str(key))
         # The server is still there, so this may be a slow handler. That is no alarm.
         code, document = run(*ask)
@@ -855,6 +887,9 @@ def test_reconcile_needs_a_store_that_exists(run: Run, tmp_path: Path) -> None:
 def test_demo(run: Run, profile: str) -> None:
     code, document = run("demo", "--profile", profile)
     assert code == 0
+    step = document["story"][0]["step"]
+    assert "Read clear values" in step and "copy genuine tokens exactly" in step
+    assert "never pass on [withheld]" in step
     assert [s["result"]["status"] for s in document["story"]] == [
         "done",
         "needs_approval",
@@ -916,20 +951,103 @@ def test_a_key_file_that_others_can_replace_is_refused(tmp_path: Path) -> None:
         read_key(key)
 
 
-def test_reconcile_counts_the_whole_list(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    from guard_kit import Desk, fields_only
-    from test_guard_items import ASK, Loans
+def test_json_usage(capsys: pytest.CaptureFixture[str]) -> None:
+    try:
+        code = main(["capabilities", "--json"])
+    except SystemExit as exc:
+        code = exc.code
+    assert code == 2
+    out = capsys.readouterr().out
+    assert out and "--app" in json.loads(out)["could_not_run"]
 
-    loans = Loans()
-    desk = Desk(MemoryStore(), loans, change=fields_only("lend_tool", loans.batch))
-    monkeypatch.setattr(sys.modules[__name__], "library", desk.platform, raising=False)
 
-    def lose_last() -> None:
-        if len(loans.calls) == 3:
-            raise TimeoutError
+@pytest.mark.parametrize("extra", [
+    ["--subject", ""], ["--purpose", " "], ["--purpose", "x", "--purpose", "customer_service"],
+    ["--arguments",
+     '{"customer_id":"CUS-1001","order_id":"ORD-1001","amount":"110","amount":"25"}'],
+    ["--arguments", ""],
+    ["--fact", "order.in_return_window=false", "--fact", "order.in_return_window=true"],
+    ["--signal", "anomaly=0", "--signal", "anomaly=0.1"], ["--signal", "anomaly=nan"],
+    ["--role", "agent", "--role", "agent"], ["--auth", "single_factor", "--auth", "multi_factor"],
+])
+def test_ambiguous_scope(run: Run, extra: list[str]) -> None:
+    code, reply = run("policy", "simulate", "--app", APP, "refund.issue", "--all-facts", *extra)
+    assert code == 2 and "could_not_run" in reply
 
-    loans.after = lose_last
-    with pytest.raises(OutcomeUnknown):
-        desk.run().act("lend_tool", ASK, key="loan")
-    code, document = run("reconcile", "--app", f"{__name__}:library")
-    assert code == 0 and "3 of 3" in document["actions"][0]["result"]
+
+def test_valid_scope(run: Run) -> None:
+    code, reply = run("policy", "simulate", "--app", APP, "refund.issue", "--all-facts",
+                      "--role", "care_agent", "--role", "helper", "--fact",
+                      "order.in_return_window=false", "--signal", "anomaly=0")
+    assert code == 1 and reply["facts_assumed"]["order.in_return_window"] is False
+
+
+def test_pack_kind() -> None:
+    from causeway.cli.packs import Comparison, _index
+
+    for side in ("now", "at HEAD"):
+        result = Comparison()
+        assert list(_index([("display.json", '{"kind":"format","rules":["two columns"]}')],
+                           result, side)) == []
+        assert not result.problems
+
+
+def test_broken_pack() -> None:
+    from causeway.cli.packs import Comparison, _index
+
+    for path, raw in [("policy.json", "{"), ("rules.json", '{"kind":"domain"}')]:
+        result = Comparison()
+        assert not list(_index([(path, raw)], result, "at HEAD"))
+        assert result.problems
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_rotated_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.cli.loading import CannotRun
+
+    key, public = tmp_path / "key", tmp_path / "public"
+    for file, mode in [(key, 0o600), (public, 0o644)]:
+        file.write_bytes(os.urandom(48))
+        file.chmod(mode)
+    original = Path.open
+
+    def open_file(path, *args, **kwargs):
+        return original(public if path == key else path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    with pytest.raises(CannotRun, match="chmod 600"):
+        read_key(key)
+
+
+def test_nested_factory(monkeypatch: pytest.MonkeyPatch) -> None:
+    import conform_kit
+    from causeway.cli import check
+
+    outer, inner = Platform.build(conform_kit.build()), Platform.build(conform_kit.build())
+    monkeypatch.setattr(conform_kit, "outer", lambda: outer, raising=False)
+    monkeypatch.setattr(conform_kit, "inner", lambda: inner, raising=False)
+
+    def nested(args):
+        from causeway.cli.loading import Outcome, load_app
+
+        load_app(args.app)
+        assert main(["capabilities", "--app", "conform_kit:inner"]) == 0
+        with pytest.raises(StoreUnavailable):
+            inner.store.head()
+        assert outer.store.head()
+        return Outcome(0, "", None)
+
+    monkeypatch.setattr(check, "failures", nested)
+    assert main(["failures", "--app", "conform_kit:outer"]) == 0
+    with pytest.raises(StoreUnavailable):
+        outer.store.head()
+
+
+def test_simulate_allowed_read(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["policy", "simulate", "--app", APP, "order.read", "--all-facts"]
+    assert main(args) == 0
+    text = capsys.readouterr().out
+    assert "ALLOW order.read" in text and "not_permitted" not in text
+    assert main([*args, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["public_code"] is None and data["complete"] is True

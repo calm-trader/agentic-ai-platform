@@ -196,7 +196,9 @@ with SqliteStore(sys.argv[1]) as store:
         print(pause.action_id)
     else:
         intent = store.action(sys.argv[2]).intent
-        print(desk.refused(lambda: desk.guard.resume(intent.action_id, run_id=intent.run_id)))
+        caller = desk.run(run_id=intent.run_id).delegation
+        print(desk.refused(lambda: desk.guard.resume(
+            intent.action_id, run_id=intent.run_id, caller=caller)))
 """
     paths = os.pathsep.join([str(Path(__file__).parent), "src", "."])
     return subprocess.check_output(
@@ -327,8 +329,11 @@ def test_local_module_under_an_installed_package(
     assert {k for k in build.files if k.startswith("payments/")} == {"payments/custom.py"}
 
 
-def test_only_named_prompts_change_the_build(tmp_path: Path) -> None:
-    from causeway.cli.proof import declarations, write
+def test_only_named_prompts_change_the_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from causeway.cli import main
+    from causeway.cli.proof import declarations
     from causeway.sdk.release import check_release
     from causeway.templates.general.app import build
 
@@ -340,8 +345,10 @@ def test_only_named_prompts_change_the_build(tmp_path: Path) -> None:
     spec = replace(build(), code_roots=(tmp_path,), prompts=(prompt,))
     first = identify(spec)
     proof = tmp_path / "release.json"
-    states = dict.fromkeys(("lint", "conformance", "controls"), "pass")
-    write(str(proof), Platform.build(spec), states, {}, ())
+    from causeway.templates.general import app
+
+    monkeypatch.setattr(app, "build", lambda: spec)
+    assert main(["gate", "--app", app.__name__ + ":build", "--proof", str(proof)]) == 0
     prompt.write_bytes(b"Offer help.\n")
     second = identify(spec)
     assert first.files != second.files and first.all != second.all
@@ -365,3 +372,253 @@ def test_a_single_prompt_needs_a_tuple(tmp_path: Path) -> None:
     prompt.write_text("Give the opening hours.")
     with pytest.raises(ConfigurationError, match=r"prompts=\(Path"):
         identify(replace(app(), prompts=prompt))
+
+
+def _signature(callback: Any) -> str:
+    spec = app()
+    cap, = spec.capabilities
+    return identify(replace(spec, capabilities=(replace(cap, handler=callback),))).declarations
+
+
+def test_selected_handler() -> None:
+    from guard_kit import Desk, MemoryStore, ToolLibrary, fields_only
+
+    a, b = ToolLibrary(), ToolLibrary()
+    handlers = (lambda i, g: a.write(i, g), lambda i, g: b.write(i, g))
+    with MemoryStore() as store:
+        def worker(index: int) -> Desk:
+            return Desk(store, change=fields_only("refund_deposit", lambda c:
+                        replace(c, handler=handlers[index])))
+
+        first = worker(0)
+        _, pause = first.approved()
+        second = worker(1)
+        assert first.platform.code_digest.all != second.platform.code_digest.all
+        assert second.refused(lambda: second.resume(pause)) == "stale_code"
+        assert not a.landed and not b.landed
+
+
+def test_bound_arguments() -> None:
+    from decimal import Decimal
+    from functools import partial
+
+    configs = [partial(handler, v) for v in (1, True, "1", Decimal("1"))]
+    configs += [partial(handler, unit=v) for v in ("EUR", "USD")]
+    assert len({_signature(fn) for fn in configs}) == len(configs)
+
+
+def test_same_binding() -> None:
+    from functools import partial
+
+    def configured() -> Any:
+        return partial(handler, 1, unit=("EUR", "USD"))
+
+    assert _signature(configured()) == _signature(configured())
+
+
+def test_opaque_partial() -> None:
+    from functools import partial
+
+    assert _signature(partial(handler, object())) == _signature(partial(handler, object()))
+
+
+def test_factory_configuration() -> None:
+    def factory(unit: str) -> Any:
+        return lambda *_: CapabilityResult({"unit": unit})
+
+    assert _signature(factory("EUR")) != _signature(factory("USD"))
+
+
+def test_bound_method() -> None:
+    class Pay:
+        def __init__(self, unit: str):
+            self.unit = unit
+
+        def write(self, *_):
+            return CapabilityResult({"unit": self.unit})
+
+    class Other(Pay):
+        pass
+
+    assert _signature(Pay("EUR").write) == _signature(Pay("USD").write)
+    assert _signature(Pay("EUR").write) != _signature(Other("EUR").write)
+
+
+def test_callable_object() -> None:
+    class Pay:
+        __slots__ = ("unit",)
+
+        def __init__(self, unit: str):
+            self.unit = unit
+
+        def __call__(self, *_):
+            return CapabilityResult({"unit": self.unit})
+
+    class Other(Pay):
+        pass
+
+    assert _signature(Pay("EUR")) == _signature(Pay("USD"))
+    assert _signature(Pay("EUR")) != _signature(Other("EUR"))
+
+
+def test_service_default() -> None:
+    from causeway.templates.general.app import build
+
+    spec = build()
+    provider = spec.fact_providers[0]
+
+    def read(*_, records=provider):
+        return records.fetch
+
+    assert identify(replace(spec, capabilities=(replace(spec.capabilities[0], handler=read),)))
+
+
+def test_recursive_callback() -> None:
+    def recursive(*args):
+        if args:
+            return recursive()
+        return CapabilityResult()
+
+    with pytest.raises(ConfigurationError, match="recursive callback"):
+        _signature(recursive)
+
+
+def test_unknown_closure() -> None:
+    def factory(unit: str):
+        options = {"unit": unit}
+        return lambda *_: CapabilityResult(options)
+
+    assert _signature(factory("EUR")) == _signature(factory("USD"))
+
+
+def test_same_line() -> None:
+    first, second = (lambda *_: CapabilityResult({"a": 1}), lambda *_: CapabilityResult({"b": 2}))
+    assert _signature(first) != _signature(second)
+
+
+def test_bound_service_data() -> None:
+    from functools import partial
+
+    from causeway.templates.general.app import build
+
+    spec = build()
+    records = spec.fact_providers[0]._shop
+    for data in (records.orders, records.refunds):
+        cap = replace(spec.capabilities[0], handler=partial(handler, data))
+        changed = replace(spec, capabilities=(cap,))
+        before = identify(changed)
+        data.clear()
+        assert identify(changed) == before
+
+
+def test_provider_options() -> None:
+    from causeway.templates.general.app import build
+
+    spec = build()
+    provider = spec.fact_providers[0]
+    provider.options = {"currency": "EUR"}
+    options = provider.options
+    cap = replace(spec.capabilities[0], handler=lambda *_: CapabilityResult(options))
+    changed = replace(spec, capabilities=(cap,))
+    before = identify(changed)
+    options.clear()
+    assert identify(changed) == before
+
+
+def test_interactive_choice() -> None:
+    from types import FunctionType
+
+    one, two = (lambda *_: 1), (lambda *_: 2)
+    spec = app()
+    (cap,) = spec.capabilities
+
+    def build(callback):
+        fn = FunctionType(callback.__code__.replace(co_filename="<cell>"), globals())
+        changed = replace(spec, capabilities=(replace(cap, handler=fn),))
+        return code_digest(changed, CapabilityRegistry(changed.capabilities), environment="sandbox")
+
+    assert build(one).all != build(two).all
+
+
+def test_configuration_is_not_a_provider() -> None:
+    from dataclasses import dataclass
+    from functools import partial
+
+    from causeway.templates.general.app import build
+
+    @dataclass(frozen=True)
+    class Options:
+        currency: str
+
+    spec = build()
+    provider = spec.fact_providers[0]
+    provider.options = Options("EUR")
+    options = provider.options
+    for fn in (partial(handler, options), lambda *_: CapabilityResult({"unit": options.currency})):
+        cap = replace(spec.capabilities[0], handler=fn)
+        assert identify(replace(spec, capabilities=(cap,))).all
+
+
+def test_native_choice() -> None:
+    from operator import itemgetter
+
+    spec = app()
+    (cap,) = spec.capabilities
+
+    def build(key):
+        changed = replace(spec, capabilities=(replace(cap, handler=itemgetter(key)),))
+        return code_digest(changed, CapabilityRegistry(changed.capabilities), environment="sandbox")
+
+    assert build(1).all != build(2).all
+
+
+class PayClient:
+    def __init__(self):
+        from threading import Lock
+
+        self.pool = []
+        self.lock = Lock()
+
+    def pay(self, *_):
+        return CapabilityResult()
+
+
+class OtherClient(PayClient):
+    pass
+
+
+def direct(client, *args):
+    return client.pay(*args)
+
+
+def client_builds():
+    from functools import partial
+
+    client = PayClient()
+    spec = app()
+    for fn in (lambda *args: client.pay(*args), client.pay, partial(direct, client)):
+        changed = replace(spec, capabilities=(replace(spec.capabilities[0], handler=fn),))
+        for env in ("sandbox", "production"):
+            registry = CapabilityRegistry(changed.capabilities)
+            yield code_digest(changed, registry, environment=env).all
+
+
+def test_client_workers():
+    command = "from test_code_digest import client_builds; print(*client_builds())"
+    paths = os.pathsep.join([str(Path(__file__).parent), "src", "."])
+    builds = list(client_builds())
+    assert builds[::2] == builds[1::2]
+    assert len(set(builds)) == 3
+    assert subprocess.check_output(
+        [sys.executable, "-c", command], text=True, env=os.environ | {"PYTHONPATH": paths},
+    ).split() == builds
+
+
+def test_client_class():
+    from functools import partial
+
+    client = PayClient()
+    original = _signature(partial(direct, client))
+    client.pool.append(object())
+    assert original == _signature(partial(direct, client))
+    assert original != _signature(partial(direct, OtherClient()))

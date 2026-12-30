@@ -78,13 +78,14 @@ green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
 file = "src/causeway/stores/sqlite.py"
 line = '        how, locked = "mode=ro&immutable=1", False'
 without = '        how = "mode=ro"'
-red = ["tests/test_backup.py::test_an_account_that_may_only_read_can_make_a_backup"]
+# Keep the real second-account test. This branch is also testable without root.
+red = ["tests/test_backup.py::test_no_writable_directory"]
 green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
 
 [[guard]]
 file = "src/causeway/stores/sqlite.py"
-line = "waits = application == BACKUP_ID and not self._released(db)"
-without = "waits = self._released(db) and False"
+line = 'waits = _backup(db)'
+without = "waits = False"
 red = ["tests/test_backup.py::test_a_backup_put_beside_the_log_of_a_dead_server_does_not_start"]
 green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
 
@@ -129,7 +130,15 @@ green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
 
 [[guard]]
 file = "src/causeway/stores/sqlite.py"
-line = "            os.close(os.open(part,"
-without = "            _check_destination(part)\n            os.close(os.open(part,"
+line = "            fd = os.open(part,"
+without = "            _check_destination(part)\n            fd = os.open(part,"
 red = ["tests/test_backup.py::test_a_job_that_is_stopped_leaves_no_backup"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+# The .part claim still excludes a competing job. Publish owns the only final name.
+[[guard]]
+file = "src/causeway/publish.py"
+line = "os.link(source, target)"
+without = "os.replace(source, target)"
+red = ["tests/test_backup.py::test_link_error"]
 green = ["tests/test_backup.py::test_the_command_says_what_to_do"]

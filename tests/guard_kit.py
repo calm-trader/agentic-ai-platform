@@ -86,6 +86,7 @@ OTHER_CLERK = person("clerk-omar", "clerk", "lead")
 LEAD = person("lead-petra", "lead")
 AUDITOR = person("auditor", "auditor")
 SECOND_LEAD = person("lead-yusuf", "lead")
+OPERATOR = person("op-é", "lead", "platform-approver")
 WORKLOAD = WorkloadIdentity("library-agent", "1", "test", "sha256:x", attested=True)
 
 
@@ -446,11 +447,13 @@ class Desk:
     tenants: frozenset[str] = frozenset({CLERK.tenant, "other-town"})
     code_roots: tuple[Path, ...] = ()
     platform: Platform = field(init=False)
+    _asking: dict[str, AgentRun] = field(default_factory=dict, init=False)
 
     def __post_init__(self) -> None:
         self.platform = Platform.build(
             AppSpec(
                 name="tool_library",
+                custody_role="auditor",
                 version="1.0.0",
                 profile=self.profile,
                 tenants=self.tenants,
@@ -519,11 +522,11 @@ class Desk:
         *,
         signed_in: datetime | None = None,
     ) -> None:
-        """``who`` has just signed in again, unless ``signed_in`` says when."""
+        """Use the sign-in supplied by the test."""
         item = self.platform.approvals.look(approval_id, reader=who, reason="to decide")
         self.platform.approvals.vote(
             approval_id=approval_id,
-            approver=replace(who, authenticated_at=signed_in or self.now),
+            approver=who if signed_in is None else replace(who, authenticated_at=signed_in),
             outcome=outcome,
             packet_digest=item.packet_digest,
             now=self.now,
@@ -538,17 +541,24 @@ class Desk:
             run.act(capability, arguments, key=how.pop("key", "k-1"), **how)
         except ApprovalRequired as pause:
             assert self.status(pause.action_id) is ActionStatus.WAITING
+            self._asking[pause.action_id] = run
             return run, pause
         raise AssertionError(f"{capability} did not wait")
 
-    def approved(self, *args: Any, **how: Any) -> tuple[AgentRun, ApprovalRequired]:
+    def approved(
+        self, *args: Any, signed_in: datetime | None = None, **how: Any
+    ) -> tuple[AgentRun, ApprovalRequired]:
         """The same, with one lead's yes on file."""
         run, pause = self.waiting(*args, **how)
-        self.vote(pause.approval_id)
+        self.vote(pause.approval_id, signed_in=signed_in)
         return run, pause
 
     def resume(self, pause: ApprovalRequired) -> ExecutionReceipt:
-        receipt: ExecutionReceipt = self.guard.resume(pause.action_id, run_id=pause.run_id)
+        run = self._asking.get(pause.action_id)
+        caller = run.delegation if run else self.store.action(pause.action_id).delegation
+        receipt: ExecutionReceipt = self.guard.resume(
+            pause.action_id, run_id=pause.run_id, caller=caller
+        )
         return receipt
 
     def status(self, action_id: str) -> ActionStatus:
@@ -575,6 +585,9 @@ class Desk:
         except PolicyDenied as refusal:
             assert len(self.library.landed) == before, "refused, and yet something happened"
             assert_says_little(refusal)
+            if refusal.action_id is None and refusal.reason_code == "stale_code":
+                # begin_run can refuse a replaced release before there is an action.
+                return refusal.reason_code
             return self.why(refusal.action_id)
         raise AssertionError("this was not refused")
 
@@ -590,6 +603,7 @@ def assert_says_little(error: CausewayError) -> None:
         "unavailable",
         "outcome_unknown",
         "this action is still in progress",
+        "The request differs. Check the original request with a person.",
     }, str(error)
     assert error.__cause__ is None
     assert error.__context__ is None or error.__suppress_context__

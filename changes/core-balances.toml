@@ -1,0 +1,86 @@
+never = "No ambiguous, zero or repeated credit can free room or close a payment, and no spelling or missing quantity can hide a debit."
+harm = "A member can receive too much or be told that an open loan is closed."
+strength = 3
+why_not_stronger = "A payment, return or missing measure may enter the window after startup."
+attacked = "not yet"
+
+[honest]
+"single payment" = "tests/test_undo.py::test_independent_returns"
+"private units" = "tests/test_limits.py::test_distinct_currencies"
+"ordinary quantities" = "tests/test_limits.py::test_split_quantity"
+
+[ways_in]
+act = "tests/test_limits.py::test_one_currency_across_capabilities"
+workflow = "does not apply: workflow actions use the same guard"
+adapters = "tests/test_limits.py::test_split_quantity"
+other_run = "tests/test_limits.py::test_two_approved_returns_cannot_take_the_same_payment"
+undo = "tests/test_undo.py::test_unrelated_payment"
+person = "tests/test_limits.py::test_two_approved_returns_cannot_take_the_same_payment"
+
+[later]
+repeated = "tests/test_undo.py::test_independent_returns"
+restarted = "tests/test_package1.py::test_units_after_reopen"
+stopped_half_way = "tests/test_limits.py::test_an_unverified_return_does_not_free_money"
+waits_for_a_person = "tests/test_limits.py::test_two_approved_returns_cannot_take_the_same_payment"
+two_releases = "tests/test_limits.py::test_new_quantity_limit"
+disposed = "tests/test_store_disposal.py::test_missing_quantity_stops_start"
+
+[silence]
+missing = "tests/test_store_disposal.py::test_missing_quantity_stops_start"
+unknown = "tests/test_limits.py::test_an_unverified_return_does_not_free_money"
+part = "tests/test_undo.py::test_every_dimension_counts"
+
+[same]
+"which payment" = "causeway.contracts.store:_Earlier.payment"
+"which currency" = "causeway.contracts.identity:Identity.currency"
+
+[settings]
+left_out = "tests/test_limits.py::test_a_quantity_limit_needs_both_parts"
+cannot_work = "tests/test_store_disposal.py::test_missing_quantity_stops_start"
+
+[outside]
+real_form = "tests/test_limits.py::test_one_currency_across_capabilities"
+odd_text = "tests/test_limits.py::test_plain_units_keep_their_written_name"
+fewer_rights = "does not apply: the local ledger does not contact a remote account"
+large = "tests/test_limits.py::test_spend_matches_full_history"
+unsigned = "tests/test_store_disposal.py::test_disposal_keeps_only_the_units_for_a_return"
+who_pays = "tests/test_old_and_new_release.py::test_a_return_of_units_reads_nobody_else"
+
+[[guard]]
+file = "src/causeway/contracts/store.py"
+line = "record.undo_tags == undo.undo_tags"
+without = "True"
+red = ["tests/test_undo.py::test_unrelated_payment"]
+green = ["tests/test_undo.py::test_independent_returns"]
+
+[[guard]]
+file = "src/causeway/contracts/store.py"
+line = "payment.mark(Undo.PART if any(payment.left.values()) else Undo.ALL)"
+without = "payment.mark(Undo.ALL)"
+red = ["tests/test_undo.py::test_every_dimension_counts"]
+green = ["tests/test_undo.py::test_independent_returns"]
+
+[[guard]]
+file = "src/causeway/contracts/action.py"
+line = 'object.__setattr__(self, "currency", Identity.currency(self.currency))'
+without = 'pass'
+# Registry normalization masks an omitted conversion on direct intents.
+# Keep the cross-capability test and exercise the raw intent in it as well.
+red = ["tests/test_limits.py::test_one_currency_across_capabilities"]
+green = ["tests/test_limits.py::test_distinct_currencies"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if type(value) is not int or value < 0:"
+without = "if False:"
+red = ["tests/test_store_disposal.py::test_missing_quantity_stops_start"]
+green = ["tests/test_limits.py::test_new_quantity_limit"]
+# Review asked about historical returns. Measure the declared undo family
+# in the same window so a known return still frees its own units.
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "*self.registry.undo_names(cap.id, None))"
+without = ")"
+red = ["tests/test_limits.py::test_new_quantity_with_return"]
+green = ["tests/test_limits.py::test_new_quantity_limit"]

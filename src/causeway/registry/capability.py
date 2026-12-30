@@ -17,30 +17,37 @@ check afterwards that it actually happened.
 
 from __future__ import annotations
 
-import inspect
 import re
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, is_dataclass
 from datetime import timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from enum import Enum, StrEnum
-from typing import TYPE_CHECKING, Any, Final
+from functools import wraps
+from typing import TYPE_CHECKING, Any, Final, TypeVar
 from uuid import UUID
 
+from .. import strict
 from ..canonical import PLAIN_TYPES, _record_fields, digest
-from ..contracts.action import ActionIntent, CredentialGrant, resource_key
+from ..contracts.action import ActionIntent, CredentialGrant
 from ..contracts.action import id_text as id_text
 from ..contracts.delegation import Constraints
 from ..contracts.human import ApprovalRequirement
-from ..contracts.identity import AuthStrength, DataClass
+from ..contracts.identity import AuthStrength, DataClass, Identity
 from ..contracts.limits import Limit, LimitScope
 from ..contracts.risk import FLOOR, RiskTier, Touches
 from ..contracts.store import AddressLinks, address_restorations
-from ..errors import CapabilityNotRegistered, ConfigurationError, ValidationFailed
+from ..errors import (
+    CapabilityNotRegistered,
+    ConfigurationError,
+    PolicyDenied,
+    ValidationFailed,
+    check_removed,
+)
+from ..ids import ACTION_PATTERN
 from ..required import UNSET, missing
-from .currency import check_amount
-from .patterns import EXAMPLES, accepts_prose, digits_only, id_limit
+from .patterns import EXAMPLES, accepts_prose, digits_only, id_limit, minimum_width
 
 
 class _Label(Enum):
@@ -75,27 +82,6 @@ class ArgumentType(StrEnum):
     BOOLEAN = "boolean"
     ENUM = "enum"
     STRING_LIST = "string_list"
-
-
-MAX_DECIMAL_PLACES: Final = 64
-"""On either side of the point. Beyond it a short text such as ``1E+999999`` would unfold
-into a million digits."""
-
-
-def _plain(amount: Decimal, name: str) -> Decimal:
-    """The one spelling of a number: 40, 40.00 and 4E+1 all become ``Decimal("40")``.
-
-    Works on the text, because ``Decimal.normalize`` rounds to the context's precision.
-    """
-    exponent = amount.as_tuple().exponent
-    if not isinstance(exponent, int) or not (
-        exponent >= -MAX_DECIMAL_PLACES and amount.adjusted() <= MAX_DECIMAL_PLACES
-    ):
-        raise ValidationFailed(f"{name!r} is out of range")
-    if amount == 0:
-        return Decimal(0)
-    text = f"{amount:f}"
-    return Decimal(text.rstrip("0").rstrip(".") if "." in text else text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,49 +140,30 @@ class ArgumentSpec:
 
         Normalisation happens before the action digest is taken, so that two
         clients spelling a number as ``"10"`` and ``10.00`` agree. This method sorts
-        lists and removes duplicates. For a bound list use ``Capability.normalise``
-        on the whole request to keep the order and reject duplicate ids.
+        lists and removes duplicates.
         """
-        match self.type:
-            case ArgumentType.STRING:
-                if not isinstance(value, str):
-                    raise ValidationFailed(f"{self.name!r} must be a string")
-                return self._text(value)
-            case ArgumentType.INTEGER:
-                if isinstance(value, bool) or not isinstance(value, int):
-                    raise ValidationFailed(f"{self.name!r} must be an integer")
-                self._check_number(value)
-                return value
-            case ArgumentType.DECIMAL:
-                try:
-                    # Route through str so a float argument cannot smuggle in
-                    # binary-floating-point error on a monetary amount.
-                    amount = Decimal(str(value))
-                except (InvalidOperation, ValueError) as exc:
-                    raise ValidationFailed(f"{self.name!r} must be a decimal") from exc
-                if not amount.is_finite():
-                    raise ValidationFailed(f"{self.name!r} must be finite")
-                self._check_number(amount)
-                return _plain(amount, self.name)
-            case ArgumentType.BOOLEAN:
-                if not isinstance(value, bool):
-                    raise ValidationFailed(f"{self.name!r} must be a boolean")
-                return value
-            case ArgumentType.ENUM:
-                if value not in self.choices:
-                    raise ValidationFailed(f"{self.name!r} must be one of {list(self.choices)}")
-                return value
-            case ArgumentType.STRING_LIST:
-                if not isinstance(value, (list, tuple)) or not all(
-                    isinstance(item, str) for item in value
-                ):
-                    raise ValidationFailed(f"{self.name!r} must be a list of strings")
-                items = {self._text(item) for item in value}
-                if self.choices and not items <= set(self.choices):
-                    raise ValidationFailed(f"{self.name!r} takes only {list(self.choices)}")
-                # Sorted and de-duplicated: membership is what the argument
-                # means, so two orderings are the same action.
-                return sorted(items)
+        path = repr(self.name)
+        try:
+            match self.type:
+                case ArgumentType.STRING:
+                    return self._text(strict.optional_text(value, path))
+                case ArgumentType.INTEGER | ArgumentType.DECIMAL:
+                    number = (strict.whole(value, path) if self.type is ArgumentType.INTEGER
+                              else strict.decimal(value, path))
+                    self._check_number(number)
+                    return number
+                case ArgumentType.BOOLEAN:
+                    return strict.boolean(value, path)
+                case ArgumentType.ENUM:
+                    return strict.choice(value, path, self.choices)
+                case ArgumentType.STRING_LIST:
+                    words = strict.list_of(strict.optional_text, allow_empty=True)(value, path)
+                    items = {self._text(item) for item in words}
+                    if self.choices and not items <= set(self.choices):
+                        raise ValidationFailed(f"{path}: unknown item: use {self.choices}")
+                    return sorted(items)
+        except ConfigurationError as exc:
+            raise ValidationFailed(str(exc)) from None
         raise ConfigurationError(f"unhandled argument type {self.type!r}")
 
     def _text(self, value: str) -> str:
@@ -220,6 +187,12 @@ class ArgumentSpec:
                 f"{self.name!r} does not have the expected form: match its pattern" + EXAMPLES
             )
         return text
+
+
+RETURN_OF: Final = ArgumentSpec(
+    "return_of", ArgumentType.STRING, "Action id of the original payment or loan",
+    pattern=ACTION_PATTERN, names_party=False,
+)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -252,6 +225,25 @@ class OutputSpec:
         return self._label is not UNSET
 
 
+_Declaration = TypeVar("_Declaration")
+
+
+def _single_record(cls: type[_Declaration]) -> type[_Declaration]:
+    """Explain retired inputs before Python reports an unexpected argument."""
+    init = vars(cls)["__init__"]
+
+    @wraps(init)
+    def checked(self: _Declaration, *args: Any, **kwargs: Any) -> None:
+        if cls is ArgumentBindings and len(args) >= 8:
+            check_removed("items", kind=cls.__name__)
+        check_removed(*kwargs, kind=cls.__name__)
+        init(self, *args, **kwargs)
+
+    type.__setattr__(cls, "__init__", checked)
+    return cls
+
+
+@_single_record
 @dataclass(frozen=True, slots=True)
 class ArgumentBindings:
     """Which arguments carry the values policy reasons about.
@@ -268,12 +260,13 @@ class ArgumentBindings:
     fixed_currency: str | None = None
     fields: str | None = None
     """A string-list argument naming the output fields the caller wants."""
-    items: str | None = None
 
-    @property
-    def undo_argument(self) -> str | None:
-        """A list names its items, even when it also binds their parent."""
-        return self.items or self.resource
+    def __post_init__(self) -> None:
+        code = self.fixed_currency
+        if code is not None:
+            if not isinstance(code, str) or not code.strip():
+                raise ConfigurationError("empty fixed_currency: supply a nonempty currency code")
+            object.__setattr__(self, "fixed_currency", Identity.currency(code))
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,23 +280,20 @@ class CapabilityResult:
 
     output: dict[str, Any] = field(default_factory=dict, repr=False)
     external_ref: str | int | None = None
-    disclosed: tuple[str, ...] = ()
-    """Fields sent to someone outside. A handler can omit them to use the released
-    output. A lookup that omits them keeps the previous disclosure details."""
+    disclosed: tuple[str, ...] | None = None
+    """Fields sent to someone outside. An empty tuple means no fields.
+    None means no field report. A lookup that omits it keeps any earlier report."""
 
     subject: str | None = field(default=None, repr=False)
     tenant: str | None = None
 
     def __post_init__(self) -> None:
-        # Parsers return subclasses of text. The guard counts any other type as a missing id.
-        ref: Any = self.external_ref
-        if isinstance(ref, UUID):
-            ref = str(ref)
-        elif isinstance(ref, str):
-            ref = str.__str__(ref)
-        elif isinstance(ref, int) and not isinstance(ref, bool):
-            ref = int.__int__(ref)
+        ref = self.external_ref
+        ref = str(ref) if isinstance(ref, UUID) else strict.plain(ref)
         object.__setattr__(self, "external_ref", ref)
+        if self.tenant is not None:
+            object.__setattr__(self, "tenant", strict.identifier(self.tenant, "result.tenant"))
+        object.__setattr__(self, "subject", strict.plain(self.subject))
 
     @property
     def output_digest(self) -> str:
@@ -349,6 +339,7 @@ class _Destinations(frozenset[str]):
         self.classes = dict(classes)
 
 
+@_single_record
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Capability:
     """A narrow, typed business capability the platform is willing to execute.
@@ -388,7 +379,6 @@ class Capability:
     wrong "it did not happen" frees the key, and the next attempt pays a second time."""
     semantic_validators: tuple[SemanticValidator, ...] = ()
 
-    max_items: int | None = None
     destinations: frozenset[str] | None = None
     """Allowed destinations. Use INSIDE for text that stays in your own systems."""
     max_amount: Decimal | None = None
@@ -444,7 +434,6 @@ class Capability:
             writes_facts: frozenset[str] = frozenset(),
             touches: Touches | Collection[Touches],
             risk_tier: RiskTier | None = None,
-            max_items: int | None = None,
             destinations: Mapping[str, DataClass] | Collection[str] | None = None,
         ) -> None: ...
 
@@ -460,17 +449,12 @@ class Capability:
         return (
             self.irreversible
             or bool(self.touches & {Touches.MONEY, Touches.RIGHT, Touches.CARE, Touches.SYSTEM})
-            or self.unresolved_items
             or self.unchecked_resource
             or (
                 Touches.MESSAGE in self.touches
                 and any(arg.text is not None or self.unbound(arg) for arg in self.arguments)
             )
         )
-
-    @property
-    def unresolved_items(self) -> bool:
-        return any(arg.name == self.bindings.items and not arg.resolves for arg in self.arguments)
 
     @property
     def unchecked_resource(self) -> bool:
@@ -527,9 +511,18 @@ class Capability:
         return DataClass.PUBLIC
 
     def __post_init__(self) -> None:
+        self._check_collections()
+        strict.boolean(self.irreversible, f"{self.id}.irreversible")
+        strict.boolean(self.requires_attested_workload, f"{self.id}.requires_attested_workload")
         effects = _effects(self.touches)
         object.__setattr__(self, "touches", effects)
+        if not isinstance(self.required_auth_strength, AuthStrength):
+            raise ConfigurationError(f"{self.id}.required_auth_strength: invalid: use AuthStrength")
+        if self.risk_tier is not None and not isinstance(self.risk_tier, RiskTier):
+            raise ConfigurationError(f"{self.id}.risk_tier: invalid: use RiskTier")
         self._set_tier(self.risk_tier)
+        for arg in self.arguments:
+            self._check_menu(arg)
         specs = {spec.name: spec for spec in self.arguments}
         destination = specs.get(self.bindings.destination or "")
         if (self.destinations is None and destination is not None
@@ -548,8 +541,12 @@ class Capability:
                 "say what it touches: touches=Touches.NOTHING for a read, "
                 "or one or more of RECORD, MESSAGE, MONEY, RIGHT, CARE, SYSTEM"
             )
-        if self.id.startswith(("say.", "memory.")) and not isinstance(self, _FrameworkCapability):
+        check_removed(self.id, self.compensation_capability, *self.conflicts_with)
+        if self.id.startswith("memory.") or (
+            self.id.startswith("say.") and not isinstance(self, _FrameworkCapability)
+        ):
             problems.append("say. and memory. are reserved: choose another id")
+
         for arg in self.arguments:
             if arg.type is ArgumentType.STRING and arg.choices:
                 problems.append(f"{arg.name!r} is a STRING with choices: use ArgumentType.ENUM")
@@ -557,11 +554,16 @@ class Capability:
             problems.extend(problem + examples for problem in self._string_problems(arg))
             problems.extend(self._number_problems(arg))
             problems.extend(self._party_problems(arg))
+            if arg.name == RETURN_OF.name and arg != RETURN_OF:
+                problems.append("return_of: expected one action id: use RETURN_OF in arguments")
+            problems.extend(self._key_problems(arg))
         problems.extend(self._effect_problems())
+        if len({out.name for out in self.outputs}) != len(self.outputs):
+            problems.append("duplicate output: name each field once")
         for out in self.outputs:
+            strict.text(out.name, f"{self.id}.output")
             if out.label is not None and (not isinstance(out.label, str) or not out.label.strip()):
                 problems.append(f"say who may read {out.name!r}: a label of the profile, or OPEN")
-        problems.extend(self._list_problems(specs))
         if len(specs) != len(self.arguments):
             problems.append("argument names repeat")
         for role in ("resource", "subject", "destination", "amount", "currency", "fields"):
@@ -573,18 +575,13 @@ class Capability:
                 problems.append(f"{role} is bound to unknown argument {name!r}")
             elif role != "fields" and not spec.required:
                 problems.append(f"{name!r} carries the {role}, so it must be required")
-            elif role == "destination" and spec.text is not None:
-                problems.append(f"{name} is prose: bind a typed identifier for the destination")
-            elif role in ("resource", "subject", "destination") and not (
-                spec.pattern or spec.type is ArgumentType.ENUM
-            ):
-                problems.append(
-                    f"{name!r} carries the {role}, so it needs a pattern or choices" + EXAMPLES
-                )
             elif role == "amount" and spec.type is not ArgumentType.DECIMAL:
                 problems.append(f"{name!r} carries the amount, so it must be a decimal")
             elif role == "fields" and not (spec.type is ArgumentType.STRING_LIST and spec.choices):
                 problems.append(f"{name!r} carries the fields, so it must be a list with choices")
+            elif (role == "fields" and not self.risk_tier.has_side_effect
+                  and set(spec.choices) - {out.name for out in self.outputs}):
+                problems.append(f"{self.id}.{name}: unknown read fields: name only outputs")
         bounds_amount = self.max_amount is not None or any(
             limit.max_amount is not None for limit in self.limits
         )
@@ -643,11 +640,77 @@ class Capability:
             problems.append("reconciles_versions is a frozenset of version names")
         elif self.reconciles_versions and self.reconciler is None:
             problems.append("reconciles_versions needs a reconciler")
-        for callback in (self.handler, self.verifier, self.reconciler, self.preview):
-            if inspect.iscoroutinefunction(callback):
-                problems.append("async callbacks are not supported; a coroutine is always truthy")
+        for role in ("handler", "verifier", "reconciler", "preview"):
+            callback = getattr(self, role)
+            if callback is not None:
+                strict.sync(callback, f"{self.id}.{role}")
+        for validator in self.semantic_validators:
+            strict.sync(validator, f"{self.id}.semantic_validators")
         if problems:
             raise ConfigurationError(f"capability {self.id!r}: " + "; ".join(problems))
+
+        object.__setattr__(self, "max_amount", self.registered_constraints.max_amount)
+
+    def _check_collections(self) -> None:
+        for field_name in ("labels", "currencies", "conflicts_with", "writes_facts"):
+            values = getattr(self, field_name)
+            if field_name == "currencies" and values is None:
+                continue
+            strict.members(values, f"{self.id}.{field_name}", strict.text,
+                           kind=frozenset, empty=True)
+        for field_name in ("arguments", "outputs", "limits", "semantic_validators"):
+            if type(getattr(self, field_name)) is not tuple:
+                raise ConfigurationError(f"{self.id}.{field_name}: wrong collection: use a tuple")
+        for arg in self.arguments:
+            for field_name in ("accepts_labels", "links"):
+                strict.members(getattr(arg, field_name), f"{arg.name}.{field_name}",
+                               strict.text, kind=frozenset, empty=True)
+
+    def _check_menu(self, arg: ArgumentSpec) -> None:
+        from ..protect.detect import format_problem
+
+        path = f"{self.id}.{arg.name}"
+        strict.boolean(arg.required, f"{path}.required")
+        strict.boolean(arg.any_script, f"{path}.any_script")
+        address = f"{path}.holds_address (say holds_address=True or False)"
+        strict.boolean(arg.holds_address, address)
+        if arg.resolves is not None:
+            strict.name(arg.resolves, f"{path}.resolves")
+        if not isinstance(arg.type, ArgumentType):
+            raise ConfigurationError(f"{path}: invalid type: use ArgumentType")
+        currency = arg.name == self.bindings.currency
+        menu = f"{path}.choices" + (" (currency: nonempty codes)" if currency else "")
+        if arg.type is ArgumentType.ENUM and not arg.choices:
+            raise ConfigurationError(f"{menu}: empty enum: give a nonempty tuple of choices")
+        strict.members(arg.choices, menu, strict.text, kind=tuple, empty=True)
+        for choice in arg.choices:
+            if problem := format_problem(choice):
+                raise ConfigurationError(f"{menu}: {problem}")
+        if arg.choices and arg.type in (ArgumentType.BOOLEAN, ArgumentType.INTEGER,
+                                       ArgumentType.DECIMAL):
+            raise ConfigurationError(f"{path}.choices: unused menu: use ENUM or STRING_LIST")
+        if arg.max_length is not None:
+            length = strict.integer(1)(arg.max_length, f"{path}.max_length")
+            object.__setattr__(arg, "max_length", length)
+        if ((arg.pattern is not None or arg.max_length is not None)
+                and arg.type not in (ArgumentType.STRING, ArgumentType.STRING_LIST)):
+            raise ConfigurationError(f"{path}: invalid type: bind a typed identifier "
+                                     "or remove pattern and max_length")
+        if arg.pattern is not None:
+            width = minimum_width(arg.pattern, arg.any_script)
+            if width is None:
+                raise ConfigurationError(f"{path}: invalid pattern: give a valid pattern")
+            limit = arg.length_limit
+            if limit is not None and limit < width:
+                raise ConfigurationError(f"{path}: max_length too small: allow at least {width}")
+        if arg.choices and arg.type is ArgumentType.STRING_LIST:
+            try:
+                if any(arg._text(choice) != choice for choice in arg.choices):
+                    raise ValidationFailed("choice changes spelling")
+            except ValidationFailed as exc:
+                raise ConfigurationError(
+                    f"{path}: unusable choices: match pattern and length"
+                ) from exc
 
     def _destination_problems(self, spec: ArgumentSpec | None) -> list[str]:
         name = self.bindings.destination
@@ -687,8 +750,8 @@ class Capability:
             if arg.type is not ArgumentType.DECIMAL or not isinstance(value, Decimal):
                 return False
             try:
-                _plain(value, arg.name)
-            except ValidationFailed:
+                strict.decimal(value, arg.name)
+            except ConfigurationError:
                 return False
             return True
 
@@ -708,7 +771,11 @@ class Capability:
     def _freeze_destinations(
         self, destinations: Mapping[str, DataClass] | Collection[str] | None,
     ) -> None:
+        if isinstance(destinations, (str, bytes)):
+            raise ConfigurationError("destinations: scalar text: use a collection of names")
         if isinstance(destinations, Mapping):
+            if not all(isinstance(level, DataClass) for level in destinations.values()):
+                raise ConfigurationError("destinations: invalid classification: use DataClass")
             object.__setattr__(self, "destinations", _Destinations(destinations))
         elif destinations is not None and not isinstance(destinations, frozenset):
             object.__setattr__(self, "destinations", frozenset(destinations))
@@ -755,32 +822,32 @@ class Capability:
     def _currency_problems(self, specs: Mapping[str, ArgumentSpec]) -> list[str]:
         """Only currencies a caller can choose need totals. Each choice must work."""
         bound = self.bindings
-        allowed = self.currencies
+        allowed = Constraints(currencies=self.currencies).currencies
+        if allowed is not None and self.currencies and len(allowed) != len(self.currencies):
+            raise ConfigurationError("currencies: carries the currency twice: spell it once")
         problems = []
         menu: Collection[str] = ()
         if bound.currency is not None and bound.currency in specs:
             code = specs[bound.currency]
             if code.type is ArgumentType.ENUM:
-                menu = code.choices
+                menu = tuple(Identity.currency(c) for c in code.choices)
                 if allowed is not None and not set(menu) <= allowed:
                     problems.append("unusable currency choices: match choices to currencies")
             elif code.type is ArgumentType.STRING and allowed:
                 menu = allowed
                 try:
-                    if any(code.normalise(c) != c for c in menu):
+                    if any(code.normalise(c) != c for c in self.currencies or ()):
                         problems.append("currency has spaces: give each code in plain spelling")
                 except (ValidationFailed, re.error, ValueError, OverflowError):
                     problems.append("unusable currency: match the pattern to currencies"
                                     + EXAMPLES)
-            if not menu or len({c.strip().upper() for c in menu if c.strip()}) != len(menu):
+            if not menu or len(set(menu)) != len(menu):
                 problems.append(
                     f"{code.name!r} carries the currency: give nonempty choices spelled once "
                     "or set currencies or a fixed currency"
                 )
         fixed = bound.fixed_currency
         if fixed is not None:
-            if not fixed.strip():
-                problems.append("empty fixed_currency: supply a nonempty currency code")
             if allowed is not None and fixed not in allowed:
                 problems.append("unusable fixed_currency: include it in currencies")
             if menu and set(menu) != {fixed}:
@@ -815,6 +882,28 @@ class Capability:
             advice = f"{prefix}...)"
         return [f"money needs a total for each {name}: add {advice}"]
 
+    def _key_problems(self, arg: ArgumentSpec) -> list[str]:
+        bind = self.bindings
+        single = arg.name in (bind.resource, bind.subject, bind.destination)
+        if not single and arg.resolves is None:
+            return []
+        if arg.text is not None:
+            return [f"{arg.name} is prose: bind a typed identifier"]
+        try:
+            for choice in arg.choices:
+                _spelled_once(arg, choice)
+        except ValidationFailed:
+            return [f"{arg.name}: invalid key spelling: use plain ids or set any_script=True "
+                    "for composed letters"]
+        if arg.type is ArgumentType.ENUM:
+            return []
+        many = not single and arg.type is ArgumentType.STRING_LIST
+        if not arg.pattern or not (arg.type is ArgumentType.STRING or many):
+            return [f"{arg.name}: invalid key: bind a typed identifier with a pattern or choices"]
+        if re.fullmatch(arg.pattern, "", 0 if arg.any_script else re.ASCII):
+            return [f"{arg.name}: empty id: require at least one character"]
+        return []
+
     def _string_problems(self, arg: ArgumentSpec) -> list[str]:
         if arg.text is not None:
             problems = []
@@ -824,7 +913,7 @@ class Capability:
                 arg.text is Text.SEARCH_WORDS and self.touches and self.touches != {Touches.NOTHING}
             ):
                 problems.append(f"{arg.name!r} is not a read query: use Text.FOR_A_PERSON")
-            if type(arg.max_length) is not int or arg.max_length < 1:
+            if arg.max_length is None:
                 if arg.text is Text.FOR_A_PERSON:
                     problems.append(
                         f"{arg.name!r} is text: give it text=Text.FOR_A_PERSON with max_length"
@@ -854,7 +943,7 @@ class Capability:
         if digits_only(arg.pattern, arg.any_script):
             bind = self.bindings
             if not arg.resolves and arg.name not in (
-                bind.subject, bind.resource, bind.destination, bind.items,
+                bind.subject, bind.resource, bind.destination,
                 bind.currency, bind.fields
             ):
                 return [f"{arg.name!r} takes digits only and may hold a card number: "
@@ -875,29 +964,6 @@ class Capability:
                     "and bind a channel; if it is data to store, say holds_address=True"
                 ]
         return []
-
-    def _list_problems(self, specs: Mapping[str, ArgumentSpec]) -> list[str]:
-        name = self.bindings.items
-        if name is None:
-            return [] if self.max_items is None else ["max_items needs a list: bind items"]
-        problems = []
-        spec = specs.get(name)
-        if (not spec or spec.type is not ArgumentType.STRING_LIST or not spec.required
-                or not spec.pattern or spec.text is not None):
-            problems.append(
-                f"items names {name!r}: bind a required STRING_LIST with a pattern" + EXAMPLES
-            )
-        if type(self.max_items) is not int or self.max_items < 1:
-            problems.append("a list needs a bound: set max_items to a positive integer")
-        if self.reconciler is None:
-            problems.append("a list can stop part way: supply a reconciler")
-        if self.bindings.amount is not None:
-            problems.append("a list moves no money: pay each one as its own action")
-        if self.outputs:
-            problems.append("a list has no single result: remove the outputs")
-        if self.touches and not self.risk_tier.has_side_effect:
-            problems.append("a read cannot run a list: bind items on a write")
-        return problems
 
     def _limits_by_currency(self, allowed: frozenset[str]) -> list[str]:
         """What is wrong with the amount limits, given the currencies this may use.
@@ -951,7 +1017,8 @@ class Capability:
         return Constraints(
             max_amount=self.max_amount,
             currencies=self.currencies,
-            destinations=None if self.stays_inside else self.destinations,
+            destinations=(None if self.stays_inside or self.destinations is None
+                          else frozenset(self.destinations)),
             max_risk_tier=self.risk_tier,
         )
 
@@ -965,6 +1032,10 @@ class Capability:
         card code, that must not be kept at all.
         """
         specs = {spec.name: spec for spec in self.arguments}
+        try:
+            arguments = strict.mapping(arguments, "arguments")
+        except ConfigurationError as exc:
+            raise ValidationFailed(str(exc)) from None
         unknown = set(arguments) - set(specs)
         if unknown:
             raise ValidationFailed(f"{self.id}: {len(unknown)} unknown argument(s)")
@@ -975,39 +1046,33 @@ class Capability:
                 if spec.required:
                     raise ValidationFailed(f"{self.id}: missing required argument {name!r}")
                 continue
-            normalised[name] = self._argument(spec, arguments[name])
-        for role in ("subject", "resource", "destination"):
-            name = getattr(self.bindings, role)
-            if name is not None and specs[name].type is ArgumentType.STRING:
-                _spelled_once(specs[name], normalised[name])
+            normalised[name] = spec.normalise(arguments[name])
+            if spec.resolves is not None or name in (
+                self.bindings.subject, self.bindings.resource, self.bindings.destination
+            ):
+                item = normalised[name]
+                for key in item if isinstance(item, list) else (item,):
+                    _spelled_once(spec, key)
 
         bind = self.bindings
         if bind.amount:
             currency = normalised[bind.currency] if bind.currency else bind.fixed_currency
             assert currency is not None  # Registration requires a currency binding.
-            check_amount(normalised[bind.amount], currency)
+            try:
+                strict.minor_units(normalised[bind.amount], "amount", currency)
+            except ConfigurationError as exc:
+                raise ValidationFailed(str(exc)) from None
         for validator in self.semantic_validators:
-            validator(normalised)
+            result = strict.sync(validator, f"{self.id}.validator")(normalised)
+            if result is not None:
+                raise ConfigurationError(
+                    f"{self.id}.validator: unexpected result: raise on failure or return None"
+                )
         return normalised
 
-    def _argument(self, spec: ArgumentSpec, value: Any) -> Any:
-        if spec.name != self.bindings.items or not isinstance(value, (list, tuple)):
-            return spec.normalise(value)
-        if not value:
-            raise ValidationFailed(f"{spec.name!r}: empty list: supply at least one nonempty id")
-        if self.max_items is not None and len(value) > self.max_items:
-            error = ValidationFailed(f"{spec.name!r}: too many ids: give at most {self.max_items}")
-            error.reason_code = "too_many_items"
-            raise error
-        # Other lists are sets. Here the approval and the repeat must keep the order.
-        items = [spec.normalise([item])[0] for item in value]
-        for item in items:
-            _spelled_once(spec, item)
-        if len(items) != len({resource_key(item) for item in items}):
-            error = ValidationFailed(f"{spec.name!r}: repeated id: give each id once")
-            error.reason_code = "duplicate_item"
-            raise error
-        return items
+    def _value(self, spec: ArgumentSpec, value: Any) -> Any:
+        item = spec.normalise(value)
+        return Identity.currency(item) if spec.name == self.bindings.currency else item
 
     def as_written(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """The arguments in one spelling each, to tell a repeat from a new request.
@@ -1020,12 +1085,8 @@ class Capability:
         specs = {spec.name: spec for spec in self.arguments}
         spelled: dict[str, Any] = {}
         for name, value in arguments.items():
-            if name == self.bindings.items and isinstance(value, (tuple, list)):
-                # Even tokens and invalid repeats must keep the order and every occurrence.
-                spelled[name] = list(value)
-                continue
             try:
-                spelled[name] = specs[name].normalise(value)
+                spelled[name] = self._value(specs[name], value)
             except (KeyError, ValidationFailed):
                 spec = specs.get(name)
                 is_id = spec and spec.pattern and not spec.text
@@ -1034,12 +1095,14 @@ class Capability:
 
 
 class _FrameworkCapability(Capability):
-    """Built by the statement and memory compilers only."""
+    """Built by the statement compiler only."""
 
     __slots__ = ()
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "compiled", self.id.startswith("say."))
+        if not self.id.startswith("say."):
+            raise ConfigurationError("statement: invalid id: use a say. name")
+        object.__setattr__(self, "compiled", True)
         super().__post_init__()
 
 
@@ -1124,8 +1187,8 @@ class CapabilityRegistry:
             raise ConfigurationError("the registry is frozen once a platform is built")
         if capability.id in self._by_id:
             raise ConfigurationError(
-                f"capability {capability.id!r} is already registered; "
-                "register a new version explicitly rather than shadowing it"
+                f"capability {capability.id!r}: already registered: "
+                "use a fresh registry for a replacement version"
             )
         family = (capability.id, *capability.formerly)
         for name in family:
@@ -1135,6 +1198,29 @@ class CapabilityRegistry:
                 )
         self._families.update(dict.fromkeys(family, family))
         self._by_id[capability.id] = capability
+
+    @staticmethod
+    def proposal_name(value: object, charge_refusal: Callable[[], None]) -> str:
+        """Only a readable id may reach a lookup, even when the budget is spent."""
+        try:
+            return strict.text(value, "capability")
+        except ConfigurationError:
+            charge_refusal()
+            raise PolicyDenied(
+                "capability: invalid name: give a nonblank text id", reason_code="invalid_request"
+            ) from None
+
+    @staticmethod
+    def refused_names(asked: Iterable[object]) -> list[str]:
+        """Only render plain names. A malformed proposal may not even have a repr."""
+        names = []
+        for value in asked:
+            try:
+                name = strict.text(value, "capability")
+            except ConfigurationError:
+                name = "<invalid>"
+            names.append(ascii(name)[1:-1][:200])
+        return sorted(names)
 
     def family(self, name: str) -> tuple[str, ...]:
         """Names to look up in the record, current id first. Retired ids stand alone."""
@@ -1194,18 +1280,48 @@ class CapabilityRegistry:
             missing = sorted(named - set(self._by_id))
             if missing:
                 raise ConfigurationError(f"{capability.id!r} refers to unregistered {missing}")
+            if RETURN_OF in capability.arguments and not any(
+                c.compensation_capability == capability.id and RETURN_OF not in c.arguments
+                and bool(c.bindings.amount) == bool(capability.bindings.amount)
+                for c in self.all()
+            ):
+                raise ConfigurationError(
+                    f"{capability.id}: no original for RETURN_OF: set "
+                    f'compensation_capability="{capability.id}" on the original'
+                )
             if capability.compensation_capability:
                 undo = self.get(capability.compensation_capability)
                 if not undo.risk_tier.has_side_effect or undo.risk_tier is RiskTier.R5_PROHIBITED:
                     raise ConfigurationError(
                         f"{capability.id!r}: {undo.id!r} cannot undo it: name a write that can"
                     )
-                by_subject = undo.bindings.subject and capability.bindings.subject and not (
-                    capability.bindings.resource or capability.bindings.items
+                measured = RETURN_OF not in capability.arguments and (
+                    capability.bindings.amount or any(limit.of for limit in capability.limits)
                 )
-                if not (undo.bindings.undo_argument or by_subject):
+                if measured and RETURN_OF not in undo.arguments:
                     raise ConfigurationError(
-                        f"{capability.id!r}: {undo.id!r} names no record: bind a resource or items"
+                        f"{undo.id}: must name one {capability.id} action: add RETURN_OF to "
+                        'arguments and pass return_of=receipt.action_id in the request'
+                    )
+                if measured and capability.bindings.amount and not undo.bindings.amount:
+                    raise ConfigurationError(
+                        f"{undo.id}: missing refund amount: bind amount and currency"
+                    )
+                if measured:
+                    for limit in capability.limits:
+                        if limit.of and not any(
+                            a.name == limit.of and a.required and a.type is ArgumentType.INTEGER
+                            for a in undo.arguments
+                        ):
+                            raise ConfigurationError(
+                                f"{undo.id}: missing return quantity: add a required INTEGER "
+                                f"argument named {limit.of}"
+                            )
+                by_subject = (undo.bindings.subject and capability.bindings.subject
+                              and not capability.bindings.resource)
+                if not (undo.bindings.resource or by_subject):
+                    raise ConfigurationError(
+                        f"{capability.id!r}: {undo.id!r} names no record: bind a resource"
                     )
                 if capability.bindings.subject and not undo.bindings.subject:
                     raise ConfigurationError(

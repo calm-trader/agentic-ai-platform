@@ -20,8 +20,8 @@ from datetime import date
 from enum import StrEnum
 from typing import Any
 
+from .. import strict
 from ..errors import ConfigurationError
-from ..policy import strict
 
 
 class ControlStatus(StrEnum):
@@ -108,6 +108,15 @@ class Control:
     for which policy asks about them. Without one, the claim was not tested on this app."""
 
     def __post_init__(self) -> None:
+        owner = f"control {self.id!r}"
+        strict.name(self.id, f"{owner}.id")
+        if not isinstance(self.coverage, Coverage):
+            strict.fail(f"{owner}.coverage", "invalid value: use Coverage")
+        if not isinstance(self.status, ControlStatus):
+            strict.fail(f"{owner}.status", "invalid value: use ControlStatus")
+        for name in ("checks", "facts", "evidence"):
+            strict.members(getattr(self, name), f"{owner}.{name}", strict.text,
+                           kind=tuple, empty=True)
         problems: list[str] = []
         if not self.url.startswith("https://"):
             problems.append("needs an https link to its source")
@@ -132,13 +141,7 @@ def read_controls(raw: Any, path: str, *, profile_id: str) -> tuple[Control, ...
         if owner != profile_id:
             strict.fail(f"{path}.profile", f"belongs to {owner!r}, not {profile_id!r}")
         obj.get("as_of", strict.day, None)
-        controls = obj.need("controls", strict.list_of(_read_control, allow_empty=True))
-    seen: set[str] = set()
-    for index, control in enumerate(controls):
-        if control.id in seen:
-            strict.fail(f"{path}.controls[{index}].id", f"{control.id!r} is declared twice")
-        seen.add(control.id)
-    return controls
+        return obj.need("controls", strict.list_of(_read_control, allow_empty=True))
 
 
 def _read_control(raw: Any, path: str) -> Control:

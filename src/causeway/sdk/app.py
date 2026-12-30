@@ -15,9 +15,11 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from .. import strict
 from ..contracts.facts import FactProvider
 from ..contracts.identity import Principal
 from ..contracts.purpose import Purpose
+from ..errors import check_removed
 from ..evidence.events import check_identifier
 from ..knowledge.retrieval import Chunk
 from ..policy.pack import PolicyPack
@@ -62,6 +64,9 @@ class Sample:
     principal: Principal
     purpose: str
     subject: str | None = None
+
+    def __post_init__(self) -> None:
+        check_removed(self.capability)
 
 
 class Many(Enum):
@@ -108,7 +113,7 @@ class AppSpec:
     name: str
     version: str
     """The version of your agent: code, prompts and workflows together. It has no default,
-    and it stands on every event of a run, or nobody could say later which agent it was."""
+    and it is recorded at the start. Use the run id to link later events."""
     profile: Profile
     use_case: UseCase
     capabilities: tuple[Capability, ...]
@@ -122,7 +127,7 @@ class AppSpec:
     """One per capability that policy can allow. Conformance fails if one is missing."""
     agent_model: str | None = None
     """Catalog id of the model that reads tool output. It sees a label in clear only if
-    its card permits it. Leave it out and every protected value arrives as a token."""
+    its card permits it. Read clear values, copy tokens exactly and never reuse [withheld]."""
     extra_outbound: Mapping[str, str] = field(default_factory=dict)
     """Your in-house client libraries, so that the linter knows them: import name to the
     lint rule to report, such as ``{"acme_core_client": "CWL101"}``. The linter cannot see
@@ -135,29 +140,32 @@ class AppSpec:
     if not TYPE_CHECKING:
         tenants = UNSET
     statements: tuple[Statement, ...] = ()
+    custody_role: str | None = field(default=None, kw_only=True)
+    """Enable custody questions for this named ledger role."""
     daily: Daily = Daily()
     code_roots: tuple[Path, ...] = ()
     retired: tuple[str, ...] | frozenset[str] = ()
     """Ids removed without a successor, including those retired in earlier releases."""
     overlap: timedelta = NO_OVERLAP
-    """How long workers with older rules may go on beside this release. At zero they stop
-    acting when its first worker starts. Give a rolling release the minutes it takes."""
+    """Only zero is supported. Drain earlier work before switching versions."""
     prompts: tuple[Path, ...] = ()
     """Prompt and template files whose bytes belong to this build."""
 
     def __post_init__(self) -> None:
+        if not isinstance(self.daily, Daily):
+            raise missing("daily", "invalid daily limits: use Daily()")
+        if self.agent_model is not None and (
+            not isinstance(self.agent_model, str) or not self.agent_model.strip()
+        ):
+            raise missing("agent_model", "blank id: name a registered model or use None")
         if not isinstance(self.prompts, tuple) or not all(
             isinstance(path, Path) for path in self.prompts
         ):
             raise missing(
                 f"app {self.name!r}", 'expected a tuple of paths: write prompts=(Path("task.md"),)'
             )
-        if not isinstance(self.overlap, timedelta) or not (
-            timedelta(0) <= self.overlap <= timedelta(days=7)
-        ):
-            raise missing(
-                f"app {self.name!r}", "overlap is zero to 7 days: overlap=timedelta(minutes=30)"
-            )
+        if not isinstance(self.overlap, timedelta) or self.overlap != NO_OVERLAP:
+            check_removed("overlap", kind="AppSpec")
         if self.tenants is not MANY and not (
             isinstance(self.tenants, frozenset)
             and self.tenants
@@ -167,6 +175,13 @@ class AppSpec:
                 f"app {self.name!r}",
                 "say which tenants may use it: tenants=frozenset({...}), or tenants=MANY",
             )
+        for key in ("name", "version"):
+            value = strict.identifier(getattr(self, key), f"app.{key}", public=True)
+            object.__setattr__(self, key, value)
+        if self.tenants is not MANY:
+            object.__setattr__(self, "tenants", frozenset(
+                strict.identifier(t, "app.tenant") for t in self.tenants
+            ))
         check_identifier("the name of an app", self.name)
         check_identifier("the version of an app", self.version)
         named = {c.id: c.bindings.subject for c in self.capabilities}

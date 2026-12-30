@@ -1,0 +1,131 @@
+# to W22. Replaces the adapter's own charge and the workflow's parent replacement.
+never = "No handle can start a tool outside the run's budget, current step or sign-in."
+harm = "A payment could go out after a limit or from a step that should only read."
+strength = 3
+why_not_stronger = "Only the store at the call knows which step and how much time are left."
+attacked = "not yet"
+
+[honest]
+"the last call may finish" = "tests/test_guard_admission.py::test_last_call"
+"declared worker" = "tests/test_guard_admission.py::test_allowed"
+"sign-in longer than one envelope" = "tests/test_guard_admission.py::test_live"
+
+[ways_in]
+act = "tests/test_guard_admission.py::test_last_call"
+workflow = "tests/test_guard_admission.py::test_late"
+adapters = "tests/test_guard_admission.py::test_worker"
+other_run = "tests/test_guard_admission.py::test_restart"
+undo = "does not apply: compensation is an ordinary tool proposal"
+person = "tests/test_wait.py::test_controllers"
+
+[later]
+repeated = "tests/test_guard_admission.py::test_last_call"
+restarted = "tests/test_guard_admission.py::test_restart"
+stopped_half_way = "tests/test_guard_admission.py::test_slow"
+waits_for_a_person = "tests/test_guard_admission.py::test_late"
+two_releases = "tests/test_guard_stuck.py::test_an_approval_does_not_carry_over_to_another_version"
+disposed = "tests/test_store_disposal.py::test_a_run_waits_for_its_last_action"
+
+[silence]
+missing = "tests/test_guard_admission.py::test_late"
+unknown = "tests/test_wait.py::test_recorded"
+part = "tests/test_guard_admission.py::test_slow"
+
+[same]
+"which account" = "causeway.gateway.transaction_guard:_resume_budget"
+"which capabilities" = "causeway.runtime.workflow:check_step"
+"whose sign-in" = "causeway.sdk.run:_renew"
+
+[settings]
+left_out = "tests/test_guard_admission.py::test_late"
+cannot_work = "does not apply: the guard reads the same budget the application configured at begin"
+
+[outside]
+real_form = "tests/test_guard_admission.py::test_worker"
+odd_text = "does not apply: no outside text is interpreted"
+fewer_rights = "tests/test_wait.py::test_helper"
+large = "does not apply: one account and one workflow checkpoint per call"
+unsigned = "tests/test_wait.py::test_kept"
+who_pays = "tests/test_guard_admission.py::test_last_call"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "budget.charge_tool_call()"
+without = "budget.check_in()"
+red = ["tests/test_guard_admission.py::test_quota", "tests/test_guard_round2.py::test_adapter_limit"]
+green = ["tests/test_guard_admission.py::test_allowed"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "check_time=budget.check_time,"
+without = "check_time=None,"
+red = ["tests/test_guard_admission.py::test_wait_for_store"]
+green = ["tests/test_guard_admission.py::test_last_call"]
+
+# The first step sets allowed at entry. A second handle must see a later step's narrower list.
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = "state.allowed = sorted(step.capabilities)"
+without = "state.allowed = None"
+red = ["tests/test_guard_admission.py::test_worker[memory-later]", "tests/test_guard_admission.py::test_worker[sqlite-later]"]
+green = ["tests/test_guard_admission.py::test_allowed"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "        run._until = run._deadline if until is not None else datetime.max.replace(tzinfo=UTC)"
+without = "        run._until = run._deadline = datetime.max.replace(tzinfo=UTC)"
+red = ["tests/test_guard_admission.py::test_late"]
+green = ["tests/test_guard_admission.py::test_live"]
+
+# The early renewal of a waiting call cannot extend any other request.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "proposal.new_until = deadline"
+without = "proposal.new_until = None"
+red = ["tests/test_guard_admission.py::test_cross", "tests/test_guard_admission.py::test_fresh"]
+green = ["tests/test_guard_admission.py::test_last_call"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "self.inner = current()"
+without = "pass"
+red = ["tests/test_guard_admission.py::test_judge"]
+green = ["tests/test_cross.py::test_read[judge]"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "idempotency_key=idempotency_key or delegation.body.idempotency_key,"
+without = "idempotency_key=idempotency_key,"
+red = ["tests/test_guard_admission.py::test_signed_key"]
+green = ["tests/test_guard_admission.py::test_last_call"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "self._verifier.authenticate(caller, audience=self._audience)  # ordinary rights"
+without = "pass"
+red = ["tests/test_guard_admission.py::test_late_output"]
+green = ["tests/test_guard_admission.py::test_live_output"]
+
+# A continuation can be issued before the first envelope expires to keep a
+# slow approval alive. Its original signed envelope still governs settled
+# reads. Carry it in memory only to avoid a new signed or stored format.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "caller = caller.waiting"
+without = "pass"
+red = ["tests/test_wait.py::test_crossing[memory-guard]"]
+green = ["tests/test_guard_admission.py::test_live_output"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "if continuation and now < self._deadline:"
+without = "if False:"
+red = ["tests/test_guard_admission.py::test_early"]
+green = ["tests/test_guard_admission.py::test_late_output"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "and caller.body.is_live(now=self._clock())):"
+without = "):"
+red = ["tests/test_guard_admission.py::test_kept"]
+green = ["tests/test_wait.py::test_crossing[memory-guard]"]

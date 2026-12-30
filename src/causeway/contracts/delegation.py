@@ -24,19 +24,12 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Final
 
-from ..canonical import digest
+from .. import strict
+from ..canonical import digest, utc
 from ..errors import AttenuationViolation, ContractViolation
-from .identity import Principal, WorkloadIdentity, same_subject
+from .identity import Identity, Principal, WorkloadIdentity, same_subject
 from .purpose import PurposeRegistry
 from .risk import RiskTier
-
-# A constraint dimension set to None means "this envelope places no bound on
-# that dimension". It does NOT mean "unbounded in the world": the capability
-# registry and the policy pack place their own bounds, and the effective bound
-# is the tightest of all of them. None here only means this link in the
-# delegation chain did not narrow further.
-Unbounded = None
-
 
 _NONE_WHEN_SILENT: Final = frozenset({"destinations", "resources", "data_classes"})
 """Where an envelope that says nothing holds nothing it could hand on."""
@@ -57,11 +50,25 @@ class Constraints:
     data_classes: frozenset[str] | None = None
     max_risk_tier: RiskTier | None = None
 
+    def __post_init__(self) -> None:
+        for name in ("currencies", "destinations", "resources", "data_classes"):
+            bound = getattr(self, name)
+            if bound is not None:
+                ids = strict.members(bound, name, strict.text, kind=frozenset, empty=True)
+                object.__setattr__(self, name, ids)
+        if self.max_amount is not None:
+            object.__setattr__(self, "max_amount", strict.amount(self.max_amount, "max_amount"))
+        if self.max_risk_tier is not None and not isinstance(self.max_risk_tier, RiskTier):
+            strict.fail("max_risk_tier", "invalid tier: use RiskTier")
+        if self.currencies is not None:
+            units = frozenset(map(Identity.currency, self.currencies))
+            object.__setattr__(self, "currencies", units)
+
     def narrows(self, parent: Constraints) -> bool:
         """Whether ``self`` is at least as restrictive as ``parent``.
 
         A parent that names no destination, resource or data class holds none that it could
-        hand on: retrieval, case memory and the policy read its silence as "none" or as a
+        hand on: retrieval and the policy read its silence as "none" or as a
         low cap. So a child that names one asks for more, and is refused.
         """
         if parent.max_amount is not None and (
@@ -153,8 +160,8 @@ class BreakGlass:
     """A declared emergency.
 
     Set only when a person starts a run, never by narrowing and never by a model.
-    It can skip facts a rule names as waivable. It cannot skip a deny rule, and it
-    always opens a review afterwards.
+    It can skip facts a rule names as waivable. A deny rule still holds.
+    Review opens at start only when at least one fact is waived.
     """
 
     reason: str
@@ -200,12 +207,31 @@ class Delegation:
     """The one patient, customer or claimant this run is about, when it is about one.
     An action that names anyone else is refused."""
     break_glass: BreakGlass | None = None
+    root_owner: str = ""
+    """A child keeps the signed scope of its root, even when its own is narrower."""
+
+    @property
+    def owner(self) -> str:
+        if self.depth:
+            return self.root_owner
+        scope = digest([self.capabilities, self.constraints])
+        return digest(Identity.owner(self.audience, self.tenant, self.principal.id,
+                                     self.subject, self.purpose, scope))
 
     def __post_init__(self) -> None:
-        if self.expires_at <= self.issued_at:
+        if utc(self.expires_at) <= utc(self.issued_at):
             raise ContractViolation("delegation expires before it is issued")
+        for key in ("tenant", "audience", "agent_version"):
+            object.__setattr__(self, key, strict.identifier(getattr(self, key), key))
         if self.principal.tenant != self.tenant:
             raise ContractViolation("delegation tenant does not match the principal's tenant")
+        for name in ("roles", "entitlements"):
+            values = getattr(self.principal, name)
+            strict.members(values, name, strict.text, kind=frozenset, empty=True)
+        strict.members(self.labels, "labels", strict.text, kind=frozenset, empty=True)
+        strict.members(self.capabilities, "capabilities", strict.text, kind=frozenset, empty=True)
+        if not isinstance(self.constraints, Constraints):
+            strict.fail("constraints", "invalid bounds: use Constraints")
         if not self.capabilities:
             raise ContractViolation("a delegation with no capabilities grants nothing; refuse it")
         if not self.purpose:
@@ -220,8 +246,8 @@ class Delegation:
 
     def is_live(self, *, now: datetime | None = None, leeway: timedelta = timedelta(0)) -> bool:
         """Whether the envelope is inside its validity window."""
-        moment = now or datetime.now(UTC)
-        return self.issued_at - leeway <= moment < self.expires_at + leeway
+        moment = utc(now) if now is not None else datetime.now(UTC)
+        return utc(self.issued_at) - moment <= leeway and moment - utc(self.expires_at) < leeway
 
     def attenuate(
         self,
@@ -237,7 +263,7 @@ class Delegation:
         now: datetime | None = None,
         idempotency_key: str | None = None,
     ) -> Delegation:
-        """Derive a narrower child delegation.
+        """Derive an equal or narrower child delegation.
 
         Refuses every widening: extra capabilities, looser constraints, a later
         expiry, a purpose that is not underneath the parent's, or a different
@@ -249,9 +275,10 @@ class Delegation:
         """
         # Clocks differ. A child that counts from before its parent would be good while the
         # parent is not.
-        moment = max(now or datetime.now(UTC), self.issued_at)
+        moment = max(utc(now) if now is not None else datetime.now(UTC), utc(self.issued_at))
 
         child_capabilities = self.capabilities if capabilities is None else capabilities
+        strict.members(child_capabilities, "capabilities", strict.text, kind=frozenset, empty=True)
         if not child_capabilities <= self.capabilities:
             missing = ", ".join(map(repr, sorted(child_capabilities - self.capabilities)))
             raise AttenuationViolation(
@@ -276,8 +303,8 @@ class Delegation:
         if subject is not None and not same_subject(self.subject, subject):
             raise AttenuationViolation("child delegation names a different subject")
 
-        child_expiry = self.expires_at if expires_at is None else expires_at
-        if child_expiry > self.expires_at:
+        child_expiry = utc(self.expires_at if expires_at is None else expires_at)
+        if child_expiry > utc(self.expires_at):
             raise AttenuationViolation("child delegation outlives its parent")
         if child_expiry <= moment:
             raise AttenuationViolation("child delegation would already be expired")
@@ -293,6 +320,7 @@ class Delegation:
             expires_at=child_expiry,
             parent_hash=self.body_digest,
             depth=self.depth + 1,
+            root_owner=self.owner,
             idempotency_key=idempotency_key,
         )
 

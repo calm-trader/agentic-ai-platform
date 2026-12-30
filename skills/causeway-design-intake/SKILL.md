@@ -17,15 +17,15 @@ Ask about one capability at a time, in the team's own words. Start from the work
 framework: "Walk me through one case. What does the agent do, and what does a person do?"
 Read `references/questions.md` for the questions and for how to choose a tier.
 
-Write down what the team said. If they do not know, write `TBD`: the check stops on it, and an
-open question on the page is worth more than your guess. Do not fill in an owner, an approver,
+Write down what the team said. If they do not know, write `TBD`. The check stops on that
+or “To be assigned”, even in a list. Do not fill in an owner, an approver,
 an impact class or a tier for them. You may propose one and say why.
 
 Ask what people will be told, through which channel and who checks each claim. Record that in
 `words` and list every effect of each capability in `touches`.
 
-Include each `say.<id>` and each allowed `memory.keep` or `memory.forget` in the capability
-list. Ask which action proves each statement and which notes survive a run. Record the
+Include each `say.<id>` in the capability list. Ask which action proves each statement.
+For information needed after a run, name the record and its capability. Record the
 exact words, outcome and channels as shown in `references/intake-template.toml`.
 
 Challenge three answers in particular, because these are the ones people get wrong:

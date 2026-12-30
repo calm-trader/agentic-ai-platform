@@ -1,0 +1,81 @@
+never = "A partial checkpoint must never send an operator back to a stale backup or hide the actual reason work stopped."
+harm = "A payment can be repeated after a needless restore, and a silent refusal leaves a worker out of service."
+strength = 3
+why_not_stronger = "A writer can run out of space or be replaced after it starts."
+attacked = "not yet"
+settings = "does not apply: no new setting is accepted"
+
+[honest]
+"deploy the unmodified store" = "tests/test_skills_checks.py::test_another_guard_in_the_platform_that_goes_live_is_a_no"
+"open the latest commit during a checkpoint" = "tests/test_store_open.py::test_partial_checkpoint"
+"serve with the current worker" = "tests/test_join_release.py::test_worker_warning"
+
+[ways_in]
+act = "tests/test_join_release.py::test_worker_warning"
+workflow = "does not apply: all workflows use the same store and release checks"
+adapters = "does not apply: no adapter opens its own database connection"
+other_run = "tests/test_store_open.py::test_busy_writer"
+undo = "does not apply: no separate store path for undo"
+person = "tests/test_store_forms.py::test_checks"
+
+[later]
+repeated = "tests/test_store_open.py::test_busy_writer"
+restarted = "tests/test_backup.py::test_a_backup_put_beside_the_log_of_a_dead_server_does_not_start"
+stopped_half_way = "tests/test_store_open.py::test_partial_checkpoint"
+waits_for_a_person = "tests/test_backup.py::test_a_waiting_copy_recovers_its_own_journal"
+two_releases = "tests/test_join_release.py::test_worker_warning"
+disposed = "tests/test_store_forms.py::test_disposed"
+
+[silence]
+missing = "tests/test_store_restore.py::test_orphan"
+unknown = "tests/test_store_open.py::test_unreadable"
+part = "tests/test_store_forms.py::test_form_in_log"
+
+[same]
+"which file can join this log" = "causeway.stores.sqlite:check_log"
+"which stored form" = "causeway.stores.sqlite:_version"
+"why did SQLite stop" = "causeway.stores._sql:store_failure"
+"may this worker serve" = "causeway.life.release:require"
+
+[outside]
+real_form = "tests/test_store_forms.py::test_old_log"
+odd_text = "tests/test_store_open.py::test_peer"
+fewer_rights = "tests/test_store_open.py::test_read_only"
+large = "tests/test_store_open.py::test_full_disk"
+unsigned = "tests/test_store_restore.py::test_foreign"
+who_pays = "tests/test_store_open.py::test_busy_writer"
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = 'f"{path.as_uri()}?mode=ro", uri=True, timeout=LOCK_TIMEOUT_SECONDS'
+without = 'f"{path.as_uri()}?mode=ro&immutable=1", uri=True, timeout=LOCK_TIMEOUT_SECONDS'
+red = ["tests/test_store_open.py::test_partial_checkpoint"]
+green = ["tests/test_store_forms.py::test_current"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if code == sqlite3.SQLITE_FULL or number == errno.ENOSPC:"
+without = "if False:"
+red = ["tests/test_store_open.py::test_full_disk"]
+green = ["tests/test_store_open.py::test_read_only"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if code == sqlite3.SQLITE_READONLY or number in (errno.EROFS, errno.EACCES, errno.EPERM):"
+without = "if False:"
+red = ["tests/test_store_open.py::test_read_only"]
+green = ["tests/test_store_open.py::test_full_disk"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if first is token:"
+without = "if True:"
+red = ["tests/test_join_release.py::test_worker_warning"]
+green = ["tests/test_join_release.py::test_removed_tenant"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "shared = _headers.get(key)"
+without = "shared = None"
+red = ["tests/test_store_open.py::test_header_keeps_peer_lock"]
+green = ["tests/test_store_forms.py::test_current"]

@@ -83,7 +83,7 @@ A failed verification also needs [investigation](crash-and-recovery.md).
 The [guard reference](../reference/guard-steps.md) lists the
 <!-- fact:steps.entry.count -->19<!-- /fact --> entry steps and
 <!-- fact:steps.commit.count -->12<!-- /fact --> commit steps, including
-checks for [lists](lists.md) and statements.
+checks for statements.
 
 ## Words to a person
 
@@ -157,8 +157,7 @@ answers. An uncertain write needs special care.
 The reply status can differ from the [stored state](states.md). A call
 still in progress can give `outcome_unknown`. A person can confirm delivery
 of a single action and get `done` with `verified=False` or `None`.
-Check `verified` and `next` before claiming success. For `part_done`,
-report the counts and stop.
+Check `verified` and `next` before claiming success.
 
 For an expired token, `run.act` raises `PolicyDenied` with the specific
 reason and public code `invalid_request`. A [workflow](runtime.md)

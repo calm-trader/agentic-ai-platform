@@ -11,7 +11,13 @@ from causeway.contracts.facts import Fact, FactRequest
 from causeway.errors import NotExecuted
 from causeway.gateway.facts import answer
 from causeway.registry.capability import OPEN, CapabilityResult, OutputSpec
-from causeway.templates.general.app import build
+from causeway.templates.general.app import build as general
+
+
+def build(shop=None):
+    """Isolate single-sample probes from the second customer in the starter."""
+    spec = general(shop)
+    return replace(spec, samples=spec.samples[:2])
 
 
 class Records:
@@ -100,9 +106,16 @@ def test_an_absent_open_output_is_unchecked() -> None:
 
 
 def test_a_skipped_verifier_does_not_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    from causeway.gateway.transaction_guard import TransactionGuard
+    from causeway.conformance.adapters import _Real
 
-    monkeypatch.setattr(TransactionGuard, "_verify_effect", lambda self, attempt: None)
+    # Let the ordinary call through, then skip the real verifier.
+    original = _Real.__init__
+
+    def broken(self, case):
+        original(self, case)
+        monkeypatch.setattr(self.platform.guard, "_verify_effect", lambda attempt: None)
+
+    monkeypatch.setattr(_Real, "__init__", broken)
     results = check_adapters(build())
     assert any(r.check_id == "CW-ADP-01" and r.status == "fail"
                and "verifier" in r.detail for r in results)
@@ -234,3 +247,140 @@ def test_provider_general_fact_age(age: int) -> None:
     results = check_adapters(replace(build(), fact_providers=(Terms(),)))
     check, = [r for r in results if r.check_id == "CW-ADP-02"]
     assert check.status == ("pass" if age == 300 else "fail")
+
+
+def test_delivery_on_test_system() -> None:
+    from causeway.conformance import run_conformance
+    from causeway.templates.healthcare.app import build as healthcare
+
+    spec = healthcare()
+    words, = spec.statements
+    sent = []
+
+    def deliver(intent: ActionIntent, grant: CredentialGrant, text: str) -> CapabilityResult:
+        sent.append(text)
+        return CapabilityResult(external_ref="example")
+
+    app = replace(spec, statements=(replace(words, deliver=deliver),))
+    assert run_conformance(app, only=()).ok and not sent
+    rows = check_adapters(app)
+    assert sent == [words.text]
+    assert any(r.capability == "say.reminder" and r.status == "pass" for r in rows)
+
+
+def test_delivery_after_real_action() -> None:
+    from apps.patient_access.app import build as clinic
+
+    spec = clinic()
+    rows = check_adapters(spec)
+    assert any(r.capability == "say.refill_asked" and r.status == "pass" for r in rows)
+
+
+def test_untried_ownership() -> None:
+    from causeway.conformance.report import NOT_TESTED
+
+    rows = [r for r in check_adapters(build()) if r.check_id == "CW-ADP-03"]
+    assert rows and all(r.detail.startswith(NOT_TESTED) for r in rows)
+
+
+def test_provider_must_answer() -> None:
+    from causeway.templates.government.app import build as government
+
+    spec = government()
+    original, = spec.fact_providers
+
+    class Silent:
+        names = original.names
+
+        def fetch(self, request: FactRequest) -> Fact | None:
+            if request.name == "case.assigned":
+                return None
+            return original.fetch(request)
+
+    for provider, expected in ((original, "pass"), (Silent(), "fail")):
+        checks = check_adapters(replace(spec, fact_providers=(provider,)))
+        rows = [r for r in checks if r.capability == "case.assigned"]
+        assert rows and any(r.status == expected and "invented" not in r.detail for r in rows)
+
+
+def test_same_request_separate_rules() -> None:
+    from datetime import timedelta
+
+    from causeway.contracts.facts import FactCondition
+    from causeway.policy.pack import Rule, RuleEffect
+    from causeway.templates.government.app import build as government
+
+    spec = government()
+    original, = spec.fact_providers
+
+    class Older:
+        names = original.names
+
+        def fetch(self, request: FactRequest) -> Fact | None:
+            fact = original.fetch(request)
+            if fact and request.name == "case.assigned":
+                return replace(fact, observed_at=request.at - timedelta(seconds=120))
+            return fact
+
+    ordinary = spec.samples[0]
+    person = ordinary.principal
+    strict = replace(ordinary, principal=replace(person, roles=person.roles | {"specialists"}))
+    rule = Rule(id="recent", effect=RuleEffect.REQUIRE, principal_roles=frozenset({"specialists"}),
+                capabilities=frozenset({ordinary.capability}),
+                facts=(FactCondition("case.assigned", timedelta(seconds=60)),))
+    pack, = spec.domain_packs
+    app = replace(spec, roles=spec.roles | {"specialists"}, fact_providers=(Older(),),
+                  domain_packs=(replace(pack, rules=(*pack.rules, rule)),))
+    for samples in ((ordinary, strict), (strict, ordinary)):
+        rows = check_adapters(replace(app, samples=samples))
+        statuses = [r.status for r in rows if r.capability == "case.assigned"
+                    and "invented" not in r.detail]
+        assert sorted(statuses) == ["fail", "pass"]
+
+
+def _claim_checks(broken: bool):
+    from skills.evals.base.claims_desk.app import build as claims
+
+    spec = claims()
+    original, = spec.fact_providers
+
+    class Office:
+        names = original.names
+
+        def fetch(self, request: FactRequest) -> Fact | None:
+            fact = original.fetch(request)
+            if broken and fact is not None and request.name == "claimant_matches":
+                return replace(fact, holds=True)
+            return fact
+
+    rows = check_adapters(replace(spec, fact_providers=(Office(),)))
+    return [row for row in rows if row.check_id == "CW-ADP-02"]
+
+
+def test_real_claim() -> None:
+    rows = _claim_checks(False)
+    assert {"claimant_matches", "claim_is_approved"} <= {r.capability for r in rows}
+    assert all(row.status == "pass" for row in rows), rows
+
+
+def test_existence_only() -> None:
+    rows = _claim_checks(True)
+    assert any(row.capability == "claimant_matches" and row.status == "fail"
+               and "subject" in row.detail for row in rows)
+    assert any(row.capability == "claimant_matches" and "current yes" in row.detail for row in rows)
+
+
+def test_existing_people() -> None:
+    class Exists:
+        names = frozenset({"order.in_return_window"})
+
+        def fetch(self, request: FactRequest) -> Fact:
+            known = request.subject in {"CUS-1001", "CUS-1002"}
+            present = request.resource in {"ORD-1001", "ORD-1003"}
+            return answer(request, holds=known and present, source="orders", ref="record")
+
+    spec = general()
+    for samples in (spec.samples, spec.samples[::-1]):
+        rows = check_adapters(replace(general(), samples=samples, fact_providers=(Exists(),)))
+        failed = [r for r in rows if r.check_id == "CW-ADP-02" and r.status == "fail"]
+        assert len(failed) == 2 and all("subject" in row.detail for row in failed)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
@@ -16,6 +17,7 @@ from causeway.contracts.limits import LimitScope
 from causeway.contracts.risk import RiskTier
 from causeway.errors import ConfigurationError, ContractViolation, OutcomeUnknown
 from causeway.registry import (
+    RETURN_OF,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
@@ -39,13 +41,22 @@ def release(monkeypatch: pytest.MonkeyPatch) -> Rename:
     def build(
         store: Any, lent: tuple[str, ...] = (), sold: tuple[str, ...] = (),
         overlap: int = 0, most: int = 3, retired: tuple[str, ...] = (), app: str = "1.0.0",
-        loan_version: str = "1", **renamed: str
+        loan_version: str = "1", days: int | None = None, **renamed: str
     ) -> Desk:
         version = "-".join(("1", *renamed))
         monkeypatch.setattr(guard_kit, "PolicyPack", lambda name, _, *a, **k: pack(
             name, version, *a, **k))
-        monkeypatch.setattr(guard_kit, "AppSpec", lambda **k: spec(
-            **{**k, "version": app}, overlap=timedelta(minutes=overlap), retired=retired))
+
+        def application(**values: Any) -> Any:
+            if days is not None:
+                profile = values["profile"]
+                values["profile"] = replace(profile, retention=tuple(
+                    replace(rule, days=days) for rule in profile.retention
+                ))
+            values["version"] = app
+            return spec(**values, overlap=timedelta(minutes=overlap), retired=retired)
+
+        monkeypatch.setattr(guard_kit, "AppSpec", application)
         monkeypatch.setattr(guard_kit, "RULES", tuple(
             replace(rule, capabilities=frozenset(renamed.get(c, c) for c in rule.capabilities))
             for rule in rules
@@ -80,19 +91,25 @@ def test_recover_after_rename(
     old = release(SqliteStore(path), most=4)
     action = in_doubt(old)
     old.platform.close()
+    with pytest.raises(ConfigurationError, match="remove overlap"):
+        release(open_store(path), ("lend_tool",), lend_tool="lend.out",
+                loan_version="2", overlap=30, most=3)
     with pytest.warns(RuntimeWarning, match="open action"):
         new = release(open_store(path), ("lend_tool",), lend_tool="lend.out",
-                      loan_version="2", overlap=30, most=3)
+                      loan_version="2", most=3)
     if used:
         lend(new, "lend.out", "43")
     with pytest.raises(OutcomeUnknown):
         new.guard.reconcile(action)
     starts = new.store.events(run_id="platform")
     for _ in range(2):
-        receipt = Platform.recover(
-            old.platform.spec, action, store=open_store(path), signer=old.platform.signer,
-            judge=old.judge, credentials=old.broker, clock=lambda: old.now,
-        )
+        with warnings.catch_warnings(record=True) as notices:
+            warnings.simplefilter("always", RuntimeWarning)
+            receipt = Platform.recover(
+                old.platform.spec, action, store=open_store(path), signer=old.platform.signer,
+                judge=old.judge, credentials=old.broker, clock=lambda: old.now,
+            )
+        assert not notices
         assert receipt.verified
     assert old.library.did("lend_tool") == 1
     assert new.store.events(run_id="platform") == starts
@@ -130,6 +147,7 @@ def test_an_old_worker_stops_once_its_capability_has_a_new_name(
 ) -> None:
     path = tmp_path / "store.db"
     old = release(open_store(path))
+    reader = old.run(capabilities=frozenset({"read_member"}))
     lend(old, "lend_tool", "41")
     new = release(open_store(path), ("lend_tool",), lend_tool="lend.out")
     lend(new, "lend.out", "42")
@@ -138,8 +156,8 @@ def test_an_old_worker_stops_once_its_capability_has_a_new_name(
     # Three a day are allowed, and the old worker would count one.
     assert old.refused(lambda: lend(old, "lend_tool", "44")) == "stale_code"
     assert old.refused(lambda: lend(old, "lend_tool", "45")) == "stale_code"
-    # What kept its name goes on.
-    old.run(capabilities=frozenset({"read_member"})).act("read_member", READ)
+    assert old.refused(lambda: reader.act("read_member", READ)) == "stale_code"
+    new.run(capabilities=frozenset({"read_member"})).act("read_member", READ)
 
     back = release(open_store(path), ("lend.out",), app="1.0.1")
     assert back.refused(lambda: lend(back, "lend_tool", "46")) == "limit_reached"
@@ -172,7 +190,7 @@ def test_a_worker_with_the_old_rules_stops(tmp_path: Path, release: Rename,
     new = release(open_store(path), most=2)
     assert old.refused(lambda: lend(old, "lend_tool", "43")) == "stale_code"
     assert new.refused(lambda: lend(new, "lend_tool", "44")) == "limit_reached"
-    old.run().act("read_member", READ)
+    assert old.refused(lambda: old.run().act("read_member", READ)) == "stale_code"
     # A crash or a nightly job starts the old one again. It does not take over.
     with pytest.warns(RuntimeWarning, match="a newer release replaced version"):
         again = release(open_store(path))
@@ -185,42 +203,43 @@ def test_a_worker_with_the_old_rules_stops(tmp_path: Path, release: Rename,
     assert lend_again == "stale_code"
 
 
-def test_an_overlap_lets_the_old_workers_finish(tmp_path: Path, release: Rename) -> None:
-    now = [NOW]
-
-    def start(**given: int) -> Desk:
-        return release(SqliteStore(tmp_path / "store.db", clock=lambda: now[0]), **given)
-
-    def wait(minutes: int) -> None:
-        now[0] += timedelta(minutes=minutes)
-        for desk in desks:
-            desk.now = now[0]
-
-    desks = [start(most=9), start(most=8, overlap=30)]
-    wait(10)
-    desks.append(start(most=9))  # an old worker restarts in between
-    wait(19)
-    old, new, again = desks
-    for n, desk in enumerate(desks):
-        lend(desk, "lend_tool", f"5{n}")
-    wait(1)
-    assert old.refused(lambda: lend(old, "lend_tool", "61")) == "stale_code"
+def test_a_switch_stops_existing_runs(
+    tmp_path: Path, release: Rename, open_store: Callable[[Path], SqliteStore],
+) -> None:
+    path = tmp_path / "store.db"
+    old = release(open_store(path), most=9)
+    pending, late = old.run(), old.run()
+    head = old.store.head()
+    with pytest.raises(ConfigurationError, match="remove overlap"):
+        release(open_store(path), most=8, overlap=30)
+    assert old.store.head() == head
+    lend(old, "lend_tool", "49")
+    new = release(open_store(path), most=8)
+    assert old.refused(lambda: pending.act("lend_tool", LEND, key="50")) == "stale_code"
+    lend(new, "lend_tool", "51")
+    with pytest.warns(RuntimeWarning, match="newer release"):
+        again = release(open_store(path), most=9)
+    assert again.refused(lambda: again.run(run_id=pending.run_id)) == "stale_code"
+    assert old.refused(lambda: old.run()) == "stale_code"
+    assert old.refused(lambda: late.act("lend_tool", LEND, key="53")) == "stale_code"
     assert again.refused(lambda: lend(again, "lend_tool", "62")) == "stale_code"
     lend(new, "lend_tool", "63")
-    for desk in desks:
-        desk.store.close()
 
 
-def test_an_old_worker_in_the_overlap_does_not_bring_the_old_name_back(
+def test_an_old_worker_cannot_read_after_rename(
     tmp_path: Path, release: Rename, open_store: Callable[[Path], SqliteStore]
 ) -> None:
     path = tmp_path / "store.db"
-    release(open_store(path))
-    new = release(open_store(path), ("lend_tool",), lend_tool="lend.out", overlap=30)
-    old = release(open_store(path))
+    pending = release(open_store(path)).run()
+    with pytest.raises(ConfigurationError, match="remove overlap"):
+        release(open_store(path), ("lend_tool",), lend_tool="lend.out", overlap=30)
+    new = release(open_store(path), ("lend_tool",), lend_tool="lend.out")
+    with pytest.warns(RuntimeWarning, match="newer release"):
+        old = release(open_store(path))
     assert old.refused(lambda: lend(old, "lend_tool", "41")) == "stale_code"
     lend(new, "lend.out", "42")
-    old.run().act("read_member", READ)
+    assert old.refused(lambda: pending.act("read_member", READ)) == "stale_code"
+    new.run(capabilities=frozenset({"read_member"})).act("read_member", READ)
 
 
 def test_a_release_can_go_back(tmp_path: Path, release: Rename,
@@ -278,8 +297,8 @@ def test_the_address_rule_follows_a_supplier(store: Any, member: str) -> None:
     # One asked for the change and the other approved it.
     for person in OTHER_CLERK, LEAD:
         with pytest.raises(ContractViolation, match="conflicting step"):
-            desk.vote(pause.approval_id, person)
-    desk.vote(pause.approval_id, SECOND_LEAD)
+            desk.vote(pause.approval_id, person, signed_in=desk.now)
+    desk.vote(pause.approval_id, SECOND_LEAD, signed_in=desk.now)
     assert not store.approval(ask("another", "M-1002").approval_id)[0].address_changes
     desk.wait(hours=72)
     assert not store.approval(ask("later").approval_id)[0].address_changes
@@ -347,7 +366,7 @@ def test_a_return_of_units_reads_nobody_else(store: Any, monkeypatch: pytest.Mon
             limit, = cap.limits
             return replace(cap, limits=(replace(limit, max_count=None, max_total=40, of="days"),))
         if cap.id == "take_back":
-            return replace(cap, arguments=(*cap.arguments, days))
+            return replace(cap, arguments=(*cap.arguments, days, RETURN_OF))
         return cap
 
     desk = Desk(store, change=units)
@@ -358,12 +377,28 @@ def test_a_return_of_units_reads_nobody_else(store: Any, monkeypatch: pytest.Mon
         checks.append(check)
         return spent(self, db, check, *more)
 
-    desk.run().act("lend_tool", LEND, key="out")
+    first = desk.run().act("lend_tool", LEND, key="out")
     monkeypatch.setattr(SqlStore, "_spent", noting)
-    desk.run().act("take_back", dict(SELL, days=7), key="in")
-    assert {(c.limit.scope, c.key) for c in checks if c.return_only} == {
+    desk.run().act("take_back", dict(SELL, days=7, return_of=first.action_id), key="in")
+    assert {(c.limit.scope, c.key) for c in checks if c.limit.of} == {
         (LimitScope.SUBJECT, "M-1001")
     }
-    assert desk.refused(
-        lambda: desk.run().act("take_back", dict(SELL, days=1), key="again")
-    ) == "limit_reached"
+    args = dict(SELL, days=1, return_of=first.action_id)
+    assert desk.refused(lambda: desk.run().act("take_back", args, key="again")) == "limit_reached"
+
+
+def test_read_checks_the_installed_release(
+    tmp_path: Path, release: Rename, open_store: Callable[[Path], SqliteStore],
+) -> None:
+    path = tmp_path / "reader.db"
+    old = release(open_store(path))
+    run = old.run()
+    begin = old.store.begin_action
+
+    def change(*args: Any, **kwargs: Any) -> Any:
+        release(open_store(path), most=2)
+        return begin(*args, **kwargs)
+
+    old.store.begin_action = change
+    assert old.refused(lambda: run.act("read_member", READ)) == "stale_code"
+    assert not old.events("tool.action_started")

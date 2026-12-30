@@ -1,0 +1,86 @@
+# CORE owns signed bounds and stored totals.
+never = "A capability cannot split a currency, bind prose as a key or accept an ambiguous menu or output."
+harm = "The payer can spend twice or a reader can see the wrong record."
+strength = 2
+why_not_stronger = "The bindings and argument types meet at registration."
+attacked = "Independent RULES reviewer found no serious issue on recheck."
+ways_in = "does not apply: the same capability is built before a run, adapter or undo exists"
+later = "does not apply: registration holds no action state"
+
+[honest]
+"another currency" = "tests/test_registry_touches.py::test_separate_currencies"
+"other alphabets" = "tests/test_registry_strings.py::test_optional_lookup"
+"free text outside bindings" = "tests/test_registry_strings.py::test_ids_and_text"
+
+[silence]
+missing = "tests/test_registry_strings.py::test_optional_lookup"
+unknown = "tests/test_registry_strings.py::test_lookup_id"
+part = "tests/test_registry_strings.py::test_empty_id"
+
+[same]
+"what currency" = "causeway.contracts.identity:Identity.currency"
+"which key" = "causeway.registry.capability:Capability._key_problems"
+
+[settings]
+left_out = "tests/test_registry_strings.py::test_empty_id"
+cannot_work = "tests/test_registry_strings.py::test_lookup_id"
+
+[outside]
+real_form = "tests/test_registry_touches.py::test_shared_currency_limit"
+odd_text = "tests/test_registry_strings.py::test_optional_lookup"
+fewer_rights = "does not apply: validation reads no records"
+large = "does not apply: declarations are checked once per build"
+unsigned = "tests/test_registry_strings.py::test_bound_id"
+who_pays = "does not apply: no shared work before registration"
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'object.__setattr__(self, "fixed_currency", Identity.currency(code))'
+without = "pass"
+red = ["tests/test_registry_touches.py::test_fixed_currency"]
+green = ["tests/test_registry_touches.py::test_separate_currencies"]
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'problems.extend(self._key_problems(arg))'
+without = "pass"
+red = ["tests/test_registry_strings.py::test_bound_id", "tests/test_registry_strings.py::test_lookup_id", "tests/test_registry_strings.py::test_empty_id"]
+green = ["tests/test_registry_strings.py::test_optional_lookup"]
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'if isinstance(destinations, (str, bytes)):'
+without = "if False:"
+red = ["tests/test_registry_strings.py::test_single_destination"]
+green = ["tests/test_registry_strings.py::test_real_destinations"]
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'if len({out.name for out in self.outputs}) != len(self.outputs):'
+without = "if False:"
+red = ["tests/test_registry_strings.py::test_duplicate_outputs"]
+green = ["tests/test_registry_strings.py::test_shared_label"]
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'self._check_menu(arg)'
+without = "pass"
+red = ["tests/test_registry_strings.py::test_bad_menu", "tests/test_registry_strings.py::test_bad_length", "tests/test_registry_strings.py::test_bad_note_pattern", "tests/test_registry_strings.py::test_unusable_choices"]
+green = ["tests/test_registry_strings.py::test_real_destinations", "tests/test_registry_strings.py::test_one_character"]
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'self._check_collections()'
+without = "pass"
+red = ["tests/test_registry_strings.py::test_scalar_settings"]
+green = ["tests/test_registry_strings.py::test_real_destinations"]
+
+# test_missing_word[list] now passes ArgumentType.STRING_LIST to reach the missing
+# party check. The malformed case checks the address switch, then the party check
+# with a real False. Keep both refusals and the existing address message test.
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'strict.boolean(arg.holds_address, address)'
+without = 'pass'
+red = ["tests/test_registry_touches.py::test_address_switch"]
+green = ["tests/test_registry_touches.py::test_sync_validator"]

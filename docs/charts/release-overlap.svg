@@ -1,41 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="819" viewBox="0 0 720 819" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
-<title>Which rules may start an effect now?</title>
-<desc>For an unchanged name the incoming release sets the deadline. Restarting an old worker does not extend it. A start already committed can finish later.</desc>
-<rect x="1" y="1" width="718" height="817" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
-<path d="M28 616h450" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M28 770h664" stroke="#cfccc3" stroke-width="1.2"/>
-<path data-arrow="1" d="M214.0 152.0L214.0 189.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="214.0,196.0 218.5,186.0 209.5,186.0" fill="#1f2328"/>
-<path data-arrow="1" d="M506.0 152.0L506.0 189.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="506.0,196.0 510.5,186.0 501.5,186.0" fill="#1f2328"/>
-<path data-arrow="1" d="M180.0 290.0L180.0 331.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="180.0,338.0 184.5,328.0 175.5,328.0" fill="#1f2328"/>
-<path data-arrow="1" d="M540.0 290.0L540.0 331.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="540.0,338.0 544.5,328.0 535.5,328.0" fill="#1f2328"/>
-<path data-arrow="1" d="M540.0 438.0L540.0 479.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="540.0,486.0 544.5,476.0 535.5,476.0" fill="#1f2328"/>
-<path data-arrow="1" d="M540.0 582.0L540.0 643.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="540.0,650.0 544.5,640.0 535.5,640.0" fill="#1f2328"/>
-<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Which rules may start an effect now?</text>
-<g data-shape="174,68,372,84" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M174 68h358l14 14v70h-372z"/><path d="M532 68v14h14" fill="none"/></g>
-<text x="360" y="105.53" font-size="16" fill="#1f2328" data-in="174,68,372,84" font-weight="650" text-anchor="middle">New release takes over</text>
-<text x="360" y="125.35" font-size="15" fill="#1f2328" data-in="174,68,372,84" text-anchor="middle">Same capability name, different rules</text>
-<g data-shape="28,198,304,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="198" width="304" height="92" rx="4"/><rect x="28" y="198" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="46" y="239.53" font-size="16" fill="#1f2328" data-in="28,198,304,92" font-weight="650">Default cutoff</text>
-<text x="46" y="259.35" font-size="15" fill="#1f2328" data-in="28,198,304,92">New rules may start work.</text>
-<g data-shape="388,198,304,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="388" y="198" width="304" height="92" rx="4"/><rect x="388" y="198" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="406" y="239.53" font-size="16" fill="#1f2328" data-in="388,198,304,92" font-weight="650">Overlap begins</text>
-<text x="406" y="259.35" font-size="15" fill="#1f2328" data-in="388,198,304,92">Old and new rules may start work.</text>
-<g data-shape="28,340,304,98" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,340 320,340 332,352 332,426 320,438 40,438 28,426 28,352"/></g>
-<text x="180" y="374.78" font-size="16" fill="#1f2328" data-in="28,340,304,98" font-weight="650" text-anchor="middle">Old worker blocked</text>
-<text x="180" y="394.6" font-size="15" fill="#1f2328" data-in="28,340,304,98" text-anchor="middle">The caller sees not_permitted. The</text>
-<text x="180" y="414.1" font-size="15" fill="#1f2328" data-in="28,340,304,98" text-anchor="middle">protected reason is stale_code.</text>
-<g data-shape="388,340,304,98" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="388" y="340" width="304" height="98" rx="4"/><rect x="388" y="340" width="7" height="98" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="406" y="384.53" font-size="16" fill="#1f2328" data-in="388,340,304,98" font-weight="650">Old worker restarts</text>
-<text x="406" y="404.35" font-size="15" fill="#1f2328" data-in="388,340,304,98">Old and new rules may start work.</text>
-<g data-shape="388,488,304,94" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M388 496v78a152 8 0 0 0 304 0v-78a152 8 0 0 0 -304 0a152 8 0 0 0 304 0"/></g>
-<text x="540" y="538.53" font-size="16" fill="#1f2328" data-in="388,488,304,94" font-weight="650" text-anchor="middle">Before the cutoff</text>
-<text x="540" y="558.35" font-size="15" fill="#1f2328" data-in="388,488,304,94" text-anchor="middle">An old worker commits a start.</text>
-<text x="28" y="600" font-size="16" fill="#1f2328" font-weight="650">At the cutoff</text>
-<g data-shape="28,652,304,94" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="652" width="304" height="94" rx="4"/><rect x="28" y="652" width="7" height="94" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="46" y="694.53" font-size="16" fill="#1f2328" data-in="28,652,304,94" font-weight="650">New starts</text>
-<text x="46" y="714.35" font-size="15" fill="#1f2328" data-in="28,652,304,94">New rules may start work.</text>
-<g data-shape="388,652,304,94" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="388" y="652" width="304" height="94" rx="4"/><path d="M388 663h304"/><circle cx="397" cy="657.7" r="1.3"/><circle cx="404" cy="657.7" r="1.3"/></g>
-<text x="540" y="700.03" font-size="16" fill="#1f2328" data-in="388,652,304,94" font-weight="650" text-anchor="middle">Earlier start</text>
-<text x="540" y="719.85" font-size="15" fill="#1f2328" data-in="388,652,304,94" text-anchor="middle">The outside call can still finish.</text>
-<text x="28" y="798" font-size="16" fill="#1f2328" font-weight="650">The store checks renamed and retired capabilities even during overlap.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="539" viewBox="0 0 720 539" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Who can start work after a switch?</title>
+<desc>Only workers of the current version with the current rules can start work. A call that started earlier can still finish.</desc>
+<rect x="1" y="1" width="718" height="537" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<path d="M28 490h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path data-arrow="1" d="M180.0 162.0L180.0 199.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="180.0,206.0 184.5,196.0 175.5,196.0" fill="#1f2328"/>
+<path data-arrow="1" d="M180.0 306.0L180.0 343.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="180.0,350.0 184.5,340.0 175.5,340.0" fill="#1f2328"/>
+<path data-arrow="1" d="M540.0 162.0L540.0 199.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="540.0,206.0 544.5,196.0 535.5,196.0" fill="#1f2328"/>
+<path data-arrow="1" d="M540.0 306.0L540.0 343.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="540.0,350.0 544.5,340.0 535.5,340.0" fill="#1f2328"/>
+<text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Who can start work after a switch?</text>
+<g data-shape="156,68,408,94" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M156 76v78a204 8 0 0 0 408 0v-78a204 8 0 0 0 -408 0a204 8 0 0 0 408 0"/></g>
+<text x="360" y="118.53" font-size="16" fill="#1f2328" data-in="156,68,408,94" font-weight="650" text-anchor="middle">The switch commits</text>
+<text x="360" y="138.35" font-size="15" fill="#1f2328" data-in="156,68,408,94" text-anchor="middle">Version 2 takes over.</text>
+<g data-shape="28,208,304,98" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="208" width="304" height="98" rx="4"/><rect x="28" y="208" width="7" height="98" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="46" y="252.53" font-size="16" fill="#1f2328" data-in="28,208,304,98" font-weight="650">Old worker restarts</text>
+<text x="46" y="272.35" font-size="15" fill="#1f2328" data-in="28,208,304,98">Version 2 stays in charge.</text>
+<g data-shape="388,208,304,98" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="388" y="208" width="304" height="98" rx="4"/><rect x="388" y="208" width="7" height="98" rx="2" fill="#1d5fa8" stroke="none"/></g>
+<text x="406" y="252.53" font-size="16" fill="#1f2328" data-in="388,208,304,98" font-weight="650">Call already started</text>
+<text x="406" y="272.35" font-size="15" fill="#1f2328" data-in="388,208,304,98">The old worker can finish the call.</text>
+<g data-shape="28,352,304,106" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="40,352 320,352 332,364 332,446 320,458 40,458 28,446 28,364"/></g>
+<text x="180" y="390.78" font-size="16" fill="#1f2328" data-in="28,352,304,106" font-weight="650" text-anchor="middle">No new starts</text>
+<text x="180" y="410.6" font-size="15" fill="#1f2328" data-in="28,352,304,106" text-anchor="middle">The old worker cannot start a</text>
+<text x="180" y="430.1" font-size="15" fill="#1f2328" data-in="28,352,304,106" text-anchor="middle">run, read, action or model call.</text>
+<g data-shape="388,352,304,106" fill="#d6efdf" stroke="#2a7a50" stroke-width="1.8" stroke-linejoin="round"><rect x="388" y="352" width="304" height="106" rx="4"/><path d="M388 363h304"/><circle cx="397" cy="357.7" r="1.3"/><circle cx="404" cy="357.7" r="1.3"/></g>
+<text x="540" y="396.28" font-size="16" fill="#1f2328" data-in="388,352,304,106" font-weight="650" text-anchor="middle">Check the result</text>
+<text x="540" y="416.1" font-size="15" fill="#1f2328" data-in="388,352,304,106" text-anchor="middle">Record what landed. Settle any</text>
+<text x="540" y="435.6" font-size="15" fill="#1f2328" data-in="388,352,304,106" text-anchor="middle">doubt before another request.</text>
+<text x="28" y="518" font-size="16" fill="#1f2328" font-weight="650">To go back, give the earlier rules a fresh app version. Keep all used names.</text>
 </svg>

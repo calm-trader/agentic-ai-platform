@@ -6,6 +6,17 @@
 two things: ways around the guard, and declarations too weak to mean anything. There are
 <!-- fact:lint.count -->45<!-- /fact --> rules.
 
+An error fails lint. A warning asks for review and lets lint pass.
+For rules with both results, read the finding for the declaration you checked.
+
+- `CWL204` can warn about missing labels on a write that returns a reference.
+  The same missing labels on a read are an error. An unlabelled output
+  that looks personal can also be an error.
+- `CWL216` warns about an unknown role on an allow rule or an approval.
+  On a deny or require rule it is an error because the rule would protect nobody.
+- `CWL219` warns about a short counting window without an amount.
+  A short window for adding up money is an error.
+
 <!-- fact:lint.table -->
 
 | Rule | Kind | What it finds |
@@ -40,7 +51,7 @@ two things: ways around the guard, and declarations too weak to mean anything. T
 | `CWL123` | error | prose used as code |
 | `CWL201` | error | generic capability |
 | `CWL202` | warning | protected text in an approval |
-| `CWL204` | error | protected output with no label |
+| `CWL204` | error or warning | protected output with no label |
 | `CWL205` | warning | handler returns an undeclared field |
 | `CWL206` | warning | capability may write a fact it does not declare |
 | `CWL207` | error | no reconciler at R3 or above |
@@ -50,18 +61,30 @@ two things: ways around the guard, and declarations too weak to mean anything. T
 | `CWL213` | warning | capability no rule allows |
 | `CWL214` | error | read that must have an idempotency key |
 | `CWL215` | error | read that can change something |
-| `CWL216` | error | rule for a role nobody has |
+| `CWL216` | error or warning | rule for a role nobody has |
 | `CWL217` | warning | threshold that changes nothing |
-| `CWL219` | error | limit that starts again too soon |
+| `CWL219` | error or warning | limit that starts again too soon |
 | `CWL220` | warning | takes something away with no notice asked for |
 | `CWL221` | warning | payment destination or lookup excluded from party checks |
 
 <!-- /fact -->
 
-To allow one line on purpose, say why on that line:
+To allow one line on purpose, say why on that line. This example
+checks the contents of a file without importing it or sending a request.
 
-```python
-client.post(url)  # causeway: allow CWL101 -- posts to the build server, no customer data
+```python run
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from causeway.lint import lint_paths
+
+source = """import requests
+requests.post(url)  # causeway: allow CWL101 -- build status only, no customer data
+"""
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "status.py"
+    path.write_text(source, encoding="utf-8")
+    report = lint_paths([path])
+    assert report.ok and report.waivers[0].used
 ```
 
 A waiver without a reason is itself an error, and the report counts waivers.
@@ -71,20 +94,26 @@ A waiver without a reason is itself an error, and the report counts waivers.
 It reads every Python file in the folder of the module `--app` names, or in the paths you give.
 Name more folders as paths of `causeway lint`, or with `--source` of `causeway gate`.
 
+- Name a `.py` or `.pyw` file to check one file. Naming another kind of file, including
+  a notebook or JSON, leaves the check open with `CWL004` and exit code 2. Move notebook
+  code into Python files to check it.
 - `CWL005` fails the run when part of the app was left out: a callback, the file of the factory, or
   a module that a read file imports from its own top-level package.
 - A folder called `build`, `dist`, `venv` or `node_modules` is read when it has an `__init__.py`.
-  Otherwise it is skipped, and so is a hidden folder. If a skipped folder holds Python, the report
-  says so, and `causeway gate` says so beside its verdict.
+  Otherwise it is skipped, and so is a hidden folder. If a skipped folder holds Python,
+  notebooks or compiled code, the check stays open. Cached bytecode in `__pycache__` is ignored.
 
 ## What only your team knows
 
 Set two fields of `AppSpec`. `causeway gate` prints a note while either is empty.
 
-```python
-AppSpec(
-    ...,
-    extra_outbound={"acme_core_client": "CWL101"},  # your in-house client, by import name
+```python run
+from dataclasses import replace
+from causeway.templates.general.app import build
+
+spec = replace(
+    build(),
+    extra_outbound={"office_client": "CWL101"},  # your in-house client, by import name
     roles=frozenset({"care_agent", "refund_approver"}),  # every role your sign-in gives
 )
 ```
@@ -100,7 +129,7 @@ helpers. What they ask for:
 
 - Keep the refusal: use the exception, for example its `action_id`, or let it go on up. `except Exception`
   around an action is always reported.
-- **Try again under the same key, never under a new one.** The guard answers the same key from its record.
+- **Keep the same key for a retry.** The guard answers the same key from its record.
   A key made from the number of the attempt, the clock or a random id is a second payment.
 - `except ApprovalRequired` without a name is fine when the same call follows later, because the run
   remembers what it waits for. Code that expects a refusal and fails without one is fine too. So is a test.

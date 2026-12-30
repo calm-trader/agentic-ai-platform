@@ -1,0 +1,74 @@
+never = "A missing verdict must neither keep a settled delivery forever nor turn it into zero deliveries or a passed check."
+harm = "A person loses privacy and an operator can send an order twice."
+strength = 3
+why_not_stronger = "Only disposal knows whether the record is due and free of holds and reviews. Remove the separate veto for a pending check."
+attacked = "not yet"
+
+[honest]
+"the check answers before disposal" = "tests/test_settled_disposal.py::test_answer_first"
+"delivery still in doubt" = "tests/test_settled_disposal.py::test_unsettled"
+
+[ways_in]
+act = "tests/test_settled_disposal.py::test_closed"
+workflow = "does not apply: disposal acts on stored actions regardless of the caller"
+adapters = "does not apply: adapters cannot dispose or settle actions"
+other_run = "tests/test_store_disposal.py::test_dispose_after_a_person_confirmed_delivery"
+undo = "does not apply: no change to amounts or returns"
+person = "tests/test_verdict_q2.py::test_erased"
+
+[later]
+repeated = "tests/test_settled_disposal.py::test_closed"
+restarted = "tests/test_settled_disposal.py::test_reopen"
+stopped_half_way = "tests/test_store_disposal.py::test_a_failed_disposal_removes_nothing"
+waits_for_a_person = "tests/test_store_disposal.py::test_settlement_still_waits_for_the_emergency_review"
+two_releases = "does not apply: no change to the stored form or release selection"
+disposed = "tests/test_settled_disposal.py::test_late"
+
+[silence]
+missing = "tests/test_settled_disposal.py::test_unsettled"
+unknown = "tests/test_settled_disposal.py::test_closed"
+part = "tests/test_verdict_q2.py::test_erased"
+
+[same]
+"which checks closed without an answer" = "causeway.life.action:warning"
+
+[settings]
+left_out = "tests/test_store_history.py::test_unscheduled"
+cannot_work = "does not apply: the existing retention schedule is unchanged"
+
+[outside]
+real_form = "tests/test_settled_disposal.py::test_closed"
+odd_text = "tests/test_settled_disposal.py::test_closed"
+fewer_rights = "tests/test_store_disposal.py::test_settlement_still_waits_for_the_emergency_review"
+large = "does not apply: each settlement concerns one action"
+unsigned = "tests/test_settled_disposal.py::test_unsettled"
+who_pays = "tests/test_settled_disposal.py::test_late"
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if state.erased and state.delivery is True and state.check == \"pending\":"
+without = "if False:"
+red = ["tests/test_settled_disposal.py::test_closed"]
+green = ["tests/test_settled_disposal.py::test_answer_first"]
+
+[[guard]]
+file = "src/causeway/evidence/replay.py"
+line = 'delivery=unanswered.get(event.action_id)'
+without = "delivery=None"
+red = ["tests/test_settled_disposal.py::test_closed"]
+green = ["tests/test_settled_disposal.py::test_answer_first"]
+
+# A failed check is still a failure. Its erased content cannot be checked again either.
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if not row.get(\"redacted\")\n                     and row[\"status\"]"
+without = "if row[\"status\"]"
+red = ["tests/test_settled_disposal.py::test_failed_check"]
+green = ["tests/test_settled_disposal.py::test_unsettled"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'CASE WHEN redacted THEN 0 ELSE verification_pending END'
+without = 'verification_pending'
+red = ["tests/test_settled_disposal.py::test_reopen"]
+green = ["tests/test_settled_disposal.py::test_unsettled"]

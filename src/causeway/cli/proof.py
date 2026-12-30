@@ -4,27 +4,50 @@ from __future__ import annotations
 
 import ast
 import json
-from collections.abc import Iterable
-from contextlib import closing
-from datetime import UTC, datetime
+import os
+import re
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from string import Formatter
-from tempfile import NamedTemporaryFile
 
 from .. import __version__
 from ..adapters.tools import export_tools
 from ..canonical import canonical_json
+from ..conformance import ConformanceReport
+from ..conformance.assessment import CheckKey, Result
+from ..conformance.stores import REQUIRED
 from ..contracts.risk import Touches
 from ..knowledge.retrieval import SHARED
 from ..lint import LintReport
-from ..policy.pack import NoPerson, compose
+from ..policy.pack import compose
+from ..publish import publish
 from ..registry.capability import ArgumentType, Capability
 from ..sdk.app import MANY, AppSpec
 from ..sdk.platform import Platform
-from ..sdk.release import ReleaseProof
+from ..sdk.release import ReleaseProof, check_release, waiver_id, waivers
 from .loading import CannotRun
-from .reading import StoreToCheck
+
+UNFINISHED = re.compile(
+    r"\b(tbd|todo|tbc|tba|fixme|xxx|to\s+be\s+(decided|confirmed|assigned|determined|named))\b"
+    r"|^\W*to\s+be\s+\w+\W*$|^[\W_]+$", re.I,
+)
+
+
+def answered(value: object, field: str = "text") -> bool:
+    """Recognise placeholders without treating prose about pending claims as a promise."""
+    if not isinstance(value, str) or not value or UNFINISHED.search(value):
+        return False
+    if field == "text":
+        return True
+    if re.search(r"^\W*to\s+be\b|\b(pending|n/a|will\s+(be|do)|planned)\b", value, re.I):
+        return False
+    if field == "evidence":
+        return not re.search(r"\b(na|later|soon)\b", value, re.I)
+    # A name can contain words like Soon or Na.
+    return not re.search(r"\bNA\b|(?i:^\s*(later|soon)\W*$)", value)
 
 
 def exceptions(given: list[str]) -> dict[str, str]:
@@ -41,8 +64,22 @@ def comments(report: LintReport) -> tuple[str, ...]:
     return tuple(f"{w.rule} {w.path}:{w.line}: {w.reason}" for w in report.waivers)
 
 
-def waivers(spec: AppSpec) -> list[NoPerson]:
-    return [w for pack in (spec.profile.guardrails, *spec.domain_packs) for w in pack.no_person]
+def waiver_path(name: str) -> str:
+    path = Path(name).resolve()
+    root = Path.cwd().resolve()
+    if not path.is_relative_to(root):
+        raise CannotRun(f"{path}: waiver outside {root}: run the gate from a common parent")
+    return path.relative_to(root).as_posix()
+
+
+def waiver_ids(report: LintReport, build: str) -> tuple[str, ...]:
+    keys = []
+    for item in report.waivers:
+        if not item.used:
+            raise CannotRun(f"{item.path}:{item.line}: unused waiver: remove it")
+        path = waiver_path(item.path)
+        keys.append(waiver_id(item.rule, path, item.line, item.reason, build))
+    return tuple(keys)
 
 
 def _largest(spec: AppSpec, cap: Capability, currency: str | None, unit: str | None) -> str:
@@ -130,11 +167,11 @@ def declarations(platform: Platform, sources: list[str]) -> Iterable[str]:
             yield f"unchecked resource {cap.id} {cap.bindings.resource}"
         if cap.compensation_capability:
             undo = platform.registry.get(cap.compensation_capability)
-            target = undo.bindings.undo_argument
+            target = undo.bindings.resource
             if not target:
                 yield (f"undo {cap.id}: two at a time cannot be told apart: "
                        "return an id and bind it on the undo")
-            elif (not cap.bindings.items and target != cap.bindings.resource
+            elif (target != cap.bindings.resource
                   and target not in {o.name for o in cap.outputs}):
                 yield (f"undo {cap.id}: {undo.id} uses {target} but no such output is declared: "
                        f"return {target} as external_ref or bind the same resource")
@@ -179,45 +216,77 @@ def declarations(platform: Platform, sources: list[str]) -> Iterable[str]:
         yield f"waiver {item.id} {item.capability} {item.owner} until {item.until}: {item.reason}"
 
 
-def waiting(path: str, platform: Platform) -> int:
-    with closing(StoreToCheck(Path(path))) as store:
-        return store.other_builds(platform.code_digest.all)
+@contextmanager
+def reserve(path: Path) -> Iterator[str]:
+    """Do not retire an active writer's proof. A process exit releases the lock."""
+    import fcntl
+
+    earlier = path.lstat() if os.path.lexists(path) else None
+    lock = path.with_name(f".{path.name}.lock")
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        current = path.lstat() if os.path.lexists(path) else None
+        if earlier != current:
+            raise CannotRun(f"{path}: another gate wrote here: choose a new proof path")
+        yield retire(path)
+    except BlockingIOError as exc:
+        raise CannotRun(f"{path}: gate busy: choose a new proof path") from exc
+    finally:
+        os.close(fd)
 
 
 def retire(path: Path) -> str:
     """Keep the old file safe even if the caller named the wrong path."""
     if not path.is_symlink() and not path.exists():
         return ""
-    if not path.is_symlink() and not path.is_file():
+    if path.is_symlink() or not path.is_file():
         raise CannotRun(f"{path}: not a proof file: choose a regular file for --proof")
-    with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.old-", delete=False) as old:
-        backup = Path(old.name)
-    try:
-        path.replace(backup)
-    except OSError:
-        backup.unlink(missing_ok=True)
-        raise
+    from secrets import token_hex
+    from shutil import copyfile
+
+    backup = path.with_name(f".{path.name}.old-{token_hex(12)}")
+
+    def archive(temp: Path) -> None:
+        copyfile(path, temp)
+        temp.chmod(path.stat().st_mode & 0o600)
+
+    publish(backup, archive, kind="file")
+    path.unlink()
     return f"moved previous proof from {path} to {backup}"
 
 
 def write(
-    path: str, platform: Platform, states: dict[str, str], closed: dict[str, str],
-    lint_comments: tuple[str, ...],
+    path: str, platform: Platform, decision: tuple[Result, ...], closed: dict[str, str],
+    lint_comments: tuple[str, ...], report: ConformanceReport, controls: tuple[Result, ...],
+    adapters: tuple[Result, ...], now: datetime,
 ) -> None:
     spec = platform.spec
     pack = compose(spec.profile.guardrails, *spec.domain_packs)
+    states = {r.key.id: r.state for r in decision}
+    expected = set(report.expected)
+    expected.update(r.key for r in decision)
+    expected.update(r.key for r in adapters)
+    rows = [*decision, *report.verdict.results, *adapters]
+    expected.update(row.key for row in controls)
+    rows.extend(controls)
+    if store := report.store:
+        expected.update(CheckKey("store", name, store.store) for name in REQUIRED)
+        rows.extend(Result(CheckKey("store", r.check_id, store.store), r.status, r.detail,
+                           scope="durable" if store.durable else "one connection")
+                    for r in store.results)
     proof = ReleaseProof(
         spec.name, spec.version, f"{spec.profile.id}@{spec.profile.version}",
         platform.code_digest, pack.artifact_digest, states, closed,
-        states.get("adapters", "skipped"), tuple(w.id for w in waivers(spec)), lint_comments,
-        datetime.now(UTC), __version__,
+        states["adapters"], tuple(w.id for w in waivers(spec)), lint_comments,
+        now, __version__, frozenset(expected), tuple(rows),
     )
-    target = Path(path)
-    with NamedTemporaryFile(dir=target.parent, mode="w", encoding="utf-8", delete=False) as out:
-        temporary = Path(out.name)
-        try:
-            out.write(canonical_json(proof) + "\n")
-            out.close()
-            temporary.replace(target)
-        finally:
-            temporary.unlink(missing_ok=True)
+    _, problems = check_release(proof, spec, platform.code_digest, pack.artifact_digest)
+    if problems:
+        raise CannotRun(", ".join(problems))
+
+    def build(temp: Path) -> None:
+        temp.write_text(canonical_json(proof) + "\n", encoding="utf-8")
+        temp.chmod(0o600)
+
+    publish(Path(path), build, kind="file")

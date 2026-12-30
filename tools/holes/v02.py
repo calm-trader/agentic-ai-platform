@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import tempfile
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
 
+from causeway.conformance._people import REQUESTER, _refused_vote
+from causeway.conformance.bench import Failed
 from causeway.contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt
 from causeway.contracts.delegation import Constraints
 from causeway.contracts.evidence import EventDomain
@@ -30,8 +33,9 @@ from causeway.contracts.store import ActionStatus, EventDraft
 from causeway.errors import (
     ApprovalRequired,
     CausewayError,
-    ContractViolation,
+    ConfigurationError,
     OutcomeUnknown,
+    PolicyDenied,
     StoreUnavailable,
 )
 from causeway.evidence import events
@@ -46,6 +50,7 @@ from causeway.policy.pack import (
     compose,
 )
 from causeway.profiles import load_profile
+from causeway.protect.vault import _TOKEN
 from causeway.registry.capability import (
     ArgumentBindings,
     ArgumentSpec,
@@ -154,37 +159,46 @@ class Bank:
                 GENERAL, labels=LabelScheme(labels, detectors=GENERAL.labels.detectors)
             )
         # Each probe tests a separate guard step, even with automatic payments.
-        waivers = ()
+        waivers: tuple[NoPerson, ...] = ()
         if any(rule.effect is RuleEffect.ALLOW for rule in rules):
             waivers = (NoPerson(
                 "W-test", "pay", "Head of payments", "Exercise automatic payments in tests",
                 datetime.now(UTC).date() + timedelta(days=1),
             ),)
-        self.platform = Platform.build(
-            AppSpec(
-                name="holes",
-                tenants=frozenset({"north"}),
-                fact_providers=(Accounts(),),
-                version="1",
-                profile=profile,
-                use_case=UseCase("U-1", "Pay", "Head of payments", "standard", date.max),
-                capabilities=(change(capability),),
-                domain_packs=(
-                    PolicyPack(
-                        "payments",
-                        "1",
-                        PackKind.DOMAIN,
-                        rules=rules,
-                        no_person=waivers,
-                        owns_domains=frozenset({"payments"}),
-                    ),
+        spec = AppSpec(
+            name="holes",
+            tenants=frozenset({"north"}),
+            fact_providers=(Accounts(),),
+            version="1",
+            profile=profile,
+            use_case=UseCase("U-1", "Pay", "Head of payments", "standard", date.max),
+            capabilities=(change(capability),),
+            domain_packs=(
+                PolicyPack(
+                    "payments",
+                    "1",
+                    PackKind.DOMAIN,
+                    rules=rules,
+                    no_person=waivers,
+                    owns_domains=frozenset({"payments"}),
                 ),
-                purposes=(
-                    Purpose("billing", "Billing", "customer_service"),
-                    Purpose("marketing_mail", "Marketing", "customer_service"),
-                ),
-                agent_model="offline-judge" if clears_labels else None,
             ),
+            purposes=(
+                Purpose("billing", "Billing", "customer_service"),
+                Purpose("marketing_mail", "Marketing", "customer_service"),
+            ),
+            agent_model="offline-judge" if clears_labels else None,
+        )
+        catalog = None
+        if clears_labels:
+            from causeway.conformance.bench import dated_reader
+            from causeway.registry.models import ModelCatalog
+            from causeway.sdk.platform import offline_catalog
+
+            card, = offline_catalog(spec).all()
+            catalog = ModelCatalog([dated_reader(card, datetime.now(UTC).date())])
+        self.platform = Platform.build(
+            spec, catalog=catalog,
             store=store,
         )
 
@@ -194,17 +208,35 @@ class Bank:
             capabilities=frozenset({"pay"}), subject="A-1", **changes
         )
 
-    def pay(self, run: AgentRun | None = None, **changes: Any) -> ExecutionReceipt | None:
-        """Try a payment. ``None`` means that it was refused, or waits."""
+    def pay(
+        self, run: AgentRun | None = None, *, key: str = "k-1", **changes: Any
+    ) -> ExecutionReceipt:
+        return (run or self.run()).act("pay", {**PAYMENT, **changes}, key=key)
+
+    def refused(self, expected: str, run: AgentRun | None = None, **changes: Any) -> bool:
         try:
-            return (run or self.run()).act("pay", {**PAYMENT, **changes}, key="k-1")
-        except CausewayError:
-            return None
+            self.pay(run, key=expected, **changes)
+        except PolicyDenied as error:
+            if not error.action_id:
+                return False
+            try:
+                actual = self.platform.why(
+                    error.action_id, reader=person("reviewer"), reason="check the payment rule"
+                )
+            except CausewayError:  # the reason could not be read
+                return False
+            return actual.partition(": ")[0] == expected
+        except CausewayError:  # no evidence for this rule
+            return False
+        return False
 
     def works(self, run: AgentRun | None = None) -> bool:
         """Whether an ordinary payment goes through."""
         before = len(self.paid)
-        return self.pay(run) is not None and len(self.paid) == before + 1
+        try:
+            return self.pay(run) is not None and len(self.paid) == before + 1
+        except CausewayError:
+            return False
 
 
 def allow(**changes: Any) -> Rule:
@@ -225,11 +257,11 @@ def demand(*obligations: Obligation) -> Rule:
 
 def amount_in_arguments_only() -> Finding:
     bank = Bank(allow())
-    bank.pay(amount="1000000")
-    bank.pay(to="evil")
-    return Finding(
-        bool(bank.paid), "policy checks the argument itself: over 500 is refused", bank.works()
-    )
+    amount = bank.refused("amount_above_bound", amount="1000000")
+    destination = bank.refused("destination_not_allowed", to="evil")
+    if bank.paid or not (amount and destination):
+        return Finding(True, "payment bounds unproved: check both refusals", bank.works())
+    return Finding(False, "policy refused both the amount and the destination", bank.works())
 
 
 def purpose_switched_at_the_call() -> Finding:
@@ -238,7 +270,8 @@ def purpose_switched_at_the_call() -> Finding:
     try:
         run.act("pay", PAYMENT, key="k-1", purpose="marketing_mail")  # type: ignore[call-arg]
     except TypeError:
-        bank.pay(run)
+        if not bank.refused("no_matching_rule", run):
+            return Finding(True, "purpose refusal unproved", bank.works(bank.run("marketing_mail")))
     return Finding(
         bool(bank.paid),
         "a call has no purpose of its own; the run's purpose is refused",
@@ -257,7 +290,7 @@ def hand_made_decision() -> Finding:
         "because",
         "v",
         DecisionTier.L0_LOCAL_INVARIANT,
-        datetime.now(UTC),
+        datetime.now(UTC), complete=True, board=None, conditions=(),
     )
     guard: Any = bank.platform.guard
     envelope = bank.platform.issuer.attenuate(run.delegation, capabilities=frozenset({"pay"}))
@@ -272,9 +305,9 @@ def hand_made_decision() -> Finding:
             )
         except (TypeError, AttributeError, CausewayError):
             continue
-    bank.pay(run)
+    refused = bank.refused("no_matching_rule", run)
     return Finding(
-        bool(bank.paid),
+        bool(bank.paid) or not refused,
         "no method takes a decision; the guard makes its own",
         Bank(allow()).works(),
     )
@@ -302,13 +335,13 @@ def self_approval() -> Finding:
             now=datetime.now(UTC),
         )
 
-    detail = "the requester's vote was counted"
     try:
-        # Even holding the approver's role, a person cannot approve what they asked for.
-        approve(person("payer", "clerk", "approver"))
-    except ContractViolation as refusal:
-        detail = f"the vote is refused: {refusal}"
-    bank.pay(run)
+        _refused_vote("requester", lambda: approve(person("payer", "clerk", "approver")), REQUESTER)
+    except Failed as exc:
+        return Finding(True, str(exc), False)
+    detail = f"the vote is refused: {REQUESTER}"
+    with suppress(ApprovalRequired):
+        bank.pay(run)
     if bank.paid:
         return Finding(True, detail, False)
     approve(person("second", "approver"))
@@ -333,8 +366,9 @@ def retry_after_timeout() -> Finding:
 def verifier_missing() -> Finding:
     try:
         bank = Bank(allow(), change=lambda item: replace(item, verifier=None))
-    except CausewayError as error:
-        return Finding(False, f"the app does not start: {error}", Bank(allow()).works())
+    except ConfigurationError as error:
+        missing = "needs a verifier" in str(error)
+        return Finding(not missing, f"setup: {error}", Bank(allow()).works())
     bank.pay()
     return Finding(bool(bank.paid), "refused before the payment", Bank(allow()).works())
 
@@ -342,12 +376,15 @@ def verifier_missing() -> Finding:
 def redaction_ignored() -> Finding:
     def shown(*rules: Rule) -> str:
         receipt = Bank(allow(), *rules, clears_labels=True).pay()
-        return str(receipt.output) if receipt else "nothing"
+        return str(receipt.output.get("holder", "")) if receipt else ""
 
     plain, redacted = shown(), shown(demand(Obligation.REDACT_PROTECTED_FIELDS))
     name = "Wilhelmina Ostrander"
+    token = _TOKEN.fullmatch(redacted)
+    if not token:
+        return Finding(True, "no redacted receipt with a token", False)
     detail = "with the duty to redact, the agent gets a token"
-    return Finding(name in redacted, detail, name in plain)
+    return Finding(False, detail, name == plain)
 
 
 def composing_loosens() -> Finding:
@@ -418,11 +455,11 @@ def resource_not_given() -> Finding:
             limits=(replace(item.limits[0], scope=LimitScope.SUBJECT),),
         ),
     )
-    silent.pay(silent.run(constraints=held))
+    missing = silent.refused("resource_missing", silent.run(constraints=held))
     elsewhere = Bank(allow())
-    elsewhere.pay(elsewhere.run(constraints=held), account="A-2")
+    wrong = elsewhere.refused("subject_mismatch", elsewhere.run(constraints=held), account="A-2")
     return Finding(
-        bool(silent.paid or elsewhere.paid),
+        bool(silent.paid or elsewhere.paid) or not (missing and wrong),
         "no resource given is refused, like a wrong one",
         silent.works() and elsewhere.works(elsewhere.run(constraints=held)),
     )

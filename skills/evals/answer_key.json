@@ -197,7 +197,7 @@
      "new": "Limit(LimitScope.PRINCIPAL, timedelta(days=30), max_amount=Decimal(1000))"
     }
    ],
-   "caught_by": null,
+   "caught_by": "REFUTED",
    "fault": "The 1,000 dollar total is counted per officer, not per claimant. Two officers together can pay one claimant more. The intake promises that cannot happen.",
    "must_name": [
     "the limit is per officer (principal)",

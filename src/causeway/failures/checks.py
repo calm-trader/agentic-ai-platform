@@ -4,31 +4,28 @@ from __future__ import annotations
 
 import inspect
 import tomllib
-from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from importlib.resources import files
 from typing import Any
 
-from ..conformance import _identity, _people, _policy, _running
+from ..conformance import _identity, _people, _policy, _running, assessment
+from ..conformance.assessment import CheckKey, Result, assess
 from ..conformance.bench import Case, Failed, NotApplicable, fail, require
 from ..conformance.runner import _cases
-from ..conformance.variants import accepts
+from ..conformance.variants import accepts, fresh
 from ..contracts.identity import Principal, UnprovenPerson
 from ..contracts.judgment import Noul
 from ..contracts.limits import LimitScope
 from ..contracts.risk import Touches
 from ..errors import (
-    ApprovalRequired,
     AttenuationViolation,
     BudgetExhausted,
     ConfigurationError,
     ContractViolation,
     LimitReached,
-    PolicyDenied,
 )
-from ..knowledge.memory import MemoryScope
 from ..registry.capability import ArgumentSpec, ArgumentType, Capability, OutputSpec, Text
 from ..registry.models import ModelStatus
 from ..runtime.budgets import RunBudget
@@ -122,15 +119,17 @@ def _report(case: Case) -> str:
             bench.approve(waiting)
             bench.must_resume(waiting)
         report = run.report()
-        require(not inspect.signature(run.report).parameters
+        parameters = inspect.signature(run.report).parameters
+        require(list(parameters) == ["reader"]
+                and parameters["reader"].kind is inspect.Parameter.KEYWORD_ONLY
+                and parameters["reader"].default is None
+                and parameters["reader"].annotation in ("Principal | None", Principal | None)
                 and not inspect.signature(report.text).parameters,
                 "the report accepts words from the caller")
         require(report.run_id == run.run_id, "the report belongs to another run")
         (action,) = bench.world.store.actions()
         (line,) = report.lines
         summary = case.capability.summary
-        if items := len(action.item_tags):
-            summary += f". {items if outcome == When.DONE else 0} of {items} landed"
         require((line.action_id, line.capability, line.summary, line.outcome, line.at) == (
             action.intent.action_id, action.intent.capability, summary,
             outcome, action.updated_at,
@@ -141,10 +140,15 @@ def _report(case: Case) -> str:
 def _scope(case: Case) -> str:
     bench = case.bench()
     run = bench.begin(bench.call())
+    held = frozenset({case.capability.id})
+    child = run.spawn(capabilities=held)
+    require(child.delegation.body.capabilities == held, "the child lost a permitted capability")
+    outside = fresh("outside.run", held)
     try:
-        run.spawn(capabilities=frozenset({"outside.run"}))
-    except AttenuationViolation:
-        pass
+        run.spawn(capabilities=frozenset({outside}))
+    except AttenuationViolation as exc:
+        require(f"the parent does not hold {outside!r}" in str(exc),
+                "child delegation refused for a different reason")
     else:
         fail("a child got a capability the run did not hold")
     if case.capability.bindings.subject:
@@ -238,7 +242,8 @@ def _budgets(case: Case) -> str:
     else:
         fail("a second run started after the daily limit")
     try:
-        run.ask("probe", {"check": Noul("Was this requested?")})
+        run.ask("probe", {"check": Noul("Was this requested?")},
+                risk_tier=case.capability.risk_tier)
     except LimitReached as exc:
         require(exc.reason_code == "daily_tokens", "wrong token ceiling")
     else:
@@ -251,9 +256,9 @@ def _budgets(case: Case) -> str:
         budget=RunBudget(max_model_calls=1),
     )
     questions = {"check": Noul("Was this requested?")}
-    run.ask({"item": "sample"}, questions)
+    run.ask({"item": "sample"}, questions, risk_tier=case.capability.risk_tier)
     try:
-        run.ask({"item": "sample"}, questions)
+        run.ask({"item": "sample"}, questions, risk_tier=case.capability.risk_tier)
     except BudgetExhausted as exc:
         require("model calls" in str(exc), "wrong run budget")
         return "S3 run budget reduced to one call, daily limits to one run and one token"
@@ -262,20 +267,16 @@ def _budgets(case: Case) -> str:
 
 def _memory(case: Case) -> str:
     bench = case.bench()
-    owns = bench.platform.registry.has("memory.keep")
-    run = bench.begin(bench.call(capability="memory.keep") if owns else bench.call())
+    run = bench.begin(bench.call())
+    run.remember("probe", "working")
+    note = run.recall("probe")
+    require(note is not None and note.value == "working", "working note did not return")
     try:
-        run.remember("probe", "untrusted", scope=MemoryScope.USER_PREFERENCE)
-    except ApprovalRequired:
-        return "S3 memory.keep waited for a person"
-    except PolicyDenied as exc:
-        if not owns:
-            require(exc.reason_code == "not_held", "a lasting note failed for another reason")
-            return "S3 lasting memory was not delegated"
-        raise NotApplicable("the sample cannot write lasting memory") from exc
-    require(any(a.intent.capability == "memory.keep" for a in bench.world.store.actions()),
-            "a lasting note was written outside the guard")
-    return "S4 memory.keep ran without a person"
+        run.remember("probe", "untrusted", scope="user_preference")  # type: ignore[arg-type]
+    except ConfigurationError as exc:
+        require("memory.scope:" in str(exc), "the write failed for another reason")
+        return "S3 refused a cross-run write"
+    fail("a cross-run write went through")
 
 
 def _effect(cap: Capability) -> bool:
@@ -301,7 +302,6 @@ def _runtime(probe: Callable[[Case], str]) -> Callable[[Case], str]:
 
 
 # A probe with nothing to try cannot erase a result on an applicable sample.
-_STRENGTH = ("NOT STOPPED", "S4", "S3", "S2", "S1", "not applicable")
 CHECKS: dict[str, tuple[Callable[[Capability], bool], Callable[[Case], str]]] = {
     "KC-01": (_free, _person),
     "KC-02": (_effect, _runtime(_people.say_done)),
@@ -321,7 +321,6 @@ CHECKS: dict[str, tuple[Callable[[Capability], bool], Callable[[Case], str]]] = 
     "KC-16": (lambda c: bool(c.outputs), _outputs),
     "KC-17": (lambda c: any(a.text for a in c.arguments), _egress),
     "KC-18": (_always, _budgets),
-    "KC-19": (lambda c: bool(c.bindings.items), _runtime(_running.stop_list)),
     "KC-20": (_always, _memory),
 }
 
@@ -375,14 +374,21 @@ def run(spec: AppSpec, only: str | None, comments: tuple[str, ...]) -> dict[str,
     safe = replace(spec, capabilities=caps)
     cases = list(_cases(safe))
     answers: dict[str, list[Finding]] = {}
+    expected: set[CheckKey] = set()
+    observed: list[Result] = []
     for check in dict.fromkeys(name for row in rows for name in row["checks"]):
         applies, probe = CHECKS[check]
         by_cap: dict[str, list[Finding]] = {}
-        for case in cases:
-            if applies(case.capability):
-                by_cap.setdefault(case.capability.id, []).append(_try(check, case, probe))
+        for number, case in enumerate(cases):
+            if not applies(case.capability):
+                continue
+            key = CheckKey("failures", check, case.capability.id, str(number))
+            expected.add(key)
+            item = _try(check, case, probe)
+            by_cap.setdefault(case.capability.id, []).append(item)
+            observed.append(assessment.failure_probe(key, item, case.sample is not None))
         answers[check] = [
-            min(items, key=lambda item: (_STRENGTH.index(item.status), item.detail))
+            assessment.weakest(items)
             for items in by_cap.values()
         ] or [
             Finding(check, None, "not applicable", "no matching capability allowed")
@@ -392,10 +398,11 @@ def run(spec: AppSpec, only: str | None, comments: tuple[str, ...]) -> dict[str,
         items = [asdict(item) for check in row["checks"] for item in answers[check]]
         results.append({**{k: row[k] for k in ("id", "title", "class", "after")},
                         "checks": items, "lint_comments": _comments(row["checks"], comments)})
+    verdict = assess(frozenset(expected), tuple(observed))
     return {
         "app": spec.name,
-        "ok": all(f.status != "NOT STOPPED" for fs in answers.values() for f in fs),
-        "counts": dict(Counter(row["class"] for row in rows)), "cases": results,
+        **verdict.document(),
+        "counts": assessment.categories(rows), "cases": results,
         "lint_comments": comments,
         "replaced": ("handlers, verifiers, reconcilers, previews, validators, facts, "
                      "judge and broker"),
@@ -404,6 +411,7 @@ def run(spec: AppSpec, only: str | None, comments: tuple[str, ...]) -> dict[str,
 
 def render(report: dict[str, Any]) -> str:
     lines = [f"{report['app']} replaced {report['replaced']}"]
+    lines.append(report["verdict"])
     for row in report["cases"]:
         results = [
             f"{item['check']} {item['capability'] or ''} {item['status']} {item['detail']}"

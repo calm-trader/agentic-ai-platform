@@ -14,6 +14,10 @@ authorization uncertainty must fail closed:
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .life.action import Next
 
 
 class PublicCode(StrEnum):
@@ -39,11 +43,63 @@ class CausewayError(Exception):
 
     reason_code: str = "platform_error"
 
+    def recovery(self) -> Advice | None:
+        """An app may disclose its own reason, never a platform recovery instruction."""
+        if isinstance(self.reason_code, RuleReason):
+            return None
+        return _ADVICE.get(self.reason_code)
+
+    def record_code(self, never_started: frozenset[str]) -> str:
+        """An action row loses the type. Keep collisions in restricted evidence alone."""
+        code = self.reason_code
+        if isinstance(code, RuleReason) and (code in _ADVICE or code in never_started):
+            return "denied_by_rule"
+        return code
+
 
 class ConfigurationError(CausewayError):
     """The platform is misconfigured; refuse rather than guess."""
 
     reason_code = "configuration_error"
+
+
+_NOTE = (
+    "memory: lasting notes were removed: keep it in the system that owns the record, "
+    "through a capability of its own"
+)
+_COUNT = (
+    "statement slot: list counts were removed: cite one request and use {resource} "
+    "for its record"
+)
+_REMOVED = {
+    ("ArgumentBindings", "items"): (
+        "ArgumentBindings.items: one request can act on only one record: "
+        "bind resource to one string argument and send one request per record"
+    ),
+    ("Capability", "max_items"): (
+        "Capability.max_items: list actions were removed: omit max_items "
+        "and send one request per record"
+    ),
+    ("When", "part_done"): (
+        "When.PART_DONE: list results were removed: use When.DONE for each completed request"
+    ),
+    ("slot", "items"): _COUNT,
+    ("slot", "items_done"): _COUNT,
+    ("domain", "memory"): _NOTE,
+    **{("capability", name): f"{name}: reserved: choose another id. {_NOTE}"
+       for name in ("memory.keep", "memory.forget", "memory_keep", "memory_forget")},
+    ("AppSpec", "overlap"): (
+        "AppSpec.overlap: only one version can start work: remove overlap and "
+        "finish waiting work before switching, or ask for fresh approval afterwards"
+    ),
+}
+
+
+def check_removed(*names: object, kind: str = "capability") -> None:
+    """Explain retired declarations without reserving ordinary arguments of the same name."""
+    for name in names:
+        if isinstance(name, str) and (kind, name) in _REMOVED:
+            raise ConfigurationError(_REMOVED[kind, name])
 
 
 class ContractViolation(CausewayError):
@@ -56,6 +112,10 @@ class KeyConflict(ContractViolation):
     """An idempotency key is already held, by another action or in another run."""
 
     reason_code = "idempotency_key_conflict"
+
+
+class EarlierDelivery(KeyConflict):
+    reason_code = "outcome_open"
 
 
 class AuthorityError(CausewayError):
@@ -107,6 +167,31 @@ class DigestMismatch(AuthorityError):
     reason_code = "digest_mismatch"
 
 
+class RuleReason(str):
+    """An app's own reason. Its spelling never selects recovery advice."""
+
+
+class Advice(StrEnum):
+    """Framework outcomes that can change what the caller should do next."""
+
+    DIFFERENT = KeyConflict.reason_code
+    TIME = "run_time_over"
+    SIGN_IN = "sign_in_required"
+    ENDED = "run_ended"
+    STALE = "stale_code"
+    VERSION = "stale_version"
+    TOKEN = "token_expired"
+    HOLD = "outcome_open"
+    EXPIRED = "approval_expired"
+    CHANGED = "stale_preview"
+    STOPPED = "kill_switch"
+    FORM = "changed_form"
+    DENIED = "approval_denied"
+
+
+_ADVICE = {item.value: item for item in Advice}
+
+
 class PolicyDenied(CausewayError):
     """The action was refused.
 
@@ -123,6 +208,7 @@ class PolicyDenied(CausewayError):
             self.reason_code = reason_code
         self.public_code: PublicCode = PublicCode.NOT_PERMITTED
         self.action_id: str | None = None
+        self.next_step: Next | None = None
         self.retryable = False
         self.disclosed = False
         """Set when the rule that refused allows its reason to be told."""
@@ -209,6 +295,7 @@ class BudgetExhausted(CausewayError):
     """A run exceeded a declared budget (steps, model calls, tokens, tool calls, time)."""
 
     reason_code = "budget_exhausted"
+    action_id: str | None = None
 
 
 class CapabilityNotRegistered(CausewayError):

@@ -1,0 +1,128 @@
+never = "Reading another label must never drop a duty, hide an emergency waiver or broaden the fields sent for review."
+harm = "A member could lose dual review or have extra fields sent to an outside provider."
+strength = 3
+why_not_stronger = "Only the current read history, request and fresh replies tell us what applies."
+attacked = "Independent RULES reviewer found no serious issue on recheck."
+
+[honest]
+"an equally fresh check" = "tests/test_policy_decision.py::test_checked_fact"
+"one grant still covers the action" = "tests/test_policy_decision.py::test_broad_grant"
+"private units" = "tests/test_policy_decision.py::test_private_unit"
+
+[ways_in]
+act = "tests/test_policy_decision.py::test_quorum"
+workflow = "tests/test_repeats.py::test_an_approved_read_finishes_from_a_helper_in_a_workflow"
+adapters = "does not apply: the adapters have no separate policy evaluator"
+other_run = "tests/test_policy_decision.py::test_extra_label"
+undo = "does not apply: an undo uses the same capability policy"
+person = "tests/test_policy_decision.py::test_packet"
+
+[later]
+repeated = "tests/test_policy_decision.py::test_extra_label"
+restarted = "does not apply: this evaluation keeps no state between requests"
+stopped_half_way = "does not apply: the engine performs no writes"
+waits_for_a_person = "tests/test_policy_decision.py::test_packet"
+two_releases = "does not apply: each evaluation uses one composed pack"
+disposed = "does not apply: these functions store no records"
+
+[silence]
+missing = "tests/test_policy_decision.py::test_waiver"
+unknown = "tests/test_policy_unless.py::test_fallback"
+part = "tests/test_policy_decision.py::test_fields"
+
+[same]
+"which units count together" = "causeway.contracts.identity:Identity.currency"
+"which fields" = "causeway.policy.engine:released_fields"
+"which condition did the record satisfy" = "causeway.policy.engine:selected"
+"which rules" = "causeway.policy.engine:PolicyEngine._matching"
+
+[settings]
+left_out = "tests/test_policy_decision.py::test_fields"
+cannot_work = "tests/test_policy_decision.py::test_no_grant"
+
+[outside]
+real_form = "tests/test_policy_decision.py::test_packet"
+odd_text = "tests/test_policy_decision.py::test_limit_currency"
+fewer_rights = "tests/test_policy_decision.py::test_no_grant"
+large = "does not apply: single decision, no bulk data"
+unsigned = "tests/test_policy_unless.py::test_fallback"
+who_pays = "tests/test_policy_decision.py::test_emergency_review"
+
+[[guard]]
+file = "src/causeway/contracts/limits.py"
+line = """object.__setattr__(self, "currency", Identity.currency(self.currency))
+        if self.of is not None"""
+without = """pass
+        if self.of is not None"""
+red = ["tests/test_policy_decision.py::test_limit_currency"]
+green = ["tests/test_policy_decision.py::test_private_unit"]
+
+[[guard]]
+file = "src/causeway/policy/engine.py"
+line = "rule.matches(action) if rule.effect is RuleEffect.ALLOW else rule.matches(query)"
+without = "rule.matches(query)"
+red = ["tests/test_policy_decision.py::test_extra_label", "tests/test_policy_decision.py::test_quorum"]
+green = ["tests/test_policy_decision.py::test_broad_grant"]
+
+[[guard]]
+file = "src/causeway/policy/engine.py"
+line = "if not any(_covers(check, skipped) for check in needed)"
+without = "if False"
+red = ["tests/test_policy_decision.py::test_waiver", "tests/test_policy_decision.py::test_emergency_review"]
+green = ["tests/test_policy_decision.py::test_checked_fact"]
+
+[[guard]]
+file = "src/causeway/policy/engine.py"
+line = "return fields if permitted is None else fields & permitted"
+without = "return fields"
+red = ["tests/test_policy_decision.py::test_fields", "tests/test_policy_decision.py::test_packet"]
+green = ["tests/test_policy_decision.py::test_broad_grant"]
+
+# M04 covers policy only. M20 tests the shared calculation.
+# ASK-MODEL.md holds the integration test until the offline judge moves in step.
+# The current offline 2.5 would stop normal notes and loans.
+# The field intersection test now declares the outputs it asks about.
+# An unrestricted decision now gives the actual fields instead of None.
+[[guard]]
+file = "src/causeway/contracts/policy.py"
+line = "return self.complete and self.effect is Effect.ALLOW"
+without = "return self.effect is Effect.ALLOW"
+red = ["tests/test_policy_decision.py::test_incomplete"]
+green = ["tests/test_policy_decision.py::test_complete"]
+
+[[guard]]
+file = "src/causeway/policy/engine.py"
+line = "if isinstance(denied.reason, Reason)"
+without = "if True"
+red = ["tests/test_policy_decision.py::test_private_code"]
+green = ["tests/test_policy_decision.py::test_real_code"]
+
+[[guard]]
+file = "src/causeway/policy/engine.py"
+line = "if board is not None and board.outcome is not BoardOutcome.CLEAR:"
+without = "if False:"
+red = ["tests/test_policy_decision.py::test_board_review"]
+green = ["tests/test_policy_decision.py::test_board_clear"]
+
+[[guard]]
+file = "src/causeway/contracts/risk.py"
+line = "return RiskTier(whole + (score - whole >= 0.5))"
+without = "return RiskTier(round(score))"
+red = ["tests/test_policy_decision.py::test_half_tier"]
+green = ["tests/test_policy_decision.py::test_complete"]
+
+# Independent review. Resolve both ordinary and emergency demands against
+# checks actually kept. A denial must also have readable terms.
+[[guard]]
+file = "src/causeway/policy/engine.py"
+line = "if isinstance(skipped, Conditional) and _covers(check, skipped.unless):"
+without = "if False:"
+red = ["tests/test_policy_decision.py::test_ordinary_exception"]
+green = ["tests/test_policy_decision.py::test_checked_fact"]
+
+[[guard]]
+file = "src/causeway/contracts/policy.py"
+line = 'strict.boolean(self.complete, "complete")'
+without = "pass"
+red = ["tests/test_policy_decision.py::test_bad_completion"]
+green = ["tests/test_policy_decision.py::test_complete"]

@@ -1,0 +1,151 @@
+never = "A joined check must not mistake missing evidence, an invalid callback or amount, or a competing backup for success."
+harm = "A user can lose a backup or rely on a result that never ran."
+strength = 3
+why_not_stronger = "The filesystem winner and the downstream result are known only at run time."
+attacked = "not yet"
+# The auditor drill uses the anchor bundle and the chart takes the board's
+# advice. test_named_commands_exist and the chart comparison both failed first.
+# The schema comparison found run_owners missing in the chart. Show that table
+# distinguish finishing earlier runs from starting new ones during overlap.
+
+[honest]
+"ordinary settings" = "tests/test_join_integration.py::test_plain"
+"supported releases" = "tests/test_verdict.py::test_gate_then_start"
+[ways_in]
+act = "tests/test_guard_transitions.py::test_the_guard_makes_this_move"
+workflow = "tests/test_review_people.py::test_a_workflow_does_not_finish_while_a_helpers_action_is_in_doubt"
+adapters = "tests/test_app_examples.py::test_sample_adapters"
+other_run = "tests/test_store_processes.py::test_two_refund_tools_race_for_one_total"
+undo = "tests/test_skills_apps.py::test_every_attack_survives"
+person = "tests/test_cli_commands.py::test_reconcile_asks_the_other_system"
+[later]
+repeated = "tests/test_backup.py::test_a_backup_never_writes_over_a_file"
+restarted = "tests/test_backup.py::test_a_restored_copy_waits_for_a_person"
+stopped_half_way = "tests/test_backup.py::test_a_job_that_is_stopped_leaves_no_backup"
+waits_for_a_person = "tests/test_guard_transitions.py::test_the_guard_makes_this_move"
+two_releases = "tests/test_cli_gate.py::test_gate_then_production_then_a_changed_handler"
+disposed = "tests/test_conformance_store_witnesses.py::test_no_changed_schedule"
+[silence]
+missing = "tests/test_conformance_suite.py::test_wrong_disclosure_fields"
+unknown = "tests/test_guard_transitions.py::test_an_action_nobody_can_settle_stays_unknown"
+part = "tests/test_store_telling.py::test_a_state_cannot_change_without_its_event"
+[same]
+"how is a name claimed" = "causeway.publish:publish"
+"which amounts fit" = "causeway.strict:fits_decimal"
+[settings]
+left_out = "tests/test_security_team.py::test_a_stricter_rule_for_an_unknown_role_does_not_start"
+cannot_work = "tests/test_join_integration.py::test_async_stream"
+[outside]
+real_form = "tests/test_backup.py::test_restore_checks_again_before_publishing"
+odd_text = "tests/test_join_integration.py::test_bad_amount"
+fewer_rights = "tests/test_backup.py::test_an_account_that_may_only_read_can_make_a_backup"
+large = "tests/test_join_integration.py::test_large_amount"
+unsigned = "tests/test_inputs.py::test_signed_inputs_are_immutable"
+who_pays = "tests/test_backup.py::test_link_error"
+[[guard]]
+file = "src/causeway/strict.py"
+line = "if isinstance(value, str) and not re.fullmatch("
+without = "if False and not re.fullmatch("
+red = ["tests/test_join_integration.py::test_bad_amount"]
+green = ["tests/test_join_integration.py::test_plain"]
+[[guard]]
+file = "src/causeway/strict.py"
+line = "if not fits_decimal(parsed):"
+without = "if False:"
+red = ["tests/test_join_integration.py::test_large_amount"]
+green = ["tests/test_join_integration.py::test_plain"]
+[[guard]]
+file = "src/causeway/strict.py"
+line = "or inspect.isasyncgenfunction(target)\n            or inspect.isasyncgenfunction(type(target).__call__)):"
+without = "):"
+red = ["tests/test_join_integration.py::test_async_stream"]
+green = ["tests/test_join_integration.py::test_plain"]
+
+# is already enforced by the receipt projection in stores/_rules.py.
+# CLI fixtures must present the caller with the original approval. Production hosts
+# must supply a packet reader. STARTED grants permission only. Missing disclosure
+# stays unknown. Terminal checkpoints need a status.
+[[guard]]
+file = "src/causeway/strict.py"
+line = "if inspect.isawaitable(result) or inspect.isasyncgen(result):"
+without = "if inspect.isawaitable(result):"
+red = ["tests/test_join_integration.py::test_hidden_stream"]
+green = ["tests/test_join_integration.py::test_plain"]
+# Changed expectations. Require early refusal of mutable bounds and scalar links,
+# retain runtime host check with a real set. Use typed duties and a complete forged
+# decision. Expect one warning listing both affected rules. Open JSON results carry
+# an explicit empty data field. Validate the store instant as well as catalogue time.
+# Mutation witnesses present the genuine caller and distinguish the precise refusal
+# from a later store fallback. Adapter facts need real fixtures before sample writes.
+# Use an actual second eligible customer for each general adapter. The session
+# still names just one. Single-sample controls use the first two fixtures.
+# Lost actions declare lookup. Day fixtures count run ids. A recalled note
+# from a withdrawn source must fail, so also exercise a read before withdrawal.
+# A shared RESOURCE payment race trips two guards. Check its exact ceiling first
+# so the existing test proves the limit independently, then check open payments.
+# The check for a swapped terminal event now names the refused swap. A missing
+# verifier on the real adapter is tested separately from the baseline guard.
+# The demo follows the first matching pair. Additional customers are real gate
+# controls, so assuming the entire app has exactly two samples is incorrect.
+# Both real customers must pass lookup, token and withholding controls. The
+# placeholder case now drops every sample for one capability. A contested start
+# forwards the release along with the claimant.
+# The store contract needs an adjustable clock on the test fixture. A forwarding
+# store may expose only public methods. Do not set arbitrary attributes on it.
+# The starter's own production factory must pass a site-selected packet reader.
+# Exercise that factory in the existing gate and start test. The guide names
+# the judge role and takes no packet readers in its disconnected demonstration.
+[[guard]]
+file = "src/causeway/templates/production.py"
+line = "release=release, can_read_packet=can_read_packet,"
+without = "release=release,"
+red = ["tests/test_verdict.py::test_gate_then_start[causeway.templates.general]"]
+green = ["tests/test_join_integration.py::test_plain"]
+# The CLI duplicated the reader and loaded complete actions to choose pending
+# work. Exercise the store opener for both modes and select on summaries alone.
+# A linked path raises the store's ConfigurationError at the shared opener.
+# CLI exit 2 and the unchanged file assertions still apply. The incident script
+# may use a writable opener only when recording a protected read.
+[[guard]]
+file = "src/causeway/cli/reading.py"
+line = "return SqliteStore.open_existing(path, writable=True)"
+without = "return SqliteStore.open_existing(path)"
+red = ["tests/test_cli_evidence.py::test_store_opener"]
+green = ["tests/test_cli_evidence.py::test_snapshot"]
+
+[[guard]]
+file = "skills/causeway-incident-replay/scripts/replay.py"
+line = "return SqliteStore.open_existing(path, writable=writable)"
+without = "return SqliteStore(path)"
+red = ["tests/test_skills_checks.py::test_incident_reader"]
+green = ["tests/test_skills_checks.py::test_answered_call"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "item.verification_pending or item.status"
+without = "store.action(item.action_id).verification_pending or item.status"
+red = ["tests/test_cli_evidence.py::test_select_on_summary"]
+green = ["tests/test_verdict_q2.py::test_landed"]
+
+[[guard]]
+file = "skills/causeway-incident-replay/scripts/replay.py"
+line = "with closing(store) if close else nullcontext(store):"
+without = "with nullcontext(store):"
+red = ["tests/test_skills_checks.py::test_incident_close"]
+green = ["tests/test_skills_checks.py::test_open_call"]
+
+[[guard]]
+file = "skills/causeway-incident-replay/scripts/replay.py"
+line = "findings += unknowns(reconstruct(store, run_id), chosen, args.action, store)"
+without = "story = reconstruct(store, run_id)\n        for key in story.to_reconcile:\n            store.action(key)\n        findings += unknowns(story, chosen, args.action, store)"
+red = ["tests/test_skills_checks.py::test_incident_public"]
+green = ["tests/test_skills_checks.py::test_answered_call"]
+
+# The first vote can leave a review pending. Use the same pending queue as
+# other readers and keep the separate check that the action actually started.
+[[guard]]
+file = "skills/causeway-incident-replay/scripts/replay.py"
+line = "pending = {item.approval_id for item in store.approvals() if item.after_the_fact}"
+without = "pending = set()"
+red = ["tests/test_skills_checks.py::test_incident_quorum"]
+green = ["tests/test_skills_checks.py::test_cancelled_review"]

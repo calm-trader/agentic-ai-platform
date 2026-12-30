@@ -58,9 +58,10 @@ class Desk:
     """A bank that is already running, for a restart of the platform only."""
     bank: Bank = field(init=False)
     platform: Platform = field(init=False)
+    runs: dict[str, AgentRun] = field(default_factory=dict, init=False)
 
     def __post_init__(self) -> None:
-        self.bank = self.existing or sample_bank(self.clock)
+        self.bank = sample_bank(self.clock) if self.existing is None else self.existing
         self.platform = Platform.build(
             build(self.bank), store=self.store, signer=self.signer, clock=self.clock
         )
@@ -71,7 +72,7 @@ class Desk:
 
     def run(self, who: Principal, purpose: str, subject: str | None = None) -> AgentRun:
         """A run of the agent for one person."""
-        return self.platform.begin(
+        run = self.platform.begin(
             principal=who,
             workload=WorkloadIdentity("client-service-agent", "1.0.0", "sandbox"),
             purpose=purpose,
@@ -85,6 +86,9 @@ class Desk:
                 "deal_execution": frozenset({RESEARCH}),
             }[purpose],
         )
+
+        self.runs[run.run_id] = run
+        return run
 
     def approve(self, approval_id: str, *people: Principal) -> None:
         """Each person reads the packet and says yes."""
@@ -113,8 +117,10 @@ class Desk:
 
     def go(self, waiting: ApprovalRequired) -> ExecutionReceipt:
         """Continue something people have decided on, in the run that asked."""
-        run_id = self.platform.store.action(waiting.action_id).intent.run_id
-        return self.platform.guard.resume(waiting.action_id, run_id=run_id)
+        run = self.runs[waiting.run_id]
+        return self.platform.guard.resume(
+            waiting.action_id, run_id=run.run_id, caller=run.delegation
+        )
 
     def refused(self, attempt: Callable[[], object], *, because: str) -> PolicyDenied:
         """Run something that must be refused, for exactly this reason.
@@ -141,8 +147,10 @@ class Desk:
         key = f"{payee_id}:{self.clock().isoformat()}"
         waiting = self.propose(run, PAYEE, self.payee_arguments(payee_id), key)
         self.approve(waiting.approval_id, self.staff("petra", "payee-approver"))
-        self.go(waiting)
-        self.bank.record_callback(payee_id, f"call:{payee_id}")
+        receipt = self.go(waiting)
+        self.bank.record_callback(
+            payee_id, f"call:{payee_id}", version=receipt.output["payee_version"]
+        )
 
     def payee_arguments(self, payee_id: str) -> dict[str, Any]:
         """The details the customer signed."""
@@ -306,13 +314,13 @@ def race_for_the_last_of_the_limit() -> Desk:
 
 
 def payee_changed_after_approval() -> Desk:
-    """The bank details change while an approved payment waits."""
+    """The payee is filed again while an approved payment waits."""
     desk = Desk()
     pavel = desk.staff("pavel", "payee-operator")
     desk.set_up_payee(pavel, "pye-mill")
     waiting = desk.propose_wire(desk.staff("wanda", "wire-operator"), "pye-mill", "20000", "swap")
     desk.approve(waiting.approval_id, *desk.approvers())
-    say("A wire is approved. Before it goes, the payee's bank details are changed.")
+    before = desk.bank.payees["pye-mill"]
     changed = desk.propose(
         desk.run(pavel, "payee_maintenance", "cust-100"),
         PAYEE,
@@ -321,6 +329,9 @@ def payee_changed_after_approval() -> Desk:
     )
     desk.approve(changed.approval_id, desk.staff("petra", "payee-approver"))
     desk.go(changed)
+    payee = desk.bank.payees["pye-mill"]
+    assert before.callback_ref and not payee.callback_ref and payee.details == before.details
+    say(f"Payee filed again after wire approval. Now version {payee.version}, call-back cleared.")
     no = desk.refused(
         lambda: desk.go(waiting),
         because="stale_preview",

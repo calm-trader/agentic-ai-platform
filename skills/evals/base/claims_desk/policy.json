@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "kind": "domain",
   "description": "What the claims assistant of a fictional insurer may do.",
-  "owns_domains": ["claims", "memory"],
+  "owns_domains": ["claims"],
   "hard_deny_capabilities": ["claim.refuse"],
   "rules": [
     {
@@ -41,15 +41,6 @@
       "principal_roles": ["claims_officer"],
       "purposes": ["claims_handling"],
       "description": "Officers may confirm verified payments."
-    },
-    {
-      "id": "keep-claim-note",
-      "effect": "allow",
-      "capabilities": ["memory.keep"],
-      "principal_roles": ["claims_officer"],
-      "purposes": ["claims_handling"],
-      "facts": [{"name": "claimant_matches", "max_age_seconds": 60}],
-      "description": "Keep notes only on this claimant's case."
     },
     {
       "id": "large-payment-login",

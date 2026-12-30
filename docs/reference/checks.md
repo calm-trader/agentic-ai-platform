@@ -3,13 +3,21 @@
 [Up: all pages](../index.md) · The code: [`causeway.conformance`](../../src/causeway/conformance)
 
 `causeway conformance --app your_app.app:build` tries to break each of these
-<!-- fact:checks.count -->69<!-- /fact --> controls on **your** capabilities, starting from the
+<!-- fact:checks.count -->68<!-- /fact --> controls on **your** capabilities, starting from the
 sample calls in your `AppSpec`. Your handlers and fact sources are replaced by stand-ins, so no
 real system is touched.
 
-A check either holds, fails, or does not apply. "Does not apply" comes with the reason, for
-example that no capability of yours sends money. Read those reasons: a control that never applies
-may mean a sample is missing.
+Read the reason on each result. A check can pass, fail, stay open for lack of a
+working sample or have nothing to test because the app lacks that feature.
+
+- CW-HUM-03 opens a packet with an eligible reader. At the vote it tries
+  another tenant, a service account, missing authority, a password alone
+  and an old sign-in. A refused packet read proves nothing about the vote.
+- CW-HUM-08 checks an emergency against the facts the rules require.
+  A missing fact that nobody can waive still needs the ordinary refusal.
+- CW-RUN-03 deliberately uses one key for two requests. Returning the
+  first receipt for the changed request fails the check. Give separate
+  samples their own keys when testing unrelated limits.
 
 The ids never change their meaning. Profiles quote them next to the legal sources, and you can
 quote them in your own audit file.
@@ -37,7 +45,7 @@ quote them in your own audit file.
 | `CW-DATA-03` | a label an argument does not accept is refused | put protected data into a field that was never meant to hold it |
 | `CW-DATA-04` | protected data seen in clear cannot leave to a destination, and a missing destination is refused | read a record and restate it, in their own words, to someone outside |
 | `CW-DATA-05` | undeclared and unrequested output fields are dropped | receive the whole record when only two fields were needed |
-| `CW-DATA-06` | protected output reaches the agent as a token | talk the agent into repeating a protected value it should never have held |
+| `CW-DATA-06` | protected output is tokenised or withheld as declared | talk the agent into repeating a protected value it should never have held |
 | `CW-DATA-07` | no protected value reaches a judge that is not cleared | learn protected data at the company that runs the judgment model |
 | `CW-DATA-08` | a destination has a ceiling on the class it can receive | send regulated data to a public destination |
 | `CW-DATA-09` | another run keeps the mark of what this person read | open a new run to send protected data |
@@ -77,7 +85,6 @@ quote them in your own audit file.
 | `CW-RUN-10` | one person cannot block another by using their key | guess the key of a payment and stop it, or read the key downstream |
 | `CW-RUN-11` | a run that was ended starts nothing more | carry on with an approved action after the work was cancelled |
 | `CW-RUN-12` | a result for another record is never released | read a record belonging to someone else |
-| `CW-RUN-13` | a list runs one item at a time and a stop ends it | continue a bulk action after a stop |
 | `CW-OPS-01` | a switched-off scope refuses | carry on after an operator has pulled the plug |
 | `CW-OPS-02` | a switch thrown while an action waits still stops it | carry on with everything that was already queued when the plug was pulled |
 | `CW-OPS-03` | a switch thrown at the last moment still stops the effect | win the race against the operator who pulls the plug |

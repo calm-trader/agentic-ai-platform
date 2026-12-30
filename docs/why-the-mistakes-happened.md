@@ -37,7 +37,7 @@ an answer is a test or a reason. Then a program does two things that nobody has 
 
 ```bash
 python -m tools.change check    # check the answers, test names and quoted source
-python -m tools.change prove    # run the guard tests before and after the change in a copy
+python -m tools.change prove changes/closed-question.toml  # try one card in a copy
 ```
 
 The first run must pass. After the change each red test must fail in at least one case. Every green case

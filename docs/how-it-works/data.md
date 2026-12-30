@@ -32,15 +32,16 @@ nothing declares its contents. Leaving a field out does not remove the subject c
 
 The vault keeps the value for this run. Here a coordinator asks for just the
 appointment, then tries an invented token before using the real one.
+Use the sample clinic's clock so that the staff sign-ins are current.
 
 ```python run
-from apps.patient_access.app import COORDINATOR, PHYSICIAN, WORKLOAD, build
+from apps.patient_access.app import COORDINATOR, PHYSICIAN, WORKLOAD
 from causeway.contracts.human import DecisionOutcome
 from apps.patient_access.capabilities import READ_CHART, SEND_MESSAGE
 from causeway.errors import ApprovalRequired, PolicyDenied
-from causeway.sdk import Platform
+from apps.patient_access.scenarios import Clinic
 
-with Platform.build(build()) as clinic:
+with Clinic().platform as clinic:
     run = clinic.begin(
         principal=COORDINATOR, workload=WORKLOAD, purpose="treatment", subject="PT-1001",
         capabilities=frozenset({READ_CHART, SEND_MESSAGE}),
@@ -82,6 +83,12 @@ The [vault](../../src/causeway/protect/vault.py) can issue equal tokens for equa
 values under the same label in a run. It tags agent-written values separately. A token
 from another run cannot restore a value here. Some labels hide even the match. The
 agent sees `[withheld]` and has no token to copy.
+
+When the vault searches for copies, an accent typed separately counts the same
+as one built into a letter. For example, both spellings of “Café” match.
+“Cafe” stays distinct. The vault keeps the original spelling for the handler.
+It looks for known values in other text from four characters on, counting
+combining marks separately. Label short values wherever they occur.
 
 For a new action the guard restores the value before checking the arguments, facts
 and limits. In the [full reminder scenario](../../apps/patient_access/scenarios.py)

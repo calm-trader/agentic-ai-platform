@@ -11,7 +11,9 @@ import importlib
 import inspect
 import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -20,6 +22,7 @@ from typing import Any
 from .. import __version__
 from ..adapters.session import refuse_if_others_can_change
 from ..authority.signer import HmacSigner
+from ..conformance import assessment
 from ..contracts.identity import WorkloadIdentity
 from ..contracts.store import Store
 from ..sdk.app import AppSpec
@@ -32,16 +35,23 @@ HELP = (
 )
 
 
-_OPENED: list[Callable[[], None]] = []
+_opened: ContextVar[ExitStack] = ContextVar("opened")
+
+
+@contextmanager
+def command_stores() -> Iterator[None]:
+    """Close this command's stores. A module that supplies a value owns it."""
+    with ExitStack() as stack:
+        token = _opened.set(stack)
+        try:
+            yield
+        finally:
+            _opened.reset(token)
 
 
 def close_stores() -> None:
-    """Close what a command opened: ``--store``, or the platform a factory made for it.
-
-    A platform that the module holds as a value is the module's own to close.
-    """
-    while _OPENED:
-        _OPENED.pop()()
+    """Surface any close error before the gate publishes its proof."""
+    _opened.get().close()
 
 
 class CannotRun(Exception):
@@ -56,6 +66,10 @@ class Outcome:
     text: str
     data: Any
 
+    @classmethod
+    def reviewed(cls, verdict: assessment.Report, text: str, data: dict[str, Any]) -> Outcome:
+        return cls(verdict.exit_code, text, {**verdict.document(), **data})
+
 
 @dataclass(frozen=True, slots=True)
 class Target:
@@ -68,7 +82,9 @@ class Target:
     file: Path | None = None
     """The module itself, which ``lint`` must have read."""
 
-    def platform(self, store: str | None = None, key_file: str | None = None) -> Platform:
+    def platform(
+        self, store: str | None = None, key_file: str | None = None, *, existing: bool = False
+    ) -> Platform:
         """The team's own platform, or a sandbox one around its spec."""
         if self.built is not None:
             if store is not None or key_file is not None:
@@ -76,24 +92,30 @@ class Target:
                     "this app brings its own platform; leave out --store and --key-file"
                 )
             return self.built
-        opened: SqliteStore | None = None
+        signer = read_key(Path(key_file)) if key_file is not None else None
+        opened = None
         if store is not None:
-            opened = SqliteStore(Path(store))
-            _OPENED.append(opened.close)
-        return Platform.build(
-            self.spec, store=opened, signer=read_key(Path(key_file)) if key_file else None
-        )
+            from .reading import existing_store
+
+            opened = existing_store(Path(store)) if existing else SqliteStore(Path(store))
+            _opened.get().callback(opened.close)
+        platform = Platform.build(self.spec, store=opened, signer=signer)
+        if opened is None:
+            _opened.get().callback(platform.close)
+        return platform
 
 
 def read_key(file: Path) -> HmacSigner:
     """A sandbox signer from a file with at least 32 random characters."""
     try:
-        mode, secret = file.stat().st_mode, file.read_bytes().strip()
+        with file.open("rb") as handle:
+            status = os.fstat(handle.fileno())
+            if os.name == "posix" and status.st_mode & 0o077:
+                raise CannotRun(f"{file} holds a key and others can open it: chmod 600 {file}")
+            refuse_if_others_can_change(file, status)
+            secret = handle.read().strip()
     except OSError as exc:
         raise CannotRun(f"{file} cannot be read: {exc.strerror}") from exc
-    if os.name == "posix" and mode & 0o077:
-        raise CannotRun(f"{file} holds a key and others can open it: chmod 600 {file}")
-    refuse_if_others_can_change(file, file.stat())
     return HmacSigner({"file": secret}, "file")
 
 
@@ -132,14 +154,14 @@ def load_opener(reference: str) -> Callable[[str], Store]:
     return found
 
 
-def load_app(reference: str, *, close_factory: bool = True) -> Target:
+def load_app(reference: str) -> Target:
     """Import the module, and call what it names unless that is the app already."""
     here = Path.cwd()
     module, made = _named("--app", "my_app.app:build", reference)
     if not isinstance(made, (AppSpec, Platform)):
         made = _made_by(reference, made)
-        if close_factory and isinstance(made, Platform):
-            _OPENED.append(made.close)
+        if isinstance(made, Platform):
+            _opened.get().callback(made.close)
     file = getattr(module, "__file__", None)
     own = Path(file) if file else None
     folder = Path(file).parent if file else here

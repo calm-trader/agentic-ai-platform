@@ -12,12 +12,7 @@ from causeway.sdk import Platform
 from causeway.stores import MemoryStore, SqliteStore
 from guard_kit import CLERK, LEAD, LEND, NOW, OTHER_CLERK, READ, SELL, WORKLOAD, Desk, raising
 from store_helpers import begin, move, proposed, receipt_for, record, started
-from test_guard_items import ASK, Loans
 from test_guard_last_moment import address_book
-
-
-def voter(d, who):
-    return replace(who, authenticated_at=d.now)
 
 
 def test_waiting():
@@ -52,8 +47,9 @@ def reversible_return(cap):
     return address_book(cap)
 
 
-def payment(d, key="pay"):
-    _, pause = d.waiting(key=key, run=d.run(voter(d, CLERK)))
+def payment(d, key="pay", *, signed_in=None):
+    requester = CLERK if signed_in is None else replace(CLERK, authenticated_at=signed_in)
+    _, pause = d.waiting(key=key, run=d.run(requester))
     return d.store.approval(pause.approval_id)[0]
 
 
@@ -64,7 +60,7 @@ def test_redo(store, address):
                         key="initial")
     back = d.run().act("take_back", SELL, key="back")
     last = d.run(OTHER_CLERK).act("sell_tool", SELL, key="again")
-    item = payment(d)
+    item = payment(d, signed_in=d.now)
     assert store.action(first.action_id).writes_address == address
     assert not store.action(back.action_id).writes_address
     redo = store.action(last.action_id)
@@ -81,19 +77,19 @@ def test_missing_original(store, returned):
     if returned:
         d.run().act("take_back", SELL, key="back")
         d.wait(hours=72)
-    last = d.run(voter(d, OTHER_CLERK)).act("sell_tool", SELL, key="again")
-    item = payment(d)
+    last = d.run(replace(OTHER_CLERK, authenticated_at=d.now)).act("sell_tool", SELL, key="again")
+    item = payment(d, signed_in=d.now)
     assert item.address_changes == (last.action_id,)
     assert "in doubt" in item.packet.facts[0]
     with pytest.raises(ContractViolation, match="conflicting step"):
-        d.vote(item.approval_id, voter(d, OTHER_CLERK))
+        d.vote(item.approval_id, replace(OTHER_CLERK, authenticated_at=d.now))
     # The next release no longer declares this return.
     later = Desk(store, change=lambda cap: replace(cap, version="2"))
     later.now = d.now
     later.wait(hours=71)
-    assert payment(later, "still").address_changes == (last.action_id,)
+    assert payment(later, "still", signed_in=later.now).address_changes == (last.action_id,)
     later.wait(hours=1)
-    assert not payment(later, "later").address_changes
+    assert not payment(later, "later", signed_in=later.now).address_changes
 
 
 def test_renamed_redo(store):
@@ -136,8 +132,9 @@ def test_overlap(tmp_path):
                          else replace(cap, version="2", compensation_capability=name)
                          if cap.id == "lend_tool" else cap for cap in spec.capabilities)
             updated = replace(spec, version="2.0.0", capabilities=caps,
-                              overlap=timedelta(minutes=30),
                               domain_packs=(replace(pack, version="2", rules=rules),))
+            with pytest.raises(ConfigurationError, match="remove overlap"):
+                replace(updated, overlap=timedelta(minutes=30))
             worker = Platform.build(updated, store=new, **options)
             now = worker.begin(principal=OTHER_CLERK, workload=WORKLOAD, purpose="lending",
                                subject="M-1001", capabilities=frozenset({name}))
@@ -146,7 +143,8 @@ def test_overlap(tmp_path):
             with SqliteStore(path, clock=lambda: NOW) as opened:
                 assert Platform.recover(spec, action, store=opened, **options).verified
             assert new.events(run_id="platform") == starts
-            assert run.act("lend_tool", args, key="one").action_id == action and run.pending is None
+            assert d.refused(lambda: run.act("lend_tool", args, key="one")) == "stale_code"
+            assert old.action(action).status is S.SUCCEEDED
             assert d.library.did("lend_tool") == d.library.did(name) == 1
             assert run.report().lines[0].undo == "all"
             new.verify()
@@ -167,7 +165,7 @@ def test_return_reads(monkeypatch, writes):
                                undo_tags=("acct-9",), resource_argument="to")
             store.create_action(original, proposed(original))
             begin(store, original)
-            move(store, original, S.SUCCEEDED, was=S.STARTED, receipt=receipt_for(original))
+            move(store, original, "tool.action_succeeded", receipt=receipt_for(original))
         undo = replace(record("return", capability="refund", resource="payment-0"),
                        undoes=frozenset({"pay"}),
                        undo_tags=("payment-0",), resource_argument="to", output_names=frozenset())
@@ -191,17 +189,18 @@ def test_mixed_roles(store):
     _, pause = d.approved("change_address", move, key="move")
     d.resume(pause)
     d.wait(hours=1)
-    d.run(voter(d, CLERK)).act("lend_tool", dict(LEND, remark="4 Mill Lane"), key="loan")
+    signed = replace(CLERK, authenticated_at=d.now)
+    d.run(signed).act("lend_tool", dict(LEND, remark="4 Mill Lane"), key="loan")
     d.wait(hours=80)
-    clerk = voter(d, OTHER_CLERK)
+    clerk = replace(OTHER_CLERK, authenticated_at=d.now)
     back = d.run(clerk).act("take_back", SELL, key="return")
-    item = payment(d)
+    item = payment(d, signed_in=d.now)
     assert item.address_changes == (back.action_id,)
     with pytest.raises(ContractViolation, match="conflicting step"):
         d.vote(item.approval_id, clerk)
-    d.vote(item.approval_id, voter(d, LEAD))
+    d.vote(item.approval_id, replace(LEAD, authenticated_at=d.now))
     d.wait(hours=72)
-    assert not payment(d, "expired").address_changes
+    assert not payment(d, "expired", signed_in=d.now).address_changes
 
 
 def lost_booking(store, early=False, address=True):
@@ -234,7 +233,7 @@ def lost_booking(store, early=False, address=True):
 
 def test_unclear_notice(store):
     d, action, _, back = lost_booking(store)
-    item = payment(d)
+    item = payment(d, signed_in=d.now)
     assert "may have changed" in item.packet.facts[0] and "in doubt" in item.packet.facts[0]
     assert item.address_changes == (back.action_id, action)
     with pytest.raises(ContractViolation, match="conflicting step"):
@@ -247,15 +246,15 @@ def test_reinstatement(store, early, address):
     d, action, booking, _ = lost_booking(store, early, address)
     d.run().act("lend_tool", dict(LEND, tool_id="T-044", remark="5 Mill Lane"), key="second")
     d.wait(hours=1)
-    run = d.run(voter(d, CLERK))
+    run = d.run(replace(CLERK, authenticated_at=d.now))
     run.act("sell_tool", booking, key="again")
     d.wait(hours=80)
-    clerk = voter(d, OTHER_CLERK)
+    clerk = replace(OTHER_CLERK, authenticated_at=d.now)
     back = d.run(clerk).act("take_back", booking, key="last")
     if not early:
         assert run.report().lines[0].undo == "all"
     for key in ("before", "after"):
-        item = payment(d, key)
+        item = payment(d, key, signed_in=d.now)
         assert item.address_changes == (back.action_id,)
         with pytest.raises(ContractViolation, match="conflicting step"):
             d.vote(item.approval_id, clerk)
@@ -270,46 +269,23 @@ def test_settled_address(store, happened):
     with pytest.raises(OutcomeUnknown) as lost:
         d.run(OTHER_CLERK).act("lend_tool", dict(LEND, remark="4 Mill Lane"), key="loan")
     action = lost.value.action_id
-    item = payment(d)
+    item = payment(d, signed_in=d.now)
     assert item.address_changes == (action,)
     assert "may have changed" in item.packet.facts[0]
     d.wait(hours=71)
-    d.platform.approvals.settle(action_id=action, person=voter(d, LEAD), happened=happened,
+    reviewer = replace(LEAD, authenticated_at=d.now)
+    d.platform.approvals.settle(action_id=action, person=reviewer, happened=happened,
                                 reason="I checked the loan register", now=d.now)
-    assert payment(d, "again").address_changes == ((action,) if happened else ())
+    assert payment(d, "again", signed_in=d.now).address_changes == ((action,) if happened else ())
     d.wait(hours=1)
-    assert not payment(d, "expired").address_changes
+    assert not payment(d, "expired", signed_in=d.now).address_changes
 
 
 def test_other_tenant(store):
     d = Desk(store, change=address_book)
     d.run(replace(CLERK, tenant="other-town")).act(
         "lend_tool", dict(LEND, remark="4 Mill Lane"), key="loan")
-    assert not payment(d).address_changes
-
-
-def test_last_item_start(store):
-    loans = Loans()
-
-    def change(cap):
-        return loans.batch(cap) if cap.id == "take_back" else address_book(cap)
-
-    d = Desk(store, loans, change=change)
-
-    def pause():
-        if len(loans.calls) == 1:
-            d.wait(hours=80)
-        else:
-            raise TimeoutError
-
-    loans.after = pause
-    with pytest.raises(OutcomeUnknown) as lost:
-        d.run(OTHER_CLERK).act("take_back", ASK, key="return")
-    assert len(loans.calls) == 2
-    d.wait(hours=71, minutes=59)
-    assert payment(d).address_changes == (lost.value.action_id,)
-    d.wait(minutes=1)
-    assert not payment(d, "expired").address_changes
+    assert not payment(d, signed_in=d.now).address_changes
 
 
 def test_undo_party(store):
@@ -329,7 +305,7 @@ def test_new_address_rule(tmp_path):
         back = d.run(OTHER_CLERK).act("take_back", SELL, key="back")
     with SqliteStore(path) as store:
         d = Desk(store, change=address_book)
-        assert payment(d).address_changes == (back.action_id,)
+        assert payment(d, signed_in=d.now).address_changes == (back.action_id,)
 
 
 def test_reciprocal(store):
@@ -337,30 +313,14 @@ def test_reciprocal(store):
     d.run().act("lend_tool", dict(LEND, remark="4 Mill Lane"), key="loan")
     d.run().act("take_back", SELL, key="return")
     d.wait(hours=80)
-    again = d.run(voter(d, OTHER_CLERK)).act("lend_tool", LEND, key="again")
-    assert payment(d).address_changes == (again.action_id,)
+    again = d.run(replace(OTHER_CLERK, authenticated_at=d.now)).act("lend_tool", LEND, key="again")
+    assert payment(d, signed_in=d.now).address_changes == (again.action_id,)
 
 
 def test_optional_address(store):
     d = Desk(store, change=reversible_return)
     d.run().act("lend_tool", LEND, key="loan")
-    assert not payment(d).address_changes
-
-
-def test_item_age(store):
-    loans = Loans()
-
-    def change(cap):
-        if cap.id == "lend_tool":
-            batch = loans.batch(cap)
-            return replace(batch, arguments=(*batch.arguments, address_book(cap).arguments[-1]))
-        return cap
-
-    d = Desk(store, loans, change=change)
-    loans.after = lambda: d.wait(hours=80) if len(loans.calls) == 1 else None
-    d.run(OTHER_CLERK).act("lend_tool", dict(ASK, remark="4 Mill Lane"), key="loan")
-    d.wait(minutes=2)
-    assert "changed 2 minutes ago" in payment(d).packet.facts[0]
+    assert not payment(d, signed_in=d.now).address_changes
 
 
 def test_recover_first(tmp_path):

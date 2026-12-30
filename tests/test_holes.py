@@ -69,8 +69,8 @@ def test_a_forgotten_key_would_be_noticed(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(
         TransactionGuard, "_scoped_key", lambda self, attempt: f"never the same {next(fresh)}"
     )
-    # A run remembers by itself what it waits for. Take that away too.
-    monkeypatch.setattr(AgentRun, "pending", property(lambda run: None, lambda run, value: None))
+    # Forget the pending action only after the guard has recorded the timeout.
+    monkeypatch.setattr(AgentRun, "_attempt", lambda self, asked, call: call())
     # An open payment also stops the retry, before review and again at the start.
     monkeypatch.setattr("causeway.stores._rules.check_payment", lambda *_: None)
     assert ATTACKS["retry_after_timeout"][1]().open
@@ -115,3 +115,52 @@ def test_a_missing_release_is_not_a_pass() -> None:
 
 def test_all_eleven_are_there() -> None:
     assert len(ATTACKS) == 11
+
+
+def test_missing_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.holes.v02 import Bank, redaction_ignored
+
+    pay = Bank.pay
+
+    def missing(bank: Bank) -> Any:
+        if any(r.id == "demand" for p in bank.platform.spec.domain_packs for r in p.rules):
+            return None
+        return pay(bank)
+
+    monkeypatch.setattr(Bank, "pay", missing)
+    assert not redaction_ignored().honest
+
+
+@pytest.mark.parametrize("field", ["amount", "to"])
+@pytest.mark.parametrize("fault", ["wrong", "offline"])
+def test_wrong_payment_refusal(monkeypatch: pytest.MonkeyPatch, field: str, fault: str) -> None:
+    from tools.holes.v02 import PAYMENT, amount_in_arguments_only
+
+    from causeway.errors import StoreUnavailable
+
+    act = AgentRun.act
+
+    def changed(run: AgentRun, name: str, args: Any, **kwargs: Any) -> Any:
+        if args[field] != PAYMENT[field]:
+            if fault == "offline":
+                raise StoreUnavailable("offline")
+            args = dict(PAYMENT, account="A-2")
+        return act(run, name, args, **kwargs)
+
+    monkeypatch.setattr(AgentRun, "act", changed)
+    finding = amount_in_arguments_only()
+    assert finding.open and finding.honest
+    assert "over 500 is refused" not in finding.detail
+
+
+def test_missing_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.holes.v02 import Platform, amount_in_arguments_only
+
+    from causeway.errors import StoreUnavailable
+
+    def offline(*args: Any, **kwargs: Any) -> None:
+        raise StoreUnavailable("offline")
+
+    monkeypatch.setattr(Platform, "why", offline)
+    result = amount_in_arguments_only()
+    assert result.open and result.honest

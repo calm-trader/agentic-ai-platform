@@ -170,7 +170,7 @@ def test_a_lost_close_keeps_the_wrong_record(store: Any) -> None:
     move = store.move_action
 
     def fail(*args: Any, **changes: Any) -> Any:
-        if changes["to"] is ActionStatus.UNVERIFIED:
+        if changes["events"][0].event_type == events.ACTION_UNVERIFIED:
             raise StoreUnavailable("lost write")
         return move(*args, **changes)
 
@@ -412,7 +412,9 @@ def test_empty_lookup_cannot_erase_a_reply(desk: Desk, answer: bool | None) -> N
     assert desk.refused(lambda: desk.waiting(key="another")) == "outcome_open"
     desk.library.confirms = True
     if answer is None:
-        assert desk.guard.reconcile(pause.action_id).verified
+        with pytest.raises(OutcomeUnknown, match="conflicting"):
+            desk.guard.reconcile(pause.action_id)
+        assert desk.store.action(pause.action_id).reason_code == "conflicting_reply"
     else:
         with pytest.raises(OutcomeUnknown):
             desk.guard.reconcile(pause.action_id)
@@ -425,7 +427,8 @@ def test_a_malformed_reply_is_still_a_reply(store: Any) -> None:
     desk = Desk(store, change=fields_only("lend_tool", broken))
     with pytest.raises(OutcomeUnknown) as lost:
         desk.run().act("lend_tool", LEND, key="loan")
-    with pytest.raises(OutcomeUnknown, match="found nothing"):
+    # The verifier says yes while the lookup says no.
+    with pytest.raises(OutcomeUnknown, match="conflicting replies"):
         desk.guard.reconcile(lost.value.action_id)
     assert desk.status(lost.value.action_id) is ActionStatus.UNVERIFIED
 

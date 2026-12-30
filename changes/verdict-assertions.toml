@@ -1,0 +1,43 @@
+never = "An inherited optimization level must never strip assertions from a proof."
+harm = "A release reviewer could count a known false claim as tested."
+strength = 1
+why_not_stronger = "The child starts without the setting that removes assertions."
+attacked = "Independent VERDICT reader. Killed the child through report publication and reversed plain and rewritten jobs. No serious finding."
+ways_in = "does not apply: local proof jobs dispatch no actions"
+same = "does not apply: the existing report reader matches cases"
+
+[honest]
+"rewritten assertions and complete parameters" = "tests/test_changes.py::test_rewritten_assertions"
+"ordinary attacks" = "tests/test_skills_checks.py::test_complete_attacks"
+
+[later]
+repeated = "tests/test_changes.py::test_plain_assertions"
+restarted = "tests/test_changes.py::test_rewritten_assertions"
+stopped_half_way = "tests/test_changes.py::test_interrupted_report"
+waits_for_a_person = "does not apply: a test process does not wait for an approval"
+two_releases = "tests/test_changes.py::test_small_proof"
+disposed = "tests/test_changes.py::test_a_proof_has_its_own_temporary_folder"
+
+[silence]
+missing = "tests/test_changes.py::test_interrupted_report"
+unknown = "tests/test_changes.py::test_unknown_outcome"
+part = "tests/test_skills_checks.py::test_partial_collection"
+
+[settings]
+left_out = "tests/test_changes.py::test_rewritten_assertions"
+cannot_work = "tests/test_changes.py::test_plain_assertions"
+
+[outside]
+real_form = "tests/test_changes.py::test_plain_assertions"
+odd_text = "tests/test_changes.py::test_failed_green"
+fewer_rights = "does not apply: same local process owner"
+large = "does not apply: no size limit changed"
+unsigned = "does not apply: the local child writes a private report"
+who_pays = "tests/test_changes.py::test_plain_assertions"
+
+[[guard]]
+file = "src/causeway/conformance/_results.py"
+line = 'env.pop("PYTHONOPTIMIZE", None)'
+without = "pass"
+red = ["tests/test_changes.py::test_plain_assertions"]
+green = ["tests/test_changes.py::test_rewritten_assertions"]

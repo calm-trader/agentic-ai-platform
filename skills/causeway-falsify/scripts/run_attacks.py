@@ -17,27 +17,28 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
-import sys
-import tempfile
-import xml.etree.ElementTree as ElementTree
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from _support import CannotCheck, Finding, conformance, finish, load_app, parser, release_id, run
+from _support import (
+    MINIMUM_ATTACKS,
+    CannotCheck,
+    Finding,
+    checked,
+    conformance,
+    finish,
+    load_app,
+    parser,
+    release_id,
+    run,
+)
 
+from causeway.conformance import assessment
 from causeway.sdk.app import AppSpec
 
-MINIMUM = 3
-"""Fewer attacks than this say more about the effort than about the app."""
-
 PARTS = ("Claim", "Refuted if", "Seen failing")
-
-ANSWERS = ("AssertionError", "assert ", "Failed: DID NOT RAISE", "causeway.errors.")
-"""How a failure starts when the app gave the wrong answer. A ``TypeError`` is the test's own
-mistake: it refutes nothing, and must not look as if it did."""
 
 
 @dataclass
@@ -45,6 +46,7 @@ class Attack:
     """One attack as written, and how it ended."""
 
     name: str
+    node: str
     where: str
     parts: dict[str, str]
     control: bool
@@ -67,8 +69,18 @@ def main() -> int:
     spec = load_app(args.app)
     attacks = read(args.attacks)
     findings = [*quality(attacks)]
-    execute(args.attacks, attacks)
-    findings += verdicts(attacks)
+    if not any(item.code == "DUPLICATE" for item in findings):
+        try:
+            answers = checked(Path.cwd(), [a.node for a in attacks], attacks=args.attacks)
+        except CannotCheck as exc:
+            findings.append(Finding(
+                "NOT-RUN", "attacks", str(exc), "Run the full test suite.", incomplete=True,
+            ))
+        else:
+            for attack in attacks:
+                answer = answers[attack.node]
+                attack.outcome = {True: "refuted", False: "survived", None: "not run"}[answer]
+            findings += verdicts(attacks)
     notes = [f"{a.outcome:10} {a.parts.get('Claim', a.name)}" for a in attacks if not a.control]
     if args.skip_conformance:
         findings.append(
@@ -76,15 +88,15 @@ def main() -> int:
                 "NOT-RUN",
                 "conformance",
                 "the suite was skipped",
-                "Run it before you claim anything.",
+                "Run it before you claim anything.", incomplete=True,
             )
         )
     else:
         findings += suite(spec, notes)
     data = [
-        {"claim": a.parts.get("Claim", ""), "test": a.name, "outcome": a.outcome}
+        {"claim": a.parts.get("Claim", ""), "test": a.name,
+         "outcome": a.outcome, "control": a.control}
         for a in attacks
-        if not a.control
     ]
     return finish(
         "Falsify", findings, as_json=args.json, notes=notes, data=data, release=release_id(spec)
@@ -96,15 +108,13 @@ def suite(spec: AppSpec, notes: list[str]) -> Iterator[Finding]:
     try:
         results = conformance(spec)
     except CannotCheck as exc:
-        yield Finding("NOT-RUN", "conformance", str(exc), "Not evidenced is not a pass.")
+        yield Finding(
+            "NOT-RUN", "conformance", str(exc), "Supply the missing evidence.", incomplete=True,
+        )
         return
-    counts = Counter(result["status"] for result in results)
-    notes.append(
-        f"conformance: {counts['pass'] + counts['fail']} attacked, {counts['pass']} passed, "
-        f"{counts['fail']} failed; {counts['not_applicable']} not attacked, they do not apply"
-    )
-    if not counts["pass"]:
-        yield Finding("NOT-RUN", "conformance", "no check passed", "It tested nothing here.")
+    counts = assessment.counts(assessment.check_states(results).values())
+    notes.append(f"conformance: {assessment.tried(counts)} attacked, {counts['pass']} passed, "
+                 f"{counts['fail']} failed; {counts['not_applicable']} do not apply")
     for result in results:
         if result["status"] == "fail":
             yield Finding(
@@ -127,11 +137,16 @@ def read(folder: Path) -> list[Attack]:
         except (SyntaxError, UnicodeDecodeError) as exc:
             raise CannotCheck(f"{file} cannot be read: {exc}") from exc
         for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
+                "test_"
+            ):
+                owner = next((c.name + "::" for c in ast.walk(tree)
+                              if isinstance(c, ast.ClassDef) and node in c.body), "")
                 text = " ".join((ast.get_docstring(node) or "").split())
                 found.append(
                     Attack(
                         name=node.name,
+                        node=f"{file.relative_to(folder).as_posix()}::{owner}{node.name}",
                         where=f"{file}:{node.lineno}",
                         parts=split(text),
                         control=text.startswith("Control:"),
@@ -150,11 +165,11 @@ def split(text: str) -> dict[str, str]:
 def quality(attacks: list[Attack]) -> Iterator[Finding]:
     """An attack that cannot fail proves nothing, so its form is checked first."""
     real = [attack for attack in attacks if not attack.control]
-    if len(real) < MINIMUM:
+    if len(real) < MINIMUM_ATTACKS:
         yield Finding(
             "TOO-FEW",
             "attacks",
-            f"{len(real)} attacks, at least {MINIMUM} are needed",
+            f"{len(real)} attacks, at least {MINIMUM_ATTACKS} are needed",
             "Take the next promise from the intake's must_never list.",
         )
     if len(real) == len(attacks):
@@ -188,49 +203,16 @@ def quality(attacks: list[Attack]) -> Iterator[Finding]:
             )
 
 
-def execute(folder: Path, attacks: list[Attack]) -> None:
-    """Run the tests in their own process and read the machine's report."""
-    with tempfile.TemporaryDirectory() as scratch:
-        report = Path(scratch) / "attacks.xml"
-        ran = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                str(folder),
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                f"--rootdir={folder}",
-                f"--junitxml={report}",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if not report.exists():
-            raise CannotCheck(f"pytest did not run: {(ran.stdout + ran.stderr)[-400:]}")
-        cases = list(ElementTree.parse(report).getroot().iter("testcase"))
-    for attack in attacks:
-        mine = [c for c in cases if str(c.get("name")).split("[")[0] == attack.name]
-        bad = [
-            child for case in mine for child in case if child.tag in ("failure", "error", "skipped")
-        ]
-        if mine and not bad:
-            attack.outcome = "survived"
-        elif any(
-            child.tag == "failure" and str(child.get("message")).startswith(ANSWERS)
-            for child in bad
-        ):
-            attack.outcome = "refuted"
-        # Anything else proves nothing either way, so it stays "not run".
-
-
 def verdicts(attacks: list[Attack]) -> Iterator[Finding]:
     """What the runs mean."""
     for attack in attacks:
         claim = attack.parts.get("Claim", attack.name)
-        if attack.control and attack.outcome != "survived":
+        if attack.outcome == "not run":
+            yield Finding(
+                "NOT-RUN", attack.where, f"{claim} (skipped or broken)",
+                "Check the fixture and run the complete test.", incomplete=True,
+            )
+        elif attack.control and attack.outcome != "survived":
             yield Finding(
                 "CONTROL-FAILED",
                 attack.where,
@@ -239,13 +221,6 @@ def verdicts(attacks: list[Attack]) -> Iterator[Finding]:
             )
         elif attack.outcome == "refuted":
             yield Finding("REFUTED", attack.where, claim, "Repair the app. Keep the attack.")
-        elif attack.outcome != "survived":
-            yield Finding(
-                "NOT-RUN",
-                attack.where,
-                f"{claim} (skipped or broken)",
-                "A test that did not run is not a claim that survived.",
-            )
 
 
 if __name__ == "__main__":

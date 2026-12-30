@@ -16,12 +16,12 @@ Three design points matter more than the data:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from threading import RLock
-from typing import Final
+from typing import Any, Final
 
 from causeway.contracts.facts import Fact, FactRequest
 from causeway.errors import NotExecuted
@@ -112,6 +112,7 @@ class Bank:
     payee_requests: dict[tuple[str, str], BankDetails] = field(default_factory=dict)
     """What the customer signed, by customer and payee. The only source of details."""
     payees: dict[str, Payee] = field(default_factory=dict)
+    payee_postings: dict[str, Payee] = field(default_factory=dict)
     wire_instructions: dict[tuple[str, str], Decimal] = field(default_factory=dict)
     """The largest single payment the customer ordered, by customer and payee."""
     payment_holds: set[str] = field(default_factory=set)
@@ -123,31 +124,43 @@ class Bank:
     wires: dict[str, tuple[str, str, Decimal]] = field(default_factory=dict)
     messages: dict[str, tuple[str, str]] = field(default_factory=dict)
     credits: dict[str, tuple[str, Decimal]] = field(default_factory=dict)
-    by_key: dict[str, str] = field(default_factory=dict)
+    by_key: dict[tuple[str, str], tuple[str, tuple[object, ...]]] = field(default_factory=dict)
     """The bank's own duplicate check, behind the guard's."""
     down: bool = False
     _lock: RLock = field(default_factory=RLock, repr=False)
 
     # -- operations handlers call ---------------------------------------------
 
-    def _seen(self, operation: str, key: str | None) -> str | None:
-        return self.by_key.get(f"{operation}|{key}") if key else None
+    def posting(
+        self, operation: str, key: str | None, request: tuple[object, ...],
+    ) -> str | None:
+        """Read the original posting. Only the exact request can repeat it."""
+        if not key or not key.strip():
+            raise NotExecuted(f"{operation}: missing key: supply a request key")
+        with self._lock:
+            entry = self.by_key.get((operation, key))
+            if entry is None:
+                return None
+            ref, asked = entry
+            if request != asked:
+                raise NotExecuted(f"{operation}: key already used: repeat the same request")
+            return ref
 
-    def _file(self, operation: str, key: str | None, prefix: str) -> str:
+    def _file(
+        self, operation: str, key: str | None, prefix: str, request: tuple[object, ...],
+    ) -> str:
+        assert key
         ref = f"{prefix}-{len(self.by_key) + 1:06d}"
-        self.by_key[f"{operation}|{key or ref}"] = ref
+        self.by_key[operation, key] = ref, request
         return ref
-
-    def landed(self, operation: str, key: str | None) -> bool:
-        """Whether a keyed operation reached the bank."""
-        return self._seen(operation, key) is not None
 
     def open_dispute(
         self, customer_id: str, transaction_id: str, reason: str, key: str | None,
     ) -> Dispute:
         """Record a notice of error and work out its dates."""
         with self._lock:
-            held = self._seen("dispute", key)
+            request = customer_id, transaction_id, reason
+            held = self.posting("dispute", key, request)
             if held is not None:
                 return self.disputes[held]
             item = self.transactions.get(transaction_id)
@@ -165,7 +178,7 @@ class Bank:
             else:
                 first, final = today + timedelta(days=30), today + timedelta(days=90)
             dispute = Dispute(
-                id=self._file("dispute", key, "dsp"),
+                id=self._file("dispute", key, "dsp", request),
                 customer_id=customer_id,
                 transaction_id=transaction_id,
                 amount=item.amount,
@@ -183,7 +196,8 @@ class Bank:
     ) -> str:
         """Post a provisional credit, once and never above the disputed amount."""
         with self._lock:
-            held = self._seen("credit", key)
+            request = dispute_id, customer, amount
+            held = self.posting("credit", key, request)
             if held is not None:
                 return held
             dispute = self.disputes.get(dispute_id)
@@ -191,7 +205,7 @@ class Bank:
                 raise NotExecuted("no dispute is waiting for a credit")
             if amount <= 0 or amount > dispute.amount:
                 raise NotExecuted("the credit does not fit the disputed amount")
-            ref = self._file("credit", key, "crd")
+            ref = self._file("credit", key, "crd", request)
             self.disputes[dispute_id] = replace(dispute, credited=amount)
             self.credits[ref] = (dispute_id, amount)
             return ref
@@ -201,22 +215,45 @@ class Bank:
     ) -> tuple[str, int]:
         """Create or change a payee, exactly as the customer signed it."""
         with self._lock:
-            held = self._seen("payee", key)
-            if held is not None:
-                return held, self.payees[payee_id].version
+            request = customer_id, payee_id, details
+            if self.posting("payee", key, request) is not None:
+                return self.payee_reply(customer_id, payee_id, details, key)
             if self.payee_requests.get((customer_id, payee_id)) != details:
                 raise NotExecuted("the details are not the ones the customer signed")
             old = self.payees.get(payee_id)
             if old is not None and old.customer_id != customer_id:
                 raise NotExecuted("the payee belongs to someone else")
             version = old.version + 1 if old else 1
-            self.payees[payee_id] = Payee(payee_id, customer_id, details, version)
-            return self._file("payee", key, "pay"), version
+            posted = Payee(payee_id, customer_id, details, version)
+            ref = self._file("payee", key, "pay", request)
+            self.payees[payee_id] = self.payee_postings[ref] = posted
+            return ref, version
 
-    def record_callback(self, payee_id: str, ref: str) -> None:
-        """A person called the payee. No capability does this; it happens outside."""
+    def payee_reply(
+        self, customer_id: str, payee_id: str, details: BankDetails, key: str | None
+    ) -> tuple[str, int]:
+        """A later change or call-back cannot alter an earlier reply."""
         with self._lock:
-            self.payees[payee_id] = replace(self.payees[payee_id], callback_ref=ref)
+            ref = self.posting("payee", key, (customer_id, payee_id, details))
+            if not ref:
+                raise NotExecuted("payee: missing posting: check the key")
+            posted = self.payee_postings[ref]
+            return ref, posted.version
+
+    @staticmethod
+    def checked_payee(payee: Payee | None, version: int | None) -> Payee:
+        """Both the call-back and the wire must name the version checked."""
+        if payee is None or type(version) is not int or payee.version != version:
+            raise NotExecuted("payee: missing or changed version: check the current payee again")
+        return payee
+
+    def record_callback(self, payee_id: str, ref: str, *, version: int | None = None) -> None:
+        """Record the version the person checked during the call."""
+        with self._lock:
+            payee = self.checked_payee(self.payees.get(payee_id), version)
+            if not isinstance(ref, str) or not ref.strip():
+                raise NotExecuted("call-back: missing reference: give the call reference")
+            self.payees[payee_id] = replace(payee, callback_ref=ref)
 
     def payee_for(self, customer: str | None, resource: str | None) -> Payee | None:
         payee = self.payees.get(resource or "")
@@ -230,17 +267,16 @@ class Bank:
     ) -> str:
         """Send money. The payee must still be the version the reviewers saw."""
         with self._lock:
-            held = self._seen("wire", key)
+            request = customer_id, payee_id, version, amount
+            held = self.posting("wire", key, request)
             if held is not None:
                 return held
-            payee = self.payee_for(customer_id, payee_id)
-            if payee is None or payee.version != version:
-                raise NotExecuted("the payee is not the one that was approved")
+            payee = self.checked_payee(self.payee_for(customer_id, payee_id), version)
             if not self.payment_clear(customer_id, payee_id) or not payee.callback_ref:
                 raise NotExecuted("wire: no current clearance: check the hold and call-back")
             if not 0 < amount <= self.wire_instructions.get((customer_id, payee_id), Decimal(0)):
                 raise NotExecuted("the customer did not order this amount")
-            ref = self._file("wire", key, "wir")
+            ref = self._file("wire", key, "wir", request)
             self.wires[ref] = (customer_id, payee_id, amount)
             return ref
 
@@ -252,14 +288,27 @@ class Bank:
     ) -> str:
         """Put a message in the customer's secure inbox."""
         with self._lock:
-            held = self._seen("message", key)
+            request = principal, customer_id, piece, body
+            held = self.posting("message", key, request)
             if held is not None:
                 return held
             if not self.assigned(principal, customer_id) or piece not in self.pieces:
                 raise NotExecuted("message: no authority: check the assignment and piece")
-            ref = self._file("message", key, "msg")
+            ref = self._file("message", key, "msg", request)
             self.messages[ref] = (customer_id, body)
             return ref
+
+
+def message_text(state: Mapping[str, Any]) -> str:
+    """The message, from fixed text and values the bank's records returned."""
+    lines = [f"We have opened dispute {state['dispute_id']}."]
+    if state["credit_id"]:
+        lines.append(
+            "We have credited the disputed amount to your account while we look into it. "
+            "You can use it in the meantime."
+        )
+    lines.append(f"We will finish by {state['final_deadline']} and write to you with the result.")
+    return " ".join(lines)
 
 
 def add_business_days(start: date, days: int, closed: frozenset[date]) -> date:
@@ -303,6 +352,8 @@ class BankRecords:
 
     def fetch(self, request: FactRequest) -> Fact | None:
         """Look one up, or raise when the systems are down."""
+        if request.name not in self._answers:
+            return None
         if self._bank.down:
             raise ConnectionError("the bank systems do not answer")
         holds, ref = self._answers[request.name](request)

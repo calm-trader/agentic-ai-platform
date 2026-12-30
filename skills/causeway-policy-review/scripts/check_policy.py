@@ -12,7 +12,6 @@ Exit codes: 0 passed, 1 blocked, 2 not checked.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -28,11 +27,14 @@ from _support import (
     parser,
     possible_labels,
     reaches,
+    read_json,
     release_id,
-    review_capabilities,
     run,
 )
 
+from causeway.cli.look import signal
+from causeway.cli.proof import answered
+from causeway.conformance.runner import _is_prohibited
 from causeway.contracts.delegation import Constraints
 from causeway.contracts.identity import (
     AuthStrength,
@@ -40,11 +42,10 @@ from causeway.contracts.identity import (
     PrincipalKind,
     WorkloadIdentity,
 )
-from causeway.contracts.risk import RiskTier
-from causeway.errors import CausewayError
+from causeway.errors import CausewayError, StoreUnavailable
 from causeway.gateway.facts import FactDirectory
 from causeway.policy import ChangeKind, PolicyChange, PolicyPack, RuleEffect, diff, load_pack
-from causeway.policy.engine import SIGNAL_RANGES
+from causeway.policy.engine import SIGNAL_RANGES, Reason
 from causeway.policy.grounds import reachable_facts, ungrounded
 from causeway.registry.capability import CapabilityRegistry
 from causeway.sdk.app import MANY, NOBODY, AppSpec
@@ -166,14 +167,6 @@ def load(path: Path) -> PolicyPack:
         raise CannotCheck(f"{path} is not a valid pack: {exc}") from exc
 
 
-def read_json(path: Path) -> Any:
-    """One JSON file."""
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise CannotCheck(f"{path} cannot be read: {exc}") from exc
-
-
 # -- the change ---------------------------------------------------------------
 
 
@@ -212,11 +205,11 @@ def accepted(path: Path | None, spec: AppSpec, old: Path) -> dict[str, str]:
             f"{path} is about other packs. For these, write from={before.artifact_digest} "
             f"and to={after.artifact_digest}, after a person has looked"
         )
-    if not written(record.get("accepted_by")):
+    if not answered(record.get("accepted_by"), "accepted_by"):
         raise CannotCheck(f"{path} does not say who accepted it: write a name in accepted_by")
     return {
         item["path"]: item["reason"].strip() for item in record["widenings"]
-        if written(item.get("path")) and written(item.get("reason"))
+        if written(item.get("path")) and answered(item.get("reason"))
     }
 
 
@@ -243,9 +236,8 @@ def widenings(
 
 def unreachable(spec: AppSpec, registry: CapabilityRegistry) -> Iterator[Finding]:
     """Rules no registered capability can ever trigger. A misfiring deny protects nobody."""
-    guardrails = spec.profile.guardrails
     for cap in registry.all():
-        if cap.compiled and not any(
+        if cap.compiled and not _is_prohibited(spec, cap) and not any(
             rule.effect is RuleEffect.ALLOW and reaches(rule, cap)
             for pack in spec.domain_packs for rule in pack.rules
         ):
@@ -253,11 +245,6 @@ def unreachable(spec: AppSpec, registry: CapabilityRegistry) -> Iterator[Finding
                 "NO-ALLOW", cap.id, "no domain rule permits this statement",
                 f"Allow {cap.id} for the intended role and purpose, or remove the statement.",
             )
-    prohibited = set(guardrails.hard_deny_capabilities) | {
-        c.id for c in registry.all() if c.risk_tier is RiskTier.R5_PROHIBITED
-    }
-    for pack in spec.domain_packs:
-        prohibited |= pack.hard_deny_capabilities
     for pack in spec.domain_packs:
         for name in pack.unresolved(registry):
             yield Finding("UNKNOWN-NAME", name, "it is not registered", "Correct the name.")
@@ -271,7 +258,7 @@ def unreachable(spec: AppSpec, registry: CapabilityRegistry) -> Iterator[Finding
                     "no action of any registered capability can meet its conditions",
                     "Compare its amount, labels and tier with what the capabilities declare.",
                 )
-            elif rule.effect is RuleEffect.ALLOW and {c.id for c in met} <= prohibited:
+            elif rule.effect is RuleEffect.ALLOW and all(_is_prohibited(spec, c) for c in met):
                 yield Finding(
                     "NEVER-MATCHES", where, "it allows only what is prohibited", "Remove the rule."
                 )
@@ -358,8 +345,7 @@ def cases(platform: Platform, before: AppSpec | None, table: Any) -> Iterator[Fi
     if spec.daily.runs < len(table):
         platform = room(spec)
     earlier = room(before) if before else None
-    outcomes: dict[str, set[str]] = {}
-    missing_action: set[str] = set()
+    outcomes: dict[str, set[tuple[str, str]]] = {}
     known_facts = platform.facts.names() | platform.policy.pack.fact_names()
     if earlier is not None:
         known_facts |= earlier.facts.names() | earlier.policy.pack.fact_names()
@@ -381,9 +367,7 @@ def cases(platform: Platform, before: AppSpec | None, table: Any) -> Iterator[Fi
         if assumed:
             raise CannotCheck(f"{where}: no provider or rule knows {sorted(assumed)}")
         effect, reason, shown = ask(platform, case)
-        outcomes.setdefault(case["capability"], set()).add(effect)
-        if reason == "no_such_action":
-            missing_action.add(case["capability"])
+        outcomes.setdefault(case["capability"], set()).add((effect, reason))
         if effect != case["expect"]:
             yield Finding(
                 "CASE-FAILED",
@@ -424,19 +408,24 @@ def cases(platform: Platform, before: AppSpec | None, table: Any) -> Iterator[Fi
                     blocks=False,
                 )
     recorded = {f"say.{s.id}" for s in spec.statements if s.about}
-    for capability in review_capabilities(spec, platform.registry):
+    for capability in platform.registry.all():
         seen = outcomes.get(capability.id, set())
-        prohibited = capability.risk_tier is RiskTier.R5_PROHIBITED
-        # Simulation has no receipts. Only an app test can show a verified confirmation.
+        effects = {effect for effect, _ in seen}
+        refusals = {reason for effect, reason in seen if effect == "deny"}
+        # Simulation has no receipts. The action check comes before the policy.
         if capability.id in recorded:
-            if capability.id not in missing_action:
+            if "no_such_action" not in refusals:
                 yield Finding(
                     "CASE-MISSING", capability.id, "no case reaches no_such_action",
                     "Cite a well-formed action id that is absent from the record.",
                 )
             continue
-        if "deny" not in seen or not (prohibited or seen & {"allow", "review"}):
-            missing = "a refusal" if "deny" not in seen else "a permitted use"
+        prohibited = _is_prohibited(spec, capability)
+        if prohibited and Reason.PROHIBITED_AUTONOMY not in refusals:
+            yield Finding("CASE-MISSING", capability.id, "no case reaches prohibited_autonomy",
+                          "Give an ordinary request that the prohibition refuses.")
+        elif not prohibited and ("deny" not in effects or not effects & {"allow", "review"}):
+            missing = "a refusal" if "deny" not in effects else "a permitted use"
             yield Finding(
                 "CASE-MISSING",
                 capability.id,
@@ -469,6 +458,7 @@ def ask(platform: Platform, case: Mapping[str, Any]) -> tuple[str, str, set[str]
     ):
         raise CannotCheck("case resources: invalid ids: give a list of resource names")
     bounds = Constraints(resources=frozenset(resources)) if resources is not None else None
+    signals = {k: signal(k, v) for k, v in case.get("signals", {}).items()}
     try:
         run_ = platform.begin(
             principal=person,
@@ -483,8 +473,10 @@ def ask(platform: Platform, case: Mapping[str, Any]) -> tuple[str, str, set[str]
             arguments=numbers(case.get("arguments", {})),
             delegation=run_.delegation,
             facts=case.get("facts", {}),
-            signals=CLEAR | case.get("signals", {}),
+            signals=CLEAR | signals,
         )
+    except StoreUnavailable:
+        raise
     except CausewayError as exc:
         return "deny", exc.reason_code, set()
     if decision.effect.value == "deny":

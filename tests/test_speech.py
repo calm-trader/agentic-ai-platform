@@ -27,12 +27,13 @@ from causeway.errors import (
     PolicyDenied,
 )
 from causeway.gateway.model_gateway import ModelReply
-from causeway.knowledge import Chunk, MemoryScope
+from causeway.knowledge import Chunk
 from causeway.lint.source import lint_paths
 from causeway.policy.pack import Rule, RuleEffect
 from causeway.profiles import load_profile
 from causeway.registry.capability import (
     INSIDE,
+    RETURN_OF,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
@@ -58,7 +59,6 @@ from guard_kit import (
     ToolLibrary,
 )
 from test_begin_required import small_app
-from test_memory_plane import memory_pack
 
 FIXED = Statement("hours", "1", "desk", "Hours", "lending", "Open Monday.")
 PAID = replace(FIXED, id="paid", about="refund_deposit", text="Refunded {amount} {currency}.")
@@ -69,12 +69,16 @@ REFUND_AND_SAY = frozenset({"refund_deposit", "say.paid"})
 
 
 def office(*words: Statement, review: bool = False, quote: bool = False,
-           change: Any = lambda c: c, store: Any = None, notes: bool = False,
-           fee: bool = False, require: tuple[Rule, ...] = (),
+           change: Any = lambda c: c, store: Any = None,
+           fee: bool = False, require: tuple[Rule, ...] = (), days: int | None = None,
            library: ToolLibrary | None = None) -> Desk:
     desk = Desk(MemoryStore(), library or ToolLibrary(), change=change)
     desk.store = store if store is not None else MemoryStore()
     spec = desk.platform.spec
+    if days is not None:
+        spec = replace(spec, profile=replace(spec.profile, retention=tuple(
+            replace(rule, days=days) for rule in spec.profile.retention
+        )))
     names = frozenset("say." + s.id for s in words)
     if quote:
         names |= {"say.quote"}
@@ -88,9 +92,8 @@ def office(*words: Statement, review: bool = False, quote: bool = False,
         rules.append(Rule("read-it", RuleEffect.REQUIRE, capabilities=names,
                           obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL})))
     pack = replace(spec.domain_packs[0], rules=tuple(rules))
-    packs = (pack, memory_pack()) if notes else (pack,)
     desk.platform = Platform.build(
-        replace(spec, domain_packs=packs, statements=words,
+        replace(spec, domain_packs=(pack,), statements=words, custody_role=None,
                 roles=frozenset({"clerk", "lead", "limited"}) if require else frozenset()),
         store=desk.store,
         clock=lambda: desk.now, judge=desk.judge, signer=desk.platform.signer,
@@ -186,7 +189,7 @@ def test_resolved_again_after_a_wait(store: Any) -> None:
     packet = desk.store.approval(pause.value.approval_id)[0].packet
     assert packet.preview == {"text": "Tools out: 2."}
     desk.wait(minutes=5, seconds=1)
-    desk.vote(pause.value.approval_id)
+    desk.vote(pause.value.approval_id, signed_in=desk.now)
     assert desk.refused(lambda: run.say("count", action=action)) == "stale_source"
     assert desk.refused(lambda: desk.resume(pause.value)) == "stale_source"
 
@@ -264,7 +267,9 @@ def test_an_open_slot_cannot_launder_a_protected_token() -> None:
 
     def open_email(cap: Any) -> Any:
         if cap.id == "read_member":
-            return replace(cap, outputs=(OutputSpec("email", OPEN),))
+            member, menu = cap.arguments
+            return replace(cap, arguments=(member, replace(menu, choices=("email",))),
+                           outputs=(OutputSpec("email", OPEN),))
         return cap
 
     contact = replace(COUNT, text="Contact {email}", slots={"email": r"[a-z]+@[a-z.]+"})
@@ -333,19 +338,16 @@ def test_approval_shows_the_words(store: Any, explicit: bool) -> None:
 
 
 def test_signed_subject(store: Any) -> None:
-    desk = office(FIXED, PAID, quote=True, notes=True, store=store)
+    desk = office(FIXED, PAID, quote=True, store=store)
     page = Chunk("a", "Terms.", "guide", "1", "desk", DataClass.PUBLIC,
                  NOW, tenant=CLERK.tenant, reviewed_until=NOW.date())
     desk.platform.retrieval.ingest(page)
-    run = desk.run(capabilities=frozenset({"say.hours", "say.quote", "memory.keep"}))
+    run = desk.run(capabilities=frozenset({"say.hours", "say.quote"}))
     for said in (run.say("hours"), run.quote(page.citation())):
         assert store.action(said.action_id).intent.subject == READ["member_id"]
-    with pytest.raises(ApprovalRequired) as pause:
-        run.remember("time", "morning", scope=MemoryScope.USER_PREFERENCE)
-    assert store.action(pause.value.action_id).intent.subject == READ["member_id"]
     nobody = desk.run(capabilities=frozenset({"say.paid"}), subject=NOBODY)
     with pytest.raises(PolicyDenied, match="begin with subject=") as refused:
-        nobody.say("paid", action=pause.value.action_id)
+        nobody.say("paid", action=said.action_id)
     assert refused.value.reason_code == "subject_missing"
 
 
@@ -386,6 +388,27 @@ def test_slot_content(store: Any, value: str) -> None:
     run = desk.run(capabilities=READ_AND_COUNT)
     action = run.act("read_member", READ)
     assert desk.refused(lambda: run.say("count", action=action.action_id)) == "value_wrong_form"
+
+
+@pytest.mark.parametrize("subject", ["M-1001", "M-01001"])
+def test_delivery_retry(store: Any, subject: str) -> None:
+    from guard_kit import nothing_ran
+
+    sent = []
+
+    def deliver(intent: Any, grant: Any, text: str) -> CapabilityResult:
+        sent.append(text)
+        if len(sent) == 1:
+            raise nothing_ran()
+        return CapabilityResult(external_ref="sent")
+
+    desk = office(replace(FIXED, deliver=deliver), store=store)
+    first = desk.run(capabilities=frozenset({"say.hours"}), subject="M-1001")
+    with pytest.raises(NotExecuted):
+        first.say("hours", key="hours")
+    later = desk.run(capabilities=frozenset({"say.hours"}), subject=subject)
+    assert later.say("hours", key="hours").text == FIXED.text
+    assert first.report().lines[0].retried == (subject == "M-1001")
 
 
 def test_delivery_crash(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -472,34 +495,6 @@ def test_same_action(store: Any) -> None:
     assert sent == ["Refunded 40 EUR."]
 
 
-def test_keep_after_forget(store: Any) -> None:
-    desk = office(store=store, notes=True)
-    run = desk.run(capabilities=frozenset({"memory.keep", "memory.forget"}))
-    reviewer = replace(LEAD, roles=frozenset({"platform-approver"}))
-    scope = MemoryScope.USER_PREFERENCE
-
-    def keep() -> Any:
-        return run.remember("time", "morning", scope=scope)
-
-    def approve(call: Any) -> Any:
-        with pytest.raises(ApprovalRequired) as review:
-            call()
-        desk.vote(review.value.approval_id, who=reviewer)
-        return call()
-
-    first = approve(keep)
-    assert keep() == first
-    args = {"scope": scope.value, "owner": run.principal.id, "key": "time"}
-    gone = approve(lambda: run.act("memory.forget", args, key="remove"))
-    assert store.action(gone.action_id).intent.subject == READ["member_id"]
-    assert run.recall("time", scope=scope) is None
-    second = approve(keep)
-    assert second.action_id != first.action_id
-    assert run.recall("time", scope=scope) == second
-    assert keep() == second
-    assert len(store.actions()) == 3
-
-
 class TicketDesk:
     def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
         return ModelReply("You can claim a refund after your flight.", 5, 10, served_by=model_id)
@@ -527,14 +522,20 @@ def airline(*, allow_reply: bool = False) -> AgentRun:
     pack = replace(spec.domain_packs[0], rules=(allow,))
     spec = replace(spec, name="airline", domain_packs=(pack,), capabilities=tuple(caps),
                    tenants=frozenset({CLERK.tenant}), statements=(replace(FIXED, domain="orders"),))
-    platform = Platform.build(spec, clock=lambda: NOW)
+    from causeway.registry.models import ModelKind
+    from causeway.sdk.platform import offline_catalog
+
+    catalog = offline_catalog(spec)
+    catalog.register(replace(catalog.all()[0], id="writer", kind=ModelKind.SYSTEM_TWO,
+                             serves=frozenset({"writer"})))
+    platform = Platform.build(spec, clock=lambda: NOW, catalog=catalog)
     return platform.begin(principal=CLERK, workload=WORKLOAD, purpose="customer_service",
                           subject=NOBODY, capabilities=frozenset(names))
 
 
 def test_no_refund_rule() -> None:
     run = airline()
-    reply = run.complete(run.platform.models.judge_model_id, TicketDesk(), [])
+    reply = run.complete("writer", TicketDesk(), [])
     with pytest.raises(CapabilityNotRegistered, match=r"say\.refund.*not registered"):
         run.say("refund")
     with pytest.raises(PolicyDenied) as denied:
@@ -545,7 +546,7 @@ def test_no_refund_rule() -> None:
 
 def test_free_text_waits() -> None:
     run = airline(allow_reply=True)
-    reply = run.complete(run.platform.models.judge_model_id, TicketDesk(), [])
+    reply = run.complete("writer", TicketDesk(), [])
     with pytest.raises(ApprovalRequired) as pause:
         run.act("reply", {"channel": "portal", "message": reply.text}, key="claim")
     item = run.platform.approvals.look(pause.value.approval_id, reader=LEAD, reason="review")
@@ -556,7 +557,7 @@ def test_free_text_waits() -> None:
 
 def test_print_is_reported(capsys: pytest.CaptureFixture[str]) -> None:
     run = airline()
-    reply = run.complete(run.platform.models.judge_model_id, TicketDesk(), [])
+    reply = run.complete("writer", TicketDesk(), [])
     print(reply.text)
     assert capsys.readouterr().out.strip() == reply.text
     source = Path(__file__)
@@ -598,20 +599,6 @@ def test_private_name(store: Any) -> None:
         said = run.say("count", action=read.action_id)
         assert said.text == "Hello Wilhelmina Ostrander."
         assert "Wilhelmina" not in said.for_agent and "Ostrander" not in said.for_agent
-
-
-def test_lost_memory_answer(store: Any) -> None:
-    desk = office(store=store, notes=True)
-    caps = frozenset({"memory.keep"})
-    run = desk.run(capabilities=caps)
-    scope = MemoryScope.USER_PREFERENCE
-    with pytest.raises(ApprovalRequired) as review:
-        run.remember("time", "morning", scope=scope)
-    desk.vote(review.value.approval_id, who=replace(LEAD, roles=frozenset({"platform-approver"})))
-    desk.resume(review.value)  # The caller never got this answer.
-    again = desk.run(capabilities=caps)
-    kept = again.remember("time", "morning", scope=scope)
-    assert kept.action_id == review.value.action_id and len(store.actions()) == 1
 
 
 @pytest.mark.parametrize("fixed", [True, False])
@@ -699,20 +686,6 @@ def test_refusal_words(store: Any) -> None:
     assert desk.refused(lambda: desk.resume(pause)) == "approval_denied"
     run = desk.run(capabilities=frozenset({"say.paid"}))
     assert run.say("paid", action=pause.action_id).text == "No refund for M-1001."
-
-
-def test_partial_counts(store: Any) -> None:
-    from guard_kit import fields_only, raising
-    from test_guard_items import ASK, Loans
-
-    loans = Loans()
-    loans.after = lambda: setattr(loans, "before", raising(NotExecuted()))
-    words = replace(FIXED, about="lend_tool", when=When.PART_DONE,
-                    text="Lent {items_done} of {items}.")
-    desk = office(words, store=store, library=loans, change=fields_only("lend_tool", loans.batch))
-    run = desk.run(capabilities=frozenset({"lend_tool", "say.hours"}))
-    receipt = run.act("lend_tool", ASK, key="tools")
-    assert run.say("hours", action=receipt.action_id).text == "Lent 1 of 3."
 
 
 def test_five_minutes(store: Any) -> None:
@@ -1079,35 +1052,10 @@ def test_bounded_confirmation() -> None:
     assert run.say("paid", action=receipt.action_id).text == "Refunded 40 EUR."
 
 
-@pytest.mark.parametrize("field", ["resource", "amount", "currency", "items", "items_done"])
+@pytest.mark.parametrize("field", ["resource", "amount", "currency"])
 def test_visit_reference(field: str) -> None:
     with pytest.raises(ConfigurationError, match=f"{field}.*bind"):
         office(replace(COUNT, text="{" + field + "}", slots={}))
-
-
-@pytest.mark.parametrize("when", [When.WAITING, When.UNKNOWN, When.NOT_DONE])
-def test_unknown_slots(when: When) -> None:
-    from guard_kit import fields_only
-    from test_guard_items import Loans
-
-    with pytest.raises(ConfigurationError, match=r"tools_out.*When.DONE"):
-        office(replace(COUNT, when=when))
-    loans = Loans()
-    words = replace(FIXED, about="lend_tool", text="{items_done}", when=when)
-    with pytest.raises(ConfigurationError, match=r"items_done.*When.DONE"):
-        office(words, library=loans, change=fields_only("lend_tool", loans.batch))
-
-
-def test_queued_count() -> None:
-    from guard_kit import fields_only
-    from test_guard_items import ASK, Loans
-
-    loans = Loans()
-    words = replace(FIXED, about="lend_tool", when=When.WAITING, text="{items} awaiting approval.")
-    desk = office(words, library=loans, change=fields_only("lend_tool", loans.unchecked))
-    _, pause = desk.waiting("lend_tool", ASK)
-    run = desk.run(capabilities=frozenset({"say.hours"}))
-    assert run.say("hours", action=pause.action_id).text == "3 awaiting approval."
 
 
 def test_while_waiting() -> None:
@@ -1394,19 +1342,23 @@ def test_five_of_fifty_come_back(store: Any) -> None:
     def change(cap: Capability) -> Capability:
         if cap.id == refund.id:
             return replace(cap, irreversible=False, compensation_capability="take_back")
-        return replace(refund, id="take_back") if cap.id == "take_back" else cap
+        if cap.id == "take_back":
+            return replace(refund, id=cap.id, arguments=(*refund.arguments, RETURN_OF))
+        return cap
 
     desk = office(PAID, store=store, change=change)
     run = desk.run(capabilities=REFUND_AND_SAY)
     for amount in ("30", "20"):
         args = dict(REFUND, amount=amount)
         desk.approved(run=run, arguments=args, key=amount)
-        run.act("refund_deposit", args, key=amount)
-    desk.resume(desk.approved("take_back", dict(REFUND, amount="5"), key="back")[1])
+        paid = run.act("refund_deposit", args, key=amount)
+        if amount == "30":
+            first = paid.action_id
+    back = dict(REFUND, amount="5", return_of=first)
+    desk.resume(desk.approved("take_back", back, key="back")[1])
     report = run.report()
-    assert report.text().count("Done, later undone in part") == 2 and not report.all_done
-    assert all(not line.undone for line in report.lines)
-    assert "across matching payments" in report.text()
+    assert report.text().count("Done, later undone in part") == 1 and not report.all_done
+    assert [line.undo for line in report.lines] == ["part", "none"]
     refused_undo(desk, run, "paid", report.lines[0].action_id, "undone in part")
 
 
@@ -1467,8 +1419,7 @@ def test_ended_run_slot_advice(store: Any) -> None:
     assert "wil@example.org" in other.say("count", action=fresh.action_id).text
 
 
-def bookings(store: Any, value: Any, *, reference: bool = False, lost: bool = False,
-             many: bool = False) -> Desk:
+def bookings(store: Any, value: Any, *, reference: bool = False, lost: bool = False) -> Desk:
     from causeway.registry import OPEN, OutputSpec
 
     def book(intent: Any, grant: Any) -> CapabilityResult:
@@ -1483,13 +1434,11 @@ def bookings(store: Any, value: Any, *, reference: bool = False, lost: bool = Fa
             return replace(cap, handler=book, reconciler=lambda *_: True,
                            outputs=() if reference else (OutputSpec("booking_id", OPEN),))
         if cap.id == "take_back":
-            kind = ArgumentType.STRING_LIST if many else ArgumentType.STRING
-            booking = ArgumentSpec("booking_id", kind, "Booking", pattern=r"[A-Za-z0-9-]{1,6}",
-                                   resolves="member_in_good_standing" if many else None)
-            binding = {"items" if many else "resource": booking.name}
+            booking = ArgumentSpec("booking_id", ArgumentType.STRING, "Booking",
+                                   pattern=r"[A-Za-z0-9-]{1,6}")
             return replace(cap, arguments=(cap.arguments[0], booking),
-                           bindings=ArgumentBindings(subject="member_id", **binding),
-                           max_items=3 if many else None, outputs=())
+                           bindings=ArgumentBindings(subject="member_id", resource=booking.name),
+                           outputs=())
         return cap
 
     return office(LENT, change=change, store=store)
@@ -1517,9 +1466,8 @@ def test_booking_id_as_digits(store: Any, reference: bool, value: int) -> None:
 
 
 @pytest.mark.parametrize("person", [False, True])
-@pytest.mark.parametrize("many", [False, True])
-def test_cancel_after_a_lost_booking_reply(store: Any, person: bool, many: bool) -> None:
-    desk = bookings(store, "B-1", lost=True, many=many)
+def test_cancel_after_a_lost_booking_reply(store: Any, person: bool) -> None:
+    desk = bookings(store, "B-1", lost=True)
     run = desk.run(capabilities=EVERYTHING | {"say.lent"})
     known = run.act("lend_tool", dict(LEND, tool_id="T-043"), key="known")
     with pytest.raises(OutcomeUnknown) as lost:
@@ -1529,18 +1477,10 @@ def test_cancel_after_a_lost_booking_reply(store: Any, person: bool, many: bool)
         desk.platform.approvals.settle(action_id=action, person=LEAD, happened=True,
                                         reason="Checked the visit calendar", now=desk.now)
     assert desk.guard.reconcile(action).verified
-    desk.run().act("take_back", dict(READ, booking_id=["B-3"] if many else "B-3"), key="cancel")
+    desk.run().act("take_back", dict(READ, booking_id="B-3"), key="cancel")
     assert [line.undo for line in run.report().lines] == ["none", "unclear"]
     assert run.say("lent", action=known.action_id).text == LENT.text
     refused_undo(desk, run, "lent", action, "may mean this one")
-
-
-def test_cancel_by_a_list_of_booking_ids(store: Any) -> None:
-    desk = bookings(store, 4711, many=True)
-    run = desk.run()
-    run.act("lend_tool", LEND, key="book")
-    desk.run().act("take_back", dict(READ, booking_id=["42", "4711"]), key="cancel")
-    assert run.report().lines[0].undone
 
 
 def test_missing_booking_id_cannot_be_supplied_by_the_slot(store: Any) -> None:
@@ -1554,61 +1494,6 @@ def test_missing_booking_id_cannot_be_supplied_by_the_slot(store: Any) -> None:
     records = [_redact.action(store.action(r.action_id), action_digest=r.action_digest)
                for r in (made, undo)]
     assert undo_states(records)[made.action_id] == "unclear"
-
-
-@pytest.mark.parametrize("answer", [None, False, True, "not delivered"])
-def test_only_verified_loans_can_be_counted(store: Any, answer: bool | str | None) -> None:
-    from causeway.adapters.tools import resume
-    from causeway.evidence import reconstruct
-    from guard_kit import fields_only
-    from test_guard_items import ASK, IDS, Loans
-
-    loans = Loans()
-
-    def lose_second() -> None:
-        if len(loans.calls) == 2:
-            raise TimeoutError
-
-    if answer in (False, "not delivered"):
-        loans.before = lose_second
-    else:
-        loans.after = lose_second
-    words = replace(LENT, when=When.PART_DONE, text="Lent {items_done} of {items}.")
-    desk = office(words, store=store, library=loans, change=fields_only("lend_tool", loans.batch))
-    run = desk.run(capabilities=EVERYTHING | {"say.lent"})
-    action = dispatch(run, "lend_tool", ASK, "tools")["action_id"]
-    desk.platform.approvals.settle(
-        action_id=action, person=LEAD, happened=answer != "not delivered",
-        reason="Checked the shelf list", now=desk.now,
-    )
-    if isinstance(answer, bool):
-        loans.confirms = answer
-        assert desk.guard.reconcile(action).verified is answer
-        assert loans.checked[-1].item == IDS[1]
-    report = run.report()
-    reply = dispatch(run, "lend_tool", ASK, "tools")
-    assert resume(run, action) == reply
-    replay = reconstruct(store, run.run_id).actions[action]
-    count = 2 if answer is True else 1
-    if answer is False or answer is None:
-        assert desk.refused(lambda: run.say("lent", action=action)) == "wrong_outcome"
-        assert report.lines[0].outcome is When.UNKNOWN
-        assert reply["code"] == "outcome_unknown" and reply["status"] == "unknown"
-        reason = "check said no" if answer is False else "check has not answered"
-        assert reason in report.text() and reason in reply["next"]
-        assert "Do not repeat" in reply["next"]
-        assert replay["verified"] is reply["verified"] is answer
-    else:
-        assert run.say("lent", action=action).text == f"Lent {count} of 3."
-        assert report.lines[0].outcome is When.PART_DONE
-        assert reply["status"] == "part_done"
-    assert f"{count} of 3 landed" in report.text()
-    assert store.action(action).receipt.items_done == replay["items_done"] == reply["items_done"]
-    assert reply["items_done"] == count and len(loans.calls) == 2
-    if answer is None:
-        assert desk.guard.reconcile(action).verified
-        assert run.say("lent", action=action).text == "Lent 2 of 3."
-        assert len(loans.calls) == 2
 
 
 @pytest.mark.parametrize("delivery", [False, True])
@@ -1768,33 +1653,38 @@ def test_not_done_after_retry(store: Any, retry: str) -> None:
     assert desk.status(pause.action_id) is ActionStatus.STALE
     assert run.say("paid", action=pause.action_id).text == words.text
 
+    if retry == "changed":
+        changed = dict(REFUND, amount="25")
+        with pytest.raises(PolicyDenied, match="request differs"):
+            run.act("refund_deposit", changed, key="k-1")
+        assert not desk.queue() and not desk.library.landed
+        assert run.say("paid", action=pause.action_id, key="still").text == words.text
     key = "k-1" if retry in {"paid", "changed"} else "again"
-    args = dict(REFUND, amount="25") if retry == "changed" else REFUND
-    _, second = desk.waiting(arguments=args, key=key)
+    _, second = desk.waiting(key=key)
     if retry == "denied":
-        desk.vote(second.approval_id, outcome=DecisionOutcome.DENIED)
+        desk.vote(second.approval_id, outcome=DecisionOutcome.DENIED, signed_in=desk.now)
         assert desk.refused(lambda: desk.resume(second)) == "approval_denied"
         assert run.say("paid", action=pause.action_id, key="still").text == words.text
         assert "Asked again" not in first.report().text()
         return
     if retry == "lost":
-        desk.vote(second.approval_id)
+        desk.vote(second.approval_id, signed_in=desk.now)
         desk.library.after = raising(TimeoutError())
         with pytest.raises(OutcomeUnknown):
             desk.resume(second)
     elif retry == "at_start":
         begin = store.begin_action
-        desk.vote(second.approval_id, outcome=DecisionOutcome.DENIED)
+        desk.vote(second.approval_id, outcome=DecisionOutcome.DENIED, signed_in=desk.now)
         assert desk.refused(lambda: desk.resume(second)) == "approval_denied"
 
         def ask_again(action_id: str, **asked: Any) -> Any:
             store.begin_action = begin
-            desk.resume(desk.approved(key="last")[1])
+            desk.resume(desk.approved(key="last", signed_in=desk.now)[1])
             return begin(action_id, **asked)
 
         store.begin_action = ask_again
     elif retry != "waiting":
-        desk.vote(second.approval_id)
+        desk.vote(second.approval_id, signed_in=desk.now)
         assert desk.resume(second).verified
     with pytest.raises(PolicyDenied) as refused:
         run.say("paid", action=pause.action_id, key="later")
@@ -1828,7 +1718,7 @@ def test_retry_invalidates_a_delivered_refusal() -> None:
     desk.wait(hours=30)
     run = desk.run(capabilities=REFUND_AND_SAY)
     assert run.say("paid", action=pause.action_id).text == words.text
-    desk.resume(desk.approved()[1])
+    desk.resume(desk.approved(signed_in=desk.now)[1])
     assert desk.refused(lambda: run.say("paid", action=pause.action_id)) == "wrong_outcome"
 
 
@@ -1841,7 +1731,7 @@ def test_not_done_after_a_retry_under_a_new_name(store: Any) -> None:
     desk.wait(hours=30)
     later = rename(desk, refund_deposit="repay")
     assert later.say("paid", action=pause.action_id).text == words.text
-    _, again = desk.approved("repay", run=later, key="again")
+    _, again = desk.approved("repay", run=later, key="again", signed_in=desk.now)
     desk.resume(again)
     run = desk.run(capabilities=desk.platform.registry.ids())
     assert desk.refused(
@@ -1866,18 +1756,25 @@ def test_words_read_only_related_actions(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(codec, "loads", counted)
 
     def measure(size: int) -> list[int]:
-        desk = office(words, refused)
+        store = MemoryStore()
+        owner = office(words, refused, store=store)
+        run = owner.run()
+        for n in range(size):
+            caller = owner.envelope(run, "refund_deposit")
+            tag = f"{n:064x}"
+            item = replace(record(run.run_id, tenant=CLERK.tenant, subject=f"M-{3000+n}",
+                                  capability="refund_deposit", resource=f"other-{n}"),
+                           delegation=caller, subject_tag=tag, touches=frozenset({Touches.MONEY}),
+                           lookup_required=True)
+            store.create_action(item, [replace(proposed(item)[0], subject_ref=tag)])
+            begin(store, item, event=replace(started(item), subject_ref=tag),
+                  grant_expires_at=caller.body.expires_at)
+        with pytest.warns(RuntimeWarning, match=f"{size} open action"):
+            desk = office(words, refused, store=store)
         first, pause = desk.waiting()
         desk.wait(hours=30)
         run = desk.run(capabilities=desk.platform.registry.ids())
         loan = run.act("lend_tool", LEND, key="mine")
-        for n in range(size):
-            tag = f"{n:064x}"
-            item = replace(record(tenant=CLERK.tenant, subject=f"M-{3000+n}",
-                                  capability="refund_deposit", resource=f"other-{n}"),
-                           subject_tag=tag, touches=frozenset({Touches.MONEY}))
-            desk.store.create_action(item, [replace(proposed(item)[0], subject_ref=tag)])
-            begin(desk.store, item, event=replace(started(item), subject_ref=tag))
         before = reads
         run.say("lent", action=loan.action_id)
         after_loan = reads
@@ -1885,8 +1782,120 @@ def test_words_read_only_related_actions(monkeypatch: pytest.MonkeyPatch) -> Non
         after_retry = reads
         assert run.report().all_done and not first.report().lines[0].retried
         after_report = reads
-        desk.resume(desk.approved(key="another")[1])
+        desk.resume(desk.approved(key="another", signed_in=desk.now)[1])
         return [after_loan - before, after_retry - after_loan, after_report - after_retry,
                 reads - after_report]
 
     assert measure(10) == measure(1000)
+
+
+def test_outcome_at_start(store: Any) -> None:
+    sent: list[str] = []
+
+    def send(intent: Any, grant: Any, text: str) -> CapabilityResult:
+        sent.append(text)
+        return CapabilityResult(external_ref="sent")
+
+    desk = office(replace(PAID, when=When.WAITING, text="Waiting.", deliver=send), store=store)
+    _, pause = desk.waiting()
+    run = desk.run(capabilities=REFUND_AND_SAY)
+    begin = store.begin_action
+
+    def finish(*args: Any, **kwargs: Any) -> Any:
+        store.begin_action = begin
+        desk.vote(pause.approval_id)
+        assert desk.resume(pause).verified
+        return begin(*args, **kwargs)
+
+    store.begin_action = finish
+    with pytest.raises(PolicyDenied) as stopped:
+        run.say("paid", action=pause.action_id)
+    assert desk.why(stopped.value.action_id) == "wrong_outcome"
+    assert not sent
+    assert [event.action_id for event in desk.events("tool.action_started")] == [pause.action_id]
+
+
+def test_read_age_at_start(store: Any) -> None:
+    desk = office(COUNT, store=store)
+    run = desk.run(capabilities=READ_AND_COUNT)
+    read = run.act("read_member", READ)
+    desk.wait(minutes=5)
+    begin = store.begin_action
+
+    def delay(*args: Any, **kwargs: Any) -> Any:
+        desk.wait(microseconds=1)
+        return begin(*args, **kwargs)
+
+    store.begin_action = delay
+    assert desk.refused(lambda: run.say("count", action=read.action_id)) == "stale_source"
+    assert [event.action_id for event in desk.events("tool.action_started")] == [read.action_id]
+
+
+def test_review_at_start(store: Any) -> None:
+    desk = office(quote=True, store=store)
+    desk.now = NOW.replace(hour=23, minute=59, second=59)
+    person = replace(CLERK, authenticated_at=desk.now)
+    run = desk.run(person, capabilities=frozenset({"say.quote"}), subject=NOBODY)
+    page = Chunk("a", "Terms as written.", "guide", "1", "desk", DataClass.PUBLIC,
+                 NOW, tenant=CLERK.tenant, reviewed_until=NOW.date())
+    desk.platform.retrieval.ingest(page)
+    begin = store.begin_action
+
+    def midnight(*args: Any, **kwargs: Any) -> Any:
+        desk.wait(seconds=1)
+        return begin(*args, **kwargs)
+
+    store.begin_action = midnight
+    assert desk.refused(lambda: run.quote(page.citation())) == "source_not_reviewed"
+    assert not desk.events("tool.action_started")
+
+
+def test_missing_premise(store: Any) -> None:
+    desk = office(COUNT, store=store)
+    run = desk.run(capabilities=READ_AND_COUNT)
+    read = run.act("read_member", READ)
+    begin = store.begin_action
+
+    def omit(*args: Any, **kwargs: Any) -> Any:
+        kwargs["conditions"] = replace(kwargs["conditions"], premise=None)
+        return begin(*args, **kwargs)
+
+    store.begin_action = omit
+    assert desk.refused(lambda: run.say("count", action=read.action_id)) == "stale_source"
+
+
+@pytest.mark.parametrize("slot", ["items", "items_done"])
+def test_removed_count(slot):
+    words = replace(FIXED, about="lend_tool", text="{" + slot + "}")
+    with pytest.raises(ConfigurationError) as error:
+        office(words)
+    assert str(error.value) == (
+        "statement slot: list counts were removed: cite one request and use {resource} "
+        "for its record"
+    )
+
+
+def test_removed_when():
+    with pytest.raises(ConfigurationError, match=r"use When\.DONE for each completed request"):
+        replace(FIXED, when="part_done")
+
+
+@pytest.mark.parametrize("name", ["items", "items_done"])
+def test_named_output(name):
+    from causeway.registry import OPEN, OutputSpec
+
+    def change(cap):
+        if cap.id != COUNT.about:
+            return cap
+        original = cap.handler
+
+        def read(intent, grant):
+            return replace(original(intent, grant), output={name: "2"})
+
+        return replace(cap, handler=read, outputs=(*cap.outputs, OutputSpec(name, OPEN)))
+
+    words = replace(COUNT, slots={name: r"\d+"}, text="{" + name + "}")
+    desk = office(words, change=change)
+    run = desk.run(capabilities=READ_AND_COUNT)
+    action = run.act("read_member", READ)
+    assert run.say("count", action=action.action_id).text == "2"

@@ -1,10 +1,7 @@
 """Identifiers and nonces.
 
-Every run, action, delegation and evidence record carries a sortable,
-prefixed identifier. The prefix makes identifiers self-describing in logs and
-forensic exports ("act_..." is an action, "run_..." is a run), and the
-time-ordered prefix means a lexical sort of identifiers is a chronological
-sort, which matters when reconstructing a run from scattered evidence.
+Within each prefix, identifiers group by millisecond. Random letters break
+ties. Use the evidence sequence for event order, including across prefixes.
 
 Identifiers are *not* secrets and are not authority. Possession of an action
 identifier grants nothing; authority lives in the signed delegation envelope.
@@ -18,6 +15,7 @@ from typing import Final
 
 _ALPHABET: Final = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32, no I/L/O/U
 _RANDOM_CHARS: Final = 16
+ACTION_PATTERN: Final = r"act_[0-9A-HJKMNP-TV-Z]{26}"
 
 
 def _encode(number: int, width: int) -> str:
@@ -29,7 +27,7 @@ def _encode(number: int, width: int) -> str:
 
 
 def new_id(prefix: str) -> str:
-    """Mint a time-sortable identifier with the given prefix."""
+    """Mint a millisecond-stamped identifier with the given prefix."""
     timestamp = _encode(time.time_ns() // 1_000_000, 10)
     randomness = "".join(secrets.choice(_ALPHABET) for _ in range(_RANDOM_CHARS))
     return f"{prefix}_{timestamp}{randomness}"

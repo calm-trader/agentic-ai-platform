@@ -1,0 +1,48 @@
+never = "Deleting the details must never make a delivery confirmed by a person look verified."
+harm = "An operator could send a second payment or treat a missing check as a success."
+strength = 3
+why_not_stronger = "The final verification answer can arrive after settlement."
+attacked = "not yet"
+settings = "does not apply: the retention policy and verification settings are unchanged"
+
+[honest]
+"verification answers before disposal" = "tests/test_settled_disposal.py::test_answer_first"
+
+[ways_in]
+act = "tests/test_settled_disposal.py::test_closed"
+workflow = "does not apply: reconstruction reads the same event stream for every caller"
+adapters = "tests/test_verdict_q2.py::test_replayed"
+other_run = "tests/test_settled_disposal.py::test_late"
+undo = "tests/test_undo.py::test_independent_returns"
+person = "tests/test_verdict_q2.py::test_erased"
+
+[later]
+repeated = "tests/test_verdict_q2.py::test_erased"
+restarted = "tests/test_settled_disposal.py::test_reopen"
+stopped_half_way = "tests/test_delivery_decision.py::test_reopen"
+waits_for_a_person = "tests/test_settled_disposal.py::test_unsettled"
+two_releases = "does not apply: unpublished form 11 only"
+disposed = "tests/test_settled_disposal.py::test_closed"
+
+[silence]
+missing = "tests/test_settled_disposal.py::test_closed"
+unknown = "tests/test_settled_disposal.py::test_unsettled"
+part = "tests/test_settled_disposal.py::test_failed_check"
+
+[same]
+"which disposed checks lack a verdict" = "causeway.life.action:warning"
+
+[outside]
+real_form = "tests/test_settled_disposal.py::test_closed"
+odd_text = "does not apply: delivery and verification use booleans or None"
+fewer_rights = "does not apply: the replay uses open events after the details are gone"
+large = "does not apply: one settlement and the last reply decide this outcome"
+unsigned = "tests/test_store_telling.py::test_a_success_cannot_be_written_down_by_itself"
+who_pays = "tests/test_delivery_decision.py::test_history"
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "{k: warning(s) for k, s in states.items() if s.erased}"
+without = "{}"
+red = ["tests/test_settled_disposal.py::test_closed"]
+green = ["tests/test_settled_disposal.py::test_answer_first"]

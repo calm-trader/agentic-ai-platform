@@ -75,6 +75,6 @@ def test_each_test_named_in_a_claim_exists() -> None:
     assert {
         ("test_speech.py", "test_no_argument_holds_words"),
         ("test_report.py", "test_report_equals_record"),
-        ("test_memory_plane.py", "test_no_public_method_writes_a_lasting_note"),
+        ("test_memory_plane.py", "test_retired_scope"),
         ("test_true_numbers.py", "test_an_application_cannot_record_a_platform_event"),
     } <= tests

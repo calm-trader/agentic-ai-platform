@@ -1,0 +1,107 @@
+never = "A model call or page read must not start on authority or a model that has ceased to cover it."
+harm = "A provider or reader could receive private text after permission has ended."
+strength = 3
+why_not_stronger = "Only the locked write knows if another worker stopped the caller or withdrew the page."
+attacked = "Independent reviewer found a stale sibling mark, a missing signed subject and a reader day race. See test_sibling_read, test_read_midnight and the guard RunContext."
+# Active catalogue fixtures now name their role. A writer can no longer borrow
+# the judge. Direct SDK tests use signed contexts and recorded principal scope.
+# The removed events read in the owner race is replaced with a competing begin.
+# The withdrawal and recall races now target selection and read admission.
+
+[honest]
+"live reader" = "tests/test_core_start.py::test_live_reader"
+"current judge" = "tests/test_core_start.py::test_live_model"
+
+[ways_in]
+act = "tests/test_core_start.py::test_live_model"
+workflow = "tests/test_core_start.py::test_expired_model"
+adapters = "does not apply: adapters cannot choose a provider and use the same guard judge"
+other_run = "tests/test_core_start.py::test_withdrawn_read"
+undo = "does not apply: undo uses the same guard judge"
+person = "tests/test_core_start.py::test_model_stop"
+
+[later]
+repeated = "tests/test_core_start.py::test_expired_model"
+restarted = "tests/test_core_start.py::test_withdrawn_read"
+stopped_half_way = "tests/test_core_start.py::test_model_stop"
+waits_for_a_person = "tests/test_core_start.py::test_retired_reader"
+two_releases = "tests/test_core_start.py::test_retired_reader"
+disposed = "does not apply: admissions never reconstruct deleted records"
+
+[silence]
+missing = "tests/test_model_gateway.py::test_missing_serves"
+unknown = "tests/test_model_gateway.py::test_partial_charge"
+part = "tests/test_core_start.py::test_withdrawn_read"
+
+[same]
+"may the reader inform this decision" = "causeway.registry.models:ModelCard.informs"
+
+[settings]
+left_out = "tests/test_model_gateway.py::test_missing_serves"
+cannot_work = "tests/test_model_gateway.py::test_wrong_card_role"
+
+[outside]
+real_form = "tests/test_core_start.py::test_ordinary_reservation"
+odd_text = "does not apply: model terms and UTC days do not interpret message text"
+fewer_rights = "tests/test_core_start.py::test_retired_reader"
+large = "does not apply: each reservation considers one call"
+unsigned = "tests/test_core_start.py::test_expired_model"
+who_pays = "tests/test_core_start.py::test_model_stop"
+
+[[guard]]
+file = "src/causeway/registry/models.py"
+line = "if not card.retired and card.kind is None:"
+without = "if False:"
+red = ["tests/test_model_gateway.py::test_missing_role"]
+green = ["tests/test_core_start.py::test_live_model"]
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = "if self._release is not None and (run.caller is None or run.release != self._release):"
+without = "if False:"
+red = ["tests/test_core_start.py::test_direct_call"]
+green = ["tests/test_core_start.py::test_live_model"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if model.day != now.astimezone(UTC).date():"
+without = "if False:"
+red = ["tests/test_core_start.py::test_locked_day"]
+green = ["tests/test_core_start.py::test_live_model"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if expires_at is not None and now >= expires_at:"
+without = "if False:"
+red = ["tests/test_core_start.py::test_late_note"]
+green = ["tests/test_core_start.py::test_live_reader"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if not earlier <= model.cleared or not labels <= model.cleared or ("
+without = "if not labels <= model.cleared or ("
+red = ["tests/test_core_start.py::test_sibling_read"]
+green = ["tests/test_core_start.py::test_live_model"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if reader_day is not None and now.date() != reader_day:"
+without = "if False:"
+red = ["tests/test_core_start.py::test_read_midnight"]
+green = ["tests/test_core_start.py::test_live_reader"]
+
+# A quotation reads a single immutable reviewed edition including its date.
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = "and page.reviewed_until >= now.astimezone(UTC).date()"
+without = "and True"
+red = ["tests/test_retrieval_gateway.py::test_review_covers_one_public_source_for_this_tenant_and_purpose"]
+green = ["tests/test_speech.py::test_quote_scope"]
+
+# Tool output and a saved receipt can outlive the reader's terms.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if not self._models.agent_available():"
+without = "if False:"
+red = ["tests/test_core_start.py::test_reader_terms"]
+green = ["tests/test_guard_steps.py::test_a_read_marks_the_run_before_it_returns"]

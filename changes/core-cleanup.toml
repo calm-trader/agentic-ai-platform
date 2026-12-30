@@ -1,0 +1,55 @@
+never = "An interrupted start must not lose its evidence, and declaration and release checks must not disagree across entry points."
+harm = "An operator could retry work with no known result or deploy an app under a mistaken exception."
+strength = 3
+why_not_stronger = "Declarations stop at construction, but an interrupted start can only be recorded after admission."
+attacked = "not yet"
+outside = "does not apply: internal store transitions, Python declarations and the existing local proof format only"
+
+[honest]
+"an ordinary action binding" = "tests/test_interface.py::test_single_binding"
+"a justified exception" = "tests/test_conformance_proof.py::test_supported_condition"
+
+[ways_in]
+act = "tests/test_guard_stuck.py::test_a_write_that_fails_after_the_effect_is_heard_of"
+workflow = "tests/test_memory_plane.py::test_retired_declaration"
+adapters = "does not apply: tools use ordinary unknown capability handling"
+other_run = "tests/test_guard_stuck.py::test_what_may_run_in_another_process_is_left_alone"
+undo = "does not apply: no separate undo transition or declaration"
+person = "tests/test_guard_stuck.py::test_one_stuck_action_is_marked_and_the_others_run_on"
+
+[later]
+repeated = "tests/test_guard_stuck.py::test_only_a_stuck_action_can_be_marked_and_by_somebody"
+restarted = "tests/test_guard_stuck.py::test_once_the_other_process_is_gone_no_time_has_to_pass"
+stopped_half_way = "tests/test_guard_stuck.py::test_an_action_without_an_end_is_named"
+waits_for_a_person = "tests/test_guard_stuck.py::test_one_stuck_action_is_marked_and_the_others_run_on"
+two_releases = "tests/test_package1.py::test_overlap_bounds"
+disposed = "does not apply: no change to stored fields or their lifetime"
+
+[silence]
+missing = "tests/test_conformance_proof.py::test_missing_condition"
+unknown = "tests/test_guard_stuck.py::test_one_stuck_action_is_marked_and_the_others_run_on"
+part = "tests/test_cli_gate.py::test_the_first_line_says_what_the_verdict_does_not_cover"
+
+[same]
+"which declarations have been retired" = "causeway.errors:check_removed"
+"which started action lost its answer" = "causeway.gateway.transaction_guard:TransactionGuard._interrupted"
+"which policy waivers count" = "causeway.sdk.release:waivers"
+"which controls do not apply" = "causeway.conformance.assessment:exceptions_for"
+
+[settings]
+left_out = "tests/test_interface.py::test_single_binding"
+cannot_work = ["tests/test_interface.py::test_removed_binding", "tests/test_interface.py::test_removed_limit", "tests/test_memory_plane.py::test_retired_declaration"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "events=[event, *self._uncertain(record, fields)],"
+without = "events=[*self._uncertain(record, fields)],"
+red = ["tests/test_guard_stuck.py::test_one_stuck_action_is_marked_and_the_others_run_on"]
+green = ["tests/test_guard_stuck.py::test_an_action_that_runs_in_this_process_is_left_alone"]
+
+[[guard]]
+file = "src/causeway/errors.py"
+line = "if isinstance(name, str) and (kind, name) in _REMOVED:"
+without = "if False:"
+red = ["tests/test_memory_plane.py::test_retired_declaration", "tests/test_speech.py::test_removed_when"]
+green = ["tests/test_interface.py::test_single_binding"]

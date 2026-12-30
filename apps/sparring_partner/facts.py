@@ -35,7 +35,12 @@ class ValidationRegister:
             if request.resource not in self._desk.proposals:
                 return None
             return answer(request, holds=True, source="proposal register", ref=request.resource)
-        record = self._desk.validations.get(request.resource or "")
+        if request.name != VALIDATION_STANDS or request.resource is None:
+            return None
+        if request.parent_resource is None:
+            record = self._desk.validation_for(request.resource)
+        else:
+            record = self._desk.validation_for(request.parent_resource, request.resource)
         if record is None:
             return None
         return answer(request, holds=True, source="validation register", ref=record)
@@ -58,6 +63,8 @@ class CaseSystem:
 
     def fetch(self, request: FactRequest) -> Fact | None:
         """Look the case up. No such case means no answer, and policy then refuses."""
+        if request.name != CASE_IS_YOURS:
+            return None
         case = self._desk.cases.get(request.resource or "")
         if case is None:
             return None

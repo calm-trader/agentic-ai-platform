@@ -3,7 +3,9 @@
 For managers and engineers. **Who decides whether an AI agent can move money or send records?**
 Your team sets the rules. Causeway is a Python framework that checks requests
 you route through it. Its guard can refuse, wait for a reviewer or let your code act.
-It has never run in production.
+
+This early version of Causeway is for trials and pilots with invented
+data and is not ready for production. It has never run in production.
 
 An agent asks for a refund. The [sample shop](src/causeway/templates/general/policy.json)
 requires an open return window and another person’s approval.
@@ -127,9 +129,9 @@ the project judges that its controls would have stopped
 Run `causeway failures --app apps.patient_access.app:build` to see which checks
 apply to the clinic.
 
-The repository collects <!-- fact:tests.count -->7,298<!-- /fact --> tests.
+The repository collects <!-- fact:tests.count -->10,109<!-- /fact --> tests.
 The [conformance catalogue](docs/reference/checks.md) lists
-<!-- fact:checks.count -->69<!-- /fact --> checks. Applicability depends on the app.
+<!-- fact:checks.count -->68<!-- /fact --> checks. Applicability depends on the app.
 The core has <!-- fact:dependencies.count -->no<!-- /fact --> required dependencies
 outside the Python standard library.
 

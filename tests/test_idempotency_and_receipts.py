@@ -58,6 +58,7 @@ def test_a_receipt_points_at_its_evidence(desk: Desk) -> None:
         events.ACTION_PROPOSED,
         events.POLICY_EVALUATED,
         events.ACTION_STARTED,
+        events.ACTION_OBSERVED,
         events.ACTION_SUCCEEDED,
     ]
     desk.store.verify()

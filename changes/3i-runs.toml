@@ -1,0 +1,81 @@
+never = "An app cannot supply a run end, a new call cannot scan every old call, and a waiting part cannot fail a step."
+harm = "An officer could lose a pending question or see work reported as finished."
+strength = 3
+why_not_stronger = "The pending question and stored revision are known only when the step runs."
+attacked = "not yet"
+
+[honest]
+"normal wait" = "tests/test_3i.py::test_parts"
+"ordinary call" = "tests/test_c1.py::test_measured"
+
+[ways_in]
+act = "tests/test_3i.py::test_window"
+workflow = "tests/test_3i.py::test_parts"
+adapters = "does not apply: adapters cannot write a checkpoint"
+other_run = "tests/test_3i.py::test_plain_end"
+undo = "does not apply: no new undo path"
+person = "tests/test_3i.py::test_window"
+
+[later]
+repeated = "tests/test_3i.py::test_call_reads"
+restarted = "tests/test_3i.py::test_parts"
+stopped_half_way = "tests/test_core2.py::test_lost_checkpoint_event"
+waits_for_a_person = "tests/test_3i.py::test_parts"
+two_releases = "tests/test_core_start.py::test_reader_release"
+disposed = "tests/test_store_disposal.py::test_a_disposed_item_can_no_longer_be_decided"
+
+[silence]
+missing = "tests/test_3i.py::test_app_data"
+unknown = "tests/test_c1.py::test_outage"
+part = "tests/test_3i.py::test_parts"
+
+[same]
+"which checkpoint" = "causeway.life.run:checkpoint"
+"which call" = "causeway.stores._sql:SqlStore._account_call"
+
+[settings]
+left_out = "tests/test_3i.py::test_parts"
+cannot_work = "tests/test_3i.py::test_bad_window"
+
+[outside]
+real_form = "tests/test_3i.py::test_app_data"
+odd_text = "tests/test_3i.py::test_app_data"
+fewer_rights = "tests/test_3i.py::test_window"
+large = "tests/test_3i.py::test_call_reads"
+unsigned = "tests/test_3i.py::test_plain_end"
+who_pays = "tests/test_3i.py::test_call_reads"
+
+[[guard]]
+file = "src/causeway/life/run.py"
+line = 'if "status" in facts or (event and "status" in event.payload):'
+without = "if False:"
+red = ["tests/test_3i.py::test_plain_end"]
+green = ["tests/test_3i.py::test_app_data"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "ON events (run_id, json_extract(payload, '$.call_id'), sequence)"
+without = "ON events (run_id, sequence)"
+red = ["tests/test_3i.py::test_call_reads"]
+green = ["tests/test_c1.py::test_measured"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = 'if part and step._paused and "approval_id" in step.pending:'
+without = "if False:"
+red = ["tests/test_3i.py::test_parts"]
+green = ["tests/test_3i.py::test_window"]
+
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "value + requirement.window"
+without = "value + timedelta(hours=4)"
+red = ["tests/test_3i.py::test_window"]
+green = ["tests/test_3i.py::test_parts"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "    def marks_since("
+without = "    save_run = None\n\n    def marks_since("
+red = ["tests/test_3i.py::test_app_data"]
+green = ["tests/test_3i.py::test_plain_end"]

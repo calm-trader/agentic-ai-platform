@@ -1,0 +1,157 @@
+# CASES sparring. M12, M14, M15, M22–M24 and W07.
+# test_a_validation_number_from_the_proposal_is_not_proof used to send a wrong
+# number for two votes. Now require refusal before votes. Keep the last check
+# with a change at the desk lock. Missing and withdrawn references now fail in
+# reference lookup, before the old policy failure in test_a_model_with_no_validation_never_reaches_the_committee
+# validation_withdrawn_while_waiting.
+never = "The example must not lose a finding, take a standard for evidence in the proposal, promote on a different validation."
+harm = "Reviewers could miss a fault, waste two votes or lose a finding."
+strength = 3
+why_not_stronger = "The proposal and the current validation arrive at run time."
+attacked = "CASES independent reviewer found malformed claims could reach the review. Checked claim shape at intake. Final static review found no serious issue."
+
+[honest]
+"An ordinary review" = "tests/test_app_sparring_partner.py::test_scene"
+"A validated promotion" = "tests/test_app_sparring_partner.py::test_scene"
+
+[ways_in]
+act = "tests/test_app_sparring_partner.py::test_all_finding_codes"
+workflow = "tests/test_app_sparring_partner.py::test_unsupported_claim"
+adapters = "tests/test_app_examples.py::test_sample_adapters"
+other_run = "tests/test_app_sparring_partner.py::test_only_the_person_who_opened_a_case_closes_it"
+undo = "tests/test_app_sparring_partner.py::test_only_the_person_who_opened_a_case_closes_it"
+person = "tests/test_app_sparring_partner.py::test_reviewer_roles"
+
+[later]
+repeated = "tests/test_app_sparring_partner.py::test_a_notice_that_timed_out_is_not_sent_again"
+restarted = "tests/test_app_sparring_partner.py::test_a_session_survives_a_restart"
+stopped_half_way = "tests/test_app_sparring_partner.py::test_scene"
+waits_for_a_person = "tests/test_app_sparring_partner.py::test_validation_at_write"
+two_releases = "does not apply: the desk is an in-process fixture with no release history"
+disposed = "tests/test_app_sparring_partner.py::test_only_the_person_who_opened_a_case_closes_it"
+
+[silence]
+missing = "tests/test_app_sparring_partner.py::test_a_model_with_no_validation_never_reaches_the_committee"
+unknown = "tests/test_app_sparring_partner.py::test_unknown_question"
+part = "tests/test_app_sparring_partner.py::test_combined_findings"
+
+[same]
+"Which validation covers the model" = "apps.sparring_partner.records:ReviewDesk.validation_for"
+"What the suite and board review" = "apps.sparring_partner.workflow:_case_file"
+
+[settings]
+left_out = "tests/test_app_sparring_partner.py::test_seat_count"
+cannot_work = "tests/test_app_sparring_partner.py::test_reviewer_roles"
+
+[outside]
+real_form = "tests/test_app_sparring_partner.py::test_all_finding_codes"
+odd_text = "tests/test_app_sparring_partner.py::test_whole_proposal"
+fewer_rights = "tests/test_app_sparring_partner.py::test_an_engineer_cannot_promote"
+large = "does not apply: the desk files one case at a time"
+unsigned = "tests/test_app_sparring_partner.py::test_standards_are_separate"
+who_pays = "tests/test_app_sparring_partner.py::test_a_validation_number_from_the_proposal_is_not_proof"
+
+[[guard]]
+file = "apps/sparring_partner/capabilities.py"
+line = 'unsupported:[\w.-]{1,96}'
+without = 'unsupported_[\w.-]{1,96}'
+red = ["tests/test_app_sparring_partner.py::test_all_finding_codes", "tests/test_app_sparring_partner.py::test_unsupported_claim"]
+green = ["tests/test_app_sparring_partner.py::test_plain_finding"]
+
+[[guard]]
+file = "apps/sparring_partner/workflow.py"
+line = 'state["falsification"]["refuted"] + state["board"]["findings"]'
+without = 'state["falsification"]["refuted"] or state["board"]["findings"]'
+red = ["tests/test_app_sparring_partner.py::test_combined_findings"]
+green = ["tests/test_app_sparring_partner.py::test_unsupported_claim"]
+
+[[guard]]
+file = "apps/sparring_partner/workflow.py"
+line = '{"untrusted_proposal": state["proposal"]}'
+without = '{"untrusted_proposal": state["proposal"]["summary"]}'
+red = ["tests/test_app_sparring_partner.py::test_whole_proposal"]
+green = ["tests/test_app_sparring_partner.py::test_scene[hostile_proposal]"]
+
+[[guard]]
+file = "apps/sparring_partner/workflow.py"
+line = 'return {"proposal": state["proposal"]}'
+without = 'return {"proposal": state["proposal"], "standards": state["standards"]}'
+red = ["tests/test_app_sparring_partner.py::test_standards_are_separate"]
+green = ["tests/test_app_sparring_partner.py::test_scene[strong_proposal]"]
+
+[[guard]]
+file = "apps/sparring_partner/capabilities.py"
+line = "resolves=VALIDATION_STANDS,"
+without = "resolves=None,"
+red = ["tests/test_app_sparring_partner.py::test_a_validation_number_from_the_proposal_is_not_proof"]
+green = ["tests/test_app_sparring_partner.py::test_scene[promotion_with_two_people]"]
+
+[[guard]]
+file = "apps/sparring_partner/records.py"
+line = "if reference is not None and reference != record:"
+without = "if False:"
+red = ["tests/test_app_sparring_partner.py::test_a_validation_number_from_the_proposal_is_not_proof", "tests/test_app_sparring_partner.py::test_validation_at_write"]
+green = ["tests/test_app_sparring_partner.py::test_scene[promotion_with_two_people]"]
+
+[[guard]]
+file = "apps/sparring_partner/policy.json"
+line = '''"close_model_review_case"
+      ],
+      "principal_roles": [
+        "ml-engineer",
+        "ml-platform-agent"'''
+without = '''"close_model_review_case"
+      ],
+      "principal_roles": [
+        "ml-engineer"'''
+red = ["tests/test_app_sparring_partner.py::test_reviewer_roles[ml-platform-agent]"]
+green = ["tests/test_app_sparring_partner.py::test_reviewer_roles[ml-engineer]"]
+
+[[guard]]
+file = "apps/sparring_partner/supervisors.py"
+line = "Six reviewers"
+without = "Five reviewers"
+red = ["tests/test_app_sparring_partner.py::test_seat_count"]
+green = ["tests/test_app_sparring_partner.py::test_scene[strong_proposal]"]
+
+[[guard]]
+file = "apps/sparring_partner/workflow.py"
+line = 'FINDINGS.normalise([f"unsupported:{key}" for key in claims])'
+without = "pass"
+red = ["tests/test_app_sparring_partner.py::test_unfileable_claim"]
+green = ["tests/test_app_sparring_partner.py::test_unsupported_claim"]
+
+[[guard]]
+file = "apps/sparring_partner/capabilities.py"
+line = "if case.model_id not in desk.proposals:"
+without = "if False:"
+red = ["tests/test_app_sparring_partner.py::test_proposal_at_write"]
+green = ["tests/test_app_sparring_partner.py::test_scene[strong_proposal]"]
+
+[[guard]]
+file = "apps/sparring_partner/facts.py"
+line = "if request.name != VALIDATION_STANDS or request.resource is None:"
+without = "if request.resource is None:"
+red = ["tests/test_app_sparring_partner.py::test_unknown_question[register]"]
+green = ["tests/test_app_sparring_partner.py::test_scene[promotion_with_two_people]"]
+
+[[guard]]
+file = "apps/sparring_partner/facts.py"
+line = "if request.name != CASE_IS_YOURS:"
+without = "if False:"
+red = ["tests/test_app_sparring_partner.py::test_unknown_question[case]"]
+green = ["tests/test_app_sparring_partner.py::test_only_the_person_who_opened_a_case_closes_it"]
+
+[[guard]]
+file = "apps/sparring_partner/sandbox.py"
+line = "support.*(?:improves calibrated precision|meets MLS-003)"
+without = "support"
+red = ["tests/test_app_sparring_partner.py::test_source_is_not_proof_of_any_claim"]
+green = ["tests/test_app_sparring_partner.py::test_scene[strong_proposal]"]
+
+[[guard]]
+file = "apps/sparring_partner/workflow.py"
+line = "if not isinstance(claims, Mapping) or not all("
+without = "if False and not all("
+red = ["tests/test_app_sparring_partner.py::test_claim_shape"]
+green = ["tests/test_app_sparring_partner.py::test_unsupported_claim"]

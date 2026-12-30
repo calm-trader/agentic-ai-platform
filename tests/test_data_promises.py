@@ -27,10 +27,10 @@ from apps.patient_access.app import (
     build,
 )
 from apps.patient_access.scenarios import RELEASE_ARGUMENTS
-from tests.protect_support import with_notes
 
 from causeway.adapters.tools import dispatch
 from causeway.authority.signer import HmacSigner
+from causeway.cli import main
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import DataClass, Principal
 from causeway.contracts.judgment import Noul
@@ -55,16 +55,14 @@ from causeway.evidence import (
     verify_anchor,
     verify_jsonl,
 )
-from causeway.gateway.model_gateway import ModelReply, ModelUnavailable, RunContext
-from causeway.knowledge.memory import MemoryScope
+from causeway.gateway.model_gateway import ModelReply, ModelUnavailable
 from causeway.knowledge.retrieval import Chunk
-from causeway.registry.models import ModelCard, ModelCatalog, Validation
+from causeway.registry.models import ModelCard, ModelCatalog, ModelKind, Validation
 from causeway.sdk import NOBODY, Daily, Nobody, Platform
 from causeway.sdk.platform import offline_catalog
 from causeway.sdk.run import AgentRun
 from causeway.stores import SqliteStore
 
-PREFERENCE = MemoryScope.USER_PREFERENCE
 PHI = frozenset({"phi"})
 READ, SEND = "chart.read_summary", "patient.send_portal_message"
 RELEASE = "records.release_to_third_party"
@@ -103,15 +101,14 @@ def same_run() -> dict[str, Any]:
 
 def cleared_for(labels: frozenset[str], **changes: Any) -> Platform:
     """The clinic, with an agent model that may read ``labels`` in clear."""
-    notes = changes.pop("notes", False)
     spec = replace(build(), agent_model="agent", **changes)
-    if notes:
-        spec = with_notes(spec)
     (offline,) = offline_catalog(spec).all()
     agent = ModelCard(
         id="agent",
+        kind=ModelKind.SYSTEM_TWO,
         version="1",
         provider="test",
+        max_call_tokens=offline.max_call_tokens,
         validation=Validation("check", 1, "desk", date.min, date.max),
         serves=frozenset({"agent"}),
         permitted_labels=labels,
@@ -124,34 +121,31 @@ def cleared_for(labels: frozenset[str], **changes: Any) -> Platform:
 
 
 def test_history_lists_what_a_judge_was_shown_and_what_was_read_from_memory() -> None:
-    clinic = Platform.build(with_notes(build()))
-    run = start(clinic, "memory.keep")
-    run.ask({"chart": "Marlowe Fennick"}, {"q": Noul("Urgent?")}, labels={"chart": PHI})
-    run.remember("note", "Fennick is diabetic", scope=PREFERENCE)
-    start(clinic, READ).recall("note", scope=PREFERENCE)
-    # The guard asks its judge about the write. The write and the read both count.
+    clinic = Platform.build(build())
+    run = start(clinic, READ)
+    run.ask({"chart": "Marlowe Fennick"}, {"q": Noul("Urgent?")},
+            labels={"chart": PHI}, risk_tier=RiskTier.R1_INTERNAL_READ)
+    run.remember("note", "Fennick is diabetic")
+    run.recall("note")
     assert told(clinic) == [
-        ("dr-okonedo", "shown_to_model"), ("dr-okonedo", "shown_to_model"),
-        ("dr-okonedo", "accessed"), ("dr-okonedo", "accessed"),
+        ("dr-okonedo", "shown_to_model"), ("dr-okonedo", "accessed"),
     ]
     assert told(clinic, "PT-1002") == []
 
 
 def test_history_lists_an_ordinary_model_and_the_judge_the_guard_asks() -> None:
-    clinic = Platform.build(build())
+    clinic = cleared_for(frozenset())
     run = start(clinic, SEND)
 
     class Writer:
         def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
             return ModelReply("ok", served_by=model_id)
 
-    context = RunContext(
-        run.run_id, run.tenant, "agent", "treatment", RiskTier.R1_INTERNAL_READ, "PT-1001"
-    )
+    context = run._context(RiskTier.R1_INTERNAL_READ)
     clinic.models.complete(
         context,
         clinic.guard.vault(run.run_id),
-        clinic.models.judge_model_id,
+        "agent",
         Writer(),
         [{"role": "user", "content": "hello"}],
         {},
@@ -162,24 +156,23 @@ def test_history_lists_an_ordinary_model_and_the_judge_the_guard_asks() -> None:
 
 
 def test_history_says_which_model_and_whether_it_answered() -> None:
-    clinic = Platform.build(build())
+    clinic = cleared_for(frozenset())
     run = start(clinic, READ)
 
     class Broken:
         def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
             raise ConnectionError("no route")
 
-    context = RunContext(
-        run.run_id, run.tenant, "agent", "treatment", RiskTier.R1_INTERNAL_READ, "PT-1001"
-    )
-    vault, judge = clinic.guard.vault(run.run_id), clinic.models.judge_model_id
+    context = run._context(RiskTier.R1_INTERNAL_READ)
+    vault = clinic.guard.vault(run.run_id)
     with pytest.raises(ModelUnavailable):
-        clinic.models.complete(context, vault, judge, Broken(), [{"role": "user"}], {})
-    run.ask({"chart": "Marlowe Fennick"}, {"q": Noul("Urgent?")}, labels={"chart": PHI})
+        clinic.models.complete(context, vault, "agent", Broken(), [{"role": "user"}], {})
+    run.ask({"chart": "Marlowe Fennick"}, {"q": Noul("Urgent?")},
+            labels={"chart": PHI}, risk_tier=RiskTier.R1_INTERNAL_READ)
     failed, answered = history_for(clinic.store, ref(clinic))
     assert (failed.kind, answered.kind) == ("may_have_been_shown_to_model", "shown_to_model")
-    (card,) = offline_catalog(clinic.spec).all()
-    for entry in (failed, answered):
+    for entry, model in ((failed, "agent"), (answered, clinic.models.judge_model_id)):
+        card = clinic.catalog.get(model)
         assert (entry.model_id, entry.model_version, entry.provider) == (
             card.id, card.version, card.provider
         )
@@ -188,7 +181,7 @@ def test_history_says_which_model_and_whether_it_answered() -> None:
 def test_nothing_found_is_not_an_access() -> None:
     clinic = Platform.build(build())
     run = start(clinic, READ)
-    assert run.recall("nothing", scope=PREFERENCE) is None
+    assert run.recall("nothing") is None
     assert run.retrieve("nothing at all").chunks == ()
     assert told(clinic) == []
 
@@ -196,12 +189,12 @@ def test_nothing_found_is_not_an_access() -> None:
 def test_a_run_about_nobody_cannot_read_or_mark_a_patients_history() -> None:
     clinic = Platform.build(build())
     run = start(clinic, READ, subject=NOBODY)
-    run.ask({"x": "before"}, {"q": Noul("Fine?")})
+    run.ask({"x": "before"}, {"q": Noul("Fine?")}, risk_tier=RiskTier.R1_INTERNAL_READ)
     with pytest.raises(PolicyDenied, match="begin with subject=") as refused:
         run.act(READ, {"patient_id": "PT-1001"})
     assert refused.value.reason_code == "subject_missing"
     assert told(clinic) == []
-    run.ask({"x": "after"}, {"q": Noul("Fine?")})
+    run.ask({"x": "after"}, {"q": Noul("Fine?")}, risk_tier=RiskTier.R1_INTERNAL_READ)
     assert told(clinic) == []
 
 
@@ -228,6 +221,11 @@ def test_an_edited_table_of_actions_does_not_change_who_acted(lived: Any) -> Non
         verify_anchor(store, held, clinic.signer)
         assert [e.on_behalf_of for e in history_for(store, ref(clinic))] == ["dr-okonedo"]
         assert reconstruct(store, run_id).principal_id == "dr-okonedo"
+        package = forensic_package(store, run_id, reader=PRIVACY_OFFICER, reason="incident")
+        assert "working records disagree" in json.dumps(package, default=str)
+        with pytest.raises(EvidenceChainBroken, match="working records disagree"):
+            store.verify()
+    assert main(["evidence", "verify", "--store", str(path)]) == 1
 
 
 def test_an_emptied_index_hides_nothing(lived: Any) -> None:
@@ -246,9 +244,9 @@ def test_an_emptied_index_hides_nothing(lived: Any) -> None:
         verify_anchor(store, held, clinic.signer)
         assert store.events(run_id=run_id) == ()  # the attack works on the query
         assert len(history_for(store, ref(clinic))) == 1
-        assert len(reconstruct(store, run_id).timeline) == 5
+        assert len(reconstruct(store, run_id).timeline) == 6
         package = forensic_package(store, run_id, reader=PRIVACY_OFFICER, reason="incident")
-        assert package["event_count"] == 5
+        assert package["event_count"] == 6
 
 
 # -- one run id, one person ----------------------------------------------------
@@ -269,7 +267,7 @@ def test_a_run_id_in_use_is_refused_to_anyone_else(who: Principal, subject: str 
     asked = same_run()
     clinic.begin(principal=PHYSICIAN, subject="PT-1001", **asked)
     before = len(clinic.store.events())
-    with pytest.raises(ContractViolation, match="in use"):
+    with pytest.raises(ContractViolation, match="run id: original details differ: reopen"):
         clinic.begin(principal=who, subject=subject, **asked)
     assert len(clinic.store.events()) == before
     clinic.begin(principal=PHYSICIAN, subject="PT-1001", **asked)
@@ -281,17 +279,15 @@ def test_two_people_who_ask_at_the_same_moment_do_not_share_a_run(
     """The second one looks before the first has written, and finds the id free."""
     clinic = Platform.build(build())
     asked = same_run()
-    look, looked = clinic._store.events, []
+    begin = clinic._store.begin_run
 
-    def events_late(**query: Any) -> Any:
-        seen = look(**query)
-        if not looked:
-            looked.append(True)
-            clinic.begin(principal=PHYSICIAN, subject="PT-1001", **asked)
-        return seen
+    def claim_first(*args: Any, **kwargs: Any) -> None:
+        monkeypatch.setattr(clinic._store, "begin_run", begin)
+        clinic.begin(principal=PHYSICIAN, subject="PT-1001", **asked)
+        begin(*args, **kwargs)
 
-    monkeypatch.setattr(clinic._store, "events", events_late)
-    with pytest.raises(ContractViolation, match="in use"):
+    monkeypatch.setattr(clinic._store, "begin_run", claim_first)
+    with pytest.raises(ContractViolation, match="run id: original details differ: reopen"):
         clinic.begin(principal=NURSE, subject="PT-1001", **asked)
 
 
@@ -386,7 +382,7 @@ def test_an_export_header_with_more_in_it_does_not_verify(tamper: Any, tmp_path:
     held = anchor(clinic.store, clinic.signer)
     file = tmp_path / "chain.jsonl"
     export_jsonl(clinic.store, file)
-    assert verify_jsonl(file, held=held, signer=clinic.signer).sequence == 2
+    assert verify_jsonl(file, held=held, signer=clinic.signer) == clinic.store.head()
     first, *rest = file.read_text().splitlines()
     assert tamper(first) != first
     file.write_text("\n".join([tamper(first), *rest]) + "\n")
@@ -407,7 +403,7 @@ NOTE = Chunk(
     updated_at=datetime(2026, 1, 1, tzinfo=UTC),
     tenant=PHYSICIAN.tenant,
     subject="PT-1001",
-    label="phi",
+    label="phi", read_via=READ,
     purposes=frozenset({"treatment"}),
 )
 
@@ -418,20 +414,20 @@ def test_the_caller_cannot_choose_to_see_a_label_the_model_is_not_cleared_for() 
     with pytest.raises(PolicyDenied) as refusal:
         run.retrieve("visit relapse", allowed_labels=PHI)
     assert refusal.value.reason_code == "label_not_cleared"
-    assert clinic.store.events()[-1].payload["returned"] == 0
+    assert clinic.store.events(run_id=run.run_id)[-1].payload["returned"] == 0
     assert told(clinic) == []
 
 
 def test_clear_text_from_a_document_marks_the_run_and_what_it_writes_down() -> None:
-    clinic = cleared_for(PHI, knowledge=(NOTE,), notes=True)
-    run = start(clinic, "memory.keep")
+    clinic = cleared_for(PHI, knowledge=(NOTE,))
+    run = start(clinic, READ)
     (hit,) = run.retrieve("visit relapse", allowed_labels=PHI).chunks
     assert clinic.store.add_run_labels(run.run_id, frozenset()) == PHI
     # In its own words, too: the vault cannot know them, and the mark does not need to.
     for text in (hit.text, "the patient had a relapse"):
-        assert run.remember("handoff", text, scope=PREFERENCE).labels == PHI
+        assert run.remember("handoff", text).labels == PHI
         other = start(clinic, READ, subject="PT-1002")
-        assert other.recall("handoff", scope=PREFERENCE) is None
+        assert other.recall("handoff") is None
 
 
 def test_a_document_read_in_clear_does_not_reach_a_model_that_may_not_see_it() -> None:
@@ -454,7 +450,7 @@ def test_a_document_read_in_clear_does_not_reach_a_model_that_may_not_see_it() -
     run = start(clinic, READ)
     (hit,) = run.retrieve("visit relapse", allowed_labels=PHI).chunks
     with pytest.raises(CausewayError):
-        run.ask({"note": hit.text}, {"q": Noul("Urgent?")})
+        run.ask({"note": hit.text}, {"q": Noul("Urgent?")}, risk_tier=RiskTier.R1_INTERNAL_READ)
     assert asked == []
 
 
@@ -509,12 +505,13 @@ def test_a_queue_shows_nothing_about_the_person(waiting: Any) -> None:
 def test_nobody_votes_on_a_packet_they_did_not_open(waiting: Any) -> None:
     clinic, _, pause = waiting
     item = clinic.store.approval(pause.approval_id)[0]
+    officer = replace(PRIVACY_OFFICER, authenticated_at=clinic.clock())
     clinic.approvals.look(
-        pause.approval_id, reader=replace(PRIVACY_OFFICER, id="somebody-else"), reason="curious"
+        pause.approval_id, reader=replace(officer, id="somebody-else"), reason="curious"
     )
     ballot = {
         "approval_id": pause.approval_id,
-        "approver": PRIVACY_OFFICER,
+        "approver": officer,
         "outcome": DecisionOutcome.APPROVED,
         "packet_digest": item.packet_digest,
         "now": clinic.clock(),
@@ -522,7 +519,7 @@ def test_nobody_votes_on_a_packet_they_did_not_open(waiting: Any) -> None:
     with pytest.raises(ContractViolation, match="has not opened"):
         clinic.approvals.vote(**ballot)
     assert clinic.store.approval(pause.approval_id)[1] == ()
-    clinic.approvals.look(pause.approval_id, reader=PRIVACY_OFFICER, reason="to decide")
+    clinic.approvals.look(pause.approval_id, reader=officer, reason="to decide")
     clinic.approvals.vote(**ballot)
     assert len(clinic.store.approval(pause.approval_id)[1]) == 1
 
@@ -600,11 +597,9 @@ def test_the_token_of_a_note_cannot_be_compared_with_the_token_of_a_value() -> N
 
 
 def test_a_model_does_not_get_its_own_right_guess_back_as_a_token() -> None:
-    clinic = Platform.build(build())
+    clinic = cleared_for(frozenset())
     run = start(clinic, READ)
     run.act(READ, {"patient_id": "PT-1001", "fields": ["date_of_birth"]})
-    (offline,) = clinic.models._catalog.all()
-    clinic.models._catalog = ModelCatalog([replace(offline, permitted_labels=frozenset())])
     sent: list[Any] = []
 
     class Writer:
@@ -612,15 +607,13 @@ def test_a_model_does_not_get_its_own_right_guess_back_as_a_token() -> None:
             sent.append(messages)
             return ModelReply("ok", served_by=model_id)
 
-    context = RunContext(
-        run.run_id, run.tenant, "agent", "treatment", RiskTier.R1_INTERNAL_READ, "PT-1001"
-    )
+    context = run._context(RiskTier.R1_INTERNAL_READ)
     messages = [
         {"role": "assistant", "content": f"Is it {BIRTH_DATE}?"},
         {"role": "tool", "content": f"born {BIRTH_DATE}"},
     ]
     vault = clinic.guard.vault(run.run_id)
-    clinic.models.complete(context, vault, clinic.models.judge_model_id, Writer(), messages, {})
+    clinic.models.complete(context, vault, "agent", Writer(), messages, {})
     ((own, from_a_tool),) = sent
     assert own["content"] == f"Is it {BIRTH_DATE}?"
     # What did not come from the model is still masked for a model that may not see it.
@@ -688,3 +681,24 @@ def test_a_run_and_what_it_starts_are_one_reader(reader: str) -> None:
     assert name == "Marlowe Fennick"
     with pytest.raises(PolicyDenied):
         second.act(SEND, _message(f"Dear {name}"), key="m1")
+
+
+def test_question_tables() -> None:
+    from causeway.errors import ValidationFailed
+    from causeway.judgment import OfflineSystemOne
+
+    class Watch(OfflineSystemOne):
+        def ask(self, state: Any, questions: Any) -> Any:
+            assert "Robin Vale" not in str(state)
+            return super().ask(state, questions)
+
+    with Platform.build(build(), judge=Watch()) as platform:
+        run = start(platform, READ)
+        questions = {"q": Noul("Is this urgent?")}
+        with pytest.raises(ValidationFailed, match="duplicate key"):
+            run.ask({"paid": {"4111 1111 1111 1111": 10, "5500 0000 0000 0004": 20}}, questions,
+                    risk_tier=RiskTier.R1_INTERNAL_READ)
+        assert run.model_use.calls == 0
+        run.ask({"pay": {"Robin Vale": 20}, "memo": "Robin Vale called"}, questions,
+                labels={"pay": frozenset({"credential"})}, risk_tier=RiskTier.R1_INTERNAL_READ)
+        assert run.model_use.calls == 1

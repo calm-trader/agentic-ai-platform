@@ -1,0 +1,65 @@
+never = "Invalid bounds, signing settings or schedules must stop before use."
+harm = "A short resource could pass a substring test or an unexpected key could erase continuity."
+strength = 3
+why_not_stronger = "The caller, configured host and committed state meet at run time."
+attacked = "Independent source review and reread. Checked malformed collections, empty grants, blank rotation ids and unknown schedules. See test_bounds, test_add_key and test_no_schedule."
+
+[honest]
+"empty bound" = "tests/test_core2.py::test_empty_bound"
+
+[ways_in]
+act = "tests/test_core2.py::test_bounds"
+workflow = "tests/test_core_start.py::test_small_helper"
+adapters = "tests/test_adapters_mcp.py::test_bad_session"
+other_run = "tests/test_delegation_attenuation.py::test_no_constraint_can_be_loosened"
+undo = "does not apply: reversal is a separate proposal through the same guard"
+person = "tests/test_core2.py::test_add_key"
+
+[later]
+repeated = "tests/test_core2.py::test_add_key"
+restarted = "tests/test_store_disposal.py::test_a_class_is_kept_for_its_shortest_time"
+stopped_half_way = "does not apply: bounds and keys are checked before a write"
+waits_for_a_person = "does not apply: the same immutable constraints accompany an approval"
+two_releases = "does not apply: validation runs at construction in each release"
+disposed = "tests/test_core2.py::test_no_schedule"
+
+[silence]
+missing = "tests/test_core2.py::test_empty_bound"
+unknown = "tests/test_core2.py::test_no_schedule"
+part = "tests/test_core2.py::test_keyring"
+
+[same]
+"where is the shared decision made" = "causeway.strict:members"
+
+[settings]
+left_out = "tests/test_core2.py::test_no_schedule"
+cannot_work = "tests/test_core2.py::test_schedule"
+
+[outside]
+real_form = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+odd_text = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+fewer_rights = "tests/test_core2.py::test_empty_bound"
+large = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+unsigned = "tests/test_core2.py::test_keyring"
+who_pays = "tests/test_store_disposal.py::test_disposal_cannot_create_headroom"
+
+[[guard]]
+file = "src/causeway/contracts/delegation.py"
+line = "if bound is not None:"
+without = "if False:"
+red = ["tests/test_core2.py::test_bounds"]
+green = ["tests/test_core2.py::test_empty_bound"]
+
+[[guard]]
+file = "src/causeway/authority/signer.py"
+line = "if not isinstance(key_id, str) or not key_id.strip():"
+without = "if False:"
+red = ["tests/test_core2.py::test_add_key"]
+green = ["tests/test_core2.py::test_empty_bound"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "strict.optional(strict.integer(1))(count, f\"retention[{name}].days\")"
+without = "pass"
+red = ["tests/test_core2.py::test_schedule"]
+green = ["tests/test_core2.py::test_no_schedule"]

@@ -1,0 +1,76 @@
+never = "Comparing a party must never demand a directory id or miss a conflict because of typography."
+harm = "A person could decide their own payment or stop an unrelated request."
+strength = 1
+why_not_stronger = "Both comparisons take arbitrary text. Only the reader makes an Id."
+attacked = "not yet"
+
+[honest]
+"an address on two lines" = "tests/test_named_parties.py::test_prose_neighbour"
+"two accounts" = "tests/test_person_and_reference.py::test_two_people"
+"a complete score" = "tests/test_supervisors.py::test_risk_ties"
+
+[ways_in]
+act = "tests/test_named_parties.py::test_prose_decision"
+workflow = "tests/test_app_starters.py::test_send_lock"
+adapters = "tests/test_properties_doors.py::test_doors"
+other_run = "tests/test_3j_custody.py::test_forms"
+undo = "tests/test_named_parties.py::test_later_undo"
+person = "tests/test_named_parties.py::test_typed_party"
+
+[later]
+repeated = "tests/test_party_delivery.py::test_same"
+restarted = "tests/test_properties_custody.py::TestHistories::test_restore"
+stopped_half_way = "tests/test_3j_custody.py::test_cleaning"
+waits_for_a_person = "tests/test_named_parties.py::test_typed_party"
+two_releases = "tests/test_properties_custody.py::TestHistories::test_custody"
+disposed = "tests/test_3j_custody.py::test_late"
+
+[silence]
+missing = "tests/test_judgment_answers.py::test_a_missing_answer_rejects_the_whole_reply"
+unknown = "tests/test_3j_custody.py::test_index"
+part = "tests/test_judgment_answers.py::test_a_faulty_answer_rejects_the_whole_reply"
+
+[same]
+"one account for exclusion" = "causeway.contracts.identity:person_key"
+"one party for holds and limits" = "causeway.contracts.identity:party_key"
+"one retention promise" = "causeway.life.custody:minimum"
+
+[settings]
+left_out = "tests/test_3i_custody.py::test_promises"
+cannot_work = "tests/test_properties_doors.py::test_ids"
+
+[outside]
+real_form = "tests/test_properties_doors.py::test_neighbours"
+odd_text = "tests/test_properties_doors.py::test_comparisons"
+fewer_rights = "tests/test_3j_custody.py::test_authority"
+large = "tests/test_3j_custody.py::test_cost"
+unsigned = "tests/test_3j_custody.py::test_index"
+who_pays = "tests/test_3j_custody.py::test_commands"
+
+[[guard]]
+file = "src/causeway/contracts/identity.py"
+line = "return strict.comparison(person)"
+without = 'return strict.comparison(strict.identifier(person, "person"))'
+red = ["tests/test_properties_doors.py::test_comparisons", "tests/test_named_parties.py::test_typed_party"]
+green = ["tests/test_properties_doors.py::test_neighbours"]
+
+[[guard]]
+file = "src/causeway/contracts/identity.py"
+line = "strict.comparison(value, party=True)"
+without = "value.casefold()"
+red = ["tests/test_properties_doors.py::test_comparisons"]
+green = ["tests/test_party_delivery.py::test_same"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "prior = settings.get(key)"
+without = "prior = self._setting(db, key)"
+red = ["tests/test_3j_custody.py::test_commands"]
+green = ["tests/test_3j_custody.py::test_reader"]
+
+[[guard]]
+file = "src/causeway/strict.py"
+line = 'key.encode("utf-8")'
+without = 'pass'
+red = ["tests/test_properties_doors.py::test_refusals"]
+green = ["tests/test_properties_doors.py::test_neighbours"]

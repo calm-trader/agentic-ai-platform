@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from ..errors import ConfigurationError
+from ..strict import text
 from .signer import check_key, is_weak, keyed_tag, signing_input
 
 
@@ -49,10 +50,11 @@ class EcdsaSigner:
         tag_key: bytes | None = None,
     ) -> None:
         self._lib = _library()
-        self._active_key_id = active_key_id
+        self._active_key_id = text(active_key_id, "active_key_id")
         self._private: Any = None
         self._public: dict[str, Any] = {
-            key_id: self._load(pem, private=False) for key_id, pem in (public_keys or {}).items()
+            text(key_id, "public key id"): self._load(pem, private=False)
+            for key_id, pem in (public_keys or {}).items()
         }
         if private_key is not None:
             if active_key_id in self._public:
@@ -102,7 +104,7 @@ class EcdsaSigner:
 
     def public_key(self, key_id: str | None = None) -> bytes:
         """The public half as PEM: what an auditor needs, and all they need."""
-        key = self._public.get(key_id or self._active_key_id)
+        key = self._public.get(self._active_key_id if key_id is None else key_id)
         if key is None:
             raise ConfigurationError(f"there is no key {key_id!r}")
         serial = self._lib.serialization

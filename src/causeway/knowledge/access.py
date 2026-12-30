@@ -16,8 +16,7 @@ envelope can arrive from another process; inside one process the platform minted
 
 
 def _read_mark(run_id: str) -> str:
-    # Parent and child share a run id. Like the model budget, this must also
-    # reach a worker that takes over the run or approves its pending note.
+    # Parent and child share this mark. It survives a restart or a wait for approval.
     return f"{run_id}/subject-read"
 
 

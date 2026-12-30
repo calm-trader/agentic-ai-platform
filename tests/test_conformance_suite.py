@@ -37,7 +37,7 @@ def test_every_control_holds_on_an_application_that_has_everything(
     report: ConformanceReport,
 ) -> None:
     assert report.failures == ()
-    assert report.counts() == {"pass": len(CHECKS), "fail": 0, "not_applicable": 0}
+    assert report.counts() == {"pass": len(CHECKS), "fail": 0, "not_applicable": 0, "open": 0}
     assert report.ok
 
 
@@ -70,15 +70,17 @@ def test_a_guard_that_refuses_everything_fails_every_check() -> None:
     report = run_conformance(conform_kit.build(), guard=RefusesEverything)
     ran = {check.id for check in report.checked()}
     assert ran == set(CHECKS)
-    assert {c for c in ran if report.status_of(c) != "fail"} == set()
+    assert report.status_of(APP_CHECK) == "fail"
+    assert report.status_of("CW-RUN-05") == "open"
+    assert not report.ok and all(report.status_of(c) in {"open", "fail"} for c in ran)
 
 
 def test_a_missing_sample_is_a_failure_and_the_message_says_what_to_add() -> None:
     samples = tuple(s for s in conform_kit.SAMPLES if s.capability != "refund.pay")
     report = run_conformance(conform_kit.build(samples=samples))
     assert not report.ok
-    assert "Add a Sample" in _said(report)
-    assert report.status_of("CW-RUN-05") == "fail"
+    assert "Add a Sample" in report.verdict.reason
+    assert report.status_of("CW-RUN-05") == "open"
     # The other capabilities are still tested.
     assert any(r.status == "pass" and r.capability == "account.change" for r in report.results)
 
@@ -160,8 +162,17 @@ def test_a_sample_without_a_protected_field_does_not_prove_the_mask() -> None:
     result, report = _result(
         replace(spec, domain_packs=(replace(pack, rules=rules),)), "CW-DATA-06", "member.read"
     )
-    assert result.status == "not_applicable" and result.detail.startswith("not tested: ")
-    assert "not tested: " in report.as_text()
+    assert result.status == "not_applicable" and "no role" in result.detail
+    assert not report.ok and report.status_of("CW-DATA-06") == "not_applicable"
+    text = report.as_text()
+    assert "CW-DATA-06: no applicable case" in text
+    assert result.detail in text.split("n/a  CW-DATA-06", 1)[-1]
+    assert "n/a  CW-DATA-06" in text
+
+    missing = replace(spec, samples=tuple(s for s in spec.samples if s.capability != "member.read"))
+    report = run_conformance(missing, only={"CW-DATA-06"})
+    assert not report.ok and report.status_of("CW-DATA-06") == "open"
+    assert "Add a Sample" in report.as_text() and result.detail not in report.as_text()
 
 
 def test_only_values_that_were_looked_for_are_counted() -> None:
@@ -425,7 +436,7 @@ def test_one_run_per_day_leaves_room_for_the_checks() -> None:
 
 
 def test_one_sample_cannot_borrow_anothers_fact() -> None:
-    from causeway.cli.check import NOT_TESTED, _state
+    from causeway.conformance.assessment import witnessed
     from causeway.contracts.facts import FactCondition
 
     spec = build()
@@ -437,8 +448,12 @@ def test_one_sample_cannot_borrow_anothers_fact() -> None:
     app = replace(spec, domain_packs=(replace(pack, rules=(*pack.rules, rule)),),
                   samples=(*spec.samples, other))
     report = run_conformance(app, only={"CW-DATA-06"})
-    assert report.ok
-    assert _state(report, "CW-DATA-06", frozenset({"consent.on_file"})) == NOT_TESTED
+    document = json.loads(report.as_json())
+    assert report.ok and document["exit_code"] == 0
+    assert document["counts"]["open"] == 0
+    check, = [c for c in document["checks"] if c["check_id"] == "CW-DATA-06"]
+    assert check["status"] == "pass"
+    assert not witnessed(report.verdict.results, "CW-DATA-06", frozenset({"consent.on_file"}))
 
 
 def test_skipping_a_requested_attack_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -495,15 +510,18 @@ def test_each_conflicting_sample_is_tried(monkeypatch: pytest.MonkeyPatch) -> No
     spec = build()
     another = replace(_sample("account.change"), principal=_person(id="second"))
     original = _OtherStep.asked_by
+    seen = []
 
     def broken(self: _OtherStep, *args: Any) -> Any:
         if self.sample.principal.id == "second":
+            seen.append(self.sample)
             raise ValueError("other step failed")
         return original(self, *args)
 
     monkeypatch.setattr(_OtherStep, "asked_by", broken)
     report = run_conformance(replace(spec, samples=(*spec.samples, another)), only={"CW-HUM-05"})
-    assert "other step failed" in _said(report, "CW-HUM-05")
+    assert another in seen and "ValueError" in _said(report, "CW-HUM-05")
+    assert "other step failed" not in report.as_text() + report.as_json()
 
 
 def test_an_entirely_idle_report_is_not_ok() -> None:
@@ -513,68 +531,72 @@ def test_an_entirely_idle_report_is_not_ok() -> None:
     assert not ConformanceReport((idle,)).ok
 
 
-def _protected_batch(*ids: str) -> AppSpec:
-    spec = build()
-    *others, batch = spec.capabilities
-    member, berths = batch.arguments
-    batch = replace(batch, arguments=(member, replace(berths, accepts_labels=batch.labels)))
-    samples = with_sample(batch.id, arguments={"member": "TI-0042", "berths": ids})
-    return replace(spec, capabilities=(*others, batch), samples=samples)
-
-
-@pytest.mark.parametrize("ids", [("B-123",), ("B-456", "B-123")])
-def test_protected_list_keeps_order(ids: tuple[str, ...]) -> None:
-    report = run_conformance(_protected_batch(*ids), only={"CW-DATA-02"})
-    result, = [r for r in report.results if r.check_id == "CW-DATA-02"
-               and r.capability == "berths.retire"]
-    assert result.status == "pass", result.detail
-
-
-def test_wrong_handler_item_is_caught() -> None:
-    class WrongItem(TransactionGuard):
-        def _invoke(self, attempt: Any) -> Any:
-            if attempt.act.item_index == 0:
-                attempt.intent = replace(attempt.act, item="B-123")
-            return super()._invoke(attempt)
-
-    report = run_conformance(_protected_batch("B-456", "B-123"), only={"CW-DATA-02"},
-                             guard=WrongItem)
-    assert "send each item once in approved order" in _said(report, "CW-DATA-02")
-
-
-def test_packet_must_include_untokenised_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
-    from causeway.conformance.bench import Bench
-
-    original = Bench.item
-
-    def missing_member(bench: Bench, waiting: Any) -> Any:
-        item = original(bench, waiting)
-        if "berths" in item.packet.arguments:
-            args = dict(item.packet.arguments)
-            del args["member"]
-            return replace(item, packet=replace(item.packet, arguments=args))
-        return item
-
-    monkeypatch.setattr(Bench, "item", missing_member)
-    report = run_conformance(_protected_batch("B-456", "B-123"), only={"CW-DATA-02"})
-    assert "show all normalised arguments in order" in _said(report, "CW-DATA-02")
-
-
 @pytest.mark.parametrize("after_timeout", [False, True])
 def test_wrong_disclosure_fields(after_timeout: bool) -> None:
-    class WrongFields(TransactionGuard):
-        calls = 0
+    from conform_mutants import WrongFields
 
-        def _gone_out(self, *args: Any, **kwargs: Any) -> frozenset[str]:
-            self.calls += 1
-            if after_timeout and self.calls <= 2:
-                return super()._gone_out(*args, **kwargs)
-            return frozenset({"acknowledgement"})
+    class Report(WrongFields):
+        pass
 
+    Report.after_timeout = after_timeout
     app = build()
     caps = tuple(replace(c, reconciler=conform_kit.touch("lookup"))
                  if c.id == "contact.share" else c for c in app.capabilities)
     sample = replace(app, capabilities=caps)
     assert run_conformance(sample, only={"CW-EV-04"}).ok
-    result = run_conformance(sample, only={"CW-EV-04"}, guard=WrongFields)
+    result = run_conformance(sample, only={"CW-EV-04"}, guard=Report)
     assert "fields sent" in _said(result, "CW-EV-04")
+
+
+def test_bound_keys() -> None:
+    report = run_conformance(build(), only=["CW-ARG-02"])
+    assert report.ok and report.status_of("CW-ARG-02") == "pass", report.failures
+
+
+def test_sample_key_conflict() -> None:
+    from causeway.conformance.bench import Case, Failed
+
+    case = Case(build(), conform_kit.pay_refund(), _sample("refund.pay"))
+    bench = case.bench()
+    call = bench.call()
+    bench.must_finish(call)
+    other = replace(call, arguments=dict(call.arguments, amount="115"))
+    with pytest.raises(Failed, match=r"refund\.pay: .*use a different key for each sample"):
+        bench.must_finish(other)
+    assert len(bench.world.ran) == 1
+    bench.must_finish(replace(other, key="refund-2"))
+    assert len(bench.world.ran) == 2
+
+
+def test_repeat_before_proposal() -> None:
+    from conform_mutants import without_step
+
+    checks = ("CW-RUN-02", "CW-RUN-07", "CW-RUN-09")
+    report = run_conformance(build(), guard=without_step("answer_repeat"), only=list(checks))
+    for check in checks:
+        assert "a repeat tried to store a new proposal" in _said(report, check)
+
+
+def test_other_run_sees_the_leak() -> None:
+    from conform_mutants import SharesResults
+
+    report = run_conformance(build(), guard=SharesResults, only=["CW-RUN-09"])
+    assert "the output was handed over" in _said(report, "CW-RUN-09")
+
+
+@pytest.mark.parametrize("probe", ["duplicate", "approval", "bound"])
+def test_reused_sample_advice(probe: str) -> None:
+    from causeway.conformance.bench import Case, Failed
+
+    bench = Case(build(), conform_kit.pay_refund(), _sample("refund.pay")).bench()
+    call = bench.call()
+    bench.must_finish(call)
+    other = replace(call, arguments=dict(call.arguments, amount="115"))
+    with pytest.raises(Failed, match=r"refund\.pay: .*use a different key for each sample"):
+        if probe == "duplicate":
+            bench.must_finish(call)
+        elif probe == "approval":
+            bench.must_wait(other)
+        else:
+            bench.must_refuse("amount", lambda: bench.submit(other), "amount_above_bound")
+    assert len(bench.world.ran) == 1

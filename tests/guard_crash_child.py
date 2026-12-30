@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import os
 import signal
+import sqlite3
 import sys
 from pathlib import Path
 
 from causeway.runtime.workflow import WorkflowRunner
-from causeway.stores import SqliteStore
+from causeway.stores import MemoryStore, SqliteStore
 from guard_kit import CRASHED, LEND, REFUND, Desk, ToolLibrary
 
 
@@ -21,7 +22,37 @@ def die() -> None:
 
 def main(folder: str, moment: str, journey: str) -> None:
     root = Path(folder)
-    desk = Desk(SqliteStore(root / "store.db"), ToolLibrary(root / "landed.jsonl"))
+    store = MemoryStore() if journey == "memory" else SqliteStore(root / "store.db")
+    desk = Desk(store, ToolLibrary(root / "landed.jsonl"))
+    if journey in ("memory", "sqlite"):
+        from test_workflow_place import CASE, PAYMENT
+
+        def kill():
+            if not store.durable:
+                # Test fixture only. Keep the last committed image outside the dying process.
+                with sqlite3.connect(root / "store.db") as target:
+                    store._db.backup(target)
+            die()
+
+        runner = WorkflowRunner(PAYMENT)
+        run = desk.run(run_id=CRASHED)
+        waiting = runner.start(run, initial=CASE)
+        desk.vote(waiting.pending_approval_id)
+        if moment == "before":
+            desk.library.before = kill
+        elif moment == "during":
+            desk.library.after = kill
+        else:
+            swap = store.swap_run
+
+            def save(key, state, **kwargs):
+                if getattr(kwargs.get("event"), "event_type", "") == "run.finished":
+                    kill()
+                return swap(key, state, **kwargs)
+
+            store.swap_run = save
+        runner.resume(run)
+        sys.exit("payment was supposed to be interrupted")
     if moment == "judging":
         desk.judge.when_asked = die
     if moment == "before the effect":
@@ -37,9 +68,10 @@ def main(folder: str, moment: str, journey: str) -> None:
             die()
         run.act("refund_deposit", REFUND, key="k-1")
     else:
-        from test_guard_run import LENDING
+        from test_workflow_place import CASE, JOURNEY, interrupt_save
 
-        WorkflowRunner(LENDING).start(desk.run(run_id=CRASHED))
+        interrupt_save(desk.store, moment, die)
+        WorkflowRunner(JOURNEY).start(desk.run(run_id=CRASHED), initial=CASE)
     sys.exit("the process was supposed to die")
 
 

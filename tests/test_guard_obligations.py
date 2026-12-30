@@ -31,6 +31,7 @@ from causeway.evidence import events
 from causeway.policy.engine import PolicyEngine
 from causeway.policy.pack import Rule, RuleEffect, TierPosture
 from causeway.profiles import Profile, RetentionRule, load_profile
+from causeway.registry import Capability, CapabilityResult
 from guard_kit import (
     AUDITOR,
     CLERK,
@@ -246,15 +247,21 @@ def test_without_the_obligation_it_goes_the_other_way(store: Any, obligation: Ob
 def test_a_disclosure_says_how_sure_it_is(
     store: Any, trouble: dict[str, Any], certain: list[bool]
 ) -> None:
-    """A release nobody could confirm may have arrived. The entry must not claim it did,
-    and a later confirmation adds an entry instead of changing this one."""
+    """Only a reported delivery with a field list is certain."""
+    def report(cap: Capability) -> Capability:
+        write = cap.handler
+        assert write is not None
+        return replace(cap, handler=lambda i, g: replace(write(i, g), disclosed=("letter_id",)),
+                       reconciler=lambda i, k: CapabilityResult(disclosed=("letter_id",)))
+
     rule = Rule(
         "one-demand",
         RuleEffect.REQUIRE,
         capabilities=frozenset({"send_notice"}),
         obligations=frozenset({O.RECORD_DISCLOSURE}),
     )
-    desk = Desk(store, profile=plain_profile(), rules=(rule,))
+    desk = Desk(store, profile=plain_profile(), rules=(rule,),
+                change=fields_only("send_notice", report))
     for name, value in trouble.items():
         setattr(desk.library, name, value)
     _, pause = desk.approved("send_notice", NOTICE)
@@ -275,6 +282,7 @@ def test_a_disclosure_says_how_sure_it_is(
     else:
         desk.guard.reconcile(pause.action_id)
     assert entries() == [*certain, True]
+    assert store.action(pause.action_id).released == {"letter_id"}
 
 
 class Invented(StrEnum):
@@ -403,9 +411,6 @@ def test_a_conflict_that_appears_while_waiting_stops_it(desk: Desk) -> None:
 
 def test_an_approval_expires(desk: Desk) -> None:
     _, pause = desk.approved()
-    desk.wait(minutes=31)  # the vote is good for 30
-    with pytest.raises(ApprovalRequired):
-        desk.resume(pause)
     desk.wait(hours=4)
     assert desk.refused(lambda: desk.resume(pause)) == "approval_expired"
 
@@ -414,7 +419,7 @@ def test_an_approval_outlives_the_envelope(desk: Desk) -> None:
     """An envelope lives ten minutes. People take longer."""
     _, pause = desk.waiting()
     desk.wait(hours=2)
-    desk.vote(pause.approval_id)
+    desk.vote(pause.approval_id, signed_in=desk.now)
     assert desk.resume(pause).verified is True
 
 

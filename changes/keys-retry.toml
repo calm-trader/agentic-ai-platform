@@ -1,0 +1,81 @@
+never = "Changing a payment under its old key cannot count as a retry or cancel an honest statement."
+harm = "A clerk could report a retry for another member or make a different payment under the first key."
+strength = 3
+why_not_stronger = "A later request and its outcome are only known when they arrive."
+attacked = "not yet"
+settings = "does not apply: the platform derives tags from an existing signed request"
+
+[honest]
+"a failed delivery can go out" = "tests/test_speech.py::test_delivery_crash"
+"retry after a known non-effect" = "tests/test_scalar_controls.py::test_dispatch"
+"one clerk helps two people" = "tests/test_keys.py::test_subject"
+
+[ways_in]
+act = "tests/test_speech.py::test_not_done_after_retry"
+workflow = "tests/test_repeats.py::test_an_approved_read_finishes_from_a_helper_in_a_workflow"
+adapters = "tests/test_keys.py::test_new_token"
+other_run = "tests/test_keys.py::test_no_effect"
+undo = "tests/test_repeats.py::test_renamed_loan_and_return"
+person = "tests/test_keys.py::test_no"
+
+[later]
+repeated = "tests/test_store_start.py::test_retry_across_names_and_subjects"
+restarted = "tests/test_keys.py::test_restart"
+stopped_half_way = "tests/test_speech.py::test_delivery_crash"
+waits_for_a_person = "tests/test_repeats.py::test_a_waiting_read_does_not_confirm_a_guess"
+two_releases = "tests/test_speech.py::test_not_done_after_a_retry_under_a_new_name"
+disposed = "tests/test_keys.py::test_disposed"
+
+[silence]
+missing = "tests/test_keys.py::test_retry_token"
+unknown = "tests/test_keys.py::test_uncertain"
+part = "tests/test_keys.py::test_uncertain"
+
+[same]
+"which subject may receive an answer" = "causeway.contracts.identity:same_subject"
+"which subject owns a key" = "causeway.contracts.identity:Identity.key_tag"
+"may this request try again" = "causeway.stores._rules:can_retry"
+"was it asked again" = "causeway.contracts.store:asked_again"
+
+[outside]
+real_form = "tests/test_keys.py::test_no_effect"
+odd_text = "tests/test_keys.py::test_changed"
+fewer_rights = "tests/test_keys.py::test_waiting"
+large = "tests/test_speech.py::test_words_read_only_related_actions"
+unsigned = "tests/test_wait.py::test_kept"
+who_pays = "tests/test_keys.py::test_other"
+
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = "and tag == saved"
+without = "and True"
+red = ["tests/test_speech.py::test_not_done_after_retry[memory-changed]"]
+green = ["tests/test_speech.py::test_not_done_after_retry[memory-paid]"]
+
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = "saved = old.former_tags.get(name, (None, old.request_tag))[1]"
+without = "saved = old.request_tag"
+red = ["tests/test_store_start.py::test_retry_across_names_and_subjects[memory-True]"]
+green = ["tests/test_store_start.py::test_retry_across_names_and_subjects[memory-False]"]
+
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = "isinstance(tag, str) and bool(tag.strip()) and tag == saved"
+without = "tag == saved"
+red = ["tests/test_store_contract.py::test_missing_request_tag[memory-empty]"]
+green = ["tests/test_store_contract.py::test_a_key_is_held_until_it_is_certain_nothing_happened"]
+
+[[guard]]
+file = "src/causeway/contracts/store.py"
+line = "and record.subject_tag == source.subject_tag"
+without = "and True"
+red = ["tests/test_speech.py::test_delivery_retry[memory-M-01001]"]
+green = ["tests/test_speech.py::test_delivery_retry[memory-M-1001]"]
+
+[[guard]]
+file = "src/causeway/contracts/store.py"
+line = "and (source.subject_tag or same_subject(intent.subject, first.subject))"
+without = "and True"
+red = ["tests/test_store_start.py::test_untagged_retry[memory-M-01001]"]
+green = ["tests/test_store_start.py::test_untagged_retry[memory-M-1001]"]

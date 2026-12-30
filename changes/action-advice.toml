@@ -1,0 +1,91 @@
+never = "Advice must never send someone around an uncertain effect or strand a closed question."
+harm = "A customer could be paid twice or give up a valid request."
+strength = 3
+why_not_stronger = "The record, votes, clock and current form decide what can happen next."
+attacked = "not yet"
+
+[honest]
+"two leads forty minutes apart" = "tests/test_people.py::test_two_leads_half_an_hour_apart_can_release_an_action"
+"another customer" = "tests/test_limits.py::test_shared_payee"
+"one reference with a time limit" = "tests/test_conformance_core.py::test_reference_age"
+[ways_in]
+act = "tests/test_properties_advice.py::TestAdvice::test_histories"
+workflow = "tests/test_properties_sequences.py::TestSequences::test_workflow_entries"
+adapters = "tests/test_record_answer.py::test_switch"
+other_run = "tests/test_people.py::test_repeat_after_release"
+undo = "tests/test_properties_sequences.py::TestActionTable::test_reachable"
+person = "tests/test_people.py::test_stale_votes"
+[later]
+repeated = "tests/test_properties_advice.py::TestAdvice::test_histories"
+restarted = "tests/test_record_answer.py::test_switch"
+stopped_half_way = "tests/test_adapters_tools.py::test_an_unknown_outcome_says_do_not_repeat"
+waits_for_a_person = "tests/test_people.py::test_recorded_expiry"
+two_releases = "tests/test_properties_advice.py::TestAdvice::test_histories"
+disposed = "tests/test_properties_sequences.py::TestActionTable::test_reachable"
+[silence]
+missing = "tests/test_adapters_tools.py::test_a_side_effect_without_a_call_id_is_refused"
+unknown = "tests/test_properties_advice.py::TestAdvice::test_histories"
+part = "tests/test_people.py::test_recorded_expiry"
+[same]
+"what to do" = "causeway.life.action:guidance"
+"which voters" = "causeway.life.approval:derive"
+"whose payment" = "causeway.contracts.identity:subject_key"
+"which refusal" = "causeway.conformance.bench:Case.missing_reason"
+[settings]
+left_out = "tests/test_people.py::test_two_leads_half_an_hour_apart_can_release_an_action"
+cannot_work = "tests/test_action_life.py::test_advice_boundary"
+[outside]
+real_form = "tests/test_record_answer.py::test_switch"
+odd_text = "tests/test_properties_approval.py::TestHistories::test_histories"
+fewer_rights = "tests/test_individual_policy.py::test_rule"
+large = "does not apply: one key and one question at a time"
+unsigned = "tests/test_individual_policy.py::test_rule"
+who_pays = "tests/test_limits.py::test_shared_payee"
+[[guard]]
+file = "src/causeway/life/approval.py"
+line = "held, now, deadline(item), reason)"
+without = "held, now, now, reason)"
+red = ["tests/test_people.py::test_two_leads_half_an_hour_apart_can_release_an_action"]
+green = ["tests/test_people.py::test_denial_closes_in_the_vote"]
+[[guard]]
+file = "src/causeway/life/action.py"
+line = 'dict(phase="stale"), Next.SAME'
+without = 'dict(phase="stale"), Next.STOP'
+red = ["tests/test_properties_advice.py::TestAdvice::test_histories"]
+green = ["tests/test_adapters_tools.py::test_an_unknown_outcome_says_do_not_repeat"]
+[[guard]]
+file = "src/causeway/life/action.py"
+line = 'Next.NEW if changed else Next.SAME'
+without = 'Next.SAME'
+red = ["tests/test_properties_advice.py::TestAdvice::test_histories"]
+green = ["tests/test_record_answer.py::test_switch"]
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "and subject_key(r.intent.subject) != subject_key(intent.subject)"
+without = "and False"
+red = ["tests/test_limits.py::test_shared_payee"]
+green = ["tests/test_limits.py::test_only_an_open_payment_holds_its_currency"]
+[[guard]]
+file = "src/causeway/conformance/bench.py"
+line = "if name in self.references and not aged:"
+without = "if name in self.references:"
+red = ["tests/test_conformance_core.py::test_reference_age"]
+green = ["tests/test_conformance_core.py::test_a_reference_is_not_a_fact_an_emergency_can_waive"]
+[[guard]]
+file = "tools/action_boundary.py"
+line = 'set() if module == OWNERS["action"] else advice_writes(tree)'
+without = "set()"
+red = ["tests/test_action_life.py::test_advice_boundary"]
+green = ["tests/test_action_life.py::test_second_writer"]
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if room and expired:"
+without = "if False:"
+red = ["tests/test_properties_advice.py::TestAdvice::test_late_caller"]
+green = ["tests/test_record_answer.py::test_switch"]
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "words=CASE_CONFLICT if part else CONFLICT"
+without = "words=CASE_CONFLICT if part else _WORDS[Next.NEW]"
+red = ["tests/test_properties_advice.py::TestAdvice::test_histories"]
+green = ["tests/test_adapters_tools.py::test_an_unknown_outcome_says_do_not_repeat"]

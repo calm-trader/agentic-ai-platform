@@ -60,7 +60,9 @@ def test_the_agent_writes_a_message_it_cannot_read() -> None:
     assert waiting["status"] == "needs_approval" and not clinic.sent
     approve(run)
     assert resume(run, waiting["action_id"])["status"] == "done"
-    assert list(clinic.sent.values()) == ["Your visit is on 12 March, 09:30."]
+    sent, = clinic.sent.values()
+    assert (sent.recipient, sent.channel) == (MESSAGE["patient_id"], "portal")
+    assert sent.text == "Your visit is on 12 March, 09:30."
 
 
 def test_a_message_is_sent_once() -> None:
@@ -128,5 +130,6 @@ def test_fixed_reminders_reach_three_patients_at_once() -> None:
         said = run.say("reminder", channel="portal")
         assert said.sources == () and said.text == "Please arrive ten minutes early."
         assert platform.store.action(said.action_id).intent.subject == patient_id
-    assert list(clinic.reminders.values()) == [(p, said.text) for p in patients]
+    delivered = [(m.recipient, m.text) for m in clinic.sent.values()]
+    assert delivered == [(p, said.text) for p in patients]
     assert not platform.approvals.pending(reader=staff("nurse-2", "charge_nurse"))

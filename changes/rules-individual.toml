@@ -1,0 +1,116 @@
+# on 05f1e1f. Replaces individual guards in keys, identity and c4.
+never = "A rule cannot give an app reason the force of framework advice, change the menu or require an unreachable duty."
+harm = "An urgent request goes unserved or the desk takes an action without a check."
+strength = 3
+why_not_stronger = "Only a live request supplies the roles, current answers and selected spelling. Reject impossible menus and duties at registration."
+attacked = "not yet"
+
+[honest]
+"one emergency review" = "tests/test_individual_policy.py::test_one"
+"individual emergency" = "tests/test_individual_policy.py::test_one"
+"private units" = "tests/test_registry_touches.py::test_private_currency"
+"live duty" = "tests/test_individual_policy.py::test_live"
+
+[ways_in]
+act = "tests/test_individual_policy.py::test_one"
+workflow = "tests/test_individual_policy.py::test_workflow"
+adapters = "tests/test_individual_policy.py::test_rule"
+other_run = "tests/test_individual_policy.py::test_one"
+undo = "tests/test_repeats.py::test_renamed_loan_and_return"
+person = "tests/test_guard_steps.py::test_one_emergency_has_one_review_however_often_it_is_tried"
+
+[later]
+repeated = "tests/test_individual_policy.py::test_one"
+restarted = "tests/test_individual_policy.py::test_restart"
+stopped_half_way = "tests/test_individual_policy.py::test_one"
+waits_for_a_person = "tests/test_guard_steps.py::test_one_emergency_has_one_review_however_often_it_is_tried"
+two_releases = "tests/test_keys.py::test_release"
+disposed = "tests/test_store_disposal.py::test_an_emergency_nobody_reviewed_is_kept"
+
+[silence]
+missing = "tests/test_individual_policy.py::test_private"
+unknown = "tests/test_guard_steps.py::test_an_emergency_is_reviewed_even_when_nobody_knows_how_it_ended"
+part = "tests/test_individual_policy.py::test_one"
+
+[same]
+"which instruction follows this refusal" = "causeway.errors:CausewayError.recovery"
+"which requests can use emergency rules" = "causeway.policy.engine:_may_waive"
+"which hard duties remain" = "causeway.policy.grounds:demands"
+"which currency counts" = "causeway.contracts.identity:Identity.currency"
+"which grants reach these duties" = "causeway.policy.reads:reachable"
+
+[settings]
+left_out = "tests/test_second_look.py::test_no_start_when_nobody_could_review_an_emergency"
+cannot_work = "tests/test_individual_policy.py::test_live"
+
+[outside]
+real_form = "tests/test_individual_policy.py::test_rule"
+odd_text = "tests/test_individual_policy.py::test_pattern"
+fewer_rights = "tests/test_individual_policy.py::test_split"
+large = "tests/test_individual_policy.py::test_many_roles"
+unsigned = "tests/test_delegation_attenuation.py::test_only_a_person_declares_an_emergency_and_a_review_must_follow"
+who_pays = "tests/test_individual_policy.py::test_one"
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = "for c in self.currencies or ()"
+without = "for c in menu"
+red = ["tests/test_individual_policy.py::test_pattern"]
+green = ["tests/test_registry_touches.py::test_dynamic_currency"]
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = "normalised[name] = spec.normalise(arguments[name])"
+without = "normalised[name] = self._value(spec, arguments[name])"
+red = ["tests/test_registry_touches.py::test_dynamic_currency"]
+green = ["tests/test_registry_touches.py::test_private_currency"]
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = "return Identity.currency(item) if spec.name == self.bindings.currency else item"
+without = "return item"
+red = ["tests/test_registry_touches.py::test_dynamic_currency"]
+green = ["tests/test_registry_touches.py::test_private_currency"]
+
+[[guard]]
+file = "src/causeway/policy/reads.py"
+line = "denied.update(stop.principal_roles)"
+without = "denied = set(stop.principal_roles)"
+red = ["tests/test_individual_policy.py::test_split"]
+green = ["tests/test_individual_policy.py::test_live"]
+
+[[guard]]
+file = "src/causeway/policy/engine.py"
+line = "RuleReason(rule.reason_code or f\"denied_by_rule:{rule.id}\")"
+without = "rule.reason_code or f\"denied_by_rule:{rule.id}\""
+red = ["tests/test_individual_policy.py::test_rule", "tests/test_policy_decision.py::test_domain_enum"]
+green = ["tests/test_individual_policy.py::test_one"]
+
+[[guard]]
+file = "src/causeway/errors.py"
+line = "if isinstance(self.reason_code, RuleReason):"
+without = "if False:"
+red = ["tests/test_individual_policy.py::test_workflow"]
+green = ["tests/test_guard_run.py::test_an_expired_token_can_be_read_again"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "code = exc.record_code(life.NEVER_STARTED)"
+without = "code = exc.reason_code"
+red = ["tests/test_individual_policy.py::test_record"]
+green = ["tests/test_individual_policy.py::test_plain_reason"]
+
+[[guard]]
+file = "src/causeway/policy/reviews.py"
+line = "rule.id for rule, _ in reachable(capability, near, scheme, lines, None)"
+without = "rule.id for rule in near"
+red = ["tests/test_individual_policy.py::test_no_review"]
+green = ["tests/test_second_look.py::test_no_start_when_nobody_could_review_an_emergency"]
+
+# Currency checks must let the destination check give its own remedy.
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = "allowed = Constraints(currencies=self.currencies).currencies"
+without = "allowed = self.registered_constraints.currencies"
+red = ["tests/test_registry_strings.py::test_blank_search_destination"]
+green = ["tests/test_individual_policy.py::test_pattern"]

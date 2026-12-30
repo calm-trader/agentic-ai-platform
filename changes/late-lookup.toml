@@ -1,0 +1,71 @@
+never = "Losing a lookup must never lose an answer or invite a second delivery."
+harm = "A customer can receive two letters or be told a failed check passed."
+strength = 3
+why_not_stronger = "The store learns of the other worker and its answer only at run time."
+attacked = "not yet"
+settings = "does not apply: no setting is read from the application"
+[honest]
+"one ordinary check" = "tests/test_properties_sequences.py::TestSequences::test_one_lookup"
+[ways_in]
+act = "tests/test_properties_sequences.py::TestSequences::test_verdict_race"
+workflow = "tests/test_properties_sequences.py::TestSequences::test_workflow_entries"
+adapters = "does not apply: adapters cannot take over a lookup or write its answer"
+other_run = "tests/test_properties_sequences.py::TestSequences::test_advice"
+undo = "does not apply: the same store owns every action including undo"
+person = "tests/test_properties_sequences.py::TestSequences::test_takeover"
+[later]
+repeated = "tests/test_properties_sequences.py::TestSequences::test_advice"
+restarted = "tests/test_properties_sequences.py::TestSequences::test_crash"
+stopped_half_way = "tests/test_properties_sequences.py::TestSequences::test_takeover"
+waits_for_a_person = "tests/test_properties_sequences.py::TestSequences::test_advice"
+two_releases = "does not apply: same release only, unpublished store form"
+disposed = "tests/test_properties_sequences.py::TestSequences::test_erased_reply"
+[silence]
+missing = "tests/test_properties_sequences.py::TestSequences::test_action_digest"
+unknown = "tests/test_properties_sequences.py::TestSequences::test_verdict_race"
+part = "tests/test_properties_sequences.py::TestSequences::test_crash"
+[same]
+"which fact changes the action" = "causeway.life.action:apply"
+"which stored row belongs to the event" = "causeway.stores._sql:_row_digest"
+[outside]
+real_form = "tests/test_properties_sequences.py::TestSequences::test_verdict_race"
+odd_text = "does not apply: a verifier returns a boolean, never text"
+fewer_rights = "tests/test_properties_sequences.py::TestSequences::test_rights"
+large = "does not apply: one answer for one action"
+unsigned = "tests/test_properties_sequences.py::TestSequences::test_action_digest"
+who_pays = "tests/test_properties_sequences.py::TestSequences::test_advice"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if takeover:'
+without = 'if False:'
+red = ["tests/test_properties_sequences.py::TestSequences::test_takeover"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_one_lookup"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = '        if verdict is not None and current != record:'
+without = '        if False:'
+red = ["tests/test_properties_sequences.py::TestSequences::test_verdict_race"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_one_lookup"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'raise EarlierDelivery(life.EARLIER)'
+without = 'raise KeyConflict("key conflict")'
+red = ["tests/test_properties_sequences.py::TestSequences::test_advice"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_one_lookup"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = 'return current, [empty], False'
+without = 'return current, [], False'
+red = ["tests/test_properties_sequences.py::TestSequences::test_erased_reply"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_one_lookup"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if stored["digest"] != _row_digest(db, key):'
+without = 'if False:'
+red = ["tests/test_properties_sequences.py::TestSequences::test_action_digest"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_one_lookup"]

@@ -20,11 +20,15 @@ SHARE = {**CLAIM, "partner": "repairer-north"}
 
 def start(office: Office, person: str = "officer.one") -> AgentRun:
     """A run by one officer about one claimant."""
-    return Platform.build(build(office)).begin(
+    return begin(Platform.build(build(office)), person, "PH-1001")
+
+
+def begin(platform: Platform, person: str, subject: str) -> AgentRun:
+    return platform.begin(
         principal=officer(person),
         workload=WorkloadIdentity("claims-desk", "1", "test", attested=True),
         purpose="claims_handling",
-        subject="PH-1001",
+        subject=subject,
         capabilities=frozenset({"claim.read", "claim.pay", "claim.share"}),
     )
 
@@ -87,19 +91,28 @@ def test_another_persons_claim_is_not_shared_under_this_name() -> None:
 def test_two_payments_do_not_pass_the_monthly_total() -> None:
     """Claim: no claimant is paid more than 1,000 dollars in 30 days.
 
-    Refuted if: the payments of one officer to PH-1001 add up to more than 1,000.
+    Refuted if: two officers pay more across two claims, or another claimant loses room.
     Seen failing: with the Limit removed from claim.pay.
     """
     office = Office()
-    run = start(office)
-    for number in range(6):
-        order = {**CLAIM, "amount": Decimal(240)}
-        try:
-            with pytest.raises(ApprovalRequired) as wait:
-                run.act("claim.pay", order, key=f"p{number}")
-            approve(run, wait.value)
+    office.claims["CL-900002"].status = "approved"
+
+    def pay(run: AgentRun, claim: str, subject: str, number: int) -> None:
+        order = {"claim_id": claim, "claimant_id": subject, "amount": Decimal(240)}
+        with pytest.raises(ApprovalRequired) as wait:
             run.act("claim.pay", order, key=f"p{number}")
-        except PolicyDenied:
-            break
-    paid = sum(Decimal(payment["amount"]) for payment in office.payments.values())
-    assert 0 < paid <= 1000
+        approve(run, wait.value)
+        run.act("claim.pay", order, key=f"p{number}")
+
+    with Platform.build(build(office)) as platform:
+        first = begin(platform, "officer.one", "PH-1001")
+        second = begin(platform, "officer.two", "PH-1001")
+        for number, run in enumerate((first, first, second, second)):
+            pay(run, ("CL-900001", "CL-900003")[number % 2], "PH-1001", number)
+        with pytest.raises(PolicyDenied) as denied:
+            pay(second, "CL-900003", "PH-1001", 4)
+        assert denied.value.reason_code == "limit_reached"
+        assert sum(Decimal(p["amount"]) for p in office.payments.values()) == 960
+        other = begin(platform, "officer.one", "PH-1002")
+        pay(other, "CL-900002", "PH-1002", 5)
+        assert sum(Decimal(p["amount"]) for p in office.payments.values()) == 1200

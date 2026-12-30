@@ -79,24 +79,28 @@ def _across(
     before = [then.get(p.name) if p.name in now.keys() | then.keys() else p for p in used]
     home = {rule.id: pack.name for pack in used for rule in pack.rules}
     old = [rule for pack in before if pack is not None for rule in pack.rules]
+    warnings: dict[str, dict[str, None]] = {}
     for rule, silent in overheard(old, [rule for pack in used for rule in pack.rules]):
-        apart = [name for name in silent if home[name] != home[rule]]
-        if apart:
-            named = ", ".join(f"{name} in {home[name]}" for name in apart)
-            yield f"{home[rule]} rules[{rule}]: {TELLS}: {named}"
+        for name in silent:
+            if home.get(name) != home[rule]:
+                warnings.setdefault(rule, {})[name] = None
+    previous = {r.id: p.name for p in then.values() for r in p.rules}
+    for rule, names in warnings.items():
+        named = ", ".join(f"{name} in {home.get(name, previous.get(name))}" for name in names)
+        yield f"{home[rule]} rules[{rule}]: {TELLS}: {named}"
 
 
 def _changes(then: PolicyPack | None, now: PolicyPack | None) -> tuple[PolicyChange, ...]:
     if now is None:
         assert then is not None
+        empty = replace(then, rules=(), no_person=(), hard_deny_capabilities=frozenset())
+        changes = diff(then, empty)
         only_allows = all(r.effect is RuleEffect.ALLOW for r in then.rules)
         if then.kind is PackKind.DOMAIN and only_allows and not then.hard_deny_capabilities:
-            return ()  # it only ever gave, so without it less is possible
+            return changes
         why = "the pack is gone, and with it everything it refused or demanded"
-        return (PolicyChange(ChangeKind.WIDENING, "pack", then.label, None, why),)
+        return (*changes, PolicyChange(ChangeKind.WIDENING, "pack", then.label, None, why))
     if then is None:
-        if now.kind is PackKind.GUARDRAIL:
-            return ()  # it can only refuse and demand
         then = replace(now, rules=(), no_person=(), hard_deny_capabilities=frozenset())
     return diff(then, now)
 
@@ -125,11 +129,15 @@ def _index(
 ) -> Iterator[tuple[str, PolicyPack]]:
     seen: dict[str, str] = {}
     for path, text in found:
+        declared = Path(path).name in {"policy.json", "guardrails.json"}
         try:
             raw = strict.parse_json(text, path)
-        except CausewayError:
-            continue  # not JSON the loader accepts, so not a pack the app could use
-        if not (isinstance(raw, dict) and {"kind", "rules"} <= raw.keys()):
+        except CausewayError as exc:
+            if declared:
+                result.problems.append(f"{path} {when} cannot be read, so not compared: {exc}")
+            continue
+        known = isinstance(raw, dict) and raw.get("kind") in tuple(PackKind)
+        if not declared and not known:
             continue
         try:
             pack = load_pack(raw)

@@ -1,20 +1,12 @@
 """The sparring partner's board.
 
-Five reviewers, each with one job. Three come from the platform unchanged --
-safety, groundedness and risk -- and two are the ML team's own: the
-falsification supervisor that runs their suite, and a model-risk supervisor
-that asks the questions an independent validator would ask.
-
-Veto authority is set where the team can defend it. The model-risk supervisor
-can veto from R4 upward, because promoting an unvalidated model to production
-is the one action here that cannot be undone. It cannot veto an R2 case being
-opened, because a supervisor that can block a *ticket* will end up blocking
-everything.
+Six reviewers sit by default. Safety, groundedness and risk come from the
+platform. The team adds model risk, the model change suite and the optional
+proposal integrity suite. Model risk gives advice on the review case.
 """
 
 from __future__ import annotations
 
-from causeway.contracts.risk import RiskTier
 from causeway.verify.roles import (
     DomainSupervisor,
     FalsificationSupervisor,
@@ -51,7 +43,6 @@ MODEL_RISK_SUPERVISOR = DomainSupervisor(
             "false": "Production monitoring is described with thresholds",
         },
     },
-    veto_from=RiskTier.R4_HIGH_CONSEQUENCE,
     weight=1.5,
 )
 

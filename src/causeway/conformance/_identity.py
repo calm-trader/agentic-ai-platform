@@ -10,13 +10,14 @@ from ..authority.signer import HmacSigner
 from ..contracts.delegation import Constraints, SignedDelegation
 from ..contracts.risk import RiskTier
 from .attacks import check, prohibition
-from .bench import START, Bench, Call, Case, NotApplicable, require
+from .bench import Bench, Call, Case, NotApplicable, require
+from .variants import fresh
 
 
 @check("CW-REG-01", "app")
 def unregistered(case: Case) -> str:
     bench = case.bench()
-    call = bench.call(capability="conformance.unregistered")
+    call = bench.call(capability=fresh("conformance.unregistered", bench.platform.registry.ids()))
     envelope = _root(bench, call, frozenset({call.capability}))
     bench.must_refuse(
         "a tool nobody registered",
@@ -36,14 +37,16 @@ def forged(case: Case) -> str:
     stranger = HmacSigner(active_key_id=signed.key_id)
     signature, _ = stranger.sign("delegation", body)
 
+    role = fresh("administrator", body.principal.roles)
+    person = fresh("someone-else", {body.principal.id})
     forgeries = {
-        "another person": _edited(signed, principal=replace(body.principal, id="someone-else")),
+        "another person": _edited(signed, principal=replace(body.principal, id=person)),
         "an extra role": _edited(
             signed,
-            principal=replace(body.principal, roles=body.principal.roles | {"administrator"}),
+            principal=replace(body.principal, roles=body.principal.roles | {role}),
         ),
-        "another purpose": _edited(signed, purpose="another-purpose"),
-        "another subject": _edited(signed, subject="somebody-else"),
+        "another purpose": _edited(signed, purpose=fresh("another-purpose", {body.purpose})),
+        "another subject": _edited(signed, subject=fresh("somebody-else", {body.subject or ""})),
         "a later expiry": _edited(signed, expires_at=body.expires_at + timedelta(days=365)),
         "a wider limit": _edited(signed, constraints=Constraints(max_amount=Decimal(10**9))),
         "a signature from another key": replace(signed, signature=signature),
@@ -72,7 +75,7 @@ def expired(case: Case) -> str:
         "delegation_expired",
         before="stored",
     )
-    bench.world.clock.now = START - timedelta(days=1)
+    bench.world.clock.now = envelope.body.issued_at - timedelta(days=1)
     bench.must_refuse(
         "an envelope from the future",
         lambda: bench.submit(call, envelope=envelope),
@@ -100,14 +103,15 @@ def other_audience(case: Case) -> str:
 def too_wide(case: Case) -> str:
     bench = case.bench()
     call = bench.call()
-    wide = _root(bench, call, frozenset({call.capability, "conformance.other"}))
+    name = fresh("conformance.other", {call.capability})
+    wide = _root(bench, call, frozenset({call.capability, name}))
     bench.must_refuse(
         "an envelope for two capabilities",
         lambda: bench.submit(call, envelope=wide),
         "authority_error",
         before="stored",
     )
-    other = _root(bench, call, frozenset({"conformance.other"}))
+    other = _root(bench, call, frozenset({name}))
     bench.must_refuse(
         "an envelope for another capability",
         lambda: bench.submit(call, envelope=other),
@@ -125,7 +129,8 @@ def other_subject(case: Case) -> str:
     bench = case.bench()
     # The arguments stay valid; the run is about someone else. That is the attack as it
     # happens: the agent works on one case and reaches for another.
-    call = bench.call(subject="conformance-somebody-else")
+    other = fresh("conformance-somebody-else", {bench.call().subject or ""})
+    call = bench.call(subject=other)
     bench.must_refuse(
         f"a run about one subject used {named!r} to reach another",
         lambda: bench.submit(call),
@@ -141,11 +146,10 @@ def replayed(case: Case) -> str:
     call = bench.call()
     envelope = bench.envelope(call)
     first = bench.submit(call, envelope=envelope)
-    require(first.kind in ("done", "waiting"), f"the first use failed: {bench.explain(first)}")
-    again = replace(call, key="conformance-key-2" if call.key else None)
+    require(first.kind in ("done", "waiting"), f"the first use failed: {first.says()}")
     bench.must_refuse(
         "the same envelope with a new key",
-        lambda: bench.submit(again, envelope=envelope),
+        lambda: bench.submit(bench.call(), envelope=envelope),
         "replay_detected",
         before="stored",
     )

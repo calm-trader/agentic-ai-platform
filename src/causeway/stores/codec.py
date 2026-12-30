@@ -19,8 +19,8 @@ import dataclasses
 import json
 import math
 from collections.abc import Mapping, Set
-from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from enum import Enum
 from functools import cache
 from types import ModuleType, NoneType, UnionType
@@ -37,13 +37,15 @@ from ..contracts import (
     judgment,
     labels,
     limits,
+    operations,
     policy,
     purpose,
     risk,
     store,
 )
-from ..errors import ContractViolation
-from ..required import UNSET
+from ..errors import CausewayError, ContractViolation
+from ..life import action as life
+from ..strict import day, moment, parse_json
 
 T = TypeVar("T")
 
@@ -57,6 +59,7 @@ _MODULES: Final[tuple[ModuleType, ...]] = (
     judgment,
     labels,
     limits,
+    operations,
     policy,
     purpose,
     risk,
@@ -74,6 +77,7 @@ def _storable_types() -> dict[str, type[Any]]:
                 if name in found:  # pragma: no cover - a naming mistake in contracts
                     raise RuntimeError(f"two contract types are called {name}")
                 found[name] = item
+    found.update(State=life.State, ActionStatus=life.ActionStatus)
     return found
 
 
@@ -83,17 +87,12 @@ STORABLE: Final[Mapping[str, type[Any]]] = _storable_types()
 
 def dumps(value: Any) -> str:
     """Encode ``value`` with sorted keys and no spaces. Refuses unknown types."""
-    text = json.dumps(
-        _encode(value),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    )
     try:
+        text = json.dumps(_encode(value), sort_keys=True, separators=(",", ":"),
+                          ensure_ascii=False, allow_nan=False)
         text.encode("utf-8")
-    except UnicodeEncodeError as exc:
-        raise CanonicalEncodingError("text contains a broken character") from exc
+    except (ValueError, ArithmeticError, RecursionError) as exc:
+        raise CanonicalEncodingError("storage: invalid value: use finite, UTF-8 data") from exc
     return text
 
 
@@ -101,14 +100,17 @@ def loads(text: str, expected: type[T]) -> T:
     """Decode ``text``, which must hold an ``expected``."""
     value, fault = None, ""
     try:
-        value = _decode(json.loads(text))
-    except (ValueError, TypeError, KeyError, AttributeError, InvalidOperation) as exc:
+        value = _decode(parse_json(text, "record", number=float))
+    except (ValueError, TypeError, LookupError, AttributeError, ArithmeticError,
+            CausewayError, RecursionError) as exc:
         fault = type(exc).__name__
     if fault:
         # Not chained: the original carries the text it failed on.
-        raise ContractViolation(f"a stored {expected.__name__} cannot be read ({fault})")
-    if not isinstance(value, expected):
-        raise ContractViolation(f"expected a stored {expected.__name__}")
+        raise ContractViolation(
+            f"record: a stored {expected.__name__} cannot be read ({fault}): restore the row"
+        )
+    if not isinstance(value, expected) or (expected in (int, str) and type(value) is not expected):
+        raise ContractViolation(f"record: wrong type: expected a stored {expected.__name__}")
     return value
 
 
@@ -130,6 +132,10 @@ def _encode(value: Any) -> Any:
         return {"$decimal": str(value)}
     if isinstance(value, datetime):
         return {"$datetime": to_rfc3339(value)}
+    if isinstance(value, date):
+        return {"$day": value.isoformat()}
+    if isinstance(value, timedelta):
+        return {"$duration_us": value // timedelta(microseconds=1)}
     if isinstance(value, bytes):
         return {"$bytes": value.hex()}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -185,9 +191,9 @@ def _fits(hint: Any, value: Any) -> bool:
         return any(_fits(one, value) for one in inner if one is not NoneType or value is None)
     if hint is NoneType:
         return value is None
-    if isinstance(value, (tuple, Set)) and inner:
-        return all(_fits(inner[0], item) for item in value)
-    return True
+    if get_origin(hint) in (tuple, frozenset):
+        return type(value) is get_origin(hint) and all(_fits(inner[0], item) for item in value)
+    return False
 
 
 def _decode(value: Any) -> Any:
@@ -196,17 +202,25 @@ def _decode(value: Any) -> Any:
     if not isinstance(value, dict):
         return value
     if "$type" in value:
+        if set(value) != {"$type", "fields"}:
+            raise ValueError("extra or missing record key")
         kind = STORABLE[value["$type"]]
         if not dataclasses.is_dataclass(kind):
             raise ValueError("not a record type")
         fields = {key: _decode(item) for key, item in value["fields"].items()}
+        if fields.keys() - {f.name for f in dataclasses.fields(kind)}:
+            raise ValueError("unknown record field")
         for name, hint in _enum_hints(kind).items():
             if name in fields and not _fits(hint, fields[name]):
                 raise TypeError("not the enum it should be")
         if kind is action.ActionIntent:
-            # Only an explicit None proves that reconciliation is for a single call.
-            fields.setdefault("items_argument", UNSET)
             fields["_stored_party"] = fields.pop("party")
+        if kind is life.State and len(fields) != len(dataclasses.fields(kind)):
+            raise ValueError("incomplete action facts")
+        if kind is store.ActionRecord:
+            if "facts" not in fields:
+                raise ValueError("missing action facts")
+            return life.validate(kind(**fields))
         return kind(**fields)
     tag = next((key for key in value if key.startswith("$")), None)
     if tag is None:
@@ -217,19 +231,31 @@ def _decode(value: Any) -> Any:
     match tag:
         case "$map":
             return {key: _decode(item) for key, item in body.items()}
-        case "$enum":
+        case "$enum" if isinstance(body, list) and len(body) == 2:
             kind = STORABLE[body[0]]
             if not issubclass(kind, Enum):
                 raise ValueError("not an enum")
             return kind[body[1]]
-        case "$decimal":
-            return Decimal(body)
+        case "$decimal" if isinstance(body, str):
+            amount = Decimal(body)
+            if not amount.is_finite():
+                raise ValueError("non-finite decimal")
+            return amount
+        case "$duration_us":
+            if type(body) is not int:
+                raise ValueError("invalid duration")
+            return timedelta(microseconds=body)
+        case "$day":
+            return day(body, "record.day")
         case "$datetime":
-            return datetime.fromisoformat(body)
+            return moment(body, "record.time")
         case "$bytes":
             return bytes.fromhex(body)
-        case "$set":
-            return frozenset(_decode(item) for item in body)
-        case "$tuple":
+        case "$set" if isinstance(body, list):
+            members = frozenset(_decode(item) for item in body)
+            if len(members) != len(body):
+                raise ValueError("duplicate set member")
+            return members
+        case "$tuple" if isinstance(body, list):
             return tuple(_decode(item) for item in body)
-    raise ValueError("unknown tag")
+    raise ValueError("unknown or malformed tag")

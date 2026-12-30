@@ -1,0 +1,147 @@
+never = "A damaged restore must never pass on a missing control, lookup or decision, or hide readable evidence from its owner."
+harm = "A person could lose held evidence or receive a loan twice."
+strength = 2
+why_not_stronger = "The backup can lose rows outside the store. Verify again in the activation write."
+attacked = "review_store. The independent reviewer found gaps in blanked indexes, named parties and late reviews. Rechecked both stores and restart. No serious finding remains."
+ways_in = "does not apply: these are checks on the whole stored snapshot before activation, disposal on a backup or incident export"
+settings = "does not apply: uses existing evidence without any new configuration"
+
+[honest]
+"open and spent decisions survive" = "tests/test_store_evidence.py::test_intact"
+"open evidence survives a damaged hash" = "tests/test_store_evidence.py::test_incident"
+
+[later]
+repeated = "tests/test_store_evidence.py::test_intact"
+restarted = "tests/test_store_evidence.py::test_controls"
+stopped_half_way = "tests/test_store_restore.py::test_interrupted_copy"
+waits_for_a_person = "tests/test_store_evidence.py::test_controls"
+two_releases = "tests/test_store_evidence.py::test_former_key"
+disposed = "tests/test_store_evidence.py::test_erased"
+
+[silence]
+missing = "tests/test_store_evidence.py::test_controls"
+unknown = "tests/test_store_evidence.py::test_incident"
+part = "tests/test_store_evidence.py::test_decisions"
+
+[same]
+"which snapshot may start" = "causeway.stores._sql:verify"
+"what remains searchable" = "causeway.stores._sql:_index"
+"what ends the chain" = "causeway.stores._sql:_head"
+
+[outside]
+real_form = "tests/test_store_evidence.py::test_intact"
+odd_text = "tests/test_store_evidence.py::test_incident"
+fewer_rights = "tests/test_store_restore.py::test_changed_tenant"
+large = "tests/test_evidence_chain.py::test_long"
+unsigned = "tests/test_store_evidence.py::test_decisions"
+who_pays = "tests/test_store_evidence.py::test_controls"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "_custody.check(db, _secret(db), endings.pop(\"custody\", None), rebuild=True)\n        if book.holds != {(k, t, h): datetime.fromisoformat(at)\n                          for k, t, h, at in db.execute(\"SELECT * FROM holds\")}:"
+without = "endings.pop(\"custody\", None)\n        if False:"
+red = ["tests/test_store_evidence.py::test_hold"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if stops != actual or (_backup(db) and "all" not in stops):'
+without = "if False:"
+red = ["tests/test_store_evidence.py::test_stop"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if endings != _run_rows(db):"
+without = "if False:"
+red = ["tests/test_store_evidence.py::test_end"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._check_custody(db)\n            now = utc(self._clock())"
+without = "now = utc(self._clock())"
+red = ["tests/test_store_evidence.py::test_disposal"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if former != set(db.execute(\"SELECT * FROM former_keys\")):"
+without = "if False:"
+red = ["tests/test_store_evidence.py::test_former_key"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if stored["digest"] != _row_digest(db, key):'
+without = 'if False:'
+red = ["tests/test_store_evidence.py::test_erased", "tests/test_store_restore.py::test_lost_index"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if actions:"
+without = "if False:"
+red = ["tests/test_store_restore.py::test_no_action_left"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._check_decisions(db, approvals, votes, decisions)"
+without = "pass"
+red = ["tests/test_store_evidence.py::test_vote_without_record"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if not forensic:\n                raise\n            # Only"
+without = "if True:\n                raise\n            # Only"
+red = ["tests/test_store_evidence.py::test_incident"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+# The body of a bare proposal may lack tags generated later at disposal.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if intent.party and not subject:"
+without = "if False:"
+red = ["tests/test_store_evidence.py::test_direct_disposal"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if not owners.issubset(db.execute(\"SELECT run_id, tenant FROM run_owners\")):"
+without = "if False:"
+red = ["tests/test_store_evidence.py::test_delegation_without_owner"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+# A digest retained for the history cannot reopen a disposed packet.
+[[guard]]
+file = "src/causeway/life/approval.py"
+line = "if erased:\n        raise ContractViolation(\"what this item"
+without = "if False:\n        raise ContractViolation(\"what this item"
+red = ["tests/test_store_evidence.py::test_late_review"]
+green = ["tests/test_store_evidence.py::test_review"]
+
+# The declared parties of a live write are also searchable by key.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if parties != set(db.execute("
+without = "if False and parties != set(db.execute("
+red = ["tests/test_store_evidence.py::test_party_key"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+# A direct client may ask for review on behalf of another principal.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "or item.requester_id != item.packet.requested_by"
+without = "or item.requester_id != action.intent.principal_id"
+red = ["tests/test_store_evidence.py::test_review"]
+green = ["tests/test_store_evidence.py::test_intact"]
+
+# An erased action may keep an earlier writer's summary bit, a live one may not.
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "and record.verification_pending == pending"
+without = "and True"
+red = ["tests/test_store_evidence.py::test_lookup[verification_pending=1]"]
+green = ["tests/test_settled_disposal.py::test_reopen"]

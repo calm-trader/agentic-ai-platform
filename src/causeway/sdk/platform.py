@@ -8,22 +8,25 @@ at start-up is a failed deploy. The same problem found later is an incident.
 
 from __future__ import annotations
 
+import logging
 import re
 import warnings
 from collections.abc import Callable, Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Self
 
+from .. import strict
 from ..authority.issuer import DelegationIssuer
 from ..authority.signer import HmacSigner, Signer
 from ..authority.verifier import DelegationVerifier
-from ..canonical import CanonicalEncodingError, canonical_json, digest, to_rfc3339
+from ..canonical import CanonicalEncodingError, UtcClock, canonical_json, digest, utc
 from ..contracts.action import ExecutionReceipt
-from ..contracts.delegation import BreakGlass, Constraints
+from ..contracts.delegation import BreakGlass, Constraints, Delegation, SignedDelegation
 from ..contracts.evidence import EventDomain
 from ..contracts.identity import (
     DataClass,
@@ -32,26 +35,36 @@ from ..contracts.identity import (
     UnknownTenant,
     UnprovenPerson,
     WorkloadIdentity,
-    check_id,
     check_principal,
     check_reader,
 )
 from ..contracts.judgment import SystemOne
 from ..contracts.policy import PublicCode
 from ..contracts.risk import RiskTier
-from ..contracts.store import OPEN_OUTCOMES, ActionRecord, ActionStatus, EventDraft, Store
-from ..errors import ConfigurationError, ContractViolation, ProfileViolation
+from ..contracts.store import ActionRecord, EventDraft, Store, queued
+from ..errors import (
+    ConfigurationError,
+    ContractViolation,
+    PolicyDenied,
+    ProfileViolation,
+    StoreUnavailable,
+)
 from ..evidence import events
 from ..evidence.view import view
 from ..gateway.credentials import CredentialBroker, LocalCredentialBroker
 from ..gateway.facts import FactDirectory
 from ..gateway.model_gateway import ModelGateway
 from ..gateway.transaction_guard import SWEEP_EVERY, TransactionGuard
-from ..human.decisions import FALLBACK_REQUIREMENT, HumanDecisionService, overdue_reviews
+from ..human.decisions import FALLBACK_REQUIREMENT, HumanDecisionService, overdue_reviews, reviewed
 from ..ids import new_run_id
 from ..judgment import _offline_validation, default_judge, is_offline
 from ..knowledge.memory import MemoryPlane
 from ..knowledge.retrieval import RetrievalGateway
+from ..life import action as life
+from ..life import custody as care
+from ..life import release as releases
+from ..life import run as runs
+from ..life import signin as sessions
 from ..policy import grounds
 from ..policy.engine import PolicyEngine
 from ..policy.pack import PolicyPack, RuleEffect, _enough_reason, compose
@@ -61,28 +74,30 @@ from ..protect.egress import class_fits
 from ..registry import code
 from ..registry.capability import CapabilityRegistry
 from ..registry.code import CodeDigest
-from ..registry.models import ModelCard, ModelCatalog, ModelStatus
+from ..registry.models import ModelCard, ModelCatalog, ModelKind, ModelStatus
 from ..required import UNSET
-from ..runtime.budgets import BudgetLedger, RunBudget
-from ..runtime.workflow import ENDED, RunStatus
+from ..runtime.budgets import BudgetLedger, RunBudget, observe_session
+from ..runtime.workflow import check_form, outside_step
 from ..stores import MemoryStore
-from ..stores._rules import Release, next_release, scope_in_the_open
-from ..stores._sql import utc_now
+from ..stores._rules import scope_in_the_open
+from ..stores._sql import installed as _installed
+from ..stores._sql import require_release, utc_now
 from .app import MANY, NOBODY, AppSpec, Nobody, _require_scope
 from .release import REMAKE, ReleaseProof, check_release
-from .speech import StatementResolver, Statements
+from .speech import Statements
 
 if TYPE_CHECKING:  # pragma: no cover
+    from ..adapters.session import Session
     from .run import AgentRun
 
 
-def audience_for(app: str, environment: str) -> str:
+def audience_for(app: str, environment: str) -> strict.Id:
     """Who an envelope is for: the guard of one app in one environment.
 
     Apps can share a signing key. With one name for all of them, what a person was given in
     one app would be good in the next, and a sandbox would mint for production.
     """
-    return f"tool-gateway:{environment}:{app}"
+    return strict.identifier(f"tool-gateway:{environment}:{app}", "audience")
 
 
 SANDBOX: Final = "sandbox"
@@ -123,11 +138,16 @@ class _People:
             raise ConfigurationError(
                 "sign_in: no verifier was configured: build with sign_in=YourVerifier()"
             )
+        token = strict.text(token, "sign-in.token")
         person = self._verifier.verify(token, now=now)
         check_reader(person)
         unsigned = replace(person, proof="")
         proof, _ = self._seal.sign("sign_in", unsigned)
         return replace(unsigned, proof=proof)
+
+    def operator(self, person: Principal) -> None:
+        self.check(person)
+        check_principal(person)
 
     def check(self, person: Principal) -> None:
         if not self._required:
@@ -144,6 +164,29 @@ class _People:
         raise UnprovenPerson(
             "person: no valid proof of sign-in: use platform.sign_in(token)"
         )
+
+
+class _WorkerVerifier(DelegationVerifier):
+    def __init__(self, signer: Signer, current: Callable[[], None], **options: Any):
+        super().__init__(signer, **options)
+        self._current = current
+
+    def authenticate(
+        self, presented: SignedDelegation, *, audience: str, resume: bool = False,
+    ) -> None:
+        super().authenticate(presented, audience=audience, resume=resume)
+        self._current()
+
+
+class _WorkerIssuer(DelegationIssuer):
+    def __init__(self, signer: Signer, current: Callable[[], None], **options: Any):
+        super().__init__(signer, **options)
+        self._current = current
+
+    def _sign(self, body: Delegation, resume: bool = False) -> SignedDelegation:
+        if body.depth:
+            self._current()
+        return super()._sign(body, resume)
 
 
 @dataclass(slots=True)
@@ -185,7 +228,7 @@ class Platform:
         return view(self._store)
 
     @property
-    def audience(self) -> str:
+    def audience(self) -> strict.Id:
         """The audience of every envelope of this platform. See ``audience_for``."""
         return audience_for(self.spec.name, self.environment)
 
@@ -202,6 +245,7 @@ class Platform:
         credentials: CredentialBroker | None = None,
         clock: Callable[[], datetime] = utc_now,
         delegation_lifetime: timedelta = timedelta(minutes=10),
+        can_read_packet: Callable[[Principal, str, str], bool] | None = None,
         sign_in: SignInVerifier | None = None,
         release: ReleaseProof | str | Path | None = None,
         shares_store_with: frozenset[str] = frozenset(),
@@ -218,6 +262,7 @@ class Platform:
                 signer=signer, judge=judge, judge_model_id=judge_model_id, catalog=catalog,
                 credentials=credentials, clock=clock, delegation_lifetime=delegation_lifetime,
                 sign_in=sign_in, release=release, shares_store_with=shares_store_with,
+                can_read_packet=can_read_packet,
             )
             cleanup.pop_all()
             return platform
@@ -228,6 +273,7 @@ class Platform:
         environment: str = SANDBOX, judge: SystemOne | None = None,
         judge_model_id: str = OFFLINE_JUDGE_ID, catalog: ModelCatalog | None = None,
         credentials: CredentialBroker | None = None, clock: Callable[[], datetime] = utc_now,
+        can_read_packet: Callable[[Principal, str, str], bool] | None = None,
         sign_in: SignInVerifier | None = None, release: ReleaseProof | str | Path | None = None,
     ) -> ExecutionReceipt:
         """Ask the original build about one action. The caller owns the open store."""
@@ -235,17 +281,17 @@ class Platform:
             spec, store=store, signer=signer, environment=environment, judge=judge,
             judge_model_id=judge_model_id, catalog=catalog, credentials=credentials,
             clock=clock, sign_in=sign_in, release=release, recovery=True,
+            can_read_packet=can_read_packet,
         )
         record = store.action(action_id)
-        if record.redacted:
+        if life.erased(record):
             raise ConfigurationError("recovery: record disposed of: check the original system")
         if (record.intent.build != platform.code_digest.all
                 or record.delegation.body.audience != platform.audience
                 or not any(
-                    event.event_type == events.PLATFORM_STARTED
-                    and event.payload.get("app") == spec.name
-                    and event.payload.get("tag_key_check") == platform._tag_key_check()
-                    for event in store.events(run_id=events.PLATFORM)
+                    start.get("app") == spec.name
+                    and start.get("tag_key_check") == platform._tag_key_check()
+                    for start in releases.starts(store.events(run_id=events.PLATFORM))
                 )):
             raise ConfigurationError(
                 "recovery: wrong build or store: use the original build, environment and tag key"
@@ -271,18 +317,35 @@ class Platform:
         credentials: CredentialBroker | None = None,
         clock: Callable[[], datetime] = utc_now,
         delegation_lifetime: timedelta = timedelta(minutes=10),
+        can_read_packet: Callable[[Principal, str, str], bool] | None = None,
         sign_in: SignInVerifier | None = None,
         release: ReleaseProof | str | Path | None = None,
         shares_store_with: frozenset[str] = frozenset(),
     ) -> Platform:
         if environment not in (SANDBOX, PRODUCTION):
             raise ConfigurationError(f"environment must be {SANDBOX!r} or {PRODUCTION!r}")
+        clock = UtcClock(clock)
         profile = spec.profile
         purposes = profile.purposes.extended(spec.purposes)
+        role = spec.custody_role
+        if role is not None and (
+            not isinstance(role, str) or not role.strip() or role != role.strip()
+            or (spec.roles and role not in spec.roles)
+        ):
+            raise ConfigurationError(
+                "custody: missing or unknown authority: name a sign-in role in AppSpec.custody_role"
+            )
         active_signer = signer if signer is not None else HmacSigner()
-        memory = MemoryPlane(store=store, labels=profile.labels, signer=active_signer)
+        audience = audience_for(spec.name, environment)
+
+        def check_caller(caller: SignedDelegation) -> None:
+            verifier.authenticate(caller, audience=audience)
+
+        memory = MemoryPlane(
+            store=store, labels=profile.labels, signer=active_signer, check=check_caller,
+        )
         registry = CapabilityRegistry(spec.capabilities)
-        statements = _compile(spec, registry, store, memory)
+        statements = Statements(spec, registry=registry, store=store)
         tenants = None if spec.tenants is MANY else spec.tenants
         registry.freeze()
         if not isinstance(spec.retired, (tuple, frozenset)) or not all(
@@ -297,7 +360,10 @@ class Platform:
         directory = FactDirectory(spec.fact_providers)
         models = catalog if catalog is not None else offline_catalog(spec)
         models.require_agreements(profile.requirements.agreements_by_label)
-        models.check(profile.labels)
+        day = clock().astimezone(UTC).date()
+        models.check(profile.labels, day=day)
+        if models.get(judge_model_id).kind is not ModelKind.SYSTEM_ONE:
+            raise ProfileViolation("judge: wrong role: set kind=ModelKind.SYSTEM_ONE")
         models.freeze()
         active_judge = judge if judge is not None else default_judge()
 
@@ -322,7 +388,7 @@ class Platform:
             f"{read}: a read never has an idempotency key, so require_idempotency_key "
             f"refuses it every time; {change}"
             for read, change in reads_asked_for_a_key(
-                registry.all(), pack.parts, profile.labels
+                registry.all(), pack.parts, profile.labels, grounds.purpose_lines(purposes)
             )
         ]
         problems += reviews_for_nobody(
@@ -351,6 +417,11 @@ class Platform:
                 "pass environment='production', or a broker with sandbox = True"
             )
         if environment == PRODUCTION:
+            if can_read_packet is None:
+                problems.append(
+                    "production: missing review queue reader rule: pass "
+                    "can_read_packet=site_rule accepting reader, queue and tenant"
+                )
             if sign_in is None:
                 problems.append(
                     "production: in production a person comes from a sign-in: "
@@ -369,6 +440,7 @@ class Platform:
                 active_signer,
                 models,
                 judge_model_id,
+                day=day,
                 judge_offline=judge_model_id == OFFLINE_JUDGE_ID or is_offline(active_judge),
             )
 
@@ -397,41 +469,48 @@ class Platform:
             covers_amount=covers_amount,
         )
         people = _People(sign_in, environment == PRODUCTION)
-        verifier = DelegationVerifier(
-            active_signer,
+
+        def current() -> None:
+            # A replay, note or helper can use authority without starting an action.
+            require_release(_installed(store, spec.name), terms)
+
+        verifier = _WorkerVerifier(
+            active_signer, current,
             # A prohibited action always reaches its unconditional denial.
             needs_subject=frozenset(
                 c.id for c in registry.all()
                 if c.bindings.subject and c.risk_tier is not RiskTier.R5_PROHIBITED
             ),
         )
+        terms = (spec.name, _rules_digest(spec, registry, pack, models, judge_model_id))
+        memory._release = terms
         gateway = ModelGateway(
             models,
             store,
             profile.labels,
             signer=active_signer,
             judge=active_judge,
-            judge_model_id=judge_model_id,
+            judge_model_id=judge_model_id, agent_model=spec.agent_model,
+            release=terms, audience=audience,
             daily=spec.daily,
             clock=clock,
             approved=lambda card: (
                 environment != PRODUCTION
-                or not _model_problems(spec, card, judge_model_id)
+                or not _model_problems(spec, card, judge_model_id, clock().astimezone(UTC).date())
             ),
         )
         approvals = HumanDecisionService(
             store=store,
             signer=active_signer,
             build=build.all,
-            sign_in_window=policy.step_up_window,
-            prove=people.check,
+            sign_in_window=policy.step_up_window, audience=audience,
+            prove=people.check, can_read_packet=can_read_packet,
         )
 
         def authorize_withdrawal(person: Principal) -> None:
-            people.check(person)
-            check_principal(person)
+            people.operator(person)
             approvals._authority(
-                person, clock(), person.tenant, "", FALLBACK_REQUIREMENT, frozenset()
+                person, clock(), person.tenant, None, FALLBACK_REQUIREMENT, frozenset()
             )
 
         agent_card = models.get(spec.agent_model) if spec.agent_model else None
@@ -447,11 +526,12 @@ class Platform:
             approvals=approvals,
             credentials=credentials,
             agent_clear_labels=(
-                models.cleared_labels(agent_card, profile.labels) if agent_card else frozenset()
+                models.cleared_labels(agent_card, profile.labels)
+                if agent_card else frozenset()
             ),
             audience=audience_for(spec.name, environment),
             build=build.all,
-            release=(spec.name, _rules_digest(spec, registry, pack)),
+            release=terms,
             statements=statements,
             single_tenant=_only(spec.tenants),
             clock=clock,
@@ -466,8 +546,8 @@ class Platform:
             registry=registry,
             policy=policy,
             facts=directory,
-            issuer=DelegationIssuer(
-                active_signer,
+            issuer=_WorkerIssuer(
+                active_signer, current,
                 purposes=purposes,
                 default_lifetime=delegation_lifetime,
             ),
@@ -478,17 +558,18 @@ class Platform:
             guard=guard,
             retrieval=RetrievalGateway(
                 spec.knowledge, labels=profile.labels, purposes=purposes, store=store,
-                tag=active_signer.tag, authorize=authorize_withdrawal,
+                page_rule=guard._page_rule,
+                tag=active_signer.tag, authorize=authorize_withdrawal, check=check_caller,
             ),
             memory=memory,
             clock=clock,
         )
         guard.read_before = memory._read_before = platform._read_before
-        if isinstance(statements, Statements):
-            statements.connect(vault=guard.vault, retrieval=platform.retrieval)
+        statements.connect(vault=guard.vault, retrieval=platform.retrieval)
         if recovery:
             check_start(clock().astimezone(UTC))
             return platform
+        approvals.check_reviews()
         if lost := guard.beyond_reconciling(tenants):
             shown = ", ".join(
                 f"{item.action_id} ({item.capability}@{item.capability_version})"
@@ -504,14 +585,15 @@ class Platform:
         # Last. A refused app start leaves no start event or change of retention.
         platform._record_start(
             pack, check_start, judge_offline=is_offline(active_judge), proof=proof,
-            shares=shares_store_with, tenants=tenants,
+            shares=shares_store_with, tenants=tenants, trial=bench is not None,
         )
+        store.bind_clock(platform.audience, clock)
         return platform
 
     def _record_start(
         self, pack: PolicyPack, check_start: Callable[[datetime], None], *,
         judge_offline: bool, proof: ReleaseProof | None,
-        shares: frozenset[str], tenants: frozenset[str] | None,
+        shares: frozenset[str], tenants: frozenset[str] | None, trial: bool,
     ) -> None:
         """Write down what is in force from now on, for whoever asks later.
 
@@ -524,6 +606,7 @@ class Platform:
         packs = [f"{part.label}={part.artifact_digest}" for part in pack.parts]
         waivers = [w for part in pack.parts for w in part.no_person]
         build = self._code
+        rules = _rules_digest(spec, self.registry, pack, self.catalog, self.models.judge_model_id)
         draft = EventDraft(
             domain=EventDomain.POLICY,
             event_type=events.PLATFORM_STARTED,
@@ -541,7 +624,7 @@ class Platform:
                 "policy_digest": pack.artifact_digest,
                 "policy_packs": packs,
                 "registry_digest": self.registry.digest,
-                "release": _rules_digest(spec, self.registry, pack),
+                "release": rules,
                 "capability_count": len(self.registry.ids()),
                 "capability_ids": sorted(map(scope_in_the_open, self.registry.ids())),
                 "formerly": sorted(
@@ -580,54 +663,72 @@ class Platform:
                 **draft.payload,
                 "waivers": sorted(w.id for w in waivers if today <= w.until),
                 "waivers_ended": sorted(w.id for w in waivers if today > w.until),
-                "old_workers_until": to_rfc3339(now + spec.overlap) if spec.overlap else "",
             })
 
         try:
             self._store.use_default_retention(
                 spec.profile.default_retention,
                 days=spec.profile.retention_days,
+                custody_role=spec.custody_role,
                 shares_with=shares,
                 build=build.all,
                 tenants=tenants,
                 start=at_start,
+                quantities=tuple(
+                    (name, limit.of, limit.window)
+                    for cap in self.registry.all()
+                    for limit in cap.limits if limit.of
+                    for name in (*self.registry.family(cap.id),
+                                 *self.registry.undo_names(cap.id, None))
+                ),
                 tag=self.signer.tag,
+                reviewed=(self.audience, partial(reviewed, self.signer)),
             )
         except ContractViolation as exc:
             raise ConfigurationError(f"{spec.name} cannot start: {exc}") from None
-        self._warn_if_replaced(draft.payload["release"])
+        self._warn_if_replaced(rules, trial)
 
-    def _warn_if_replaced(self, rules: str) -> None:
+    def _warn_if_replaced(self, rules: str, trial: bool) -> None:
         """An old release may start, to settle what only it can settle. It writes nothing."""
-        release: Release | None = None
-        for event in self._store.events(run_id=events.PLATFORM):
-            if (event.event_type == events.PLATFORM_STARTED
-                    and event.payload.get("app") == self.spec.name):
-                release, now = next_release(release, event.payload), event.recorded_at
-        if release is not None and not release.allows(rules, now):
+        release = _installed(self._store, self.spec.name)
+        if releases.work(release, rules) == "settle":
             warnings.warn(
                 f"a newer release replaced version {self.spec.version} of {self.spec.name}, so "
-                "every effect gets stale_code here: start the newer one, or go back to these "
+                "only settlement is available here: start the newer one, or go back to these "
                 "rules under a new AppSpec.version",
                 RuntimeWarning,
                 stacklevel=2,
             )
+            return
+        for item in () if trial else queued(self._store, "approval"):
+            if self.spec.tenants is not MANY and item.tenant not in self.spec.tenants:
+                continue
+            record = self._store.action(item.action_id)
+            if record.release and record.release[0] == self.spec.name:
+                if record.release[1] == rules and record.intent.build == self._code.all:
+                    continue
+                offered = self.registry.has(self.registry.family(item.capability)[0])
+                logging.getLogger(__name__).warning(
+                    "Action %s (%s) waits under other rules or code (%s version %s). "
+                    "Run %s. Version %s %s",
+                    item.action_id, item.capability, self.spec.name,
+                    releases.version(release, record.release[1]), item.run_id, self.spec.version,
+                    life.STALE_QUESTION
+                    if offered else "no longer offers it. End the old run.",
+                )
 
     def _read_before(self, run_id: str, tenant: str) -> tuple[str, ...]:
         """The pages and records a run has read, in order, each once."""
         seen: dict[tuple[str, str], None] = {}
-        for event in self._store.events(run_id=run_id):
+        for event, name in life.sources(self._store.events(run_id=run_id)):
             if event.event_type == events.RETRIEVAL_PERFORMED:
                 seen |= {("page", tag): None for tag in event.payload.get("pages", ())}
-            elif event.event_type == events.MEMORY_READ and event.payload["returned_count"]:
+            elif event.event_type == events.MEMORY_READ and self.memory._read_source(event):
                 seen["note", "from memory"] = None
                 seen |= {("page", tag): None for tag in event.payload.get("pages", ())}
-            elif event.event_type == events.ACTION_SUCCEEDED:
-                name = event.payload["capability"]
-                if self.registry.has(name) and not self.registry.get(
-                    name
-                ).risk_tier.has_side_effect:
-                    seen["record", name] = None
+            elif (name is not None and self.registry.has(name)
+                  and not self.registry.get(name).risk_tier.has_side_effect):
+                seen["record", name] = None
         pages = self.retrieval._names(tenant, [x for kind, x in seen if kind == "page"])
         shown = [f"{kind} {pages.get(x, x)}" for kind, x in seen]
         if (more := len(shown) - MAX_SOURCES) > 0:
@@ -661,6 +762,7 @@ class Platform:
         budget: RunBudget | None = None,
         emergency: BreakGlass | None = None,
         run_id: str | None = None,
+        until: datetime | None = None,
     ) -> AgentRun:
         """Start a run for one authenticated person.
 
@@ -684,14 +786,14 @@ class Platform:
         else is refused: they would share its tokens, and its history would name the
         wrong person.
         """
+        outside_step()
         self._people.check(principal)
+        check_principal(principal)
         _require_scope("begin", capabilities, subject)
         if principal.tenant == events.PLATFORM:
             raise ContractViolation("the tenant name 'platform' is kept for the platform itself")
         tenants = self.spec.tenants
         if tenants is not MANY and principal.tenant not in tenants:
-            # Give the identity error first, as the issuer does for a listed tenant.
-            check_id("a tenant", principal.tenant)
             raise UnknownTenant(
                 "begin: tenant outside this app: list it in AppSpec.tenants or say tenants=MANY"
             )
@@ -712,8 +814,6 @@ class Platform:
         if emergency is not None:
             self._reviews_answered(principal)
         identifier = run_id or new_run_id()
-        if run_id is not None:
-            self._same_owner(run_id, principal, person)
         delegation = self.issuer.root(
             principal=principal,
             workload=workload,
@@ -726,6 +826,7 @@ class Platform:
             constraints=constraints,
             subject=person,
             break_glass=emergency,
+            until=until,
             agent_version=self.spec.version,
             now=self.clock(),
         )
@@ -736,7 +837,10 @@ class Platform:
             delegation=delegation,
             budget=BudgetLedger(self.spec.profile.capped(budget)),
         )
-        run._record(
+        if until is not None:
+            run._deadline = utc(until)
+        run._until = run._deadline if until is not None else datetime.max.replace(tzinfo=UTC)
+        minted = run._draft(
             events.DELEGATION_MINTED,
             {
                 "delegation_id": delegation.body.delegation_id,
@@ -749,10 +853,17 @@ class Platform:
             domain=EventDomain.IDENTITY,
             by_principal=True,
         )
+        self._store.begin_run(minted, delegation, release=self.guard._release)
         if run_id is not None:
-            # Two people can ask at the same moment and both find the id free. The chain
-            # puts them in order, and only the first one keeps it.
-            self._same_owner(run_id, principal, person)
+            saved = self._store.load_run(identifier)
+            if saved and runs.next_work(saved) == "held":
+                # Rejoining to cancel must leave the active sign-in and limits alone.
+                run.budget.budget = RunBudget.from_json(saved["budget"]["ceilings"])
+                return run
+        if not observe_session(self._store, identifier, principal.authenticated_at, self.clock(),
+                               until=utc(until) if until else None, opening=True,
+                               initial=run.budget._state()):
+            raise PolicyDenied("session: ended: sign in again", reason_code="session_over")
         # Last, and only for the owner: from here on the run can ask a model.
         self.models.open_budget(
             identifier, tenant=principal.tenant, principal_id=principal.id, budget=run.budget.budget
@@ -770,7 +881,7 @@ class Platform:
         The same key, person and subject give the same id at every start, so work that comes
         twice comes to the same run. The id is a keyed tag and says nothing about the key.
         """
-        who = [principal.tenant, principal.id, subject]
+        who = [self.audience, principal.tenant, principal.id, subject]
         return f"run_{self.signer.tag('idempotency', canonical_json(['run', key, *who]))}"
 
     def _reviews_answered(self, principal: Principal) -> None:
@@ -801,25 +912,6 @@ class Platform:
             "answer it now, or a colleague without an overdue review declares the emergency"
         )
 
-    def _same_owner(
-        self, run_id: str, principal: Principal, subject: str | None
-    ) -> bool:
-        """Whether the run has begun. Refuses an id that somebody else, or a run about
-        somebody else, holds."""
-        wanted = (
-            events.DELEGATION_MINTED,
-            principal.id,
-            principal.tenant,
-            events.subject_ref(self.signer, tenant=principal.tenant, subject=subject)
-            if subject
-            else None,
-        )
-        first = next(iter(self._store.events(run_id=run_id, limit=1)), None)
-        held = first and (first.event_type, first.actor, first.tenant, first.subject_ref)
-        if run_id == events.PLATFORM or (held is not None and held != wanted):
-            raise ContractViolation("this run id is in use for another person or subject")
-        return held is not None
-
     def rejoin(
         self,
         run_id: str,
@@ -837,6 +929,8 @@ class Platform:
         it has to be declared again.
         """
         self._people.check(principal)
+        if not self._store.owns_run(run_id, self.audience):
+            raise ContractViolation("rejoin: unknown run: use the id of a run that began")
         raw = self._store.load_run(run_id)
         if raw is None:
             first = next(iter(self._store.events(run_id=run_id, limit=1)), None)
@@ -844,16 +938,14 @@ class Platform:
                 raise ContractViolation("rejoin: unknown run: use the id of a run that began")
             if (first.actor, first.tenant) != (principal.id, principal.tenant):
                 raise ContractViolation("only the person who started a run can continue it")
-            pending = self._store.overview(OPEN_OUTCOMES | {ActionStatus.WAITING})
+            pending = queued(self._store, "review")
             count = sum(item.run_id == run_id for item in pending)
             raise ContractViolation(
                 f"This run saved no state. {count} of its actions wait or are open: "
                 "look at them before you start again. Call run.keep_budget() right after begin "
                 "to be able to rejoin."
             )
-        if "owner" not in raw:
-            # What a disposal leaves behind.
-            raise ContractViolation(f"run {run_id} has ended, and its state was disposed of")
+        runs.check_rejoin(raw, run_id)
         owner = raw["owner"]
         if (owner["principal_id"], owner["tenant"]) != (principal.id, principal.tenant):
             raise ContractViolation("only the person who started a run can continue it")
@@ -879,48 +971,79 @@ class Platform:
         pending action, or the last action if none waits. Without any action,
         the platform review authority applies.
         """
-        self._people.check(person)
-        check_principal(person)
+        self._people.operator(person)
         if not isinstance(reason, str) or not _enough_reason(reason):
             raise ContractViolation("end_run: short reason: write at least four words")
+        self._stop(run_id, person, reason)
+
+    def _stop(
+        self, run_id: str, person: Principal, reason: str, *, session: Session | None = None,
+        expiry: datetime | None = None,
+    ) -> None:
         first = next(iter(self._store.events(run_id=run_id, limit=1)), None)
-        if first is None or first.event_type != events.DELEGATION_MINTED:
+        if first is None or not self._store.owns_run(run_id, self.audience):
             raise ContractViolation("end_run: unknown run: use the id of a run that began")
+        stamp = sessions.sign_in_time(person.authenticated_at)
         while True:
             raw = self._store.load_run(run_id)
             records = list(self._store.actions(tenant=first.tenant, run_id=run_id))
-            self._check_end(person, first.tenant, first.actor, records)
-            if any(r.status in OPEN_OUTCOMES and not r.accepted_by_person for r in records):
-                raise ContractViolation(
-                    "end_run: an action is still in doubt: reconcile it before ending the run"
-                )
-            if raw is not None and raw["status"] in ENDED:
+            if session is None:
+                self._check_operator(person, first.tenant, first.actor, records)
+            elif raw and runs.next_work(raw) == "closed":
                 break
-            state: dict[str, Any] = {"status": RunStatus.CANCELLED.value}
-            if raw is not None:
-                state = {**raw, **state, "error": "cancelled", "pending": None}
+            elif (not raw or first.actor != person.id or first.tenant != person.tenant
+                  or raw["owner"]["capabilities"] != sorted(session.capabilities)
+                  or _stored_constraints(raw["owner"]["constraints"]) != session._bounds):
+                if expiry is not None:
+                    return
+                raise ContractViolation(
+                    "session: different bounds: reopen with the original tools and limits "
+                    "or ask an authorised person to use end_run"
+                )
+            elif (sessions.close(self._store.load_run(f"{run_id}/tools") or {},
+                                 stamp, expiry is not None) == "ignore"
+                  or (expiry is not None and any(life.repeat(r) == "resume" for r in records))):
+                return
+            if raw is not None and runs.next_work(raw) == "closed":
+                break
+            cancel = session is None or any(map(life.open_work, records))
+            kind, state = runs.close(raw, run_id, cancel)
+            proof = {"signin": stamp, "automatic": expiry is not None} if session else {}
             event = EventDraft(
-                domain=EventDomain.HUMAN, event_type=events.RUN_FAILED,
+                domain=EventDomain.HUMAN,
+                event_type=kind,
                 run_id=run_id, tenant=first.tenant, actor=person.id, subject_ref=first.subject_ref,
-                payload={"status": state["status"]},
-                protected={"reason": reason,
-                           "actions": {r.intent.action_id: r.status.value for r in records}},
+                protected={"reason": reason, **proof,
+                           "actions": {r.intent.action_id: life.display(r)[0] for r in records}},
             )
             try:
-                if self._store.swap_run(run_id, state, was=raw, event=event):
+                if self._store.swap_run(run_id, runs.request(state), was=raw, event=event):
                     break
+            except PolicyDenied as exc:
+                if session is None or exc.reason_code != "work_open":
+                    raise
             except ContractViolation:
                 ended = self._store.load_run(run_id)
-                if ended is None or ended["status"] not in ENDED:
+                if runs.next_work(ended) != "closed":
                     raise
                 break
-        self.guard.end_run(run_id, tenant=first.tenant)
-        self.memory._drop_task(first.tenant, run_id)
+        self._cleanup(run_id, first.tenant)
 
-    def _check_end(
+    def _cleanup(
+        self, run_id: str, tenant: str, delegation: SignedDelegation | None = None,
+    ) -> None:
+        """The end is on file. Even a displaced worker must drop its local copies."""
+        gone = self.memory._drop_task(tenant, run_id)
+        with suppress(StoreUnavailable):
+            self.guard.end_run(run_id, tenant=tenant)
+            if gone and delegation:
+                self.memory._record(delegation.body, events.MEMORY_WRITTEN,
+                                    {"operation": "forget"}, {})
+
+    def _check_operator(
         self, person: Principal, tenant: str, owner: str, records: list[ActionRecord],
     ) -> None:
-        pending = [r for r in records if r.status in (ActionStatus.PROPOSED, ActionStatus.WAITING)]
+        pending = [r for r in records if life.review(r) == "vote"]
         if not records:
             self.approvals._authority(
                 person, self.clock(), tenant, owner, FALLBACK_REQUIREMENT, frozenset()
@@ -943,7 +1066,8 @@ class Platform:
             "domain": {capability.domain for capability in self.registry.all()},
             "model": {card.id for card in self.catalog.all()},
         }
-        if off and kind in known and name not in known[kind]:
+        lookup = self.registry.family(name)[0] if kind == "capability" else name
+        if off and kind in known and lookup not in known[kind]:
             raise ContractViolation(f"there is no {kind} {name!r} here, so this would stop nothing")
         self._store.set_switch(scope, off=off, by=by, reason=reason)
         if off and kind == "tenant" and all(e.tenant != name for e in self._store.events()):
@@ -953,6 +1077,17 @@ class Platform:
                 stacklevel=2,
             )
 
+    def custody(
+        self, *, reader: Principal, run_id: str | None = None,
+        subject_ref: str | None = None, action_id: str | None = None,
+    ) -> tuple[care.Answer, ...]:
+        """Show retention and remaining copies for one ledger reader in their tenant."""
+        self._people.check(reader)
+        if self.spec.custody_role is None:
+            raise ConfigurationError("custody: disabled: name a role in AppSpec.custody_role")
+        return self._store.custody(reader=reader, run_id=run_id, subject_ref=subject_ref,
+                                   action_id=action_id)
+
     def why(self, action_id: str, *, reader: Principal, reason: str) -> str:
         """The exact reason an action was refused, for an operator who may know it.
 
@@ -961,16 +1096,7 @@ class Platform:
         """
         self._people.check(reader)
         check_reader(reader)
-        found = [
-            event
-            for event in self._store.events()
-            if event.action_id == action_id and event.protected_ref is not None
-        ]
-        # Newest first. But once an action went stale that is how it ended, and a slower
-        # attempt that was refused afterwards does not explain it.
-        for event in sorted(
-            reversed(found), key=lambda item: item.event_type != events.ACTION_STALE
-        ):
+        for event in life.explanations(self._store.events(), action_id):
             detail = self._store.protected(str(event.protected_ref), reader=reader, reason=reason)
             if "reason_code" in detail:
                 code = str(detail["reason_code"])
@@ -984,15 +1110,6 @@ def _only(tenants: object) -> str | None:
     if isinstance(tenants, frozenset) and len(tenants) == 1:
         return str(next(iter(tenants)))
     return None
-
-
-def _compile(
-    spec: AppSpec, registry: CapabilityRegistry, store: Store, memory: MemoryPlane
-) -> StatementResolver | None:
-    """Register built-ins here so policy, the build and the guard see the same tools."""
-    if any("memory" in pack.owns_domains for pack in spec.domain_packs):
-        memory._register(registry)
-    return Statements(spec, registry=registry, store=store)
 
 
 def _stored_constraints(raw: Mapping[str, Any]) -> Constraints:
@@ -1021,6 +1138,7 @@ def offline_catalog(spec: AppSpec) -> ModelCatalog:
                 id=OFFLINE_JUDGE_ID,
                 version="1",
                 provider="causeway",
+                kind=ModelKind.SYSTEM_ONE,
                 validation=_offline_validation(),
                 serves=frozenset({default_judge().model_id, OFFLINE_JUDGE_ID}),
                 max_call_tokens=OFFLINE_CALL_TOKENS,
@@ -1046,11 +1164,17 @@ def _test_broker_source(source: object) -> bool:
     )
 
 
-def _rules_digest(spec: AppSpec, registry: CapabilityRegistry, pack: PolicyPack) -> str:
+def _rules_digest(
+    spec: AppSpec, registry: CapabilityRegistry, pack: PolicyPack,
+    models: ModelCatalog, judge_model_id: str,
+) -> str:
     """One digest for everything that decides: two workers with the same one agree."""
     return digest([
-        registry.digest, pack.artifact_digest, spec.profile.id, spec.profile.version,
-        repr(spec.daily),
+        spec.version, registry.digest, pack.artifact_digest, spec.profile.id, spec.profile.version,
+        sorted(spec.profile.purposes.extended(spec.purposes).all(), key=lambda p: p.id),
+        repr(spec.daily), models.digest, judge_model_id, spec.agent_model,
+        sorted(spec.tenants) if spec.tenants is not MANY else None,
+        spec.profile.default_retention, spec.profile.retention_days, sorted(spec.retired),
     ])
 
 
@@ -1122,9 +1246,19 @@ def _spec_problems(
             problems.append(
                 f"{capability.id} refers to unregistered {sorted(filter(None, missing))}"
             )
+    graphs = set()
+    forms: dict[str, str] = {}
     for workflow in spec.workflows:
+        if case := workflow.case:
+            check_form(case.form, forms.setdefault(case.kind, case.form))
+        key = workflow.id, workflow.version
+        if key in graphs:
+            problems.append(f"workflow {workflow.id}: duplicate graph: use a distinct version")
+        graphs.add(key)
         if workflow.capabilities - registry.ids():
             problems.append(f"workflow {workflow.id} calls an unregistered capability")
+        else:
+            workflow.check_case(registry)
     if spec.use_case.impact not in spec.profile.impact_classes:
         problems.append(
             f"impact {spec.use_case.impact!r} is not one of {sorted(spec.profile.impact_classes)}"
@@ -1132,13 +1266,15 @@ def _spec_problems(
     return problems
 
 
-def _model_problems(spec: AppSpec, card: ModelCard, judge_model_id: str) -> tuple[str, ...]:
+def _model_problems(
+    spec: AppSpec, card: ModelCard, judge_model_id: str, day: date,
+) -> tuple[str, ...]:
     """What the profile holds against one model. The stand-in judge has no provider to have an
     agreement with, and only counts as the stand-in while it is the judge."""
     needs = spec.profile.requirements
     if card.id == judge_model_id == OFFLINE_JUDGE_ID:
         card = replace(card, agreements=card.agreements | needs.model_agreements)
-    problems = needs.model_problems(card)
+    problems = needs.model_problems(card, day=day)
     if not card.serves:
         problems += ("does not say which model answers: write serves=frozenset({'...'})",)
     if card.max_call_tokens is None:
@@ -1158,11 +1294,12 @@ def _production_problems(
     judge_model_id: str,
     *,
     judge_offline: bool,
+    day: date,
 ) -> list[str]:
     """What the profile asks of a real deployment."""
     needs, problems = spec.profile.requirements, []
     declared = {f"the app {spec.name}": spec.version}
-    declared |= {f"workflow {workflow.id}": workflow.version for workflow in spec.workflows}
+    declared |= {f"workflow {w.id}@{w.version}": w.version for w in spec.workflows}
     problems += [
         f"{what} has the version {version!r}, which names none"
         for what, version in declared.items()
@@ -1188,10 +1325,11 @@ def _production_problems(
         models.get(model_id)  # one that is not in the catalogue at all
     for card in models.all():
         # A retired card may stay for the record. No call can use it.
-        if card.status is ModelStatus.RETIRED and card.id not in named:
+        if card.status_on(day) is ModelStatus.RETIRED and card.id not in named:
             continue
         problems += [
-            f"model {card.id} {problem}" for problem in _model_problems(spec, card, judge_model_id)
+            f"model {card.id} {problem}"
+            for problem in _model_problems(spec, card, judge_model_id, day)
         ]
     return problems
 

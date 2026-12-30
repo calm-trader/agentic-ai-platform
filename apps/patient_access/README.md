@@ -44,7 +44,16 @@ The story has ten scenes. Look at scene 9 first. A privacy officer approves a re
 patient then withdraws the authorization, and the release stops, because the guard asks the
 consent registry again just before it acts.
 
+The staff in these scenes signed in at the start of the clinic's clock.
+When you move that clock, pass the actual sign-in time with each principal.
+The clinic preserves it when starting a run and recording a vote.
+
 ## Choices worth knowing
+
+- A refill needs `active=True`, `controlled=False` and a positive whole number
+  of refills left. The clinic checks the order again before sending the request.
+- The clinic compares signature, expiry and withdrawal times in UTC. A form stops
+  working at the instant it expires or is withdrawn, even if the local hour repeats.
 
 - **Treatment is not limited by minimum necessary.** The law exempts disclosures to
   a provider for treatment, and hiding data from a clinician can hurt someone. Use inside
@@ -62,7 +71,9 @@ consent registry again just before it acts.
 - **Psychotherapy notes have no capability here.** The profile has a separate label and fact
   for them, tested in `tests/test_profile_healthcare.py`.
 - **An emergency skips two facts** (the treating relationship and Part 2 consent), only for
-  treatment, and opens a review by a privacy officer. It never skips a role or a prohibition.
+  treatment, and opens a review by a privacy officer. The clinic still requires a current
+  team member for messages and refills. Consent changes and writes share a lock in this
+  example. A real clinic must make those checks and writes in one durable transaction.
 
 ## What this does not do
 

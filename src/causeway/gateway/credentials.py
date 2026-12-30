@@ -12,11 +12,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Protocol, runtime_checkable
 
+from ..canonical import utc
 from ..contracts.action import ActionIntent, CredentialGrant
 from ..errors import CredentialUnavailable
 from ..ids import new_id
 from ..registry.capability import Capability
+from ..strict import duration
 
+MAX_LIFETIME = timedelta(minutes=15)
 DEFAULT_GRANT_LIFETIME = timedelta(minutes=2)
 """Long enough for one call. Not long enough to be worth stealing."""
 
@@ -45,7 +48,7 @@ def check_grant(
         and grant.fields <= fields
         and isinstance(grant.expires_at, datetime)
         and grant.expires_at.utcoffset() is not None
-        and now < grant.expires_at <= now + timedelta(minutes=15)
+        and now < grant.expires_at <= now + MAX_LIFETIME
     ):
         raise CredentialUnavailable(
             "grant: does not fit this action: issue only the requested rights for up to 15 minutes",
@@ -78,7 +81,7 @@ class LocalCredentialBroker:
     sandbox = True
 
     def __init__(self, *, lifetime: timedelta = DEFAULT_GRANT_LIFETIME) -> None:
-        self._lifetime = lifetime
+        self._lifetime = duration(lifetime, "grant.lifetime", maximum=MAX_LIFETIME)
 
     def mint(
         self,
@@ -96,7 +99,7 @@ class LocalCredentialBroker:
             environment=_environment(audience),
             scope=frozenset({f"{capability.id}:invoke"}),
             resource=intent.resource,
-            expires_at=now + self._lifetime,
+            expires_at=utc(now) + self._lifetime,
             fields=fields,
             idempotency_key=intent.idempotency_key,
             secret_ref=f"vault://sandbox/{capability.id}/{intent.action_id}",

@@ -1,0 +1,81 @@
+never = "A note cannot be shared across runs or revived by declaring an old tool."
+harm = "Another case could inherit private text or an instruction from an earlier run."
+strength = 1
+why_not_stronger = "Entries belong to the signed run and no capability writes to a shared scope."
+attacked = "not yet"
+
+[honest]
+"one run can keep a working note" = "tests/test_memory_plane.py::test_working_notes_belong_to_one_run"
+"the case records the review" = "tests/test_app_sparring_partner.py::test_review_summary"
+
+[ways_in]
+act = "tests/test_memory_plane.py::test_retired_declaration"
+workflow = "tests/test_memory_plane.py::test_retired_declaration"
+adapters = ["tests/test_adapters_tools.py::test_an_unknown_tool_and_one_not_held_get_the_same_answer_on_record", "tests/test_adapters_mcp.py::test_an_unknown_tool_name_never_runs_anything"]
+other_run = "tests/test_memory_plane.py::test_working_notes_belong_to_one_run"
+undo = "tests/test_registry_touches.py::test_only_the_framework_can_use_reserved_names"
+person = "does not apply: no command writes a working note"
+
+[later]
+repeated = "tests/test_memory_plane.py::test_lifetimes_can_only_be_shortened"
+restarted = "tests/test_memory_plane.py::test_fresh_plane"
+stopped_half_way = "tests/test_memory_plane.py::test_memory_without_a_store_or_with_a_failing_one_keeps_nothing"
+waits_for_a_person = "tests/test_app_sparring_partner.py::test_review_summary"
+two_releases = "does not apply: one active version and no stored notes"
+disposed = "tests/test_memory_plane.py::test_ending_a_run_clears_its_notes_only"
+
+[silence]
+missing = "tests/test_package1.py::test_missing_note"
+unknown = "tests/test_note_authority.py::test_unreadable_count"
+part = "tests/test_note_authority.py::test_refused_source"
+
+[same]
+"which run owns this note" = "causeway.knowledge.memory:MemoryPlane._owner"
+
+[settings]
+left_out = "tests/test_memory_plane.py::test_memory_without_a_store_or_with_a_failing_one_keeps_nothing"
+cannot_work = "tests/test_memory_plane.py::test_retired_declaration"
+
+[outside]
+real_form = "tests/test_app_sparring_partner.py::test_review_summary"
+odd_text = "tests/test_memory_plane.py::test_fresh_plane"
+fewer_rights = "tests/test_memory_plane.py::test_a_lapsed_envelope_reads_nothing"
+large = "does not apply: one key in one run"
+unsigned = "tests/test_memory_plane.py::test_retired_scope"
+who_pays = "tests/test_memory_plane.py::test_ending_a_run_clears_its_notes_only"
+
+[[guard]]
+file = "src/causeway/knowledge/memory.py"
+line = "if scope is not MemoryScope.TASK or case_id is not None:"
+without = "if False:"
+red = ["tests/test_memory_plane.py::test_retired_scope"]
+green = ["tests/test_memory_plane.py::test_working_notes_belong_to_one_run"]
+
+[[guard]]
+file = "apps/sparring_partner/workflow.py"
+line = '"summary": state["falsification"]["summary"],'
+without = '"summary": "No findings.",'
+red = ["tests/test_app_sparring_partner.py::test_review_summary"]
+green = ["tests/test_app_sparring_partner.py::test_reviewer_roles"]
+
+[[guard]]
+file = "src/causeway/knowledge/memory.py"
+line = "return not _came_back_empty(event)"
+without = "return event.payload.get('returned_count') != 0"
+red = ["tests/test_note_authority.py::test_refused_source"]
+green = ["tests/test_package1.py::test_missing_note"]
+
+[[guard]]
+file = "src/causeway/knowledge/memory.py"
+line = "if not valid:"
+without = "if False:"
+red = ["tests/test_note_authority.py::test_unreadable_count"]
+green = ["tests/test_note_authority.py::test_refused_source"]
+
+# The ordinary handler path survives. A private error must stay out of the public chain.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "refusal = exc"
+without = "self._did_not_run(attempt, exc)"
+red = ["tests/test_data_promises.py::test_a_handlers_error_is_not_on_the_exception[_did_not_run]"]
+green = ["tests/test_scalar_controls.py::test_dispatch"]

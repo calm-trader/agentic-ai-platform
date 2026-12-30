@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="769" viewBox="0 0 720 769" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
 <title>What evidence reaches the startup check?</title>
-<desc>The gate reports scope and can write an unsigned proof even with open conditions. Startup compares required results and the build. People must inspect omissions.</desc>
+<desc>The gate reports scope and writes an unsigned proof only after a pass. Startup compares required results and the build. People must inspect omissions.</desc>
 <rect x="1" y="1" width="718" height="767" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
 <path d="M28 720h664" stroke="#cfccc3" stroke-width="1.2"/>
 <path data-arrow="1" d="M188.0 160.0L188.0 189.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="188.0,196.0 192.5,186.0 183.5,186.0" fill="#1f2328"/>
@@ -12,12 +12,12 @@
 <path data-arrow="1" d="M532.0 572.0L532.0 607.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="532.0,614.0 536.5,604.0 527.5,604.0" fill="#1f2328"/>
 <text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What evidence reaches the startup check?</text>
 <g data-shape="28,68,320,90" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 68h306l14 14v76h-320z"/><path d="M334 68v14h14" fill="none"/></g>
-<text x="188" y="108.53" font-size="16" fill="#1f2328" data-in="28,68,320,90" font-weight="650" text-anchor="middle">Required passes at startup</text>
+<text x="188" y="108.53" font-size="16" fill="#1f2328" data-in="28,68,320,90" font-weight="650" text-anchor="middle">Always checked at startup</text>
 <text x="188" y="128.35" font-size="15" fill="#1f2328" data-in="28,68,320,90" text-anchor="middle">lint, conformance, controls</text>
 <g data-shape="372,68,320,90" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M372 68h306l14 14v76h-320z"/><path d="M678 68v14h14" fill="none"/></g>
-<text x="532" y="98.78" font-size="16" fill="#1f2328" data-in="372,68,320,90" font-weight="650" text-anchor="middle">Check the scope</text>
-<text x="532" y="118.6" font-size="15" fill="#1f2328" data-in="372,68,320,90" text-anchor="middle">policy and evidence can be</text>
-<text x="532" y="138.1" font-size="15" fill="#1f2328" data-in="372,68,320,90" text-anchor="middle">skipped. Opt in to adapters.</text>
+<text x="532" y="98.78" font-size="16" fill="#1f2328" data-in="372,68,320,90" font-weight="650" text-anchor="middle">All six entries required</text>
+<text x="532" y="118.6" font-size="15" fill="#1f2328" data-in="372,68,320,90" text-anchor="middle">Explain omissions for policy and</text>
+<text x="532" y="138.1" font-size="15" fill="#1f2328" data-in="372,68,320,90" text-anchor="middle">evidence or adapters as not_applicable.</text>
 <g data-shape="28,198,664,74" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="198" width="664" height="74" rx="4"/><rect x="28" y="198" width="7" height="74" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="360" y="230.53" font-size="16" fill="#1f2328" data-in="28,198,664,74" font-weight="650" text-anchor="middle">Run the gate</text>
 <text x="360" y="250.35" font-size="15" fill="#1f2328" data-in="28,198,664,74" text-anchor="middle">Read the report even on a pass.</text>

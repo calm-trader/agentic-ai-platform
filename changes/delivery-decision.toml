@@ -1,0 +1,124 @@
+never = "A later answer about one delivery must never erase a contrary answer."
+harm = "A person could repeat a payment or receive an incomplete account of who saw their data."
+strength = 3
+why_not_stronger = "An answer, a crash or a second worker can arrive only after dispatch."
+attacked = "not yet"
+
+[honest]
+"no answer then confirmation" = "tests/test_delivery_decision.py::test_silence"
+"one verified delivery" = "tests/test_receipt_progress.py::test_pending_yes"
+"recovered read" = "tests/test_outcome.py::test_read"
+
+[ways_in]
+act = "tests/test_delivery_decision.py::test_verdict"
+workflow = "tests/test_recovery_calls.py::test_workflow"
+adapters = "tests/test_delivery.py::test_display"
+other_run = "tests/test_late_answer.py::test_late_no"
+undo = "tests/test_guard_last_moment.py::test_an_undo_declared_later_restores_the_old_address"
+person = "tests/test_delivery_decision.py::test_abandoned"
+
+[later]
+repeated = "tests/test_delivery_decision.py::test_orders"
+restarted = "tests/test_delivery_decision.py::test_reopen"
+stopped_half_way = "tests/test_delivery_decision.py::test_orders"
+waits_for_a_person = "tests/test_outcome.py::test_decide_again"
+two_releases = "tests/test_outcome.py::test_decide_again"
+disposed = "tests/test_delivery_decision.py::test_read_disposal"
+
+[silence]
+missing = "tests/test_delivery_decision.py::test_outbound"
+unknown = "tests/test_delivery_decision.py::test_silence"
+part = "tests/test_delivery_decision.py::test_history"
+
+[same]
+"what did the last reconciliation decide" = "causeway.life.action:apply"
+"does the answer disagree" = "causeway.stores._sql:SqlStore.observe"
+"what can go on file" = "causeway.gateway.transaction_guard:_reply"
+
+[settings]
+left_out = "tests/test_outcome.py::test_removed"
+cannot_work = "tests/test_core2_history.py::test_removed_lookup"
+
+[outside]
+real_form = "tests/test_delivery_decision.py::test_text"
+odd_text = "tests/test_delivery_decision.py::test_omissions"
+fewer_rights = "tests/test_guard_results.py::test_reconcile_respects_the_grant_and_masks_output"
+large = "tests/test_delivery_decision.py::test_text"
+unsigned = "tests/test_delivery_decision.py::test_omissions"
+who_pays = "tests/test_delivery_decision.py::test_alert"
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "contrary = landed is not None and current.delivery is not None and landed != current.delivery"
+without = "contrary = False"
+red = ["tests/test_delivery_decision.py::test_orders"]
+green = ["tests/test_delivery_decision.py::test_silence"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "                if verdict is not None and current == record:"
+without = "                if False:"
+red = ["tests/test_delivery_decision.py::test_verdict"]
+green = ["tests/test_outcome.py::test_before_check"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "                          verified=False if facts.check == \"failed\" else None)"
+without = "                          verified=False)"
+red = ["tests/test_delivery_decision.py::test_history"]
+green = ["tests/test_outcome.py::test_failed_detail"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "states[key] = replay(states.get(key, EMPTY), event)"
+without = "states[key] = states.get(key, EMPTY) if event.payload.get(\"fact\") == \"conflict\" else replay(states.get(key, EMPTY), event)"
+red = ["tests/test_delivery_decision.py::test_history"]
+green = ["tests/test_delivery_decision.py::test_silence"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if state.erased and state.delivery is True and state.check == \"pending\":"
+without = "if state.erased and state.delivery is True and state.check != \"failed\":"
+red = ["tests/test_delivery_decision.py::test_read_disposal"]
+green = ["tests/test_outcome.py::test_read"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "outbound=outbound if outbound != released else None,"
+without = "outbound=None,"
+red = ["tests/test_delivery_decision.py::test_outbound"]
+green = ["tests/test_guard_results.py::test_reconcile_respects_the_grant_and_masks_output"]
+
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "if warning:"
+without = "if False:"
+red = ["tests/test_delivery_decision.py::test_abandoned"]
+green = ["tests/test_outcome.py::test_decide_again"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if tags and attempt.verified is False else {}"
+without = "if False else {}"
+red = ["tests/test_delivery_decision.py::test_changed_output"]
+green = ["tests/test_delivery_decision.py::test_silence"]
+
+[[guard]]
+file = "src/causeway/gateway/store_watch.py"
+line = "if action is None:"
+without = "if False:"
+red = ["tests/test_delivery_decision.py::test_alert"]
+green = ["tests/test_delivery_decision.py::test_silence"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if attempt.omitted:"
+without = "if False:"
+red = ["tests/test_delivery_decision.py::test_omissions"]
+green = ["tests/test_delivery_decision.py::test_text"]
+
+[[guard]]
+file = "src/causeway/strict.py"
+line = "raw = plain(item)"
+without = "raw = item"
+red = ["tests/test_delivery_decision.py::test_text"]
+green = ["tests/test_delivery_decision.py::test_omissions"]

@@ -95,13 +95,14 @@ def test_charts_are_the_ones_the_script_draws() -> None:
 def test_the_states_chart_fails_when_a_move_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """It once read the moves after "started" from the table it was compared with."""
     charts = _load("charts")
-    for before, after in charts.TRANSITIONS.items():
-        for gone in after:
-            fewer = {**charts.TRANSITIONS, before: after - {gone}}
-            with monkeypatch.context() as patch:
-                patch.setattr(charts, "TRANSITIONS", fewer)
-                with pytest.raises(ValueError, match="differ"):
-                    charts.states()
+    for before, after in {(a, row.target) for row in charts.TABLE for a in row.sources.split()
+                          if a != "empty" and row.target != "=" and row.event != "conflict"}:
+        fewer = tuple(row for row in charts.TABLE
+                      if before not in row.sources.split() or after != row.target)
+        with monkeypatch.context() as patch:
+            patch.setattr(charts.action, "TABLE", fewer)
+            with pytest.raises(ValueError, match="differ"):
+                charts.states()
 
 
 # -- links and pictures ---------------------------------------------------------
@@ -211,8 +212,13 @@ def test_named_commands_exist(page: Path) -> None:
 
 
 def _identifiers() -> set[str]:
-    """Every name the code defines or spells out: definitions, arguments, fields, values."""
+    """Every name the code defines, including tables created by the store."""
+    from causeway.stores import MemoryStore
+
     names = set(dir(builtins)) | {"self", "json", "None", "True", "False"}
+    with MemoryStore() as store, store._reading() as db:
+        tables = db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        names.update(name for name, in tables)
     for folder in ("src", "apps", "skills", "docs/tools"):
         for path in (ROOT / folder).rglob("*.py"):
             names.add(path.stem)

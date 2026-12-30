@@ -1,0 +1,96 @@
+never = "An older start must never take control or reduce the original storage time of a record."
+harm = "The same limit could be spent twice or evidence could be lost early."
+strength = 3
+why_not_stronger = "Only the startup transaction sees all prior releases."
+attacked = "Independent review repeated the overlap, restart and time checks after redesign. No serious finding remained."
+# Keep first minima beside records in existing settings. No change to the stored form. No earlier worker may start work. A replaced worker can settle but cannot install a schedule. Direct schedules belong to standalone stores.
+
+[honest]
+"newer record follows shorter rule" = "tests/test_join_release.py::test_new_record"
+"fresh rollback" = "tests/test_old_and_new_release.py::test_a_release_can_go_back"
+
+[ways_in]
+"act" = "tests/test_join_release.py::test_former_name"
+"workflow" = "tests/test_core_start.py::test_step_stop"
+"adapters" = "tests/test_join_release.py::test_removed_tenant"
+"other_run" = "tests/test_join_release.py::test_shared_owner"
+"undo" = "tests/test_repeats.py::test_renamed_loan_and_return"
+"person" = "tests/test_recovery_calls.py::test_stopped"
+
+[later]
+"repeated" = "tests/test_old_and_new_release.py::test_a_switch_stops_existing_runs"
+"restarted" = "tests/test_join_release.py::test_older_restart"
+"stopped_half_way" = "tests/test_second_look.py::test_a_start_that_fails_halfway_is_not_on_record"
+"waits_for_a_person" = "tests/test_guard_stuck.py::test_an_approval_does_not_carry_over_to_another_version"
+"two_releases" = "tests/test_join_release.py::test_former_name"
+"disposed" = "tests/test_join_release.py::test_original_minimum"
+
+[silence]
+"missing" = "tests/test_join_release.py::test_removed_tenant"
+"unknown" = "tests/test_join_release.py::test_original_minimum"
+"part" = "tests/test_join_release.py::test_older_restart"
+
+[same]
+"which release governs" = "causeway.life.release:derive"
+"which rule set" = "causeway.sdk.platform:_rules_digest"
+"what may go" = "causeway.stores._sql:SqlStore.dispose"
+
+[settings]
+"left_out" = "tests/test_join_release.py::test_removed_tenant"
+"cannot_work" = "tests/test_join_release.py::test_shared_owner"
+
+[outside]
+"real_form" = "tests/test_join_release.py::test_older_restart"
+"odd_text" = "tests/test_canonical.py::test_whole_text"
+"fewer_rights" = "tests/test_join_release.py::test_removed_tenant"
+"large" = "tests/test_speech.py::test_words_read_only_related_actions"
+"unsigned" = "tests/test_old_and_new_release.py::test_recovery_checks_the_tag_key"
+"who_pays" = "tests/test_join_release.py::test_shared_owner"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if releases.work(active, rules) == \"settle\":"
+without = "if False:"
+red = ["tests/test_join_release.py::test_older_restart[False]"]
+green = ["tests/test_join_release.py::test_new_record"]
+
+[[guard]]
+file = "src/causeway/life/custody.py"
+line = "at + timedelta(days=max(days, int(pinned)))"
+without = "at + timedelta(days=days)"
+red = ["tests/test_join_release.py::test_original_minimum"]
+green = ["tests/test_store_disposal.py::test_every_settled_action_is_disposed_of"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "sorted(spec.tenants) if spec.tenants is not MANY else None,"
+without = "None,"
+red = ["tests/test_join_release.py::test_removed_tenant"]
+green = ["tests/test_join_release.py::test_new_record"]
+
+# This replaces both predecessor exceptions with one admission check.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._check_release(db, release)\n                if not row"
+without = "pass\n                if not row"
+red = ["tests/test_join_release.py::test_newer_run"]
+green = ["tests/test_join_release.py::test_new_record"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._check_release(db, release)\n        if not body.is_live"
+without = "pass\n        if not body.is_live"
+red = ["tests/test_core_start.py::test_reader_release"]
+green = ["tests/test_core_start.py::test_live_model"]
+
+[[guard]]
+file = "src/causeway/life/custody.py"
+line = "if days is None or pinned == \"keep\":"
+without = "if pinned == \"keep\": pinned = \"0\"\n        if days is None:"
+red = ["tests/test_join_release.py::test_unscheduled"]
+green = ["tests/test_join_release.py::test_new_record"]
+
+# Disposal tests that intentionally bypassed time now configure a real day and
+# advance the store clock. An absent schedule, like None, never permits deletion.
+# A proposal is protected under the action's class from its first write.
+# The default class can be longer. Keeping the wrong class broke CW-EV-05.

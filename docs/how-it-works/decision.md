@@ -31,7 +31,18 @@ a group of related operations, needs a
 **Match all rules.** An allow from the owning pack must match.
 A `require` rule adds conditions and grants nothing. A matching
 `deny` wins wherever it appears. The first matching denial supplies
-the reason, so order can affect what a caller learns.
+the reason, so order can affect what a caller learns. An app's
+`reason_code` cannot tell a tool to sign in again, resume or ask for
+individual review. The guard gives those instructions itself. If an
+app uses the same code, `Platform.why` still gives the exact reason
+to an authorised reader.
+
+When checking for a missing fact provider or a key on a read, the
+builder considers all the matching denials together. For example,
+if separate rules deny phone and web staff a field, a duty for those
+two roles on that field cannot apply. Let web staff read the field
+and the duty matters again, even if someone needs another role to
+obtain permission.
 [Matching tests](../../tests/test_policy_engine.py)
 
 **Check scope.** The engine combines the delegation and capability
@@ -101,8 +112,6 @@ rule and name the reviewers.
   destination, `resolves` tells the guard which fact must confirm
   each reference. Without that check a separate resource id or
   extra argument triggers review by default.
-- An [ordered list](lists.md) without a `resolves` check for its items
-  requires review. The owner cannot waive it.
 - [Compiled statements](../guides/say-something-to-a-customer.md)
   and quotations skip the judge and the usual tier demand for a vote.
   An explicit statement approval, label or rule can still require one.
@@ -116,7 +125,7 @@ refuses the start.
 An [address warning](parties.md) can trigger independent review of a
 payment or a send with labels. The store looks back
 <!-- fact:address.hours -->72<!-- /fact --> hours for a matching address change or possible
-restoration. For a list, a later item start can restart that clock. This happens outside the policy
+restoration. This happens outside the policy
 engine. Even a waiver and an allow decision can leave the action
 [waiting for votes](approvals.md).
 
@@ -156,14 +165,15 @@ receives the validated spelling.
 The store checks available room at start. An uncertain payment counts
 in the window. A verified return matched to a counted payment reduces the [net total](../../src/causeway/contracts/store.py).
 A pending return reserves its amount against another return and frees
-no room for payments. An unclear return or one without an amount also
-frees nothing. A return cannot exceed the balance still out. If two payment
-tools name each other as their undo, the first payment sets the
-direction. Returning money does not reset the call count.
+no room for payments. Each refund names one payment in the same
+currency, for the same subject and resource. It can draw only on
+[that payment’s balance](states.md#what-an-undo-changes). Each refund
+also counts toward its own limits. Returning money leaves call counts unchanged.
 
 A separate [open payment check](../../src/causeway/stores/_rules.py)
 can give `outcome_open` even after the window ends. It looks for
-unresolved payment delivery in the same tenant and currency. It compares
+unresolved payment delivery in the same tenant and currency. Two known,
+distinct subjects may still pay the same recipient. Otherwise it compares
 resources when both exist, otherwise subject and amount. A new key or
 another clerk cannot clear that doubt. Confirming delivery can lift
 this block while [verification remains unresolved](states.md#getting-out-of-unknown).

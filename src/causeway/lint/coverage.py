@@ -36,10 +36,24 @@ def find_python_files(root: Path, found: list[Finding]) -> list[Path]:
     A folder named ``build`` or ``venv`` is usually not the app's own code. With an
     ``__init__.py`` it is a package like any other, so it is read.
     """
-    if root.is_file():
-        return [root]
     files: list[Path] = []
-    for place, folders, names in os.walk(root):
+
+    def consider(file: Path, *, named: bool = False) -> None:
+        suffix = file.suffix.lower()
+        if suffix in _SOURCE and file.is_file():
+            files.append(file)
+        elif named or file.name.lower().endswith(_OPAQUE_FILES):
+            found.append(finding("CWL004", file.as_posix(), 0, "this file was not checked"))
+
+    if root.is_file():
+        consider(root, named=True)
+        return files
+
+    def unreadable(error: OSError) -> None:
+        path = str(error.filename or root)
+        found.append(finding("CWL001", path, 0, "cannot read folder: grant access and retry"))
+
+    for place, folders, names in os.walk(root, onerror=unreadable):
         here = Path(place)
         for name in sorted(folders):
             folder = here / name
@@ -50,20 +64,20 @@ def find_python_files(root: Path, found: list[Finding]) -> list[Path]:
                 name in _SKIP_FOLDERS and not (folder / "__init__.py").exists()
             ):
                 count = sum(
-                    file.endswith(_SOURCE) for _, _, below in os.walk(folder) for file in below
+                    file.lower().endswith(_SOURCE + _OPAQUE_FILES)
+                    for path, _, below in os.walk(folder, onerror=unreadable) for file in below
+                    if not (file.endswith(".pyc") and Path(path).name == "__pycache__")
                 )
                 if count:
-                    message = f"this folder was not read: {count} Python files"
+                    message = f"this folder was not read: {count} code files"
                     found.append(finding("CWL004", shown, 0, message))
             else:
                 continue
             folders.remove(name)
         for name in names:
-            file = here / name
-            if file.suffix in _SOURCE and file.is_file():
-                files.append(file)
-            elif file.suffix in _OPAQUE_FILES:
-                found.append(finding("CWL004", file.as_posix(), 0, "this file was not checked"))
+            consider(here / name)
+    if not files:
+        found.append(finding("CWL001", str(root), 0, "no Python file was found here"))
     return sorted(files)
 
 
@@ -121,6 +135,12 @@ def _callbacks(spec: AppSpec) -> Iterator[tuple[Capability | None, str, list[Cod
                 yield capability, f"{capability.id}: its {role}", codes(callback)
         for number, validator in enumerate(capability.semantic_validators, start=1):
             yield capability, f"{capability.id}: its validator {number}", codes(validator)
+    for words in spec.statements:
+        if words.deliver is not None:
+            yield None, f"say.{words.id}: its delivery", codes(words.deliver)
+            reconcile = getattr(words.deliver, "reconcile", None)
+            if reconcile is not None:
+                yield None, f"say.{words.id}: its reconciler", codes(reconcile)
     for provider in spec.fact_providers:
         yield None, f"fact provider {type(provider).__name__}", codes(provider.fetch)
     for workflow in spec.workflows:
@@ -129,6 +149,11 @@ def _callbacks(spec: AppSpec) -> Iterator[tuple[Capability | None, str, list[Cod
 
 
 # -- app code that was not read ------------------------------------------------
+
+
+def incomplete(project: Project) -> Iterator[Finding]:
+    for reason in sorted(project.incomplete):
+        yield finding("CWL001", "project", 0, f"analysis incomplete: {reason}: simplify the code")
 
 
 def unread(

@@ -1,0 +1,99 @@
+never = "A review must never substitute a different person or outcome or publish protected detail."
+harm = "A maintainer could accept a broken ownership check or expose a claimant."
+strength = 3
+why_not_stronger = "Only an actual sample can establish its outcome and which facts it needs."
+attacked = "Independent VERDICT reader. Found real customer swaps and protected reason codes. Rechecked the fixes, ordinary apps and interrupted rendering."
+
+[honest]
+"current claim and independent approval status" = "tests/test_conformance_adapters.py::test_real_claim"
+"ordinary paid statement" = "tests/test_conformance_witnesses.py::test_registered"
+"read with an audit trail" = "tests/test_skills_checks.py::test_reading_protected_detail_needs_a_reader_and_a_reason"
+
+[ways_in]
+act = "tests/test_conformance_witnesses.py::test_unknown_statement"
+workflow = "does not apply: conformance uses sample actions on a private bench"
+adapters = "tests/test_conformance_adapters.py::test_existence_only"
+other_run = "tests/test_conformance_witnesses.py::test_colleague"
+undo = "does not apply: no compensation in these probes"
+person = "tests/test_cli_gate.py::test_the_first_line_says_what_ran"
+
+[later]
+repeated = "tests/test_conformance_witnesses.py::test_colleague"
+restarted = "tests/test_cli_gate.py::test_the_first_line_says_what_ran"
+stopped_half_way = "tests/test_conformance_witnesses.py::test_private_failure"
+waits_for_a_person = "tests/test_conformance_witnesses.py::test_unknown_statement"
+two_releases = "does not apply: one application per invocation"
+disposed = "does not apply: protected detail stays out of the result at capture"
+
+[silence]
+missing = "tests/test_conformance_suite.py::test_a_sample_without_a_protected_field_does_not_prove_the_mask"
+unknown = "tests/test_conformance_witnesses.py::test_unknown_statement"
+part = "tests/test_cli_gate.py::test_the_first_line_says_what_ran"
+
+[same]
+"which other person" = "causeway.conformance.variants:fresh"
+"which recorded outcome" = "causeway.life.action:outcome"
+
+[settings]
+left_out = "tests/test_conformance_suite.py::test_a_missing_sample_is_a_failure_and_the_message_says_what_to_add"
+cannot_work = "tests/test_conformance_suite.py::test_a_wrong_sample_is_explained"
+
+[outside]
+real_form = "tests/test_conformance_adapters.py::test_real_claim"
+odd_text = "tests/test_conformance_witnesses.py::test_private_failure"
+fewer_rights = "tests/test_skills_checks.py::test_reading_protected_detail_needs_a_reader_and_a_reason"
+large = "tests/test_conformance_adapters.py::test_thousand_times_the_largest_amount"
+unsigned = "tests/test_conformance_adapters.py::test_existence_only"
+who_pays = "tests/test_conformance_witnesses.py::test_colleague"
+
+[[guard]]
+file = "src/causeway/conformance/adapters.py"
+line = 'if records:'
+without = 'if False:'
+red = ["tests/test_conformance_adapters.py::test_existence_only"]
+green = ["tests/test_conformance_adapters.py::test_real_claim"]
+
+[[guard]]
+file = "src/causeway/conformance/bench.py"
+line = 'self._hint(bench.why(outcome))'
+without = 'bench.why(outcome)'
+red = ["tests/test_conformance_witnesses.py::test_private_failure[code]"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+[[guard]]
+file = "src/causeway/conformance/_builtins.py"
+line = 'if words.when is When.UNKNOWN:'
+without = 'if False:'
+red = ["tests/test_conformance_witnesses.py::test_unknown_statement"]
+green = ["tests/test_conformance_witnesses.py::test_registered"]
+
+[[guard]]
+file = "src/causeway/conformance/_running.py"
+line = 'fresh("conformance-colleague", {call.principal.id})'
+without = '"conformance-colleague"'
+red = ["tests/test_conformance_witnesses.py::test_colleague"]
+green = ["tests/test_conformance_witnesses.py::test_ordinary_colleague"]
+
+# Review: remove invented-only ownership checks. Share the other sampled person with ADP-03.
+[[guard]]
+file = "src/causeway/conformance/adapters.py"
+line = 'if known else fresh("no-such-person", {request.subject or ""})'
+without = 'if False else fresh("no-such-person", {request.subject or ""})'
+red = ["tests/test_conformance_adapters.py::test_existing_people"]
+green = ["tests/test_conformance_adapters.py::test_real_claim"]
+
+# Keep a signal that the other step ran. Drop its arbitrary exception text.
+[[guard]]
+file = "src/causeway/conformance/runner.py"
+line = 'f"the check stopped on {type(exc).__name__}"'
+without = 'f"the check stopped on {type(exc).__name__}: {exc}"'
+red = ["tests/test_conformance_suite.py::test_each_conflicting_sample_is_tried"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+# Review V111: the statement must also have a real source when the work stopped.
+[[guard]]
+file = "src/causeway/conformance/_builtins.py"
+line = "elif words.when is When.NOT_DONE:"
+without = "elif False:"
+red = ["tests/test_conformance_witnesses.py::test_refusal_statement"]
+green = ["tests/test_conformance_witnesses.py::test_registered"]

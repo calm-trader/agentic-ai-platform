@@ -286,8 +286,8 @@ and is irreversible. Either reason alone would require a controller.
 ```console run
 $ causeway policy simulate --app invoices:build invoice.pay --all-facts | sed -n 1,3p
 REVIEW invoice.pay
-reason: approval_required: invoice.pay at R3: deterministic part only; signals still to come
-rules: clerk-pays-invoices
+partial decision, more checks are required
+public code: needs_approval
 ```
 
 For this exercise, add a short exception to the domain pack. The script
@@ -318,15 +318,15 @@ path.write_text(json.dumps(pack, indent=2))
 ```console run
 $ causeway policy simulate --app invoices:build invoice.pay --all-facts | sed -n 1,3p
 ALLOW invoice.pay
+partial decision, more checks are required
 reason: allowed: invoice.pay at R3: deterministic part only; signals still to come
-rules: clerk-pays-invoices
 $ causeway policy simulate --app invoices:build invoice.pay --all-facts --arguments '{"invoice": "INV-300", "supplier": "SUP-10", "amount": "700"}' | sed -n 1,3p
 REVIEW invoice.pay
-reason: approval_required: invoice.pay at R3: deterministic part only; signals still to come
-rules: clerk-pays-invoices, large-invoices-need-a-controller
+partial decision, more checks are required
+public code: needs_approval
 $ causeway policy simulate --app invoices:build supplier.change_bank_account --arguments '{"supplier": "SUP-10"}' --purpose internal_operations | sed -n 1,2p
 DENY supplier.change_bank_account
-reason: prohibited_autonomy: an agent may never do this
+public code: not_permitted
 ```
 
 `ALLOW` for 120 dollars, `REVIEW` for 700 with the second rule in the list, `DENY` for the bank account.
@@ -347,7 +347,8 @@ approve each request, even under the payment exception.
 
 Only declare a `compensation_capability` if the action actually puts
 things back. For this payment that means verifying the money came back.
-[Bind the same subject and identify the payment](../how-it-works/states.md#what-an-undo-changes).
+Bind the same subject and invoice. [Add `RETURN_OF`](build-a-capability.md#return-part-of-a-payment)
+to the refund arguments and supply `return_of` from the payment receipt’s `action_id`.
 The guard never calls an undo automatically. The gate cannot tell what
 the bank did. If you declare the request as an undo, the report can say
 “Done, later undone” while the supplier still has the money.
@@ -383,7 +384,8 @@ def ask(platform, who, key, invoice, amount):
     )
     arguments = {"invoice": invoice, "supplier": "SUP-10", "amount": amount}
     try:
-        return run.act("invoice.pay", arguments, key=key).external_ref
+        receipt = run.act("invoice.pay", arguments, key=key)
+        return receipt.external_ref if receipt.external_ref is not None else receipt.result_class.value
     except CausewayError as answer:
         return answer
 
@@ -428,14 +430,15 @@ print("payments made:", sum(len(each.paid) for each in invoices.ledger.invoices.
 
 ```text output
 clerk-1:       payment/INV-100
-clerk-1 again: payment/INV-100
+clerk-1 again: duplicate
 clerk-2:       not_permitted
 half, clerk-2: limit_reached
 payments made: 2
 ```
 
-The second line returns the first payment's receipt. The third is a new action, and the fact
-`invoice.open` stops it: the ledger says that nothing is left to pay. In the fourth, 450 dollars are still
+The second line reports a duplicate. Each call opens a new run, so only
+the first sees the payment reference. The third is a new action. The fact
+`invoice.open` stops it because the ledger shows nothing left to pay. In the fourth, 450 dollars are still
 open. The count limit stops the payment. Each check covers a different failure.
 
 | | Holds for | Two at the same moment |

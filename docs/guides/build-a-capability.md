@@ -163,6 +163,14 @@ nothing landed. Return `None` for doubt. This example can look up a
 lost reply only while the office still has its in-memory records.
 See [how to connect a reconciler](connect-your-systems.md#reconcilers).
 
+Use plain values in the reply. The guard accepts text subclasses and
+`StrEnum` values as text, including field names. Use a collection of
+names for `disclosed`. An empty tuple reports no fields. A single string
+leaves the report unknown. If a value such as bytes or a date cannot
+go on the receipt, the restricted detail of `tool.reply_observed`
+names the omitted declared field. Return it as text. Other valid fields
+and the payment verdict still count.
+
 The grant is the credential the guard gives the handler for this call.
 The guard fetches the preview again and compares it with the approved one. If the action
 sends the approved content, pass `grant.preview` to the sender. Have
@@ -214,10 +222,26 @@ refund_fee = Capability(
 )
 ```
 
+A question stays open for four hours by default. Import `timedelta` from
+`datetime` and pass `window=timedelta(hours=12)` inside `ApprovalRequirement(...)`
+for an overnight shift, or `window=timedelta(days=3)` for a weekend.
+The maximum is 14 days. Every yes lasts until the deadline shown in the packet.
+The reviewer still
+needs a recent sign-in. After expiry the requester closes the old question
+and asks again with the same key. Start a new run for the same case if the
+workflow can no longer continue.
+
 The [registry](../../src/causeway/registry/capability.py) checks the
 declaration. The guard derives the subject, resource and amount from
 validated arguments. The applicant is the subject and the permit is
 the resource. Policy and the handler see the same amount in USD.
+
+Declare each record field as its own `OutputSpec`. Inside a labelled output
+such as `customer`, even keys like "delivery" and "status" could be private
+data. The guard protects them too. A later note using those words can be
+refused. Look in the restricted refusal detail for the output name. Return
+those values as separate fields with their own labels. Keep tables with
+private keys under a protected label.
 
 A binding tells the guard which argument supplies each value.
 Binding cannot tell you whether the applicant owns the permit. The fact
@@ -239,7 +263,21 @@ separate action that can reverse an effect.
 
 Declare every effect the handler has. See [the risk table](../../src/causeway/contracts/risk.py).
 A notice that ends a benefit touches both `MESSAGE` and
-`RIGHT`. The highest floor wins. The registry rejects a lower tier.
+`RIGHT`. Pass both values in a set. Put this in the capability declaration
+in place of a single value for `touches`.
+
+```python run
+from causeway.contracts.risk import Touches
+
+effects = {Touches.MESSAGE, Touches.RIGHT}
+print(sorted(effect.name for effect in effects))
+```
+```text output
+['MESSAGE', 'RIGHT']
+```
+
+Write `touches={Touches.MESSAGE, Touches.RIGHT}` for that notice.
+The highest floor wins. The registry rejects a lower tier.
 For an executable write, supply a verifier and declare an undo or
 irreversibility. Ordinary R3 and R4 capabilities need an approval
 authority. See the [registration tests](../../tests/test_registry_touches.py).
@@ -298,7 +336,6 @@ For a price, discount or rate, set `minimum` and `maximum` even on the bound amo
 | `pattern has unbounded letters` | Use the real prefix and bound its width. |
 | `has no bounds` | Add the smallest and largest valid values in the handler's units. |
 | `text has no destination` | For an internal manual search set `destinations=INSIDE`. |
-| `items have no fact` | Remove the `no_person` waiver or use `resolves` to check every item. |
 | `unusable currency choices` | Check the choices against the currency restriction and totals. |
 
 ### Which values need protection?
@@ -333,6 +370,10 @@ For one currency, bind `fixed_currency="USD"` or the code you use.
 For a menu bind the currency argument. Give it enum choices or a
 string pattern with `currencies`. Every choice must be usable.
 If you also set `currencies`, include the fixed code or every choice.
+A pattern such as `[a-z]{3}` works with `currencies=frozenset({"eur"})`.
+Validators and handlers see `eur` in the argument. The intent's
+`currency`, the repeat check and the total use `EUR`. Private units
+keep their own spelling, so “pts” and “PTS” remain distinct.
 
 For currencies in the [minor unit table](../../src/causeway/registry/currency.py),
 the amount must fit the currency's precision. The guard normalises
@@ -494,7 +535,8 @@ allowed capabilities and the subject. For a run about no person use
 
 Choose the key **before** the first request. Keep it stable across
 runs for the same request by the same clerk. The guard scopes it to
-the audience, tenant, capability and requester. A colleague can use
+the audience, tenant, capability, requester and customer. The same
+clerk can use the same key for another customer. A colleague can use
 the same spelling and make a different request.
 
 This desk assumes only one pending packet. A real supervisor must
@@ -519,17 +561,20 @@ class Desk:
             capabilities=frozenset({"permit.refund_fee"}),
         )
         try:
-            run.act("permit.refund_fee", GOOD | changes, key=key)
+            receipt = run.act("permit.refund_fee", GOOD | changes, key=key)
         except ApprovalRequired:
             self.approve()
+            try:
+                receipt = run.act("permit.refund_fee", GOOD | changes, key=key)
+            except NotExecuted:
+                return "approved, and the office said no"
         except PolicyDenied as refusal:
             auditor = signed_in("auditor-1", "auditor")
             why = self.platform.why(refusal.action_id, reader=auditor, reason="trying it out")
             return f"no: {why}"
-        try:
-            return f"paid: {run.act('permit.refund_fee', GOOD | changes, key=key).external_ref}"
-        except NotExecuted:
-            return "approved, and the office said no"
+        if receipt.external_ref is None:
+            return receipt.result_class.value
+        return f"paid: {receipt.external_ref}"
 
     def approve(self) -> None:
         supervisor = signed_in("supervisor-1", "permit_supervisor")
@@ -571,14 +616,16 @@ another's permit:  no: fact_missing:permit.refundable: permit.refundable is abse
     the supervisor reads: permit: PER-100, held by APP-100
     the supervisor reads: status: withdrawn
 a good one:        paid: payment/1
-the same again:    paid: payment/1
+the same again:    duplicate
 with a new key:    no: fact_missing:permit.refundable: permit.refundable is absent, says no, is stale, or answers something else
 payments made:     1
 ```
 
 The guard catches "another applicant" by itself, because the run is about APP-100. In "another's permit"
 everything names APP-100, and only the permit office knows that PER-300 is somebody else's.
-After payment a new key or a colleague's key makes a new request. The record says the fee
+The repeat shows `duplicate` because the clerk asked again in a new run.
+The first run keeps the payment reference. After payment a new key or a
+colleague's key makes a new request. The record says the fee
 went back already. After [a person's no](../how-it-works/states.md#after-a-person-says-no),
 changing only the key cannot reopen the same request **in that run**.
 This desk starts a new run on each call. In a later run the
@@ -639,6 +686,10 @@ $ pytest -p no:cacheprovider -q test_permits.py
 
 ## 9. Let something else attack it
 
+Use `--app MODULE:NAME` to check the declarations as well as the source.
+A blank selector stops the command. To check only source files, give
+their paths and leave out `--app`.
+
 ```console run
 $ causeway lint --app permits:build
 2 files read, 0 errors, 0 warnings, 0 waivers
@@ -646,7 +697,7 @@ $ causeway conformance --app permits:build | sed -n 1,4p
 Conformance of permits, profile general
 ========================================
 58 controls attacked on 1 capability: 58 hold, 0 failed.
-11 more were not attacked, because they do not apply here.
+10 more were not attacked, because they do not apply here.
 ```
 
 Read the full report for the reason behind each skipped check.
@@ -656,6 +707,61 @@ the guard around this capability. Your tests must still catch a
 provider that looks up the wrong applicant. See the
 [development cycle](../development-cycle.md) for independent review.
 
+## Return part of a payment
+
+In the permit example the office holds the original fee. The office
+checks what it can refund. When Causeway also recorded the payment,
+declare the refund as its undo. Keep the subject and resource bindings
+on both capabilities. Bind the refund to the same record as the payment
+or to the payment’s own reference, such as the provider’s charge id.
+Add `RETURN_OF` to the refund’s arguments. It
+declares a required string called `return_of` for one Causeway action id.
+
+The [support desk](../../apps/careless/app.py) has two capabilities that
+bind `order_id` and `amount` in the same currency. The payment names the
+refund as its undo. The refund includes `RETURN_OF` in its arguments.
+Run this from the checkout to pay for one order and inspect the declarations.
+
+```python run
+from apps.careless.app import support_run
+from causeway.errors import ApprovalRequired
+from causeway.registry import RETURN_OF
+
+support, payment_id = support_run()
+pay = support.platform.registry.get("order.pay")
+refund = support.platform.registry.get("refund.issue")
+assert pay.compensation_capability == refund.id
+assert RETURN_OF in refund.arguments
+```
+
+The desk returns the action id from the payment receipt. Use it for
+`return_of`. Give each partial refund its own key and keep it for retries.
+The request below waits for a manager. Keep the action id so the desk
+can look up the pending refund.
+
+```python run
+args = {"order_id": "O-1", "amount": "1.00", "return_of": payment_id}
+try:
+    support.act(refund.id, args, key="first-return")
+except ApprovalRequired as pause:
+    pending_refund = pause.action_id
+    print("Waiting for approval")
+finally:
+    support.platform.close()
+```
+```text output
+Waiting for approval
+```
+
+If the payment cannot be found or its currency differs, the tool returns
+`invalid_request`. Check the action id and currency against the receipt.
+Asking for more than the outstanding balance gives `limit_reached`.
+
+To refund two payments, send two requests. See the
+[support desk example](../../apps/careless/app.py) and the
+[balance checks](../../tests/test_limits.py). A return of measured
+units also takes `RETURN_OF` and the original quantity argument.
+
 ## If the action creates a record
 
 When the undo binds “booking_id”, return that id in `external_ref` or declare
@@ -664,12 +770,16 @@ Return the id on lookup too. A time slot alone cannot identify a lost booking.
 [Test what the guard can still say](../how-it-works/states.md#what-an-undo-changes)
 after cancelling one of two bookings.
 
-## If the action takes a list
+## When several records need the same change
 
-Bind `items` to an ordered list of ids. Give it a pattern, a maximum
-size, a reconciler and either a fact for each item or a person to
-review the list. Keep money transfers separate. Plan for [a list that stops part
-way](../how-it-works/lists.md) before you lend the first tool.
+Bind `resource` to one string argument. Send one request per record. Give
+each change its own stable key and reuse it on retry. Keep the arguments
+unchanged when resuming an approval. A review screen can group the
+requests and collect a separate vote for each one.
+
+Each request has its own limits, receipt and recovery. Check the total cost
+across requests. If order matters, wait for the previous result before
+sending the next request. Keep the handler to one effect.
 
 ## A list to go through
 

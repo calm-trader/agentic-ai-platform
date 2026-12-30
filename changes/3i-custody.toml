@@ -1,0 +1,65 @@
+never = "No disposal can break a hold, open work or promised minimum, and no sent statement can contradict its action."
+harm = "An officer could destroy evidence early or report delivery without proof."
+strength = 3
+why_not_stronger = "Holds, review and deadlines can change up to the write."
+attacked = "not yet"
+
+[honest]
+"closed record" = "tests/test_store_disposal.py::test_every_settled_action_is_disposed_of"
+
+[ways_in]
+act = "tests/test_properties_custody.py::TestHistories::test_statements"
+workflow = "tests/test_properties_custody.py::TestHistories::test_custody"
+adapters = "does not apply: no adapter can dispose"
+other_run = "tests/test_store_disposal.py::test_a_hold_on_a_person_covers_runs_that_start_later_and_no_one_else"
+undo = "tests/test_store_disposal.py::test_disposal_keeps_only_the_units_for_a_return"
+person = ["tests/test_3i_custody.py::test_access", "tests/test_3i_custody.py::test_cli"]
+
+[later]
+repeated = "tests/test_properties_custody.py::TestHistories::test_custody"
+restarted = "tests/test_properties_custody.py::TestHistories::test_restore"
+stopped_half_way = "tests/test_store_disposal.py::test_a_failed_disposal_removes_nothing"
+waits_for_a_person = "tests/test_properties_custody.py::TestHistories::test_custody"
+two_releases = "tests/test_properties_custody.py::TestHistories::test_custody"
+disposed = "tests/test_properties_custody.py::TestHistories::test_statements"
+
+[silence]
+missing = "tests/test_3i_custody.py::test_promises"
+unknown = "tests/test_properties_custody.py::TestHistories::test_statements"
+part = "tests/test_properties_custody.py::TestHistories::test_restore"
+
+[same]
+"what is owed" = "causeway.life.custody:standing"
+
+[settings]
+left_out = "tests/test_3i_custody.py::test_promises"
+cannot_work = "tests/test_3i_custody.py::test_promises"
+
+[outside]
+real_form = "tests/test_properties_custody.py::TestHistories::test_restore"
+odd_text = "tests/test_store_disposal.py::test_a_run_id_with_a_space_can_be_disposed_of"
+fewer_rights = "tests/test_3i_custody.py::test_access"
+large = "tests/test_properties_custody.py::TestHistories::test_custody"
+unsigned = "tests/test_3i_custody.py::test_promises"
+who_pays = "tests/test_store_disposal.py::test_disposal_cannot_create_headroom"
+
+[[guard]]
+file = "src/causeway/life/custody.py"
+line = "if holds:"
+without = "if False:"
+red = ["tests/test_store_disposal.py::test_a_hold_stops_everything_about_the_run"]
+green = ["tests/test_store_disposal.py::test_every_settled_action_is_disposed_of"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = '"schedule:", "plan:", "minimum:"'
+without = '"schedule:", "plan:", "minimum:run:"'
+red = ["tests/test_3i_custody.py::test_promises"]
+green = ["tests/test_3i_custody.py::test_access"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = 'kinds[event.sequence] = "disclosed" if certain else "may_have_been_disclosed"'
+without = 'kinds[event.sequence] = "disclosed"'
+red = ["tests/test_properties_custody.py::TestHistories::test_statements"]
+green = ["tests/test_3i_custody.py::test_access"]

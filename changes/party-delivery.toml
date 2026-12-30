@@ -3,11 +3,9 @@
 # history. Full case folding can join distinct letters. A possible duplicate
 # may reduce a quorum but can never grant permission.
 # Keep the submitted spelling and proposal tag. Refuse disposal inside a
-# live window if the party cannot be remembered, including the last item.
 # Scope address restoration and startup waits to the served tenant.
-# A lookup may confirm delivery before it names the fields. Keep the
-# original typed reference. A receipt alone cannot narrow a later report.
-# Partial lists and possible restorations still need an uncertain notice.
+# A Boolean lookup reports delivery only. A later report is separate evidence.
+# The original reference and the fields seen by the verifier stay together.
 # Check ownership again at each write, including notice and withdrawal.
 # Pair test_owner_change with test_owner_stays for each application.
 # CW-STO-19 must attempt disposal of a settled untagged payment inside
@@ -18,12 +16,12 @@
 # client_service/facts: if dispute is None or not dispute.can_credit(customer): -> if dispute is None:
 # patient_access/capabilities: if not order.belongs_to(intent.subject): -> if False:
 # benefits_casework/records: if case is None or case.claimant_id != claimant: -> if case is None:
-# and if notice.claimant_id != claimant: -> if False:
+# if notice.claimant_id != claimant: -> if False:
 never = "A different spelling, missing reply or stale owner must never stand for a new fact."
 harm = "A person can lose money, receive the wrong record or lose a review."
 strength = 3
 why_not_stronger = "The record can change after startup and even after a vote."
-attacked = "An independent reviewer who did not write the change found missing details after manual settlement and duplicate entries on list retries. Both were repaired. The last look found nothing serious by inspection."
+attacked = "not yet"
 
 [honest]
 "a lookup without field names" = "tests/test_guard_last_moment.py::test_no_disclosure_detail"
@@ -31,7 +29,7 @@ attacked = "An independent reviewer who did not write the change found missing d
 "distinct letters" = "tests/test_party_delivery.py::test_distinct"
 "same party" = "tests/test_party_delivery.py::test_same"
 "own history" = "tests/test_party_delivery.py::test_own_history"
-"complete reply" = "tests/test_party_delivery.py::test_complete"
+"complete reply" = "tests/test_receipt_progress.py::test_lost_record_after_timeout"
 "verified change" = "tests/test_party_delivery.py::test_verified"
 "same owner" = "tests/test_write_owner.py::test_owner_stays"
 
@@ -57,12 +55,12 @@ unknown = ["tests/test_party_delivery.py::test_retry", "tests/test_guard_last_mo
 part = "tests/test_party_delivery.py::test_notice"
 
 [same]
-"which disclosure belongs on the chain" = "causeway.gateway.transaction_guard:_reconciled_disclosure"
+"which disclosure belongs on the chain" = "causeway.gateway.transaction_guard:finish_lookup"
 "may this run touch this subject" = "causeway.contracts.identity:same_subject"
 "which history" = "causeway.evidence.events:subject_ref"
 "same party" = "causeway.contracts.identity:party_key"
 "whose links" = "causeway.stores._sql:address_links"
-"what did the verifier see" = "causeway.gateway.transaction_guard:_verify_again"
+"what did the verifier see" = "causeway.gateway.transaction_guard:_resume"
 "what may the notice say" = "causeway.human.decisions:_change_notice"
 
 [settings]
@@ -78,16 +76,16 @@ unsigned = "tests/test_write_owner.py::test_owner_change"
 who_pays = "tests/test_party_delivery.py::test_other_history"
 
 [[guard]]
-file = "src/causeway/contracts/identity.py"
-line = "return folded if len(folded) == 1 else letter.lower()"
-without = "return folded"
+file = "src/causeway/strict.py"
+line = "f if len(f := c.casefold()) == 1 else c.lower()"
+without = "c.casefold()"
 red = ["tests/test_party_delivery.py::test_distinct"]
 green = ["tests/test_party_delivery.py::test_same"]
 
 [[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "return events.party_tag(self._signer.tag, intent.tenant, intent.party)"
-without = "return events.party_tag(self._signer.tag, intent.tenant, intent.subject)"
+line = "party_tag=events.party_tag(self._signer.tag, intent.tenant, intent.party)"
+without = "party_tag=events.party_tag(self._signer.tag, intent.tenant, intent.subject)"
 red = ["tests/test_party_delivery.py::test_refusals", "tests/test_party_delivery.py::test_returns"]
 green = ["tests/test_party_delivery.py::test_exact"]
 
@@ -100,22 +98,22 @@ green = ["tests/test_party_delivery.py::test_own_history"]
 
 [[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "output={**saved.output, **recovered.output}"
-without = "output=recovered.output"
-red = ["tests/test_party_delivery.py::test_fields"]
-green = ["tests/test_party_delivery.py::test_complete"]
+line = "attempt.output = fields[\"output\"]"
+without = "attempt.output = {}"
+red = ["tests/test_receipt_progress.py::test_id_only_lookup"]
+green = ["tests/test_guard_results.py::test_reconcile_checks_the_record"]
 
 [[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "if saved and (record.landed_unverified or record.settled_by_person):"
-without = "if False:"
+line = "attempt.output, record.given_ref, fields[\"disclosed\"], fields[\"subject\"],"
+without = "attempt.output, result.external_ref if isinstance(result, CapabilityResult) else record.given_ref, fields[\"disclosed\"], fields[\"subject\"],"
 red = ["tests/test_party_delivery.py::test_retry"]
-green = ["tests/test_party_delivery.py::test_complete"]
+green = ["tests/test_receipt_progress.py::test_known_id"]
 
 [[guard]]
 file = "src/causeway/human/decisions.py"
-line = "or not change.receipt or change.receipt.verified is not True"
-without = "or False"
+line = "uncertain = not life.verified_effect(change)"
+without = "uncertain = False"
 red = ["tests/test_party_delivery.py::test_notice"]
 green = ["tests/test_party_delivery.py::test_verified"]
 
@@ -127,7 +125,7 @@ green = ["tests/test_party_delivery.py::test_verified"]
 # fields into the saved receipt. Store checked metadata across timeouts.
 # Check draft ownership on the case where the notice is appended.
 [[guard]]
-file = "src/causeway/stores/_sql.py"
+file = "src/causeway/life/action.py"
 line = "person_key(event.actor) in settlers"
 without = "event.actor in record.settlers"
 red = ["tests/test_party_delivery.py::test_one_settler"]
@@ -149,22 +147,18 @@ green = ["tests/test_party_delivery.py::test_missing_tag"]
 
 [[guard]]
 file = "src/causeway/stores/_sql.py"
-line = "(person_key(vote.approver_id), to_rfc3339("
-without = "(vote.approver_id, to_rfc3339("
+line = "(person_key(vote.approver_id),\n                     to_rfc3339("
+without = "(vote.approver_id,\n                     to_rfc3339("
 red = ["tests/test_party_delivery.py::test_hourly_votes"]
 green = ["tests/test_security_team.py::test_a_person_says_yes_only_so_often"]
 
 [[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "fields = record.pending_fields"
-without = "fields = {}"
-red = ["tests/test_party_delivery.py::test_partial_reply"]
-green = ["tests/test_party_delivery.py::test_retry"]
+line = "fields = life.resume_fields(record)\n    if \"output\" in fields and \"output\" not in attempt.pending_fields:"
+without = "fields = life.resume_fields(record)\n    if False:"
+red = ["tests/test_outcome.py::test_separate"]
+green = ["tests/test_outcome.py::test_read"]
 
-# A stored intent must reload with the same party key, even if the reader
-# cannot derive it. Supply that key only on decode. A new subject on a copy
-# needs its own key. Carry the key into subject limits. The supplied text
-# still names the total in Store.spend. Direct callers may supply text alone.
 [[guard]]
 file = "src/causeway/stores/codec.py"
 line = 'fields["_stored_party"] = fields.pop("party")'
@@ -180,7 +174,7 @@ red = ["tests/test_party_delivery.py::test_limit_key"]
 green = ["tests/test_party_delivery.py::test_distinct"]
 
 # Adapter conformance also asks who the person is, on recovered replies
-# and when finding a different sample. Evidence checks ask for the exact
+# when finding a different sample. Evidence checks ask for the exact
 # payload that went out, so they keep the spelling sent by the handler.
 [[guard]]
 file = "src/causeway/conformance/adapters.py"
@@ -214,33 +208,14 @@ green = ["tests/test_party_delivery.py::test_same"]
 
 [[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "if confirmed and fields == record.released:"
-without = "if confirmed:"
+line = "proof = events.disclosure(record, record.released, certain=True)"
+without = "proof = []"
 red = ["tests/test_guard_last_moment.py::test_late_disclosure"]
 green = ["tests/test_guard_last_moment.py::test_no_disclosure_detail"]
 
 [[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "if lookup:"
-without = "if False:"
+line = "elif not lookup and not attempt.cap.risk_tier.has_side_effect:"
+without = "elif lookup or not attempt.cap.risk_tier.has_side_effect:"
 red = ["tests/test_guard_last_moment.py::test_no_disclosure_detail"]
 green = ["tests/test_guard_last_moment.py::test_late_disclosure"]
-
-# Review found a separate commit for a pending reply after a person settled it.
-# Decide on the same disclosure before saving either kind of reply.
-# Keep the detail and its field names in the same transaction.
-[[guard]]
-file = "src/causeway/stores/_sql.py"
-line = 'for detail in reply.pop("disclosures", ()):'
-without = 'for detail in reply.pop("disclosures", ())[:0]:'
-red = ["tests/test_guard_last_moment.py::test_settled_disclosure"]
-green = ["tests/test_guard_last_moment.py::test_settled_without_detail"]
-
-# A person can confirm the delivery of a list item. Its status differs
-# from that of a single send. Neither needs a duplicate disclosure.
-[[guard]]
-file = "src/causeway/gateway/transaction_guard.py"
-line = "confirmed = record.landed_unverified or record.settled_by_person"
-without = "confirmed = record.landed_unverified"
-red = ["tests/test_guard_last_moment.py::test_settled_list_disclosure"]
-green = ["tests/test_guard_last_moment.py::test_settled_disclosure"]

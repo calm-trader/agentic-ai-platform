@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from causeway import adapters
-from causeway.adapters.mcp import MAX_MESSAGE, McpServer, _tool_result
+from causeway.adapters.mcp import MAX_MESSAGE, McpServer, _bounded, _tool_result
 from causeway.adapters.session import Session, load_session
 from causeway.adapters.tools import dispatch
 from causeway.contracts.human import DecisionOutcome
@@ -28,6 +28,7 @@ from causeway.errors import BudgetExhausted, ConfigurationError, PolicyDenied, P
 from causeway.runtime.budgets import RunBudget
 from causeway.sdk.platform import Platform
 from causeway.templates.general.app import build, staff
+from guard_kit import CLERK
 
 ROOT = Path(__file__).parents[1]
 VERSION = "io.modelcontextprotocol/protocolVersion"
@@ -593,8 +594,12 @@ def test_another_session_shares_nothing_with_this_one(folder: Path, other: str) 
     done = ask(first)
     assert waiting["status"] == "needs_approval" and done["status"] == "done"
     told = ask(second)
-    assert told.get("code") != "duplicate" and told.get("action_id") != done["action_id"]
-    assert "output" not in told
+    if other == "another id":
+        assert told["code"] == "duplicate" and told["action_id"] == done["action_id"]
+        assert told["output"] == {} and refunds(folder) == ["25"]
+    else:
+        assert told.get("code") != "duplicate" and told.get("action_id") != done["action_id"]
+        assert "output" not in told
 
 
 def test_a_durable_store_needs_a_session_with_an_id(folder: Path) -> None:
@@ -616,15 +621,16 @@ def test_a_restart_does_not_refill_the_budget(folder: Path) -> None:
 
 
 def test_a_session_ends_an_hour_after_the_sign_in_whenever_the_server_starts(
-    folder: Path,
+    folder: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The agent's host starts servers, so a start says nothing about the person."""
+    monkeypatch.setattr(sys, "stdin", io.StringIO())  # A handler sees EOF, as in the server.
     signed_in = datetime.now(UTC)
     file = folder / "session.json"
 
-    def lives(sign_in: datetime, now: datetime) -> bool:
+    def lives(sign_in: datetime, now: datetime, conversation: str = SESSION["id"]) -> bool:
         principal = SESSION["principal"] | {"authenticated_at": sign_in.isoformat()}
-        file.write_text(json.dumps({**SESSION, "principal": principal}))
+        file.write_text(json.dumps({**SESSION, "principal": principal, "id": conversation}))
         built = reviewer(folder)
         platform = Platform.build(
             built.spec, store=built._store, signer=built.signer, clock=lambda: now
@@ -634,14 +640,19 @@ def test_a_session_ends_an_hour_after_the_sign_in_whenever_the_server_starts(
         line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
         answer = server.answer(line.encode())
         assert answer is not None
-        return "session has ended" not in answer["result"]["structuredContent"].get("next", "")
+        reply = answer["result"]["structuredContent"]
+        if reply["status"] == "done":
+            return True
+        assert "session has ended" in reply["next"]
+        return False
 
     assert lives(signed_in, signed_in + timedelta(minutes=1))
     assert lives(signed_in, signed_in + timedelta(minutes=59))
     for later in (timedelta(minutes=60), timedelta(days=30)):
         assert not lives(signed_in, signed_in + later)
     again = signed_in + timedelta(minutes=70)
-    assert lives(again, again), "a new sign-in continues the same conversation"
+    assert not lives(again, again), "the idle run ended on the expired restart"
+    assert lives(again, again, "conversation-2"), "a new sign-in can start the next run"
     with pytest.raises(ConfigurationError, match="in the future"):
         lives(again + timedelta(days=365), again)
 
@@ -783,12 +794,11 @@ def test_null_key(client: Client, folder: Path) -> None:
 
 
 def test_long_advice() -> None:
-    advice = "Only part was done. Report the counts and do not repeat the call."
-    result = {"status": "part_done", "items": 5, "items_done": 2, "next": advice,
+    advice = "Delivery is uncertain. Check before retrying."
+    result = {"status": "unknown", "next": advice,
               "output": {"x": "x" * MAX_MESSAGE}}
-    sent = _tool_result(result)
+    sent = _bounded({"jsonrpc": "2.0", "id": 1, "result": _tool_result(result)})["result"]
     assert sent["structuredContent"]["next"].startswith(advice)
-    assert (sent["structuredContent"]["items_done"], sent["structuredContent"]["items"]) == (2, 5)
     assert json.loads(sent["content"][0]["text"]) == sent["structuredContent"]
     assert sent["structuredContent"]["output"] == {}
 
@@ -885,3 +895,170 @@ def test_private_version(client: Client) -> None:
     assert reply["error"] == {
         "code": -32602, "message": "protocolVersion: invalid version: write YYYY-MM-DD"
     }
+
+
+def test_late_payment() -> None:
+    from test_repeats import REFUND, Client, Desk, MemoryStore, approve_all
+
+    desk = Desk(MemoryStore())
+    client = Client(desk)
+    waiting = client.call("refund_deposit", REFUND, "one")
+    desk.wait(hours=2)
+    approve_all(desk, signed_in=desk.now)
+    other = client.call("refund_deposit", REFUND, "other")
+    assert other["status"] == "refused" and "action_id" not in other
+    assert "Check the original record" in other["next"]
+    expired = client.call("refund_deposit", REFUND, "one")
+    assert expired["status"] == "refused" and expired["action_id"] == waiting["action_id"]
+    assert "sign in again" in expired["next"].lower() and not expired.get("output")
+    renewed = Client(desk, principal=replace(CLERK, authenticated_at=desk.now))
+    done = renewed.call("refund_deposit", REFUND, "one")
+    assert done["status"] == "done" and done["action_id"] == waiting["action_id"]
+    late = client.call("refund_deposit", REFUND, "one")
+    assert late["code"] == "duplicate" and late["action_id"] == done["action_id"]
+    assert late["output"] == {} and "Nothing has happened" not in late["next"]
+    assert desk.library.did("refund_deposit") == 1
+
+
+def test_late_read() -> None:
+    from test_repeats import AUTHORITY, READ, READS_WAIT, Client, Desk, MemoryStore, approve_all
+
+    desk = Desk(MemoryStore(), rules=(READS_WAIT,), change=lambda c: replace(c, approval=AUTHORITY))
+    client = Client(desk)
+    waiting = client.call("read_member", READ)
+    desk.wait(hours=2)
+    approve_all(desk, signed_in=desk.now)
+    assert client.call("read_member", {})["status"] == "refused"
+    expired = client.call("read_member", READ)
+    assert expired["status"] == "refused" and expired.get("action_id") == waiting["action_id"]
+    assert "sign in again" in expired["next"].lower() and not expired.get("output")
+    renewed = Client(desk, principal=replace(CLERK, authenticated_at=desk.now))
+    done = renewed.call("read_member", READ)
+    assert done["status"] == "done" and done["action_id"] == waiting["action_id"]
+    assert client.call("read_member", READ)["status"] == "refused"
+    assert not desk.queue()
+
+
+@pytest.mark.parametrize("key", ["move", None])
+def test_late_token(key: str | None) -> None:
+    from test_repeats import READ, Client, Desk, MemoryStore, approve_all
+
+    desk = Desk(MemoryStore())
+    client = Client(desk)
+    token = client.call("read_member", READ)["output"]["name"]
+    args = {**READ, "address": f"c/o {token}, 4 Mill Lane"}
+    waiting = client.call("change_address", args, key)
+    desk.wait(hours=2)
+    approve_all(desk, signed_in=desk.now)
+    changed = client.call("change_address", {**args, "address": "elsewhere"}, key)
+    assert changed["status"] == "refused" and "action_id" not in changed
+    expired = client.call("change_address", args, key)
+    assert expired["status"] == "refused" and expired.get("action_id") == waiting["action_id"]
+    assert "sign in again" in expired["next"].lower() and not expired.get("output")
+    renewed = Client(desk, principal=replace(CLERK, authenticated_at=desk.now))
+    done = renewed.call("change_address", args, key)
+    assert done["status"] == "done" and done["action_id"] == waiting["action_id"]
+
+
+def _catalogue(summary: str = "Order") -> McpServer:
+    spec = build()
+    read, write = spec.capabilities
+    platform = Platform.build(replace(spec, capabilities=(replace(read, summary=summary), write)))
+    session = Session(
+        staff("agent-1", "care_agent"), load_workload(), "customer_service",
+        capabilities=frozenset({"order.read"}), subject="CUS-1001",
+    )
+    return McpServer(platform, session)
+
+
+def _list_line(ident: str = "one") -> bytes:
+    request = {"jsonrpc": "2.0", "id": ident, "method": "tools/list", "params": {"_meta": META}}
+    return json.dumps(request, ensure_ascii=False).encode() + b"\n"
+
+
+def test_frame_limit() -> None:
+    line = _list_line().rjust(MAX_MESSAGE)
+    sink = io.BytesIO()
+    _catalogue().serve(io.BytesIO(line + b" " + line + line), sink)
+    first, second, third = map(json.loads, sink.getvalue().splitlines())
+    assert first == third and first["result"]["tools"]
+    assert second.get("error", {}).get("code") == -32600
+
+
+def test_bounded_id() -> None:
+    sink = io.BytesIO()
+    _catalogue().serve(io.BytesIO(_list_line("猫" * 180_000) + _list_line()), sink)
+    first, second = sink.getvalue().splitlines(keepends=True)
+    assert len(first) <= MAX_MESSAGE and "error" in json.loads(first)
+    assert json.loads(second)["result"]["tools"]
+
+
+def test_catalogue_limit() -> None:
+    with pytest.raises(ConfigurationError, match="catalogue"):
+        _catalogue("目" * 180_000)
+
+
+def test_current_list() -> None:
+    answer = _catalogue("目").answer(_list_line())
+    assert answer and answer["result"]["tools"][0]["name"] == "order_read"
+
+
+@pytest.mark.parametrize("change", [
+    {"id": " "}, {"lifetime": timedelta(0)}, {"max_tool_calls": 0}, {"max_tool_calls": True},
+    {"capabilities": frozenset({" "})}, {"resources": frozenset({""})},
+])
+def test_bad_session(change: dict[str, Any]) -> None:
+    session = Session(staff("agent-1", "care_agent"), load_workload(), "customer_service",
+                      capabilities=frozenset({"order.read"}), subject="CUS-1001")
+    with pytest.raises(ConfigurationError, match="session"):
+        replace(session, **change)
+
+
+def test_compact_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = {"status": "done", "action_id": "a", "output": {"x": "x" * 10_000}}
+    monkeypatch.setattr("causeway.adapters.mcp.dispatch", lambda *args: result)
+    params = {"name": "order_read", "arguments": ORDER, "_meta": META}
+    msg = {"jsonrpc": "2.0", "method": "tools/call", "params": params, "id": "x" * 990_000}
+    line = json.dumps(msg).encode()
+    assert len(line) < MAX_MESSAGE
+    sink = io.BytesIO()
+    _catalogue().serve(io.BytesIO(line + b"\n"), sink)
+    assert len(sink.getvalue()) <= MAX_MESSAGE
+    reply = json.loads(sink.getvalue())
+    assert "result" in reply and reply["id"] == msg["id"]
+    sent = reply["result"]["structuredContent"]
+    assert sent["status"] == "done" and sent["action_id"] == "a" and sent["output"] == {}
+
+
+@pytest.mark.parametrize("key", [None, "receipt"])
+def test_late_statement(key: str | None) -> None:
+    from test_repeats import Client
+    from test_speech import AUTHORITY, PAID, READ, CapabilityResult, office
+
+    sent = []
+
+    def deliver(intent, grant, text):
+        sent.append(text)
+        return CapabilityResult(external_ref="sent")
+
+    desk = office(replace(PAID, approval=AUTHORITY, deliver=deliver))
+    _, refund = desk.approved()
+    desk.resume(refund)
+    client = Client(desk, capabilities=frozenset({"say.paid"}), lifetime=timedelta(minutes=1))
+    args = dict(READ, channel="reply", action=refund.action_id)
+    waiting = client.call("say_paid", args, key)
+    assert waiting["status"] == "needs_approval"
+    desk.wait(minutes=2)
+    desk.vote(desk.queue()[0].approval_id)
+    assert client.call("say_paid", dict(args, action="other"), key)["status"] == "refused"
+    expired = client.call("say_paid", args, key)
+    assert expired["status"] == "refused" and expired.get("action_id") == waiting["action_id"]
+    assert "sign in again" in expired["next"].lower() and not expired.get("output")
+    renewed = Client(desk, principal=replace(CLERK, authenticated_at=desk.now),
+                     capabilities=frozenset({"say.paid"}))
+    done = renewed.call("say_paid", args, key)
+    assert done["status"] == "done" and done["action_id"] == waiting["action_id"]
+    again = client.call("say_paid", args, key)
+    assert again["code"] == "duplicate" and again["action_id"] == done["action_id"]
+    assert again["output"] == {}
+    assert len(sent) == 1

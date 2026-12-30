@@ -1,0 +1,73 @@
+never = "A recorded expiry must not turn back into a yes, and a stale question must not tell the requester to wait for an operator."
+harm = "A requester can mistake an ended approval for permission or wait for help that is not needed."
+strength = 3
+why_not_stronger = "The clock and the current release can change after the request."
+attacked = "not yet"
+settings = "does not apply: neither the tally nor the advice adds a setting"
+
+[honest]
+"cancelled" = "tests/test_second_look.py::test_a_tally_says_that_the_run_was_cancelled"
+"late review" = "tests/test_people.py::test_emergency_review_after_release"
+"current release" = "tests/test_record_answer.py::test_wait"
+
+[ways_in]
+act = "tests/test_people.py::test_repeat_after_release"
+workflow = "tests/test_wait.py::test_workflow"
+adapters = "tests/test_record_answer.py::test_switch"
+other_run = "tests/test_people.py::test_repeat_after_release"
+undo = "does not apply: undo uses the ordinary start"
+person = "tests/test_people.py::test_a_yes_can_become_a_no_and_a_no_stays"
+
+[later]
+repeated = "tests/test_people.py::test_recorded_expiry"
+restarted = "tests/test_properties_approval.py::TestHistories::test_race"
+stopped_half_way = "tests/test_properties_approval.py::TestHistories::test_rollback"
+waits_for_a_person = "tests/test_wait.py::test_deadlines"
+two_releases = "tests/test_people.py::test_stale_votes"
+disposed = "tests/test_store_disposal.py::test_a_disposed_item_can_no_longer_be_decided"
+
+[silence]
+missing = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+unknown = "tests/test_people.py::test_unknown_vote"
+part = "tests/test_review_people.py::test_a_review_for_two_is_kept_until_it_is_answered"
+
+[same]
+"where the question stands" = "causeway.life.approval:derive"
+"which event can change it" = "causeway.life.approval:apply"
+"same reviewer" = "causeway.contracts.identity:person_key"
+
+[outside]
+real_form = "tests/test_people.py::test_packet_reader"
+odd_text = "tests/test_properties_approval.py::TestHistories::test_histories"
+fewer_rights = "tests/test_wait.py::test_rights"
+large = "does not apply: one packet and its votes under the lock"
+unsigned = "tests/test_properties_approval.py::TestHistories::test_digest"
+who_pays = "tests/test_properties_approval.py::TestHistories::test_race"
+
+[[guard]]
+file = "src/causeway/life/approval.py"
+line = 'end == "expire" or late(item, now)'
+without = 'late(item, now)'
+red = ["tests/test_people.py::test_recorded_expiry"]
+green = ["tests/test_second_look.py::test_a_tally_says_that_the_run_was_cancelled"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "The requester should use"
+without = "An operator should use"
+red = ["tests/test_people.py::test_repeat_after_release"]
+green = ["tests/test_people.py::test_emergency_review_after_release"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "Repeat the same request"
+without = "Wait for an operator"
+red = ["tests/test_record_answer.py::test_switch"]
+green = ["tests/test_record_answer.py::test_wait"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "life.STALE_QUESTION"
+without = "\"End the old run.\""
+red = ["tests/test_release_switch.py::test_waits"]
+green = ["tests/test_release_switch.py::test_withdrawn_wait"]

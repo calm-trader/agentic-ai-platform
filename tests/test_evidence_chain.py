@@ -13,7 +13,7 @@ import pytest
 
 from causeway.authority import HmacSigner
 from causeway.contracts.evidence import EventDomain
-from causeway.contracts.store import ActionRecord, ActionStatus
+from causeway.contracts.store import ActionRecord
 from causeway.errors import ContractViolation, EvidenceChainBroken, SignatureInvalid
 from causeway.evidence import (
     anchor,
@@ -84,7 +84,9 @@ def test_an_anchor_detects_a_cut(store: MemoryStore) -> None:
     fill(store)
     held = anchor(store, SIGNER)
     truncate(store, 3)
-    store.verify()  # the chain alone sees nothing wrong
+    store.verify(records=False)  # The remaining chain alone sees nothing wrong.
+    with pytest.raises(EvidenceChainBroken):
+        store.verify()  # The omitted detail still has a minimum on file.
     with pytest.raises(EvidenceChainBroken, match="ends before"):
         verify_anchor(store, held, SIGNER)
     fill(store, 5, "filled up again")
@@ -204,12 +206,12 @@ def settle(store: MemoryStore, item: Any, landed: bool) -> None:
     """Start ``item``, lose sight of it, and learn what became of it."""
     start = draft(events.ACTION_STARTED, action_id=item.intent.action_id)
     begin(store, item, event=start)
-    move(store, item, ActionStatus.UNKNOWN, was=ActionStatus.STARTED)
+    move(store, item, "tool.action_unknown")
     store.move_action(
-        item.intent.action_id,
-        expected=ActionStatus.UNKNOWN,
-        to=ActionStatus.SUCCEEDED if landed else ActionStatus.NOT_EXECUTED,
-        events=[about(events.ACTION_RECONCILED, item, payload={"landed": landed})],
+        item.intent.action_id, revision=store.action(item.intent.action_id).revision,
+        events=[about(events.ACTION_RECONCILED, item, payload=(
+            {"landed": True, "verified": True} if landed else {"landed": False}
+        ))],
     )
 
 
@@ -224,9 +226,7 @@ def lived(store: MemoryStore) -> Any:
         store.create_action(item, proposed(item))
     approval = approval_for(paid)
     store.move_action(
-        paid.intent.action_id,
-        expected=ActionStatus.PROPOSED,
-        to=ActionStatus.WAITING,
+        paid.intent.action_id, revision=store.action(paid.intent.action_id).revision,
         approval=approval,
         events=[
             about(
@@ -237,17 +237,15 @@ def lived(store: MemoryStore) -> Any:
         ],
     )
     store.add_vote(vote_on(approval), vote_event(approval))
-    begin(store, paid, expected=ActionStatus.WAITING, approval_id=approval.approval_id)
+    begin(store, paid, revision=1, approval_id=approval.approval_id)
     store.move_action(
-        paid.intent.action_id,
-        expected=ActionStatus.STARTED,
-        to=ActionStatus.SUCCEEDED,
+        paid.intent.action_id, revision=store.action(paid.intent.action_id).revision,
         events=[
             about(events.ACTION_SUCCEEDED, paid, payload={"capability": "pay", "verified": True}),
             about(
                 events.DISCLOSURE_RECORDED,
                 paid,
-                payload={"purpose": "refund"},
+                payload={"purpose": "refund", "certain": True},
                 protected={"recipient": "Example Bank"},
             ),
         ],
@@ -283,12 +281,12 @@ def test_reconciliation_settles_the_story(
     store: MemoryStore, lived: Any, landed: bool, status: str
 ) -> None:
     broken = lived[1]
-    move(store, broken, ActionStatus.UNKNOWN, was=ActionStatus.STARTED)
+    move(store, broken, "tool.action_unknown")
     store.move_action(
-        broken.intent.action_id,
-        expected=ActionStatus.UNKNOWN,
-        to=ActionStatus.SUCCEEDED if landed else ActionStatus.NOT_EXECUTED,
-        events=[about(events.ACTION_RECONCILED, broken, payload={"landed": landed})],
+        broken.intent.action_id, revision=store.action(broken.intent.action_id).revision,
+        events=[about(events.ACTION_RECONCILED, broken, payload=(
+            {"landed": True, "verified": True} if landed else {"landed": False}
+        ))],
     )
     run = reconstruct(store, "run-1")
     assert run.actions[broken.intent.action_id]["status"] == status
@@ -416,3 +414,163 @@ def test_a_run_that_only_read_documents_still_has_someone_behind_it(store: Memor
         )
     )
     assert [e.on_behalf_of for e in history_for(store, SUBJECT)] == ["p.moreau"]
+
+
+@pytest.mark.parametrize("field", ["payload", "domain", "recorded_at"])
+def test_unreadable(store: MemoryStore, field: str) -> None:
+    fill(store, 2)
+    with store._transaction() as db:
+        db.execute("DROP TRIGGER events_no_update")
+        db.execute(f"UPDATE events SET {field} = 'cut' WHERE sequence=1")
+    package = forensic_package(store, "run-1", reader=reader(), reason="audit",
+                               include_protected=True)
+    assert package["chain_intact"] is False
+    assert package["events"][0] == {"sequence": 1, "unreadable": True}
+    assert package["events"][1]["sequence"] == 2
+    assert "protected" not in package["events"][1]
+    assert "cut" not in package["integrity_error"]
+
+
+def test_long(store: MemoryStore) -> None:
+    fill(store, 10_000)
+    assert len(reconstruct(store, "run-1").timeline) == 10_000
+
+
+def reconciled(**payload: Any) -> str:
+    from causeway.contracts.evidence import EvidenceEvent
+    from causeway.life.action import State, replay
+    from store_helpers import NOW
+
+    event = EvidenceEvent(1, None, NOW, EventDomain.TOOL, events.ACTION_RECONCILED,
+                          "run-1", "northwind", "review", payload, "act-1")
+    return replay(State("observed"), event).status.value
+
+
+def test_no_verification() -> None:
+    assert reconciled(landed=True) == "unverified"
+    assert reconciled(landed=True, verified=True) == "succeeded"
+
+
+@pytest.mark.parametrize("value", [None, 0, "", "yes"])
+def test_uncertain(value: Any) -> None:
+    assert reconciled(landed=value, verified=True) == "unknown"
+    assert reconciled(landed=False) == "not_executed"
+
+
+def test_no_overwrite(store: MemoryStore, tmp_path: Path) -> None:
+    path = tmp_path / "other"
+    path.write_text("earlier copy")
+    with pytest.raises(FileExistsError):
+        export_jsonl(store, path)
+    assert path.read_text() == "earlier copy"
+
+
+def test_export_count(store: MemoryStore, tmp_path: Path) -> None:
+    path = tmp_path / "copy"
+    head = export_jsonl(store, path, reader="desk", reason="case")
+    assert head == verify_jsonl(path)
+    done = store.events()[-1]
+    assert done.payload["event_count"] == head.sequence
+    assert done.payload["head"] == head.event_hash
+    assert done.event_type == events.EVIDENCE_EXPORTED
+    assert done.sequence == head.sequence + 1
+    assert store.events()[0].event_type == "evidence.export_requested"
+    assert done.payload["request_sequence"] == 1
+
+
+def test_export_failed(store: MemoryStore, tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        export_jsonl(store, tmp_path / "absent" / "copy", reader="desk", reason="case")
+    assert [e.event_type for e in store.events()] == ["evidence.export_requested"]
+
+
+def test_single(store: MemoryStore, tmp_path: Path) -> None:
+    from causeway.evidence import read_anchor, write_anchor
+
+    held, path = anchor(store, SIGNER), tmp_path / "note"
+    write_anchor(held, path)
+    assert read_anchor(path) == held
+
+
+def test_sync(store: MemoryStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.evidence import write_anchor
+
+    held, path = anchor(store, SIGNER), tmp_path / "note"
+
+    def fail(fd: int) -> None:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("os.fsync", fail)
+        with pytest.raises(OSError, match="disk full"):
+            write_anchor(held, path)
+    assert not path.exists()
+    write_anchor(held, path)
+    with pytest.raises(FileExistsError):
+        write_anchor(held, path)
+
+
+def test_naive(store: MemoryStore, tmp_path: Path) -> None:
+    from causeway.canonical import CanonicalEncodingError, canonical_json
+
+    path = tmp_path / "copy"
+    fill(store, 1)
+    export_jsonl(store, path)
+    head, event = path.read_text().splitlines()
+    body = json.loads(event)
+    body["event"]["recorded_at"] = body["event"]["recorded_at"].rstrip("Z")
+    path.write_text(f"{head}\n{canonical_json(body)}\n")
+    try:
+        with pytest.raises(EvidenceChainBroken):
+            verify_jsonl(path)
+    except CanonicalEncodingError:
+        pytest.fail("a missing time zone escaped the evidence reader")
+
+
+@pytest.mark.parametrize("n", [0, 1])
+def test_boolean_count(store: MemoryStore, tmp_path: Path, n: int) -> None:
+    from causeway.canonical import canonical_json
+
+    path = tmp_path / "copy"
+    fill(store, n)
+    export_jsonl(store, path)
+    assert verify_jsonl(path).sequence == n
+    first, records = path.read_text().split("\n", 1)
+    head = json.loads(first)
+    head["events"] = bool(n)
+    path.write_text(f"{canonical_json(head)}\n{records}")
+    with pytest.raises(EvidenceChainBroken):
+        verify_jsonl(path)
+
+
+def test_disclosure_without_answer(store: MemoryStore) -> None:
+    item = payment()
+    store.create_action(item, asked(item))
+    store.append(about(events.DISCLOSURE_RECORDED, item, payload={}))
+    (entry,) = history_for(store, SUBJECT)
+    assert entry.kind == "may_have_been_disclosed"
+
+
+def test_interrupted(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    import causeway
+
+    target = tmp_path / "anchor"
+    script = """
+import os, sys
+from causeway.authority import HmacSigner
+from causeway.evidence import anchor, write_anchor
+from causeway.stores import MemoryStore
+with MemoryStore() as store:
+    held = anchor(store, HmacSigner())
+    os.fsync = lambda fd: os._exit(32)
+    write_anchor(held, sys.argv[1])
+"""
+    source = str(Path(causeway.__file__).parents[1])
+    proc = subprocess.run([sys.executable, "-B", "-c", script, str(target)], check=False,
+                          cwd=tmp_path, env=os.environ | {"PYTHONPATH": source}, timeout=20)
+    assert proc.returncode == 32
+    assert not target.exists()

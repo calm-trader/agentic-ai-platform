@@ -7,7 +7,7 @@ import pytest
 
 from causeway.contracts.limits import Limit, LimitScope
 from causeway.errors import ConfigurationError, ContractViolation, OutcomeUnknown
-from causeway.registry import INSIDE, ArgumentBindings, ArgumentSpec, ArgumentType, Text
+from causeway.registry import INSIDE, ArgumentSpec, ArgumentType, Text
 from causeway.stores import SqliteStore
 from guard_kit import (
     LEAD,
@@ -25,7 +25,8 @@ from guard_kit import (
 from store_helpers import NOW as START
 from store_helpers import SIGNER, check, record
 from test_review_people import dispose
-from test_review_people import no_window as no_window
+from test_review_people import one_day as one_day
+from test_review_people import scheduled_store as scheduled_store
 from test_store_contract import started_payment
 
 SUPPLIER = ArgumentSpec("supplier", ArgumentType.STRING, "Supplier", pattern=r"[Ss]-[0-9]{4,5}")
@@ -60,6 +61,15 @@ def test_prose_decision(store, settle):
             d.vote(ask.approval_id, LEAD)
 
 
+def test_typed_party(store):
+    d = Desk(store, change=payees)
+    _, ask = d.waiting(arguments=dict(REFUND, payee="O\u2019Neil\nPark"))
+    with pytest.raises(ContractViolation, match="names this person"):
+        d.vote(ask.approval_id, person("O'Neil Park", "lead"))
+    d.vote(ask.approval_id)
+    assert d.resume(ask).verified
+
+
 def test_prose_field_choice(store):
     def change(cap):
         if cap.id != "refund_deposit":
@@ -83,7 +93,7 @@ def move_member(d, **extra):
 
 
 @pytest.mark.parametrize("side", ["payment", "change", "list"])
-@pytest.mark.usefixtures("no_window")
+@pytest.mark.usefixtures("one_day")
 def test_prose_warning(tmp_path, side):
     def change(cap):
         cap = payees(cap)
@@ -95,23 +105,25 @@ def test_prose_warning(tmp_path, side):
         return cap
 
     path = tmp_path / "desk.db"
-    with SqliteStore(path, clock=lambda: NOW) as store:
-        d = Desk(store, change=change)
+    now = NOW
+    with SqliteStore(path, clock=lambda: now) as store:
+        d = Desk(store, change=change, now=now)
         extra = {"payee": REFUND["member_id"]} if side == "change" else {}
         action = move_member(d, **extra)
+        d.now = now = NOW + timedelta(days=1, seconds=1)
         assert dispose(d) and store.action(action).redacted
-    with SqliteStore(path, clock=lambda: NOW) as store:
-        d = Desk(store, change=change)
+    with SqliteStore(path, clock=lambda: now) as store:
+        d = Desk(store, change=change, now=now)
         payee = {"payment": "M-2002", "change": "M-3003", "list": ["M-1000", "M-2002"]}[side]
         _, ask = d.waiting(arguments=dict(REFUND, payee=payee))
         assert store.approval(ask.approval_id)[0].address_changes == (action,)
         with pytest.raises(ContractViolation, match="conflicting step"):
-            d.vote(ask.approval_id, OTHER_CLERK)
-        d.vote(ask.approval_id, SECOND_LEAD)
+            d.vote(ask.approval_id, OTHER_CLERK, signed_in=now)
+        d.vote(ask.approval_id, SECOND_LEAD, signed_in=now)
         assert d.resume(ask).verified
 
 
-@pytest.mark.parametrize("payee", [f"{LEAD.id} checked M-2002.", "M-3003"])
+@pytest.mark.parametrize("payee", [f"{LEAD.id} checked M-2002.", "M-3003", "Desk 3\nNorth Wing"])
 def test_prose_neighbour(store, payee):
     d = Desk(store, change=payees)
     move_member(d)
@@ -142,9 +154,7 @@ def suppliers(cap):
         many = replace(supplier, name="suppliers", type=ArgumentType.STRING_LIST,
                        resolves="member_in_good_standing")
         args = (member, replace(address, holds_address=True), supplier, many)
-        return replace(cap, arguments=args,
-                       bindings=ArgumentBindings(subject="member_id", items="suppliers"),
-                       max_items=3, outputs=())
+        return replace(cap, arguments=args)
     if cap.id == "refund_deposit":
         return replace(cap, arguments=(*cap.arguments, SUPPLIER), conflicts_with=frozenset())
     return cap
@@ -153,34 +163,36 @@ def suppliers(cap):
 def change_address(d):
     args = dict(MOVE, member_id="M-2002", supplier="S-7002", suppliers=["S-7000", "S-7001"])
     run, ask = d.approved("change_address", args, run=d.run(OTHER_CLERK, subject="M-2002"))
-    assert d.resume(ask).items_done == 2
+    assert d.resume(ask).verified
     run.end()
     return ask.action_id
 
 
 @pytest.mark.parametrize("supplier", ["s-07001", "S-7002"])
 @pytest.mark.parametrize("erase", [False, True])
-@pytest.mark.usefixtures("no_window")
+@pytest.mark.usefixtures("one_day")
 def test_changed_party(tmp_path, supplier, erase):
     path, copy = tmp_path / "desk.db", tmp_path / "copy.db"
-    with SqliteStore(path, clock=lambda: NOW) as store:
+    now = NOW
+    with SqliteStore(path, clock=lambda: now) as store:
         action = change_address(Desk(store, change=suppliers))
     if erase:
-        with SqliteStore(path, clock=lambda: NOW) as store:
+        now += timedelta(days=1, seconds=1)
+        with SqliteStore(path, clock=lambda: now) as store:
             kind = store.action(action).retention_class
             store.dispose(before=NOW + timedelta(seconds=1), retention_class=kind, authority="ops")
             assert store.action(action).redacted
             assert "s-7001" not in "\n".join(store._db.iterdump()).lower()
         SqliteStore.back_up(path, copy, by="ops")
-    with SqliteStore(copy if erase else path, clock=lambda: NOW) as store:
-        d = Desk(store, change=suppliers)
+    with SqliteStore(copy if erase else path, clock=lambda: now) as store:
+        d = Desk(store, change=suppliers, now=now)
         if erase:
             d.platform.set_switch("all", off=False, by="ops", reason="Checked the backup")
         _, ask = d.waiting(arguments=dict(PAY, supplier=supplier))
         assert store.approval(ask.approval_id)[0].address_changes == (action,)
         with pytest.raises(ContractViolation, match="conflicting step"):
-            d.vote(ask.approval_id, LEAD)
-        d.vote(ask.approval_id, SECOND_LEAD)
+            d.vote(ask.approval_id, LEAD, signed_in=now)
+        d.vote(ask.approval_id, SECOND_LEAD, signed_in=now)
         assert d.resume(ask).verified
 
 
@@ -268,14 +280,16 @@ def test_person_lookup(store):
     assert steps() <= before + 200
 
 
-@pytest.mark.usefixtures("no_window")
-def test_erased_person(store):
+def test_erased_person(scheduled_store):
+    store, clock = scheduled_store
     from test_limit_key import desk, lend
 
     scope = LimitScope.PRINCIPAL
-    d = desk(store, scope)
+    d = desk(store, scope, days=2)
     lend(d, scope, "staff-01", 0)
     lend(d, scope, "STAFF-01", 1)
+    d.wait(days=1, seconds=1)
+    clock.now = d.now
     assert dispose(d)
     assert store._db.execute("SELECT principal_key FROM actions").fetchall() == [(None,), (None,)]
     assert d.refused(lambda: lend(d, scope, "Staff-01", 2)) == "limit_reached"
@@ -300,10 +314,10 @@ def test_routes(store, route):
         d.waiting(arguments=PAY, run=helper)
     elif route == "workflow":
         def step(run, state):
-            run.act(cap, PAY, key="pay")
+            run.act(cap, PAY, part="pay")
             return StepOutcome.finish()
 
-        one_step(step, cap).start(d.run())
+        one_step(step, cap).start(d.run(), initial={"case": "A"})
     elif route == "tool":
         assert dispatch(d.run(), cap, PAY, "pay")["status"] == "needs_approval"
     else:
@@ -315,23 +329,23 @@ def test_routes(store, route):
 
 
 def test_missing_tags(tmp_path):
-    from causeway.contracts.store import ActionStatus
     from store_helpers import asked, begin, move
 
     now = START
     with SqliteStore(tmp_path / "direct.db", clock=lambda: now) as store:
-        store.use_default_retention("std")
+        store.use_default_retention("std", days={"std": 1})
         item = replace(record(party_arguments=frozenset({"tags"})), writes_address=True,
                        party_tag="known", resource_tag="known")
         store.create_action(item, asked(item))
         begin(store, item)
-        move(store, item, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED)
-        now += timedelta(hours=1)
+        move(store, item, "tool.action_succeeded")
+        now += timedelta(hours=25)
+        kept = timedelta(days=1)
         with pytest.raises(ContractViolation, match="missing tag inside a window"):
-            store.dispose(before=now, retention_class="std", authority="schedule")
+            store.dispose(before=now - kept, retention_class="std", authority="schedule")
         assert not store.action(item.intent.action_id).redacted
         store.use_default_retention("std", tag=SIGNER.tag)
-        assert store.dispose(before=now, retention_class="std", authority="schedule")
+        assert store.dispose(before=now - kept, retention_class="std", authority="schedule")
 
 
 def test_returned_units(store):
@@ -340,8 +354,8 @@ def test_returned_units(store):
 
     d = Desk(store, change=quantity)
     args = dict(member_id="M-1001", tool_id="T-042", quantity=20)
-    d.run().act("lend_tool", args, key="lend")
-    back = d.run().act("take_back", args, key="back")
+    loan = d.run().act("lend_tool", args, key="lend")
+    back = d.run().act("take_back", dict(args, return_of=loan.action_id), key="back")
     assert named_ids(store.action(back.action_id).intent) == {"M-1001", "T-042", "20"}
 
 
@@ -369,29 +383,32 @@ def test_shared_currency(store):
 
 
 @pytest.mark.parametrize("empty", [False, True])
-@pytest.mark.usefixtures("no_window")
-def test_unreadable_history(store, empty, monkeypatch):
+def test_unreadable_history(scheduled_store, empty, monkeypatch):
+    store, clock = scheduled_store
     d = Desk(store, change=suppliers)
     change_address(d)
+    d.wait(days=1, seconds=1)
+    clock.now = d.now
     assert dispose(d)
     _, ask = d.waiting(arguments=PAY)
     monkeypatch.setattr(store, "_tag", (lambda *_: "") if empty else None)
     with pytest.raises(ContractViolation, match="address: missing tag key: open"):
-        store.address_warnings(ask.action_id, NOW, frozenset())
+        store.address_warnings(ask.action_id, d.now, frozenset())
 
 
 @pytest.mark.parametrize("empty", [False, True])
 def test_bare_total(tmp_path, empty):
-    from causeway.contracts.store import ActionStatus
     from store_helpers import move
 
     later = START + timedelta(hours=2)
-    with SqliteStore(tmp_path / "bare.db", clock=lambda: START) as store:
-        store.use_default_retention("std")
+    now = START
+    with SqliteStore(tmp_path / "bare.db", clock=lambda: now) as store:
+        store.use_default_retention("std", days={"std": 1})
         first = started_payment(store, "1", principal_id="Staff-02")
-        move(store, first, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED)
+        move(store, first, "tool.action_succeeded")
         if empty:
             store.use_default_retention("std", tag=lambda *_: "")
+        now = later + timedelta(days=1)
         assert store.dispose(before=later, retention_class="std", authority="ops")
         for tag in ([SIGNER.tag] if empty else [None, SIGNER.tag]):
             store.use_default_retention("std", tag=tag)
@@ -545,15 +562,13 @@ def test_restore_supplier(store, cap_id):
     assert store.approval(pay.approval_id)[0].address_changes == (back.action_id,)
 
 
-@pytest.mark.parametrize("kind", ["text", "pattern", "destination", "resolved", "items",
+@pytest.mark.parametrize("kind", ["text", "pattern", "destination", "resolved",
                                   "number", "undo", "redo", "malformed", "list"])
 def test_missing_word(store, kind):
-    from test_guard_items import Loans
     from test_returns import reversible_return
 
-    loans = Loans()
     target = {"undo": "take_back", "redo": "sell_tool"}.get(kind, "change_address")
-    name = {"items": "tools", "text": "payee", "number": "days"}.get(kind, "supplier")
+    name = {"text": "payee", "number": "days"}.get(kind, "supplier")
 
     def change(cap):
         if kind in ("undo", "redo"):
@@ -561,16 +576,13 @@ def test_missing_word(store, kind):
         if cap.id != target:
             return cap
         cap = payees(cap)
-        if kind == "items":
-            batch = loans.batch(cap)
-            member, tools = batch.arguments
-            return replace(batch, arguments=(member, replace(tools, names_party=None),
-                                             cap.arguments[-1]))
         arg = SUPPLIER
         if kind == "malformed":
-            arg = replace(arg, holds_address="false")
+            with pytest.raises(ConfigurationError, match="holds_address"):
+                replace(cap, arguments=(*cap.arguments, replace(arg, holds_address="false")))
+            arg = replace(arg, holds_address=False)
         if kind == "list":
-            arg = replace(arg, type="string_list")
+            arg = replace(arg, type=ArgumentType.STRING_LIST)
         if kind == "text":
             arg = PROSE
         if kind == "number":
@@ -584,7 +596,7 @@ def test_missing_word(store, kind):
         return replace(cap, arguments=(*cap.arguments, arg), **options)
 
     with pytest.raises(ConfigurationError) as error:
-        Desk(store, loans, change=change)
+        Desk(store, change=change)
     assert str(error.value) == (
         f"{target}.{name}: missing party declaration: write names_party=True if it names "
         "a person or company, or names_party=False otherwise"

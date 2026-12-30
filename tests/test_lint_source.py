@@ -214,3 +214,92 @@ def test_text_still_leaves(tmp_path: Path, expr: str) -> None:
 def test_dynamic_import_names_code_roots() -> None:
     findings = lint_paths([CASES / "cwl109_bad.py"]).findings
     assert any(f.rule == "CWL109" and "code_roots" in f.message + f.fix for f in findings)
+
+
+def _closure(tmp_path: Path, value: str, local: str = "") -> set[str]:
+    source = tmp_path / "example.py"
+    source.write_text(f"""from causeway.registry.capability import Capability
+
+def send(intent, grant):
+    data = intent.arguments
+    action = intent
+    def review():
+        def show():
+            {local}
+            print({value})
+        show()
+    review()
+
+Capability(handler=send)
+""")
+    return {f.rule for f in lint_paths([source]).findings}
+
+
+@pytest.mark.parametrize("value", ["data", "action.arguments"])
+def test_alias_in_log(tmp_path: Path, value: str) -> None:
+    assert "CWL120" in _closure(tmp_path, value)
+
+
+def test_log_action_id(tmp_path: Path) -> None:
+    assert not _closure(tmp_path, "action.action_id")
+    assert not _closure(tmp_path, "data", "data = intent.action_id")
+
+
+@pytest.mark.parametrize("folder", ["ordinaire", "build"])
+def test_lost_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str) -> None:
+    import os
+
+    (tmp_path / "desk.py").touch()
+    hidden = tmp_path / folder / "résumé"
+    hidden.mkdir(parents=True)
+    (hidden / "client.py").write_text("import requests\nrequests.post('x')\n")
+    scan = os.scandir
+
+    def denied(path):
+        if Path(path) == hidden:
+            raise PermissionError(13, "cannot enter", str(hidden))
+        return scan(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", denied)
+        report = lint_paths([tmp_path])
+    assert not report.ok
+    assert any(f.rule == "CWL001" and "résumé" in f.path for f in report.findings)
+    again = lint_paths([tmp_path])
+    assert {f.rule for f in again.findings} == {"CWL004" if folder == "build" else "CWL101"}
+
+
+class ClientMap(dict):
+    def __bool__(self) -> bool:
+        return False
+
+
+def test_false_client_map(tmp_path: Path) -> None:
+    (tmp_path / "desk.py").write_text("import ledger_client\nledger_client.send()\n")
+    report = lint_paths([tmp_path], extra_outbound=ClientMap(ledger_client="CWL101"))
+    assert not report.ok and {f.rule for f in report.findings} == {"CWL101"}
+    with pytest.raises(ValueError, match="CWL999"):
+        lint_paths([tmp_path], extra_outbound=ClientMap(ledger_client="CWL999"))
+
+
+def test_readable_client(tmp_path: Path) -> None:
+    (tmp_path / "desk.py").write_text("import ledger_client\nledger_client.send()\n")
+    for clients in (None, {}, ClientMap()):
+        assert lint_paths([tmp_path], extra_outbound=clients).ok
+
+
+@pytest.mark.parametrize("capture", [
+    "def audit(data=data): print(data)",
+    "def audit(*, saved=data): print(saved)",
+    "def audit():\n        nonlocal data\n        print(data)\n        data = None",
+])
+def test_bound_log(tmp_path: Path, capture: str) -> None:
+    path = tmp_path / "desk.py"
+    path.write_text(f"""from causeway.registry.capability import Capability
+def send(intent, grant):
+    data = intent.arguments
+    {capture}
+    audit()
+Capability(handler=send)
+""")
+    assert "CWL120" in {row.rule for row in lint_paths([path]).findings}

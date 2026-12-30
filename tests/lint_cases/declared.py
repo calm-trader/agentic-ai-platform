@@ -131,6 +131,9 @@ class App:
     ask_above: Decimal | None = None
     """An added rule that asks for a person above this amount."""
 
+    child: str | None = None
+    """A purpose beneath customer_service, the only one its people may use."""
+
     key_for: Mapping[str, Any] | None = None
     """What an added rule reaches when it demands an idempotency key."""
 
@@ -142,6 +145,7 @@ class App:
                 RuleEffect.ALLOW,
                 capabilities=ids if self.allowed is None else self.allowed,
                 principal_roles=self.requesters,
+                purposes=frozenset() if self.child is None else frozenset({self.child}),
             )
         ]
         if self.deny_role is not None:
@@ -173,6 +177,9 @@ class App:
             ),
             fact_providers=(ConsentRecords(),),
             roles=self.roles,
+            purposes=() if self.child is None else (
+                Purpose(self.child, "One claim", "customer_service"),
+            ),
         )
 
 
@@ -314,6 +321,9 @@ FAULTS: dict[str, dict[str, Callable[[], App]]] = {
         "rule for the whole domain": lambda: App(key_for={"domains": frozenset({"claims"})}),
         "rule by label": lambda: App(key_for={"labels": frozenset({"claim_file"})}),
         "rule that names it": lambda: App(key_for={"capabilities": frozenset({READ.id})}),
+        "rule for the wider purpose": lambda: App(
+            child="one_claim", key_for={"purposes": frozenset({"customer_service"})}
+        ),
     },
     "CWL217": {
         "a person is asked every time": lambda: App(ask_above=Decimal(100)),
@@ -403,7 +413,7 @@ REFUSED: dict[str, tuple[str, Callable[[], App]]] = {
     ),
     "CWL209: long only": (
         "'claim_id' pattern admits white space: give a bounded id pattern",
-        lambda: _claim_pattern(r"[\w\s]{70,}"),
+        lambda: _claim_pattern(r"[\w\s]{60,}"),
     ),
     "CWL209: capitals": (
         "'claim_id' pattern admits white space: give a bounded id pattern",

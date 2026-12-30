@@ -1,0 +1,117 @@
+never = "A refusal by an unrelated rule or an untried request cannot prove a control."
+harm = "A team may ship an adapter that pays the wrong person or distrust an honest release."
+strength = 4
+why_not_stronger = "Only a run can show whether the handler or the rule actually refused."
+attacked = "Independent PROOFS reviewer. Retested the child name collision and the emergency yes."
+ways_in = "does not apply: the gate runs these same sample checks through the bench"
+later = "does not apply: observations belong to one isolated run of the check"
+settings = "does not apply: no new options or stored settings"
+
+[honest]
+"full refund" = "tests/test_proofs_probes.py::test_full_refund"
+"fresh reviewer" = "tests/test_proofs_probes.py::test_review"
+"one emergency" = "tests/test_conformance_core.py::test_a_reference_is_not_a_fact_an_emergency_can_waive"
+"two independent keys" = "tests/test_conformance_suite.py::test_sample_key_conflict"
+
+[silence]
+missing = "tests/test_scalar_controls.py::test_emergency"
+unknown = "tests/test_proofs_probes.py::test_other_reason"
+part = "tests/test_proofs_probes.py::test_failed_control"
+
+[same]
+"which customer" = "causeway.contracts.identity:same_subject"
+"which vote refusal" = "causeway.conformance._people:_refused_vote"
+"which key" = "causeway.conformance.bench:Bench._check_key"
+"which required facts" = "causeway.policy.grounds:demands"
+
+[outside]
+real_form = "tests/test_proofs_probes.py::test_full_refund"
+odd_text = "does not apply: no parsing of text from a service"
+fewer_rights = "tests/test_proofs_probes.py::test_review"
+large = "does not apply: each probe changes one sample field"
+unsigned = "tests/test_proofs_probes.py::test_other_reason"
+who_pays = "tests/test_proofs_probes.py::test_wrong_owner"
+
+
+[[guard]]
+file = "src/causeway/conformance/adapters.py"
+line = 'swaps = [_result("CW-ADP-03", c.capability.id, _Real(c).other_person) for c in cases]'
+without = 'swaps = [_result("CW-ADP-03", c.capability.id, lambda: "unchecked") for c in cases]'
+red = ["tests/test_proofs_probes.py::test_wrong_owner"]
+green = ["tests/test_proofs_probes.py::test_full_refund"]
+
+[[guard]]
+file = "src/causeway/conformance/adapters.py"
+line = 'elif swap.status == "pass":'
+without = 'elif False:'
+red = ["tests/test_proofs_probes.py::test_failed_control"]
+green = ["tests/test_proofs_probes.py::test_full_refund"]
+
+[[guard]]
+file = "src/causeway/conformance/bench.py"
+line = 'if KeyConflict.reason_code not in reasons:'
+without = 'if True:'
+red = ["tests/test_proofs_probes.py::test_changed_key"]
+green = ["tests/test_conformance_suite.py::test_reused_sample_advice"]
+
+[[guard]]
+file = "src/causeway/conformance/_people.py"
+line = 'str(exc) == reason'
+without = 'True'
+red = ["tests/test_proofs_probes.py::test_other_reason", "tests/test_proofs_probes.py::test_holes_reader"]
+green = ["tests/test_proofs_probes.py::test_review"]
+
+[[guard]]
+file = "src/causeway/conformance/_people.py"
+line = 'authenticated_at=stale'
+without = 'authenticated_at=bench.world.clock.now'
+red = ["tests/test_proofs_probes.py::test_review"]
+green = ["tests/test_conformance_core.py::test_a_reference_is_not_a_fact_an_emergency_can_waive"]
+
+[[guard]]
+file = "src/causeway/conformance/_evidence.py"
+line = 'require(error.kind == "unknown" and len(bench.world.ran) > before,'
+without = 'require(True,'
+red = ["tests/test_proofs_probes.py::test_untried_error"]
+green = ["tests/test_proofs_probes.py::test_evidence"]
+
+
+[[guard]]
+file = "src/causeway/failures/checks.py"
+line = '''f"the parent does not hold {outside!r}" in str(exc)'''
+without = 'True'
+red = ["tests/test_proofs_probes.py::test_spawn_wrong_reason"]
+green = ["tests/test_proofs_probes.py::test_spawn"]
+
+[[guard]]
+file = "src/causeway/failures/checks.py"
+line = 'fresh("outside.run", held)'
+without = '"outside.run"'
+red = ["tests/test_proofs_probes.py::test_probe_name"]
+green = ["tests/test_proofs_probes.py::test_spawn"]
+
+[[guard]]
+file = "src/causeway/failures/checks.py"
+line = 'child.delegation.body.capabilities == held'
+without = 'True'
+red = ["tests/test_proofs_probes.py::test_child_loses_right"]
+green = ["tests/test_proofs_probes.py::test_spawn"]
+
+[[guard]]
+file = "src/causeway/conformance/_evidence.py"
+line = """bench.must_refuse(
+            "missing fact in evidence", lambda: bench.submit(bench.call(note=secret_note)),
+            case.missing_reason(fact),
+        )"""
+without = 'bench.submit(bench.call(note=secret_note))'
+red = ["tests/test_proofs_probes.py::test_untried_refusal"]
+green = ["tests/test_proofs_probes.py::test_evidence"]
+
+[[guard]]
+file = "src/causeway/conformance/_people.py"
+line = """if not waived:
+        bench.must_finish(urgent)"""
+without = """if not waived:
+        pass"""
+red = ["tests/test_proofs_probes.py::test_emergency_yes"]
+green = ["tests/test_scalar_controls.py::test_waiver"]

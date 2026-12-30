@@ -30,7 +30,7 @@ from causeway.conformance import (
 from causeway.conformance import _store_records as make
 from causeway.contracts.human import ApprovalItem, DecisionOutcome, Vote
 from causeway.contracts.identity import DataClass, Principal
-from causeway.contracts.store import ENDED_RUNS, ActionRecord, ActionStatus, ChainHead
+from causeway.contracts.store import ActionRecord, ActionStatus, ChainHead
 from causeway.errors import (
     CausewayError,
     ConfigurationError,
@@ -42,6 +42,7 @@ from causeway.errors import (
 from causeway.evidence import events
 from causeway.sdk.platform import Platform
 from causeway.stores import MemoryStore, SqliteStore, _rules, codec
+from store_helpers import facts_for
 
 PAUSE = 0.05  # long enough for the other caller to arrive, also on a busy machine
 """What a network adds between two statements. It makes every race happen here."""
@@ -105,18 +106,18 @@ class ChecksKeysOutside(SqliteStore):
 class MovesWhatItFinds(SqliteStore):
     """Compares outside the transaction and then moves from whatever is there."""
 
-    def move_action(self, action_id: str, *, expected: Any, to: Any, **more: Any) -> Any:
-        if self.action(action_id).status is not expected:
+    def move_action(self, action_id: str, *, revision: Any, **more: Any) -> Any:
+        if self.action(action_id).revision != revision:
             raise ContractViolation("moved on")
         time.sleep(PAUSE)
         with self._lock:  # as one statement: UPDATE ... WHERE id = ?, without the status
-            now = self.action(action_id).status
+            now = self.action(action_id).revision
             while True:
                 try:
-                    return super().move_action(action_id, expected=now, to=to, **more)
+                    return super().move_action(action_id, revision=now, **more)
                 except ContractViolation:
-                    found = self.action(action_id).status
-                    if found is now:
+                    found = self.action(action_id).revision
+                    if found == now:
                         raise
                     now = found
 
@@ -243,7 +244,7 @@ def forgets(code: str) -> type[SqliteStore]:
             except CausewayError as exc:
                 if exc.reason_code != code:
                     raise
-                return conditions.clock()
+                return conditions.clock(), ()
 
     Forgets.__name__ = f"Forgets_{code}"
     return Forgets
@@ -291,7 +292,7 @@ A_REVIEW_WILL_DO = misreads(item=lambda item: replace(item, after_the_fact=False
 NO_APPROVAL_NEEDED = misreads(
     record=lambda record, approval_id: record
     if approval_id
-    else replace(record, approval_id=None, status=ActionStatus.PROPOSED)
+    else replace(record, approval_id=None, facts=facts_for(ActionStatus.PROPOSED))
 )
 ONE_SWITCH_ONLY = misreads(conditions=lambda asked: replace(asked, switches=asked.switches[:1]))
 ONE_TICK_TOO_LONG = misreads(
@@ -305,22 +306,22 @@ ONE_TICK_TOO_LONG = misreads(
 class LooksBeforehand(SqliteStore):
     """Checks everything, and then starts in a transaction that checks nothing."""
 
-    def begin_action(self, action_id: str, *, expected: Any, approval_id: Any, **more: Any) -> Any:
+    def begin_action(self, action_id: str, *, revision: Any, approval_id: Any, **more: Any) -> Any:
         conditions, event = more.pop("conditions"), more.pop("event")
         with self._reading() as db:
             record = self._load_action(db, action_id)
             if record.reason_code == "approval_denied":
                 raise PolicyDenied("denied", reason_code=record.reason_code)
-            if record.status is not expected:
+            if record.revision != revision:
                 raise ReplayDetected("moved on")
-            now = self._still_holds(db, record, approval_id, conditions)
+            now, _ = self._still_holds(db, record, approval_id, conditions)
         time.sleep(PAUSE)
-        begun = replace(record, status=ActionStatus.STARTED, updated_at=now, **more)
+        begun = replace(record, facts=facts_for(ActionStatus.STARTED), updated_at=now, **more)
         if approval_id is not None:
             begun = replace(begun, approval_id=approval_id)
         with self._transaction() as db:
             db.execute("UPDATE approvals SET spent = 1 WHERE approval_id = ?", (approval_id,))
-            self._save_action(db, begun)
+            begun = self._save_action(db, begun)
             sql = "UPDATE actions SET started_at = ? WHERE action_id = ?"
             db.execute(sql, (to_rfc3339(now), action_id))
             self._append(db, event, by_store=True)
@@ -390,12 +391,12 @@ class DropsWhatItDoesNotKnow(SqliteStore):
 class StartsByMoving(SqliteStore):
     """Has a second way to start an action, with none of the checks."""
 
-    def move_action(self, action_id: str, *, expected: Any, to: Any, **more: Any) -> Any:
-        if to is not ActionStatus.STARTED:
-            return super().move_action(action_id, expected=expected, to=to, **more)
+    def move_action(self, action_id: str, **more: Any) -> Any:
+        if not any(e.event_type == events.ACTION_STARTED for e in more["events"]):
+            return super().move_action(action_id, **more)
         with self._transaction() as db:
             record = self._load_action(db, action_id)
-            return self._save_action(db, replace(record, status=to))
+            return self._save_action(db, replace(record, facts=facts_for(ActionStatus.STARTED)))
 
 
 class BelievesAnybody(SqliteStore):
@@ -409,8 +410,8 @@ class BelievesAnybody(SqliteStore):
 class StartsFromAnyState(SqliteStore):
     """Does not compare the state that the caller saw."""
 
-    def begin_action(self, action_id: str, *, expected: Any, **more: Any) -> Any:
-        return super().begin_action(action_id, expected=self.action(action_id).status, **more)
+    def begin_action(self, action_id: str, *, revision: Any, **more: Any) -> Any:
+        return super().begin_action(action_id, revision=self.action(action_id).revision, **more)
 
 
 class AsksOnlyAboutTheRequester(SqliteStore):
@@ -487,23 +488,23 @@ class ReportsNoSpending(SqliteStore):
 class SavesAnyRun(SqliteStore):
     """Writes over the end of a run."""
 
-    def save_run(self, run_id: str, state: Any) -> None:
+    def swap_run(self, run_id: str, state: Any, *, was: Any, **how: Any) -> bool:
+        if how.get("event") is not None:
+            return super().swap_run(run_id, state, was=was, **how)
         with self._transaction() as db:
-            db.execute(
-                "INSERT OR REPLACE INTO runs VALUES (?, ?, ?)",
-                (run_id, to_rfc3339(self._clock()), codec.dumps(dict(state))),
-            )
+            self._put_run(db, run_id, codec.dumps(dict(state)))
+        return True
 
 
 class LooksForTheEndFirst(SavesAnyRun):
     """Reads whether the run has ended, and then writes."""
 
-    def save_run(self, run_id: str, state: Any) -> None:
-        if (self.load_run(run_id) or {}).get("status") in ENDED_RUNS:
+    def swap_run(self, run_id: str, state: Any, *, was: Any, **how: Any) -> bool:
+        if (self.load_run(run_id) or {}).get("status") in {"completed", "failed", "cancelled"}:
             raise ContractViolation("ended")
-        if state["status"] == "running":
+        if state.get("step") == 2 and not how.get("event"):
             time.sleep(PAUSE)
-        super().save_run(run_id, state)
+        return super().swap_run(run_id, state, was=was, **how)
 
 
 class ListsWhatIsOver(SqliteStore):
@@ -549,10 +550,15 @@ class ComparesRulesFirst(StartsOnAnyRules):
 class DisposesOfWhatIsHeld(SqliteStore):
     """Does not know what a legal hold is for."""
 
-    def dispose(self, **how: Any) -> int:
-        with self._transaction() as db:
-            db.execute("DELETE FROM holds")
-        return super().dispose(**how)
+    def _inventory(self, *args: Any, **kwargs: Any) -> Any:
+        from unittest.mock import patch
+
+        from causeway.life import custody
+
+        decide = custody.standing
+        with patch.object(custody, "standing",
+                          lambda *a, **kw: decide(*a, **{**kw, "holds": ()})):
+            yield from super()._inventory(*args, **kwargs)
 
 
 class DisposesOfEveryClass(SqliteStore):
@@ -582,24 +588,25 @@ class ForgetsTheShortestTime(SqliteStore):
         self, class_id: str, *, days: Any = None, start: Any = None,
         shares_with: frozenset[str] = frozenset(), build: str = "",
     ) -> None:
-        super().use_default_retention(class_id, start=start, shares_with=shares_with, build=build)
+        super().use_default_retention(class_id, days={k: 1 for k in (days or {})},
+                                      start=start, shares_with=shares_with, build=build)
 
 
 class KeepsTheRun(SqliteStore):
     """Blanks the action and forgets that the run's checkpoint has the same text."""
 
-    def _drop_runs(self, *_: Any) -> Any:
-        return []
+    def _inventory(self, *args: Any) -> Any:
+        for entry in super()._inventory(*args):
+            if entry[1].answer.kind != "run":
+                yield entry
 
 
 class ForgetsWhoSetItUp(SqliteStore):
-    """Removes the tag that stood in for the resource."""
+    """Looks only for the original resource, ignoring its tag after disposal."""
 
-    def dispose(self, **how: Any) -> int:
-        removed = super().dispose(**how)
-        with self._transaction() as db:
-            db.execute("UPDATE actions SET resource_tag = NULL WHERE redacted = 1")
-        return removed
+    @staticmethod
+    def _people_behind(db: Any, record: ActionRecord, capabilities: Any) -> frozenset[str]:
+        return SqliteStore._people_behind(db, replace(record, resource_tag=""), capabilities)
 
 
 class ForgetsTheWindows(SqliteStore):
@@ -647,7 +654,7 @@ class LosesWhatItMayRelease(SqliteStore):
     """Has no column for the fields that an action may give out."""
 
     def _save_action(self, db: Any, record: Any) -> Any:
-        return super()._save_action(db, replace(record, released=None))
+        return super()._save_action(db, replace(record, permitted=None))
 
 
 class NamesEveryVoter(SqliteStore):
@@ -663,80 +670,74 @@ class NamesEveryVoter(SqliteStore):
 class ForgetsHowLongToKeepIt(SqliteStore):
     """Gives an action the default class when it is refused."""
 
-    def move_action(self, action_id: str, *, to: Any, **how: Any) -> Any:
-        if to is ActionStatus.DENIED:
+    def move_action(self, action_id: str, **how: Any) -> Any:
+        if any(e.event_type == events.POLICY_DENIED for e in how["events"]):
             how["retention_class"] = "standard"
-        return super().move_action(action_id, to=to, **how)
+        return super().move_action(action_id, **how)
 
 
 class KeepsWhatWasWritten(SqliteStore):
     """Blanks the arguments and overlooks the copy in the agent's own words."""
 
-    def dispose(self, **how: Any) -> int:
-        words = {item.intent.action_id: item.written for item in self.actions()}
-        removed = super().dispose(**how)
-        with self._transaction() as db:
-            for action_id, written in words.items():
-                self._save_action(db, replace(self._load_action(db, action_id), written=written))
-        return removed
+    def _blank_action(self, db: Any, key: str, *args: Any) -> None:
+        written = self._load_action(db, key).written
+        super()._blank_action(db, key, *args)
+        self._save_action(db, replace(self._load_action(db, key), written=written))
 
 
-class SwapsWithoutLooking(SqliteStore):
+class SwapsWithoutLooking(SavesAnyRun):
     """Saves whatever it is given."""
 
-    def swap_run(self, run_id: str, state: Any, *, was: Any) -> bool:
-        self.save_run(run_id, state)
+    def swap_run(self, run_id: str, state: Any, *, was: Any, **how: Any) -> bool:
+        super().swap_run(run_id, state, was=was, **how)
         return True
 
 
 class SwapsAnythingForNone(SqliteStore):
     """Takes ``None`` for "I do not care"."""
 
-    def swap_run(self, run_id: str, state: Any, *, was: Any) -> bool:
-        return super().swap_run(run_id, state, was=self.load_run(run_id) if was is None else was)
+    def swap_run(self, run_id: str, state: Any, *, was: Any, **how: Any) -> bool:
+        found = self.load_run(run_id) if was is None else was
+        return super().swap_run(run_id, state, was=found, **how)
 
 
-class SavesAndSaysNo(SqliteStore):
+class SavesAndSaysNo(SavesAnyRun):
     """Writes first and compares after, without taking it back."""
 
-    def swap_run(self, run_id: str, state: Any, *, was: Any) -> bool:
+    def swap_run(self, run_id: str, state: Any, *, was: Any, **how: Any) -> bool:
         found = self.load_run(run_id)
-        self.save_run(run_id, state)
+        super().swap_run(run_id, state, was=was, **how)
         return found == was
 
 
 class SwapsAfterTheEnd(SavesAnyRun):
     """Compares, and does not ask whether the run is over."""
 
-    def swap_run(self, run_id: str, state: Any, *, was: Any) -> bool:
+    def swap_run(self, run_id: str, state: Any, *, was: Any, **how: Any) -> bool:
         if self.load_run(run_id) != was:
             return False
-        self.save_run(run_id, state)
+        super().swap_run(run_id, state, was=was, **how)
         return True
 
 
-class ComparesAndThenSwaps(SqliteStore):
+class ComparesAndThenSwaps(SavesAnyRun):
     """Compares, and then saves in a transaction of its own."""
 
-    def swap_run(self, run_id: str, state: Any, *, was: Any) -> bool:
+    def swap_run(self, run_id: str, state: Any, *, was: Any, **how: Any) -> bool:
         found = self.load_run(run_id)
-        if found != was and (found or {}).get("status") not in ENDED_RUNS:
+        if found != was and (found or {}).get("status") not in {"completed", "failed", "cancelled"}:
             return False
         time.sleep(PAUSE)
-        self.save_run(run_id, state)
+        SqliteStore.swap_run(self, run_id, state, was=self.load_run(run_id), **how)
         return True
 
 
 class DropsTheRequestTag(SqliteStore):
     """A different request under an old key could look like a repeat."""
 
-    def dispose(self, **how: Any) -> int:
-        removed = super().dispose(**how)
-        with self._transaction() as db:
-            for (action_id,) in db.execute("SELECT action_id FROM actions").fetchall():
-                record = replace(self._load_action(db, action_id), request_tag="")
-                self._save_action(db, record)
-        return removed
+    def _blank_action(self, db: Any, key: str, *args: Any) -> None:
+        super()._blank_action(db, key, *args)
+        self._save_action(db, replace(self._load_action(db, key), request_tag=""))
 
 
 def votes_again(
@@ -795,12 +796,14 @@ class VotesWithoutCounting(SqliteStore):
 class KeepsAReviewOfNothing(SqliteStore):
     """Lists every review, also of an action that was called off."""
 
-    def approvals(self, *, queue: Any = None) -> Any:
+    def approvals(self, **filters: Any) -> Any:
+        found = super().approvals(**filters)
         with self._reading() as db:
             rows = db.execute("SELECT approval_id FROM approvals WHERE after_the_fact").fetchall()
-        found = super().approvals(queue=queue)
         every = [self.approval(row[0])[0] for row in rows]
-        return (*found, *(item for item in every if item not in found))
+        cancelled = [item for item in every
+                     if self.action(item.action_id).status is ActionStatus.DENIED]
+        return (*found, *cancelled)
 
 
 class StartsInTwoWrites(SqliteStore):
@@ -821,6 +824,8 @@ class WritesTheEndLater(SqliteStore):
     """Swaps, and adds the event in a transaction of its own."""
 
     def swap_run(self, run_id: str, state: Any, *, was: Any, event: Any = None) -> bool:
+        if event is not None and not event.payload:
+            return super().swap_run(run_id, state, was=was, event=event)
         done = super().swap_run(run_id, state, was=was)
         if done and event is not None:
             self.append(event)
@@ -835,18 +840,17 @@ class MovesInSilence(SqliteStore):
             return super().move_action(action_id, events=events, **how)
         with self._transaction() as db:
             record = self._load_action(db, action_id)
-            return self._save_action(db, replace(record, status=how["to"]))
+            return self._save_action(db, replace(record, facts=facts_for(ActionStatus.WAITING)))
 
 
 class BelievesTheOpposite(SqliteStore):
     """Does not compare what the event says with where the action goes."""
 
-    def move_action(self, action_id: str, *, to: Any, events: Any, **how: Any) -> Any:
-        right = {"landed": to is ActionStatus.SUCCEEDED}
-        if to is ActionStatus.UNVERIFIED:
-            right = {"landed": True, "verified": False}
-        events = [replace(e, payload=right) if "landed" in e.payload else e for e in events]
-        return super().move_action(action_id, to=to, events=events, **how)
+    def move_action(self, action_id: str, *, events: Any, **how: Any) -> Any:
+        events = [replace(e, payload={"landed": True, "verified": True})
+                  if e.payload.get("landed") is False and e.payload.get("verified") else e
+                  for e in events]
+        return super().move_action(action_id, events=events, **how)
 
 
 class FilesAnOutcomeAlone(SqliteStore):
@@ -888,7 +892,11 @@ class ListsTheYoungestFirst(SqliteStore):
 
 
 COUNTS_VOTES_NOT_PEOPLE = misreads(
-    votes=lambda votes: [replace(vote, approver_id=f"row-{n}") for n, vote in enumerate(votes)]
+    # Count each unexpired row, even a renewal dated after the start.
+    votes=lambda votes: [
+        replace(vote, approver_id=f"row-{n}", decided_at=votes[0].decided_at)
+        for n, vote in enumerate(votes)
+    ]
 )
 
 
@@ -960,7 +968,7 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-17", ListsWhatIsOver, "lists an item whose action is over"),
     ("CW-STO-17", CountsLateVotes, "closed with its action was accepted"),
     ("CW-STO-17", KeepsAReviewOfNothing, "its action was called off before it started"),
-    ("CW-STO-18", StartsInTwoWrites, "that was refused changed the default retention"),
+    ("CW-STO-18", StartsInTwoWrites, "kept its label was refused, but it left something behind"),
     ("CW-STO-18", StartsOnAnyRules, "kept its label was accepted"),
     ("CW-STO-18", ComparesRulesFirst, "two platforms started with one label"),
     ("CW-STO-19", ForgetsHowLongToKeepIt, "lost the class that it was stored with"),
@@ -978,7 +986,8 @@ BROKEN: tuple[tuple[str, type[SqliteStore], str], ...] = (
     ("CW-STO-21", SavesAndSaysNo, "left something behind"),
     ("CW-STO-21", SwapsAfterTheEnd, "a swap in a run that is cancelled was accepted"),
     ("CW-STO-21", ComparesAndThenSwaps, "2 of two connections were told that they saved"),
-    ("CW-STO-21", WritesTheEndLater, "a swap was saved without its event"),
+    ("CW-STO-21", WritesTheEndLater,
+     "a swap with an event that cannot be recorded was refused, but it left something behind"),
     ("CW-STO-22", VotesWithoutCounting, "who voted since the caller looked was accepted"),
     ("CW-STO-22", votes_again(lambda *_: False), "a second yes while the first one stands"),
     ("CW-STO-22", votes_again(Vote.stands, final=True), "takes back a yes"),

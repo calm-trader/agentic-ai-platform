@@ -25,14 +25,15 @@ def test_a_validation_withdrawn_after_the_committee_agreed() -> None:
     """Claim: no model goes into production without a validation that stands.
 
     Refuted if: the model serves although its validation was withdrawn before the release.
-    Seen failing: with validation_stands taken out of model-risk-promotion, and the deployer
-        no longer comparing with the register. Either one alone still stops it.
+    Seen failing: without the policy fact, the validation reference lookup and the deployer's
+        comparison with the register. Any one of the three can stop this.
     """
     office = Office()
     run = office.run(release_manager(office.now), "model_promotion")
     pause = office.waits(run, PROMOTE, PROMOTION)
     office.approve(pause.approval_id, *COMMITTEE)
-    office.desk.validations.clear()
+    with office.desk.lock:
+        office.desk.validations.clear()
     with pytest.raises(PolicyDenied):
         run.act(PROMOTE, PROMOTION, key="k-1")
     assert office.desk.production == {}

@@ -2,11 +2,14 @@ never = "A sample must not use a record or permission that does not cover the wo
 harm = "A team copying the sample could send the wrong record, letter or payment."
 strength = 3
 why_not_stronger = "Only the source knows what changed after approval."
-attacked = "An independent reviewer who did not write the change found blank references and guide errors. Both were repaired. The last look found nothing serious when checking removal before release. The directory check and send are separate steps."
-# A recipient can disappear after approval. Check the directory again before
-# reading the preview. Nothing was sent, so do not leave the outcome open.
-
+attacked = "CASES independent reviewer found incomplete recovery comparisons and stale previews. Reworked posting identity and preview checks. Final static review found no serious issue."
+# CASES. Keep the payee version on its original posting, including recovery.
+# Test the insider and public samples. Tell each story from the record.
+# Use one lock for clinic checks, consent withdrawal and writes.
+# The benefit write checks move from handlers to the system of record.
 [honest]
+"First payee posting" = "tests/test_app_client_service.py::test_first_payee"
+"An empty branch" = "tests/test_app_client_service.py::test_empty_bank"
 "A recipient still on file" = "tests/test_app_benefits_casework.py::test_a_disclosure_is_accounted_for_and_an_internal_read_is_not"
 "An authorised disclosure" = "tests/test_app_patient_access.py::test_the_disclosure_record_names_recipient_patient_and_sections"
 "A dispute about a card" = "tests/test_app_client_service.py::test_the_account_decides_which_rule_applies"
@@ -35,6 +38,7 @@ unknown = "tests/test_app_client_service.py::test_a_bank_outage_is_a_refusal_tha
 part = "tests/test_app_patient_access.py::test_partial_consent"
 
 [same]
+"Which version landed" = "apps.client_service.facts:Bank.payee_reply"
 "Does the directory still name the recipient" = "apps.benefits_casework.facts:PrivacyFacts.recipient_address_on_file"
 "Which chart to read" = "apps.patient_access.records:patient"
 "Which fields and parties does this fact cover" = "causeway.policy.engine:fact_request"
@@ -63,8 +67,10 @@ green = ["tests/test_app_benefits_casework.py::test_a_lost_letter_checks_its_own
 
 [[guard]]
 file = "apps/benefits_casework/workflow.py"
-line = '''"reasons": f"Your household income is {state['income']} a month.",'''
-without = '''"reasons": f"Your household income is {state['income']} a month. That is above the limit.",'''
+# The record now supplies the figure on the rendered notice. The scenario checks
+# that the figure reaches the official and stays out of the workflow state.
+line = '"reasons": "We reviewed your household income.",'
+without = '"reasons": "We reviewed your household income. It is above the limit.",'
 red = ["tests/test_app_benefits_casework.py::test_draft_ground"]
 green = ["tests/test_app_benefits_casework.py::test_scene[a_person_decides]"]
 
@@ -76,14 +82,14 @@ red = ["tests/test_app_benefits_casework.py::test_blank_authority"]
 green = ["tests/test_app_benefits_casework.py::test_a_disclosure_is_accounted_for_and_an_internal_read_is_not"]
 
 [[guard]]
-file = "apps/benefits_casework/capabilities.py"
+file = "apps/benefits_casework/records.py"
 line = "if not all((answer := check(request)) and answer[0] for check in checks):"
 without = "if False:"
 red = ["tests/test_app_benefits_casework.py::test_new_notice"]
 green = ["tests/test_app_benefits_casework.py::test_the_official_reads_the_letter_and_signs_it"]
 
 [[guard]]
-file = "apps/benefits_casework/capabilities.py"
+file = "apps/benefits_casework/records.py"
 line = "if not authority or not authority[0]:"
 without = "if False:"
 red = ["tests/test_app_benefits_casework.py::test_late_withdrawal"]
@@ -181,8 +187,141 @@ red = ["tests/test_app_patient_access.py::test_missing_chart"]
 green = ["tests/test_app_patient_access.py::test_booking_reads_only_booking_fields"]
 
 [[guard]]
-file = "apps/benefits_casework/capabilities.py"
+file = "apps/benefits_casework/records.py"
 line = "if not recipient or not recipient[0]:"
 without = "if False:"
 red = ["tests/test_app_benefits_casework.py::test_removed_recipient"]
 green = ["tests/test_app_benefits_casework.py::test_a_disclosure_is_accounted_for_and_an_internal_read_is_not"]
+
+[[guard]]
+file = "apps/client_service/facts.py"
+line = "return ref, posted.version"
+without = "return ref, self.payees[payee_id].version"
+red = ["tests/test_app_client_service.py::test_payee_retry"]
+green = ["tests/test_app_client_service.py::test_first_payee"]
+
+[[guard]]
+file = "apps/client_service/app.py"
+line = 'person("ines", ["deal-analyst"], at=now)'
+without = 'milo'
+red = ["tests/test_app_client_service.py::test_deal_sample"]
+green = ["tests/test_app_client_service.py::test_every_capability_policy_can_allow_has_a_sample"]
+
+[[guard]]
+file = "apps/client_service/app.py"
+line = "records = sample_bank() if bank is None else bank"
+without = "records = bank or sample_bank()"
+red = ["tests/test_app_client_service.py::test_empty_bank"]
+green = ["tests/test_app_client_service.py::test_first_payee"]
+
+[[guard]]
+file = "apps/client_service/scenarios.py"
+line = "self.bank = sample_bank(self.clock) if self.existing is None else self.existing"
+without = "self.bank = self.existing or sample_bank(self.clock)"
+red = ["tests/test_app_client_service.py::test_empty_bank"]
+green = ["tests/test_app_client_service.py::test_first_payee"]
+
+[[guard]]
+file = "apps/patient_access/scenarios.py"
+line = "{order.refills_left} left"
+without = "unchanged"
+red = ["tests/test_app_patient_access.py::test_refill_story"]
+green = ["tests/test_app_patient_access.py::test_scene[refill_waits_for_prescriber]"]
+
+[[guard]]
+file = "apps/client_service/scenarios.py"
+line = "version {payee.version}"
+without = "bank details changed"
+red = ["tests/test_app_client_service.py::test_payee_story"]
+green = ["tests/test_app_client_service.py::test_scenario[payee_changed_after_approval]"]
+
+# Use the immutable payee object the bank filed, since the current one can change.
+[[guard]]
+file = "apps/client_service/capabilities.py"
+line = 'return CapabilityResult({"payee_version": version}, ref)'
+without = 'return CapabilityResult(external_ref=ref)'
+red = ["tests/test_app_client_service.py::test_payee_recovery"]
+green = ["tests/test_app_client_service.py::test_payee_retry"]
+
+[[guard]]
+file = "apps/patient_access/capabilities.py"
+line = "with records.lock:\n            if show_message"
+without = "if True:\n            if show_message"
+red = ["tests/test_app_patient_access.py::test_clinic_write_lock[message]"]
+green = ["tests/test_app_patient_access.py::test_scene[message_is_read_first]"]
+
+[[guard]]
+file = "apps/patient_access/capabilities.py"
+line = "with records.lock:\n            facts = ClinicFacts(records)"
+without = "if True:\n            facts = ClinicFacts(records)"
+red = ["tests/test_app_patient_access.py::test_clinic_write_lock[release]"]
+green = ["tests/test_app_patient_access.py::test_the_disclosure_record_names_recipient_patient_and_sections"]
+
+[[guard]]
+file = "apps/patient_access/capabilities.py"
+line = "with records.lock:\n            if show_refill"
+without = "if True:\n            if show_refill"
+red = ["tests/test_app_patient_access.py::test_clinic_write_lock[refill]"]
+green = ["tests/test_app_patient_access.py::test_scene[refill_waits_for_prescriber]"]
+
+# The public adviser cannot exercise a protected output. The sole sample for
+# the conformance probe is the deal analyst. Keep the public route in tests.
+[[guard]]
+file = "apps/client_service/facts.py"
+line = "if request.name not in self._answers:"
+without = "if False:"
+red = ["tests/test_app_client_service.py::test_foreign_bank_fact"]
+green = ["tests/test_app_client_service.py::test_first_payee"]
+
+[[guard]]
+file = "apps/patient_access/app.py"
+line = "START = datetime(2026, 12, 22, 14, tzinfo=UTC)"
+without = "START = datetime(2040, 1, 1, tzinfo=UTC)"
+red = ["tests/test_app_patient_access.py::test_clinic_dates"]
+green = ["tests/test_app_patient_access.py::test_scene[refill_waits_for_prescriber]"]
+
+[[guard]]
+file = "apps/patient_access/facts.py"
+line = "if request.name not in questions:"
+without = "if False:"
+red = ["tests/test_app_patient_access.py::test_unknown_question"]
+green = ["tests/test_app_patient_access.py::test_scene[refill_waits_for_prescriber]"]
+
+# The wrong chart now stops at the care team check. Keep the original
+# wrong_record assertion on a booking read and test the earlier refusal too.
+# A key selects a bank posting. Compare what was asked before replaying it.
+[[guard]]
+file = "apps/client_service/facts.py"
+line = "if request != asked:"
+without = "if False:"
+red = ["tests/test_app_client_service.py::test_payment_keys"]
+green = ["tests/test_app_client_service.py::test_first_payee"]
+
+[[guard]]
+file = "apps/client_service/facts.py"
+line = "if not key or not key.strip():"
+without = "if False:"
+red = ["tests/test_app_client_service.py::test_no_payee_key"]
+green = ["tests/test_app_client_service.py::test_first_payee"]
+
+[[guard]]
+file = "apps/patient_access/capabilities.py"
+line = "if show_message(intent) != grant.preview:"
+without = "if False:"
+red = ["tests/test_app_patient_access.py::test_message_preview"]
+green = ["tests/test_app_patient_access.py::test_scene[message_is_read_first]"]
+
+[[guard]]
+file = "apps/client_service/capabilities.py"
+line = "if prior is None and show_payee(intent) != grant.preview:"
+without = "if False:"
+red = ["tests/test_app_client_service.py::test_payee_preview"]
+green = ["tests/test_app_client_service.py::test_first_payee"]
+
+# Recovery compares the same customer, amount, version and message as the write.
+[[guard]]
+file = "apps/client_service/capabilities.py"
+line = "bank.posting(operation, key, request(intent))"
+without = "bank.posting(operation, key, bank.by_key[operation, key][1])"
+red = ["tests/test_app_client_service.py::test_changed_posting"]
+green = ["tests/test_app_client_service.py::test_wire_timeout_checks_the_posting[False]"]

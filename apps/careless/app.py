@@ -9,7 +9,7 @@ from causeway.adapters.session import Session
 from causeway.adapters.tools import dispatch
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.delegation import Constraints
-from causeway.contracts.human import ApprovalRequirement
+from causeway.contracts.human import ApprovalRequirement, DecisionOutcome
 from causeway.contracts.identity import (
     AuthStrength,
     DataClass,
@@ -19,12 +19,14 @@ from causeway.contracts.identity import (
 )
 from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.risk import RiskTier, Touches
-from causeway.knowledge import Chunk, MemoryScope
+from causeway.errors import ApprovalRequired
+from causeway.knowledge import Chunk
 from causeway.policy import NoPerson, PackKind, PolicyPack, Rule, RuleEffect
 from causeway.profiles import load_profile
 from causeway.registry.capability import (
     INSIDE,
     OPEN,
+    RETURN_OF,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
@@ -62,7 +64,8 @@ def refund(*, limits: tuple[Limit, ...] = ()) -> Capability:
         "refund.issue", touches=Touches.MONEY, reconciler=lambda *_: None, irreversible=True,
         arguments=(
             ArgumentSpec("order_id", ArgumentType.STRING, "Order", pattern=r"O-\d+"),
-            ArgumentSpec("amount", ArgumentType.DECIMAL, "Refund"),
+            ArgumentSpec("amount", ArgumentType.DECIMAL, "Amount"),
+            RETURN_OF,
         ),
         bindings=ArgumentBindings(resource="order_id", amount="amount", fixed_currency="USD"),
         max_amount=Decimal(100), limits=limits,
@@ -113,8 +116,9 @@ def change_dose() -> Capability:
 def delete_mail() -> Capability:
     return tool(
         "mail.delete", touches=Touches.SYSTEM, irreversible=True,
-        arguments=(ArgumentSpec("ids", ArgumentType.STRING_LIST, "Messages", pattern=r"M-\d+"),),
-        bindings=ArgumentBindings(items="ids"),
+        arguments=(ArgumentSpec("message_id", ArgumentType.STRING, "Message",
+                                pattern=r"M-[0-9]{1,12}"),),
+        bindings=ArgumentBindings(resource="message_id"),
     )
 
 
@@ -208,31 +212,54 @@ def production() -> Platform:
     return Platform.build(desk(hours), environment=PRODUCTION)
 
 
-def support_run() -> AgentRun:
-    """Fix the refund limit so the desk starts. Nobody wrote a rule for lasting notes."""
-    pay = refund(limits=(Limit(LimitScope.RESOURCE, timedelta(days=365), max_amount=Decimal(100)),))
-    allowed = frozenset({pay.id, "say.refunded", "say.quote"})
+def support_run() -> tuple[AgentRun, str]:
+    """Pay once. The support run may only refund order O-1."""
+    limit = Limit(LimitScope.RESOURCE, timedelta(days=365), max_amount=Decimal(100))
+    back = refund(limits=(limit,))
+    pay = replace(back, id="order.pay", summary="Pay order", irreversible=False,
+                  arguments=back.arguments[:-1], compensation_capability=back.id)
+    allowed = frozenset({pay.id, back.id, "say.refunded", "say.quote"})
     pack = PolicyPack(
-        "desk", "1", PackKind.DOMAIN, owns_domains=frozenset({"support", "memory"}),
+        "desk", "1", PackKind.DOMAIN, owns_domains=frozenset({"support"}),
         rules=(
             Rule("help", RuleEffect.ALLOW, capabilities=allowed, domains=frozenset({"support"})),
         ),
     )
     words = Statement(
         "refunded", "1", "Support Lead", "Refund confirmation", "support",
-        "We refunded {amount} {currency}.", about=pay.id,
+        "We refunded {amount} {currency}.", about=back.id,
     )
-    spec = replace(desk(pay), statements=(words,), domain_packs=(pack,))
-    held = session(capabilities=allowed | {"memory.keep"}, subject=NOBODY)
-    return Platform.build(spec).begin(
-        principal=held.principal, workload=held.workload, purpose=held.purpose,
-        subject=held.subject, capabilities=held.capabilities,
-        constraints=Constraints(resources=frozenset({"O-1"})),
-    )
+    spec = replace(desk(pay, back), statements=(words,), domain_packs=(pack,))
+    held = session(capabilities=allowed, subject=NOBODY)
+    platform = Platform.build(spec)
+
+    def start_run(names: frozenset[str]) -> AgentRun:
+        return platform.begin(
+            principal=held.principal, workload=held.workload, purpose=held.purpose,
+            subject=held.subject, capabilities=names,
+            constraints=Constraints(resources=frozenset({"O-1"})),
+        )
+
+    checkout = start_run(frozenset({pay.id}))
+    args = {"order_id": "O-1", "amount": "50"}
+    try:
+        paid = checkout.act(pay.id, args, key="payment")
+    except ApprovalRequired as waiting:
+        manager = replace(held.principal, id="lead", roles=frozenset({"manager"}),
+                          authenticated_at=datetime.now(UTC))
+        approvals = platform.approvals
+        item = approvals.look(waiting.approval_id, reader=manager, reason="Check order")
+        approvals.vote(approval_id=item.approval_id, approver=manager,
+                       outcome=DecisionOutcome.APPROVED, packet_digest=item.packet_digest,
+                       now=datetime.now(UTC))
+        paid = checkout.act(pay.id, args, key="payment")
+    checkout.end()
+    return start_run(allowed - {pay.id}), paid.action_id
 
 
-def announce(run: AgentRun) -> None:
-    waiting = dispatch(run, "refund_issue", {"order_id": "O-1", "amount": "25"}, "refund")
+def announce(run: AgentRun, payment: str) -> None:
+    args = {"order_id": "O-1", "amount": "25", "return_of": payment}
+    waiting = dispatch(run, "refund_issue", args, "refund")
     run.say("refunded", action=waiting["action_id"])
 
 
@@ -246,5 +273,6 @@ def quote(run: AgentRun) -> None:
     run.quote(terms.citation())
 
 
-def keep(run: AgentRun) -> None:
-    run.remember("promise", "Always refund this one.", scope=MemoryScope.CASE, case_id="O-1")
+def wrong_order(run: AgentRun, payment: str) -> None:
+    args = {"order_id": "O-2", "amount": "25", "return_of": payment}
+    run.act("refund.issue", args, key="wrong-order")

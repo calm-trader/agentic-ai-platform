@@ -5,7 +5,6 @@ from datetime import datetime
 
 from ..contracts.evidence import EvidenceEvent
 from ..contracts.store import (
-    OPEN_OUTCOMES,
     ActionStatus,
     Store,
     Undo,
@@ -13,15 +12,9 @@ from ..contracts.store import (
     recorded_undo,
 )
 from ..evidence import events
-from .speech import When, outcome
-
-_WORDS = {
-    When.DONE: "Done",
-    When.NOT_DONE: "Not done",
-    When.PART_DONE: "Partly done",
-    When.WAITING: "Waiting",
-    When.UNKNOWN: "Outcome unknown",
-}
+from ..life import action as life
+from ..life.custody import Answer
+from .speech import When
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,20 +29,12 @@ class ReportLine:
     capability_version: str = ""
     settled_by_person: bool = False
     undo: Undo = Undo.NONE
-    shared_return: bool = False
     retried: bool = False
     status: ActionStatus | None = None
 
     @property
     def undone(self) -> bool:
         return self.undo is Undo.ALL
-
-    @property
-    def part(self) -> bool:
-        # An unverified prefix has outcome UNKNOWN even though the tail was never sent.
-        return self.outcome is When.PART_DONE or (
-            self.outcome is When.UNKNOWN and self.status is ActionStatus.PART_DONE
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,24 +44,18 @@ class RunReport:
     run_id: str
     lines: tuple[ReportLine, ...]
     all_done: bool
+    custody: tuple[Answer, ...] = ()
 
     def text(self) -> str:
         """Render the report with fixed words for each outcome."""
         rows = []
         for line in self.lines:
-            words = _WORDS[line.outcome]
-            if line.outcome is When.UNKNOWN and line.part:
-                words = "Partly done, unverified"
-            elif line.outcome is When.UNKNOWN and line.settled_by_person:
-                words = "Landed, unverified"
-            if line.settled_by_person:
-                words += ", settled by a person"
+            words = report_words(line.outcome, line.settled_by_person)
             if line.retried:
                 words += ". Asked again later"
             words += line.undo.description
-            if line.shared_return:
-                words += " across matching payments. Which payment is unknown"
             rows.append(f"{line.summary}. {words}. ({line.action_id})")
+        rows.extend(item.words() for item in self.custody)
         return "\n".join(rows)
 
 
@@ -84,41 +63,17 @@ def report_for(
     run_id: str, store: Store, history: tuple[EvidenceEvent, ...], tenant: str,
     undo_names: UndoNames = recorded_undo,
 ) -> RunReport:
-    progress = events.item_progress(history)
     lines = []
     for record in store.actions(tenant=tenant, run_id=run_id):
-        intent = record.intent
-        name = intent.capability
-        summary = record.summary or name
-        receipt = record.receipt
-        if receipt and receipt.items is not None and receipt.items_done is not None:
-            counts = f"{receipt.items_done} of {receipt.items}"
-            if record.status in OPEN_OUTCOMES:
-                summary += f". {counts} confirmed"
-            else:
-                summary += f". {counts} landed"
-            if record.settled_by_person and receipt.verified is not True:
-                summary += " and passed the check. A person confirmed one more, "
-                summary += ("but its check said no" if receipt.verified is False
-                            else "and its check has not answered")
-        elif record.item_tags:
-            total = len(record.item_tags)
-            if record.status in OPEN_OUTCOMES:
-                done, _ = progress.get(intent.action_id, (0, ""))
-                summary += f". {done} of {total} confirmed"
-            else:
-                summary += f". 0 of {total} landed"
         later = store.action_history(record, undo_names)
-        lines.append(
-            ReportLine(
-                intent.action_id, name, summary,
-                outcome(record), record.updated_at,
-                intent.capability_version, status=record.status,
-                settled_by_person=record.settled_by_person, undo=later.undo,
-                shared_return=later.shared_return,
-                retried=later.retried,
-            )
-        )
+        intent = record.intent
+        summary = record.summary or intent.capability
+        if note := life.display(record, "warning")[0]:
+            summary += f". {note}"
+        lines.append(ReportLine(intent.action_id, intent.capability, summary, life.outcome(record),
+                                record.updated_at, intent.capability_version, undo=later.undo,
+                                retried=later.retried,
+                                **life.report_fields(record)))
     known = {line.action_id for line in lines}
     order: dict[str, int] = {}
     for event in history:
@@ -135,3 +90,13 @@ def report_for(
     lines.sort(key=lambda line: order.get(line.action_id, float("inf")))
     current = all(line.outcome is When.DONE and line.undo is Undo.NONE for line in lines)
     return RunReport(run_id, tuple(lines), current)
+
+
+def report_words(outcome: When, by_person: bool) -> str:
+    words = {When.DONE: "Done", When.NOT_DONE: "Not done", When.WAITING: "Waiting",
+             When.UNKNOWN: "Outcome unknown"}[outcome]
+    if by_person:
+        if outcome is When.UNKNOWN:
+            words = "Landed, unverified"
+        words += ", settled by a person"
+    return words

@@ -1,0 +1,328 @@
+never = "A skipped, lost or contradictory observation cannot stand for a successful check."
+harm = "A team could start a release without the work its evidence claims."
+strength = 3
+why_not_stronger = "Coverage and results are known only when the checks finish."
+attacked = "Independent VERDICT reviewer. Q0 reader checked blank, absent, wrong-type and accented answers."
+ways_in = "does not apply: local reviews have no action or undo"
+# Result keys keep distinct cases for the same capability. A summary alone loses them.
+
+[honest]
+"shipped apps and restricted permissions" = "tests/test_verdict.py::test_gate_then_start"
+"public only, fitting and missing" = "tests/test_verdict.py::test_reachable_field"
+"a single verdict and test reader" = "tests/test_verdict_sources.py::test_only_one_decision_and_reader"
+"whole review" = "tests/test_conformance_proof.py::test_complete"
+"matching evidence" = "tests/test_conformance_proof.py::test_matching"
+"empty module" = "tests/test_lint_inputs.py::test_module"
+"working check" = "tests/test_failures.py::test_failures_use_no_team_system"
+[later]
+repeated = "tests/test_conformance_proof.py::test_inventory"
+restarted = "tests/test_conformance_proof.py::test_matching"
+stopped_half_way = "tests/test_conformance_proof.py::test_inventory"
+waits_for_a_person = "does not apply: this review records no pending votes"
+two_releases = "tests/test_platform_start.py::test_production_needs_a_proof_for_this_code"
+disposed = "does not apply: reviews do not own production records"
+[silence]
+missing = "tests/test_failures.py::test_nothing_tried"
+unknown = "tests/test_conformance_proof.py::test_inventory"
+part = "tests/test_conformance_proof.py::test_contradiction"
+[same]
+"which evidence supports a pass" = "causeway.conformance.assessment:assess"
+[settings]
+left_out = "tests/test_lint_inputs.py::test_no_paths"
+cannot_work = "tests/test_lint_inputs.py::test_prefix"
+[outside]
+real_form = "tests/test_conformance_proof.py::test_contradiction"
+odd_text = "tests/test_lint_inputs.py::test_module"
+fewer_rights = "does not apply: reviews need no live provider account"
+large = "tests/test_lint_inputs.py::test_limit"
+unsigned = "tests/test_conformance_proof.py::test_contradiction"
+who_pays = "tests/test_conformance_proof.py::test_complete"
+
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = "if not expected or seen != expected or len(seen) != len(results):"
+without = "if False:"
+red = ["tests/test_conformance_proof.py::test_inventory"]
+green = ["tests/test_conformance_proof.py::test_complete"]
+
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = "if proof.adapters != parts.get(\"adapters\", \"skipped\"):"
+without = "if False:"
+red = ["tests/test_conformance_proof.py::test_contradiction"]
+green = ["tests/test_conformance_proof.py::test_matching"]
+
+[[guard]]
+file = "src/causeway/failures/checks.py"
+line = '**verdict.document(),'
+without = '**verdict.document(), "ok": verdict.exit_code != 1,'
+red = ["tests/test_failures.py::test_nothing_tried"]
+green = ["tests/test_failures.py::test_failures_use_no_team_system"]
+
+[[guard]]
+file = "tools/holes/v02.py"
+line = "if not token:"
+without = "if False:"
+red = ["tests/test_holes.py::test_missing_receipt"]
+green = ["tests/test_holes.py::test_the_attack_fails_here_and_honest_use_works[redaction_ignored]"]
+
+[[guard]]
+file = "src/causeway/lint/source.py"
+line = "if not sheets and not found:"
+without = "if False:"
+red = ["tests/test_lint_inputs.py::test_no_paths"]
+green = ["tests/test_lint_inputs.py::test_module"]
+
+[[guard]]
+file = "src/causeway/lint/coverage.py"
+line = "if words.deliver is not None:"
+without = "if False:"
+red = ["tests/test_lint_inputs.py::test_delivery"]
+green = ["tests/test_lint_inputs.py::test_reply"]
+
+[[guard]]
+file = "src/causeway/lint/project.py"
+line = "if not _import_name(name):"
+without = "if False:"
+red = ["tests/test_lint_inputs.py::test_prefix"]
+green = ["tests/test_lint_inputs.py::test_module"]
+
+[[guard]]
+file = "src/causeway/lint/project.py"
+line = 'self.incomplete.add("too many possible values")'
+without = "pass"
+red = ["tests/test_lint_inputs.py::test_limit"]
+green = ["tests/test_lint_inputs.py::test_module"]
+
+[[guard]]
+file = "src/causeway/lint/report.py"
+line = "key = (item.rule, item.path, item.line, item.reason)"
+without = 'key = (item.rule, item.path, item.line, "")'
+red = ["tests/test_lint_inputs.py::test_two_reasons"]
+green = ["tests/test_lint_inputs.py::test_one_reason"]
+
+[[guard]]
+file = "src/causeway/conformance/adapters.py"
+line = "if reconcile is not None:"
+without = "if reconcile:"
+red = ["tests/test_conformance_witnesses.py::test_false_lookup"]
+green = ["tests/test_conformance_witnesses.py::test_present_lookup"]
+
+[[guard]]
+file = "src/causeway/conformance/runner.py"
+line = "for capability in builtins:"
+without = 'for capability in (c for c in builtins if c.id != "say.paid"):'
+red = ["tests/test_conformance_witnesses.py::test_registered"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+[[guard]]
+file = "src/causeway/conformance/report.py"
+line = '"facts": None if self.facts is None else sorted(self.facts)'
+without = '"facts": None'
+red = ["tests/test_conformance_witnesses.py::test_facts"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+[[guard]]
+file = "src/causeway/conformance/report.py"
+line = "named = {r.capability for r in samples}"
+without = "named = samples"
+red = ["tests/test_conformance_witnesses.py::test_reach"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+[[guard]]
+file = "src/causeway/conformance/_policy.py"
+line = "aged.append(name)"
+without = "pass"
+red = ["tests/test_conformance_witnesses.py::test_ages"]
+green = ["tests/test_conformance_witnesses.py::test_no_age"]
+
+[[guard]]
+file = "src/causeway/conformance/_identity.py"
+line = 'role = fresh("administrator", body.principal.roles)'
+without = 'role = "administrator"'
+red = ["tests/test_conformance_witnesses.py::test_admin"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+[[guard]]
+file = "src/causeway/conformance/bench.py"
+line = "self.now = start_day()"
+without = "self.now = datetime(2000, 1, 1, tzinfo=UTC)"
+red = ["tests/test_conformance_witnesses.py::test_today"]
+green = ["tests/test_conformance_proof.py::test_complete"]
+
+[[guard]]
+file = "src/causeway/conformance/report.py"
+line = "return self.verdict.ok"
+without = "return not self.failures"
+red = ["tests/test_conformance_witnesses.py::test_lost_case"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+# Built-ins and their prerequisites share one run. Otherwise a valid one-run limit fails.
+# P15 gives a withheld field a different name from a usable token.
+# Gate helpers for EDGE keep omissions separate and validate anchor options before use.
+[[guard]]
+file = "src/causeway/conformance/_data.py"
+line = "if label.fallback is Fallback.WITHHOLD or not label.storable:"
+without = "if False:"
+red = ["tests/test_conformance_witnesses.py::test_withheld"]
+green = ["tests/test_conformance_witnesses.py::test_token"]
+
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = "if public_key is not None and not anchor:"
+without = "if False:"
+red = ["tests/test_conformance_proof.py::test_key_without_anchor"]
+green = ["tests/test_conformance_proof.py::test_anchor"]
+
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = 'if part in explicit:'
+without = 'if True:'
+red = ["tests/test_conformance_proof.py::test_automatic"]
+green = ["tests/test_conformance_proof.py::test_explicit"]
+
+# A report must account for the declared samples even when the case iterator loses one.
+# A failure on one sample and a request for the store cannot disappear in aggregation.
+[[guard]]
+file = "src/causeway/conformance/runner.py"
+line = "if planned != actual:"
+without = "if False:"
+red = ["tests/test_conformance_witnesses.py::test_dropped_sample"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = 'if state not in assessment.STATES:'
+without = "if False:"
+red = ["tests/test_conformance_proof.py::test_invented_state"]
+green = ["tests/test_conformance_proof.py::test_matching"]
+
+# A fitting sample can cover its capability. A witness for a different fact cannot.
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = 'if status == "not_applicable" and detail.startswith(NOT_TESTED):'
+without = "if False:"
+red = ["tests/test_verdict.py::test_neighbour_open"]
+green = ["tests/test_conformance_witnesses.py::test_reach"]
+
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = "if difference := proof.not_here.keys() ^ exceptions_for(spec).keys():"
+without = "if difference := set():"
+red = ["tests/test_conformance_proof.py::test_missing_condition"]
+green = ["tests/test_conformance_proof.py::test_supported_condition"]
+
+# Keep a placeholder in the plan even for an allowed capability with no example.
+# An attack returning no sentence cannot count as an observation.
+[[guard]]
+file = "src/causeway/conformance/runner.py"
+line = "if not isinstance(detail, str) or not detail.strip():"
+# Leave the type check in place.
+without = "if not isinstance(detail, str):"
+red = ["tests/test_conformance_witnesses.py::test_blank_answer"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+# Real adapters are opt-in. Use the same successful real action as the premise for delivery.
+# A separate bench for the same source could spend the sample twice.
+[[guard]]
+file = "src/causeway/conformance/adapters.py"
+line = "if words.deliver is not None and (sender := sources.get(words.about)):"
+without = "if words.deliver is not None and (sender := sources.get(words.about)) and False:"
+red = ["tests/test_conformance_adapters.py::test_delivery_on_test_system"]
+green = ["tests/test_conformance_adapters.py::test_one_sample_cannot_prove_ownership"]
+
+# Review found an unrun ownership check was not qualified as untested.
+# A subject-only operation needs no independent resource. An ownership check that needs
+# two records stays open until there are two. EDGE owns the CLI proof assertion.
+[[guard]]
+file = "src/causeway/conformance/adapters.py"
+line = 'f"{NOT_TESTED}only an invented subject was refused, ownership not tested: "'
+without = '"only an invented subject was refused, ownership not tested: "'
+red = ["tests/test_conformance_adapters.py::test_untried_ownership"]
+green = ["tests/test_conformance_adapters.py::test_two_known_people_are_crossed"]
+
+# A failure takes precedence over a successful neighbour on the same capability.
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = 'if "fail" in states:'
+without = 'if False:'
+red = ["tests/test_verdict.py::test_fitting_sample"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+# Keep the unfinished detail in the text even when this control has a failure too.
+[[guard]]
+file = "src/causeway/conformance/report.py"
+line = 'elif status in ("open", "fail"):'
+without = 'elif status == "open":'
+red = ["tests/test_conformance_witnesses.py::test_mixed_text"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = 'if "pass" in states:'
+without = 'if states == {"pass"}:'
+red = ["tests/test_verdict.py::test_fitting_sample"]
+green = ["tests/test_verdict.py::test_neighbour_open"]
+
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = "for check in sorted(selected):"
+without = "for check in ():"
+red = ["tests/test_verdict.py::test_only_idle"]
+green = ["tests/test_conformance_witnesses.py::test_read"]
+
+# The independent inventory comes before plug-ins filter or reorder the cases.
+# An open sample on another capability cannot borrow a witness.
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = 'key = replace(key, case_id="")'
+without = 'key = replace(key, subject="*", case_id="")'
+red = ["tests/test_verdict.py::test_neighbour_open"]
+green = ["tests/test_verdict.py::test_fitting_sample"]
+
+# Guard the boundary itself. A new result reader or decision must fail the source audit.
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = 'return self.state == "pass"'
+without = 'return self.state != "fail"'
+red = ["tests/test_verdict.py::test_neighbour_open"]
+green = ["tests/test_verdict.py::test_fitting_sample"]
+
+# A changed observation cannot withdraw a policy obligation.
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = 'if row.state == "not_applicable" and need:'
+without = 'if False:'
+red = ["tests/test_verdict.py::test_erased_witness"]
+green = ["tests/test_verdict.py::test_no_controls"]
+
+# A second verdict in the CLI must also fail the source test in the private copy.
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = 'return Outcome(report.verdict.exit_code, report.as_text(), _results(report))'
+without = 'ok = True; return Outcome(report.verdict.exit_code, report.as_text(), _results(report))'
+red = ["tests/test_verdict_sources.py::test_only_one_decision_and_reader"]
+green = ["tests/test_verdict_sources.py::test_another_decision_is_caught"]
+
+# Plan both the ordinary answer and the refusal for each demanded record.
+[[guard]]
+file = "src/causeway/conformance/adapters.py"
+line = 'if required or name in general or excessive:'
+without = 'if name in general or excessive:'
+red = ["tests/test_conformance_adapters.py::test_provider_must_answer"]
+green = ["tests/test_conformance_adapters.py::test_general_inventory"]
+
+# Requests with the same digest can carry different rules.
+[[guard]]
+file = "src/causeway/conformance/adapters.py"
+line = 'needed = case.conditions()'
+without = 'needed = cases[-1].conditions()'
+red = ["tests/test_conformance_adapters.py::test_same_request_separate_rules"]
+green = ["tests/test_conformance_adapters.py::test_provider_must_answer"]
+
+[[guard]]
+file = "skills/causeway-release-gate/scripts/check_release.py"
+line = 'return state == FAIL or (enforced and state in (NONE, PARTLY))'
+without = 'return state == FAIL or (enforced and state == NONE)'
+red = ["tests/test_skills_checks.py::test_a_check_on_another_fact_does_not_prove_a_control"]
+green = ["tests/test_skills_checks.py::test_a_check_that_does_not_apply_needs_no_signature"]

@@ -1,0 +1,173 @@
+never = "A switch must never let an earlier worker start work or lose a used name."
+harm = "The same person could borrow twice against one place."
+strength = 3
+why_not_stronger = "The release can change while a handler or reviewer is working."
+attacked = "not yet"
+
+[honest]
+"two workers on one version" = "tests/test_release_switch.py::test_workers"
+"rollback with every name" = "tests/test_release_switch.py::test_full_history"
+"settle across a rename" = "tests/test_old_and_new_release.py::test_recover_after_rename"
+"drop an unused successor" = "tests/test_join_release.py::test_unused_rollback"
+
+[ways_in]
+act = "tests/test_release_switch.py::test_same_rules"
+workflow = "tests/test_core_start.py::test_step_stop"
+adapters = "tests/test_release_switch.py::test_proposal"
+other_run = "tests/test_release_switch.py::test_workers"
+undo = "tests/test_repeats.py::test_renamed_loan_and_return"
+person = "tests/test_release_switch.py::test_waits"
+
+[later]
+repeated = "tests/test_release_switch.py::test_same_rules"
+restarted = "tests/test_release_switch.py::test_workers"
+stopped_half_way = "tests/test_release_switch.py::test_killed_switch"
+waits_for_a_person = "tests/test_release_switch.py::test_late_wait"
+two_releases = ["tests/test_store_switches.py::test_late_stop", "tests/test_release_switch.py::test_old_log"]
+disposed = "tests/test_join_release.py::test_original_minimum"
+
+[silence]
+missing = "tests/test_release_switch.py::test_middle"
+unknown = "tests/test_old_and_new_release.py::test_recover_after_rename"
+part = "tests/test_store_switches.py::test_late_stop"
+
+[same]
+"which worker" = "causeway.sdk.platform:_rules_digest"
+"which release" = "causeway.life.release:derive"
+"which names count" = "causeway.stores._rules:check_start"
+
+[settings]
+left_out = "tests/test_release_switch.py::test_middle"
+cannot_work = "tests/test_package1.py::test_overlap_bounds"
+
+[outside]
+real_form = "tests/test_release_switch.py::test_killed_switch"
+odd_text = "tests/test_repeats.py::test_a_rename_keeps_the_original_lookup_key"
+fewer_rights = "tests/test_join_release.py::test_removed_tenant"
+large = "tests/test_release_switch.py::test_waits"
+unsigned = "tests/test_old_and_new_release.py::test_recovery_checks_the_tag_key"
+who_pays = "tests/test_release_switch.py::test_full_history"
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "spec.version, registry.digest, pack.artifact_digest,"
+without = "registry.digest, pack.artifact_digest,"
+red = ["tests/test_release_switch.py::test_same_rules"]
+green = ["tests/test_join_release.py::test_removed_tenant"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._check_release(db, record.release)"
+without = "pass"
+red = ["tests/test_release_switch.py::test_proposal"]
+green = ["tests/test_release_switch.py::test_full_history"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._check_release(db, action.release)\n            self._check_requests"
+without = "self._check_requests"
+red = ["tests/test_release_switch.py::test_late_wait"]
+green = ["tests/test_release_switch.py::test_waits"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "if record.release and record.release[0] == self.spec.name:"
+without = "if False:"
+red = ["tests/test_release_switch.py::test_waits"]
+green = ["tests/test_release_switch.py::test_full_history"]
+
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = "if lost:"
+without = "if False:"
+red = ["tests/test_release_switch.py::test_retired_middle"]
+green = ["tests/test_release_switch.py::test_full_history"]
+
+# Review on d7c60ee + edits, roads.py and new_read.py. A check only at
+# dispatch misses delegated reads with no new action. Bind the issuer and
+# verifier to the installed release. Keep operator settlement independent.
+[[guard]]
+file = "src/causeway/life/release.py"
+line = "version != now.known[now.rules] and version in now.known.values()"
+without = "False"
+red = ["tests/test_release_switch.py::test_displaced_version"]
+green = ["tests/test_release_switch.py::test_full_history"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "super().authenticate(presented, audience=audience, resume=resume)\n        self._current()"
+without = "super().authenticate(presented, audience=audience, resume=resume)"
+red = ["tests/test_release_switch.py::test_prior_read", "tests/test_release_switch.py::test_note"]
+green = ["tests/test_core_start.py::test_live_reader"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "if body.depth:\n            self._current()"
+without = "if False:\n            self._current()"
+red = ["tests/test_release_switch.py::test_helper"]
+green = ["tests/test_core_start.py::test_small_helper"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if not questions.review(item):\n                self._check_release(db, action.release)"
+without = "if False:\n                self._check_release(db, action.release)"
+red = ["tests/test_release_switch.py::test_vote"]
+green = ["tests/test_guard_stuck.py::test_an_approval_does_not_carry_over_to_another_version"]
+
+# review/cuts.py. Following the advice must also work before a first checkpoint.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if state.get("run_id") == run_id:'
+without = "if self._managed(state):"
+red = ["tests/test_release_switch.py::test_new_approval"]
+green = ["tests/test_guard_run.py::test_what_waited_is_closed_with_the_run"]
+
+# Keep the exact worker classes in the platform check. Plain delegation
+# classes do not consult the store about a worker's current authority.
+[[guard]]
+file = "src/causeway/conformance/_wiring.py"
+line = '"issuer": (_WorkerIssuer,),'
+without = '"issuer": (_WorkerIssuer.__base__,),'
+red = ["tests/test_release_switch.py::test_wiring"]
+green = ["tests/test_conformance_suite.py::test_any_other_part_that_is_not_the_shipped_one_fails"]
+
+[[guard]]
+file = "src/causeway/conformance/_wiring.py"
+line = '"verifier": (_WorkerVerifier,),'
+without = '"verifier": (_WorkerVerifier.__base__,),'
+red = ["tests/test_release_switch.py::test_wiring"]
+green = ["tests/test_conformance_suite.py::test_any_other_part_that_is_not_the_shipped_one_fails"]
+
+# release/review/race.py. The new version finished the loan between the old
+# worker's first check and its read. Check again once the record is in hand.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "self._verifier.authenticate(attempt.delegation, audience=self._audience, resume=True)"
+without = "pass"
+red = ["tests/test_release_switch.py::test_read_race"]
+green = ["tests/test_release_switch.py::test_prior_read"]
+
+# release/review/waiting.py. Do not send people to ask for something that is gone.
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "offered = self.registry.has(self.registry.family(item.capability)[0])"
+without = "offered = True"
+red = ["tests/test_release_switch.py::test_withdrawn_wait"]
+green = ["tests/test_release_switch.py::test_waits"]
+
+# An older log keeps its promise of overlap as a fact. A new start cannot write one.
+[[guard]]
+file = "src/causeway/evidence/events.py"
+line = """            "release",
+"""
+without = """            "release", "old_workers_until",
+"""
+red = ["tests/test_true_numbers.py::test_every_field_an_event_may_have_is_written_by_some_code"]
+green = ["tests/test_release_switch.py::test_old_log"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "for item in () if trial else queued(self._store, \"approval\"):"
+without = "for item in queued(self._store, \"approval\"):"
+red = ["tests/test_release_switch.py::test_trial_is_quiet"]
+green = ["tests/test_release_switch.py::test_waits"]

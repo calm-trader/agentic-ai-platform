@@ -8,7 +8,7 @@ answer. It does not ask a chat model for prose and parse the prose.
 The three question types mirror TypeSafe's System One primitives, because that
 is the shape the platform needs and because it keeps the hosted adapter thin:
 
-* ``Noul``   -- "is this true?"      -> a calibrated probability in [0, 1]
+* ``Noul``   -- "is this true?"      -> an estimated probability in [0, 1]
 * ``Choice`` -- "which of these?"    -> one option, a distribution, a confidence
 * ``Score``  -- "which level?"       -> a weighted position on an ordered rubric
 
@@ -16,15 +16,11 @@ Three properties of this shape matter to the platform, and all three are why it
 is used here rather than free-form structured output:
 
 1. **The answer space is closed.** A ``Choice`` can only return an option the
-   platform supplied, so a judgment can never name a capability, destination or
-   approver that does not exist.
+   caller supplied. The caller must check that each option exists.
 2. **Uncertainty is a number, not a hedge.** ``confidence`` and the probability
-   distribution are values policy can threshold on, which is how the platform
-   routes genuinely uncertain cases to humans instead of guessing.
-3. **Questions batch.** Independent questions about the same state evaluate in
-   parallel in one call, so decomposing a judgment into twenty narrow questions
-   costs about what one broad question costs. That is what makes falsification
-   suites affordable -- see ``causeway.verify.falsify``.
+   distribution are values a policy can use when deciding whether to seek review.
+3. **Questions batch.** One call may carry several questions about the
+   same state. Measure timing, cost and calibration for each provider.
 
 None of this is authorization. A judgment is evidence that a deterministic
 policy decision may take into account; it is never itself a decision.
@@ -124,11 +120,17 @@ class NoulAnswer:
 
 @dataclass(frozen=True, slots=True)
 class ChoiceAnswer:
-    """The selected option, the full distribution, and a confidence."""
+    """The selected option must have positive probability. It need not be the most likely."""
 
     choice: str
     probabilities: dict[str, float]
     confidence: float
+
+
+def round_level(score: float) -> int:
+    """Round an ordered score up at a tie."""
+    level = int(score)
+    return level + (score - level >= 0.5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +145,7 @@ class ScoreAnswer:
     @property
     def level(self) -> int:
         """The nearest discrete rubric level, for code that needs an index."""
-        return round(self.score)
+        return round_level(self.score)
 
 
 Answer = NoulAnswer | ChoiceAnswer | ScoreAnswer
@@ -152,7 +154,7 @@ Answer = NoulAnswer | ChoiceAnswer | ScoreAnswer
 @dataclass(frozen=True, slots=True)
 class Usage:
     """What one judgment call used, as far as the provider said. ``None`` is unknown, which
-    is not zero: the run is then charged the most that the call could have used."""
+    is not zero. A partial report costs at least the reservation and the known count."""
 
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -192,11 +194,8 @@ class JudgmentResult:
 class SystemOne(Protocol):
     """The judgment plane contract.
 
-    Implementations must be *batching*: one call, many independent questions
-    about one state. The platform relies on that to keep decomposed judgments
-    affordable, and on it never raising an allow-shaped value on failure -- a
-    judgment plane that cannot answer must raise ``JudgmentUnavailable`` so the
-    caller fails closed.
+    One call accepts independent questions about one state. A provider
+    that cannot answer must raise ``JudgmentUnavailable``.
     """
 
     @property

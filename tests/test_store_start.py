@@ -10,11 +10,13 @@ import pytest
 
 from causeway.contracts.identity import DataClass
 from causeway.contracts.limits import LimitScope
-from causeway.contracts.store import ActionStatus, Store
+from causeway.contracts.risk import Touches
+from causeway.contracts.store import ActionRecord, ActionStatus, Store
 from causeway.errors import ContractViolation, LimitReached, PolicyDenied
 from causeway.evidence import events
 from causeway.stores import SqliteStore
 from store_helpers import NOW, SUBJECT, begin, check, draft, move, proposed, record
+from store_helpers import checkpoint as run_checkpoint
 
 S = ActionStatus
 
@@ -36,33 +38,21 @@ def test_shared_money_total(store: Store) -> None:
     for item in (first, second):
         store.create_action(item, proposed(item))
     begin(store, first, build="one")
+    move(store, first, "tool.action_succeeded")
     limit = check(second, LimitScope.RESOURCE, max_amount=Decimal(60))
     with pytest.raises(LimitReached, match="resource amount"):
         begin(store, second, limits=[replace(limit, capability=None)], build="one")
     begin(store, second, limits=[limit], build="one")
 
 
-@pytest.mark.parametrize("via", [S.STARTED, S.UNKNOWN, S.UNVERIFIED])
-def test_part_done_holds_the_key_and_counts(store: Store, via: S) -> None:
-    item = record(idempotency_key="one", build="one")
-    store.create_action(item, proposed(item))
-    begin(store, item, build="one")
-    if via is not S.STARTED:
-        move(store, item, via, was=S.STARTED)
-    done = move(store, item, S.PART_DONE, was=via)
-    assert store.action_by_key(
-        tenant="northwind", capability="pay", principal_id="p.moreau", key="one"
-    ) == done
-    assert store.spend([check(item, max_count=1)], now=NOW)["p.moreau"] == (item.intent.amount, 1)
-
-
 def test_a_live_run_is_needed_to_reserve(store: Store) -> None:
-    assert store.swap_run("person/day", {"used": 1}, was=None, alive="r")
-    store.save_run("r", {"status": "completed"})
+    day = {"tokens": 0, "runs": ["r"]}
+    assert store.swap_run("person/day", day, was=None, alive="r")
+    run_checkpoint(store, "r", {}, "run.finished")
     with pytest.raises(PolicyDenied, match="ended") as caught:
-        store.swap_run("person/day", {"used": 2}, was={"used": 1}, alive="r")
+        store.swap_run("person/day", {"tokens": 0, "runs": ["r", "s"]}, was=day, alive="r")
     assert caught.value.reason_code == "run_ended"
-    assert store.load_run("person/day") == {"used": 1}
+    assert store.load_run("person/day") == day
 
 
 def test_marks_follow_the_first_owner_and_the_time_of_each_read(store: Store) -> None:
@@ -75,7 +65,7 @@ def test_marks_follow_the_first_owner_and_the_time_of_each_read(store: Store) ->
     store.raise_run_class("run-1", DataClass.INTERNAL)
     store.append(draft(events.DELEGATION_MINTED, run_id="other"))
     store.add_run_labels("other", frozenset({"any"}))
-    store.save_run("run-1", {"status": "completed"})
+    run_checkpoint(store, "run-1", {}, "run.finished")
     nobody = store.marks_since("northwind", "p.moreau", None, since)
     assert nobody == ({"new", "any"}, DataClass.INTERNAL)
     assert store.marks_since("northwind", "p.moreau", SUBJECT, since) == nobody
@@ -159,34 +149,60 @@ def test_new_file_has_the_current_version(tmp_path: Path) -> None:
     path = tmp_path / "new.db"
     SqliteStore(path).close()
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (10,)
+        assert db.execute("PRAGMA user_version").fetchone() == (11,)
 
 
 def test_statement_rechecks_an_open_return(store: Store) -> None:
     tags = frozenset({"order"})
     source = replace(record(), compensation="return", undo_tags=tags)
-    undo = replace(record(capability="return"), undo_tags=tags)
-    say = record(capability="say.paid", arguments={"action": source.intent.action_id})
+    undo = replace(record(capability="return"), undo_tags=tags, return_of=source.intent.action_id)
+    say = replace(record(capability="say.paid", arguments={"action": source.intent.action_id}),
+                  touches=frozenset({Touches.MESSAGE}))
     for item in (source, undo, say):
         store.create_action(item, proposed(item))
     begin(store, source)
-    move(store, source, S.SUCCEEDED, was=S.STARTED)
+    move(store, source, "tool.action_succeeded")
     begin(store, undo)
     with pytest.raises(PolicyDenied, match=r"undo is still open.*cite a current action"):
         begin(store, say)
     assert store.action(say.intent.action_id).status is S.PROPOSED
 
 
+@pytest.mark.parametrize("subject", ["M-1001", "M-01001"])
+def test_untagged_retry(store: Store, subject: str) -> None:
+    first = record(subject="M-1001", idempotency_key="one")
+    store.create_action(first, proposed(first))
+    denied = move(store, first, "policy.denied")
+    next_call = record(subject=subject, idempotency_key="two")
+    store.create_action(next_call, proposed(next_call))
+    assert store.action_history(denied).retried == (subject == "M-1001")
+
+
 @pytest.mark.parametrize("new_first", [True, False])
 def test_retry_across_names_and_subjects(store: Store, new_first: bool) -> None:
-    old = replace(record(idempotency_key="old-key", subject="one"), subject_tag="a" * 64)
-    new = replace(record(capability="repay", idempotency_key="new-key", subject="two"),
-                  former_tags={"pay": ("old-key", "written")}, subject_tag="b" * 64)
+    from causeway.contracts.identity import Identity
+    from store_helpers import SIGNER
+
+    def payment(name: str, subject: str) -> ActionRecord:
+        def key(capability: str) -> str:
+            return Identity.key_tag(SIGNER.tag, "guard", "northwind", capability,
+                                    "p.moreau", subject, "invoice")
+
+        former = {"pay": (key("pay"), "pay-request")} if name == "repay" else {}
+        return replace(record(capability=name, idempotency_key=key(name), subject=subject),
+                       request_tag=f"{name}-request", former_tags=former,
+                       subject_tag=events.subject_ref(SIGNER, tenant="northwind", subject=subject))
+
+    old, new = payment("pay", "one"), payment("repay", "one")
     first, later = (new, old) if new_first else (old, new)
     store.create_action(first, proposed(first))
-    move(store, first, S.DENIED)
+    move(store, first, "policy.denied")
     say = record(capability="say.failed", arguments={"action": first.intent.action_id})
     store.create_action(say, proposed(say))
+    other = payment(later.intent.capability, "two")
+    store.create_action(other, proposed(other))
+    denied = store.action(first.intent.action_id)
+    assert not store.action_history(denied).retried
     store.create_action(later, proposed(later))
     with pytest.raises(PolicyDenied, match="cite the later action"):
         begin(store, say)
@@ -197,13 +213,12 @@ def test_retry_across_names_and_subjects(store: Store, new_first: bool) -> None:
 def test_another_family_cannot_retry_the_same_words(
     monkeypatch: pytest.MonkeyPatch, old: str,
 ) -> None:
-    from causeway.contracts.store import ActionRecord
     from causeway.stores import MemoryStore, codec
 
     store = MemoryStore()
     first = replace(record(capability=old), subject_tag=SUBJECT, written_tag="same")
     store.create_action(first, proposed(first))
-    denied = move(store, first, S.DENIED)
+    denied = move(store, first, "policy.denied")
     other = replace(record(capability="lend"), subject_tag=SUBJECT, written_tag="same")
     store.create_action(other, proposed(other))
     loads = codec.loads
@@ -225,15 +240,15 @@ def test_another_family_cannot_retry_the_same_words(
 
 
 def test_a_report_can_finish_while_an_open_action_closes(store: Store) -> None:
-    first = replace(record(), compensation="return")
-    later = record(capability="return")
-    other = replace(record(), compensation="return")
+    first = replace(record(amount=None, currency=None), compensation="return")
+    later = record(capability="return", amount=None, currency=None)
+    other = replace(record(amount=None, currency=None), compensation="return")
     for item in (first, later, other):
         store.create_action(item, proposed(item))
     snapshot = begin(store, first)
     begin(store, other)
     begin(store, later)
-    move(store, first, S.NOT_EXECUTED, was=S.STARTED)
+    move(store, first, "tool.action_not_executed")
     # The report read the open action before the other worker closed it.
     assert store.action_history(snapshot).undo == "open"
 
@@ -264,6 +279,7 @@ def test_quick_answers_match_the_full_history() -> None:
         rng = Random(seed)
         store = MemoryStore(clock=lambda: NOW)
         store.use_default_retention("short", tag=SIGNER.tag)
+        originals = {}
         for n in range(24):
             subject = rng.randrange(3)
             tag = f"{subject:064x}"
@@ -272,6 +288,8 @@ def test_quick_answers_match_the_full_history() -> None:
             item = replace(
                 record(subject=f"member-{subject}", capability=capability, resource=resource,
                        amount=Decimal(rng.choice([5, 10])), idempotency_key=None),
+                return_of=originals.get((subject, str(resource).lower()))
+                if capability in ("back", "restore") else None,
                 subject_tag=tag, touches=frozenset({Touches.MONEY}),
                 resource_tag=f"tag-{str(resource).lower()}" if resource else "",
                 written_tag=rng.choice(["w1", "w2", ""]),
@@ -287,13 +305,16 @@ def test_quick_answers_match_the_full_history() -> None:
             assert answer(store.check_payment, item.intent) == full, (seed, n)
             stopped += bool(full)
             if full or rng.random() < 0.15:
-                move(store, item, S.DENIED, was=S.PROPOSED)
+                move(store, item, "policy.denied")
                 continue
-            begin(store, item, now=NOW - timedelta(hours=30 - n),
-                  event=replace(started(item), subject_ref=tag))
+            item = begin(store, item, now=NOW - timedelta(hours=30 - n),
+                         event=replace(started(item), subject_ref=tag))
+            if capability in ("pay", "send"):
+                originals[subject, str(resource).lower()] = item.intent.action_id
             after = rng.choice([S.SUCCEEDED] * 5 + [S.NOT_EXECUTED, None])
             if after is not None:
-                move(store, item, after, was=S.STARTED,
+                move(store, item, events.ACTION_SUCCEEDED if after is S.SUCCEEDED
+                     else events.ACTION_NOT_EXECUTED,
                      receipt=receipt_for(item) if after is S.SUCCEEDED else None)
         history = store.actions()
         states = undo_states(history, names)
@@ -303,7 +324,15 @@ def test_quick_answers_match_the_full_history() -> None:
                 assert got.retried == asked_again(source, history), (seed, name)
                 seen.add(got.retried)
             else:
-                assert (got.undo, got.shared_return) == (
-                    states[name], name in states.shared), (seed, name)
+                assert got.undo == states[name], (seed, name)
                 seen.add(got.undo)
     assert len(seen) >= 5 and stopped > 20, (seen, stopped)
+
+
+def test_proposal_switch(store: Store) -> None:
+    item = replace(record(), switches=("all",))
+    store.create_action(item, proposed(item))
+    store.set_switch("all", off=True, by="operator", reason="pause")
+    with pytest.raises(PolicyDenied) as caught:
+        begin(store, item)
+    assert caught.value.reason_code == "kill_switch"

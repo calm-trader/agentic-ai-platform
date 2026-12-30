@@ -1,0 +1,80 @@
+never = "A second start or a late answer must never erase a delivery, a failed check or a newer receipt."
+harm = "The same person could be charged twice or told an unchecked action succeeded."
+strength = 3
+why_not_stronger = "A reply can arrive after another process has settled and retried."
+attacked = "not yet"
+
+[honest]
+"ordinary retry" = "tests/test_store_disposal.py::test_disposed_key_still_knows_the_request"
+"allowed after denial" = "tests/test_policy_fail_closed.py::test_denied_actions_never_reach_a_handler"
+
+[ways_in]
+act = "tests/test_guard_transitions.py::test_the_guard_makes_this_move"
+workflow = "tests/test_keys.py::test_restart"
+adapters = "tests/test_action_life.py::test_boundary"
+other_run = "tests/test_late_answer.py::test_late_after_retry"
+undo = "tests/test_returns.py::test_redo"
+person = "tests/test_delivery_decision.py::test_orders"
+
+[later]
+repeated = "tests/test_action_life.py::test_start_once"
+restarted = "tests/test_delivery_decision.py::test_reopen"
+stopped_half_way = "tests/test_late_answer.py::test_killed_lookup"
+waits_for_a_person = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+two_releases = "tests/test_keys.py::test_old_tags"
+disposed = "tests/test_settled_disposal.py::test_closed"
+
+[silence]
+missing = "tests/test_action_life.py::test_pending"
+unknown = "tests/test_delivery_decision.py::test_silence"
+part = "tests/test_delivery_decision.py::test_verdict"
+
+[same]
+"what happened" = "causeway.life.action:apply"
+
+[settings]
+left_out = "tests/test_action_life.py::test_table"
+cannot_work = "tests/test_action_life.py::test_table"
+
+[outside]
+real_form = "tests/test_late_answer.py::test_late_reply"
+odd_text = "does not apply: facts use a closed alphabet without private reply text"
+fewer_rights = "tests/test_keys.py::test_narrow_status"
+large = "does not apply: one action and a bounded set of facts"
+unsigned = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+who_pays = "tests/test_late_answer.py::test_late_after_retry"
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if state.disputed:\n        return S.UNVERIFIED"
+without = "if False:\n        return S.UNVERIFIED"
+red = ["tests/test_action_life.py::test_dispute"]
+green = ["tests/test_action_life.py::test_pending"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._check_disputes(db, record)"
+without = "pass"
+red = ["tests/test_action_life.py::test_retry_dispute[memory-True]"]
+green = ["tests/test_action_life.py::test_retry_dispute[memory-False]"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "check=lambda s: \"failed\" if s.check == \"failed\" else \"pending\""
+without = "check=\"pending\""
+red = ["tests/test_action_life.py::test_failed_check"]
+green = ["tests/test_action_life.py::test_dispute"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "not row or state.erased or row.requires"
+without = "not row or row.requires"
+red = ["tests/test_action_life.py::test_erased"]
+green = ["tests/test_action_life.py::test_pending"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = 'Row("proposed waiting", "start",'
+without = 'Row("proposed waiting started", "start",'
+red = ["tests/test_action_life.py::test_start_once"]
+green = ["tests/test_action_life.py::test_pending"]

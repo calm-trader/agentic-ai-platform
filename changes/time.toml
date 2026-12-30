@@ -1,0 +1,46 @@
+# IDs group one prefix by millisecond. Use sequence for order.
+# Principal still admits a naive untrusted claim so sign_in can refuse it. Never encode it.
+"never" = "A missing offset must never select local time, or a repeated hour reverse elapsed order."
+"harm" = "A worker could keep using an expired delegation."
+"strength" = 3
+"why_not_stronger" = "The value or filesystem state is known only when the caller supplies it."
+"attacked" = "Independent BASE reviewer. Enum containers, mutable callers, tags, time and reader edge cases fixed. No serious findings on recheck."
+"ways_in" = "does not apply: shared primitives have no action entry point"
+"later" = "does not apply: pure values hold no state between calls"
+"settings" = "does not apply: there is no deployment switch"
+
+[honest]
+"two offsets" = "tests/test_canonical.py::test_timezones_are_normalised_to_utc"
+"one real hour" = "tests/test_canonical.py::test_fold"
+
+[silence]
+"missing" = "tests/test_canonical.py::test_naive_datetimes_are_refused"
+"unknown" = "tests/test_canonical.py::test_no_offset"
+"part" = "tests/test_canonical.py::test_utc_range"
+
+[same]
+"which instant" = "causeway.canonical:utc"
+
+[outside]
+"real_form" = "tests/test_canonical.py::test_fold"
+"odd_text" = "does not apply: datetime has no text input"
+"large" = "tests/test_canonical.py::test_extreme_leeway"
+"fewer_rights" = "does not apply: no permission dependent read"
+"unsigned" = "does not apply: input conveys no authority"
+"who_pays" = "does not apply: no shared budget or state"
+
+[[guard]]
+"file" = "src/causeway/canonical.py"
+"line" = "or value.utcoffset() is None:"
+"without" = "or False:"
+"red" = ["tests/test_canonical.py::test_no_offset"]
+"green" = ["tests/test_canonical.py::test_timezones_are_normalised_to_utc"]
+
+[[guard]]
+"file" = "src/causeway/contracts/delegation.py"
+"line" = "utc(self.expires_at) <= utc(self.issued_at)"
+"without" = "self.expires_at <= self.issued_at"
+"red" = ["tests/test_canonical.py::test_fold"]
+"green" = ["tests/test_canonical.py::test_ordinary_delegation"]
+
+# Review: a tzinfo with a non-duration offset is not a usable time zone.

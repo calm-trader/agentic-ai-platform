@@ -9,7 +9,7 @@ fair trial? A *falsifier* asks about a specific failure, such as giving the old 
 training data. A *suite* groups those questions. A *board* combines the views of automated
 reviewers called supervisors.
 
-The application can stop here or attach the board's concern and confidence to
+The application can stop here or attach the board's advice to
 an action. Policy can then require review. The board cannot supply a human approval. A capability's [effect verifier](3-one-action.md)
 has a different job. It checks what happened after the handler ran.
 
@@ -20,7 +20,9 @@ produces a finding. A refutation requires **both** a probability of yes at least
 the author's threshold and confidence of at least 0.2. Confidence here is twice the
 distance from 0.5. An answer near a tie can cross a low threshold and still be undecided.
 Read the computed [confidence](../../src/causeway/contracts/judgment.py).
-Floating-point rounding puts the confidence for 0.6 just below 0.2.
+The suite and the supervisors convert decimal thresholds to the same floating-point
+numbers used for answers. For example, `Decimal("0.7")` and `0.7` give the same
+cutoff. Floating-point rounding puts the confidence for 0.6 just below 0.2.
 
 Try an even split on the [sparring partner's suite](../../apps/sparring_partner/falsifiers.py).
 The local fixture gives every question the same answer. Read the columns as probability
@@ -69,8 +71,8 @@ claim can contribute concern.
 
 Pass a `ReviewCase` and a nonempty list of supervisors to `run.deliberate`. Put the proposal
 in the case's `subject` field. Set its risk tier and supply any claims, sources and
-destination details the reviewers need. The case tier controls vetoes. It does
-not raise the [tier used to ask the judge](judgment.md#when-the-guard-asks).
+destination details the reviewers need. The case tier controls vetoes and sets the
+[tier used to ask the judge](judgment.md#when-the-guard-asks).
 The reviewers receive the same case and can use the same judge. Their errors can be related.
 
 | [Supervisor](../../src/causeway/verify/roles.py) | What it does |
@@ -80,7 +82,16 @@ The reviewers receive the same case and can use the same judge. Their errors can
 | `RiskSupervisor` | Compares the proposed tier with the case tier. A gap can raise concern. |
 | `DomainSupervisor` | Takes the highest probability across the team's failure questions. |
 | `PolicySupervisor` | Translates a supplied policy decision without calling a model. A denial gives a block. |
-| `FalsificationSupervisor` | Runs its suite afresh. Blocking refutations give a block, other refutations give concern. Otherwise its position is clear, even when confidence is low. |
+| `FalsificationSupervisor` | Runs its suite afresh. Blocking refutations give a block. Other refutations and inconclusive results give concern. A surviving claim gets a clear vote. |
+
+Give claims short, public keys such as `hours`. The grounding question refers to
+`claims.hours`. The text appears in the state, where the gateway can mask it using
+`labels={"claims.hours": frozenset({"personal"})}`. Put evidence in `sources`.
+The supervisor keeps the draft separate under `proposal`. If you call
+`groundedness_questions(claims)` directly, include the same `claims` mapping
+in the state you send to the judge. In local tests, a cue can still match the
+referenced claim. The offline judge sees only the version it received, which
+may be masked.
 
 ## Read the board outcome
 
@@ -94,8 +105,8 @@ the highest and lowest concerns.
 The board applies these rules in order.
 
 1. A block from a member gives `block` if the case tier reaches that member's `veto_from` tier.
-2. Otherwise, concern at or above the review threshold, confidence below its minimum,
-   or disagreement at or above its threshold gives `review`.
+2. Any remaining block or concern gives `review`. The same holds for concern at or above
+   the review threshold, confidence below its minimum, or disagreement at or above its threshold.
 3. Otherwise the result is `clear`.
 
 With `run.deliberate`, the review threshold, minimum confidence and disagreement
@@ -108,8 +119,8 @@ A member without a veto can still raise the floor. See the [board tests](../../t
 The [sparring workflow](../../apps/sparring_partner/workflow.py) checks only the
 proposal summary for hostile instructions. If it looks hostile, the workflow stops.
 Otherwise it retrieves standards and runs the suite on the summary, claims,
-experiment references and standards. It then requests a
-[case note](knowledge.md#choose-who-can-recall-a-note). Its [chosen board](../../apps/sparring_partner/supervisors.py)
+experiment references and standards. It carries the summary into the review case.
+Its [chosen board](../../apps/sparring_partner/supervisors.py)
 includes a supervisor that runs the same suite again. Budget for both calls. The first
 report and the board's findings can differ.
 
@@ -118,17 +129,17 @@ The app still requests an action to **open a review case**. Opening a case does 
 deploy the proposed change. After the case opens, an advisory rating goes straight
 to the report. Other ratings lead to a separate request to notify the owner.
 
-On a new submission, [`run.act`](../../src/causeway/sdk/run.py) passes `board.signals()`
-only when the app supplies `board`. The [policy engine](../../src/causeway/policy/engine.py)
-compares `board_concern` and `board_confidence` with its own limits. High concern or low
-confidence can add human approval. The outcome, disagreement and veto do not travel as
-policy signals. If disagreement alone should halt work, put that branch in the application.
+If you pass `board` to [`run.act`](../../src/causeway/sdk/run.py), the run sends
+`board.advice()` to the guard. The [policy engine](../../src/causeway/policy/engine.py)
+requires human approval for a review or a block. High concern or low confidence
+can also add human approval. If a block should stop the action entirely, check
+the outcome in your application before requesting the action.
 
 ## Check what was recorded
 
 Look for `judgment.falsification` with suite, verdict and refutation count, and
 `judgment.board_deliberated` with outcome and member count. Protected details include
-refuted ids for the former and rationale, member positions and finding codes for the latter.
+refuted ids for the former and the reasons, member positions and finding codes for the latter.
 A board event proves neither a vote nor delivery. Follow the [action record](evidence.md).
 
 [Write a falsifier](../guides/write-falsifiers.md) · [Check model use](model-budget.md) ·

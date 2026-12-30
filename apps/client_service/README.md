@@ -15,6 +15,7 @@ flowchart LR
 
 | Capability | Tier | What must hold |
 |---|---|---|
+| `dispute.read` | R1 | Dispute staff read the bank record for the customer’s transaction. |
 | `dispute.open` | R3 | The transaction is the customer's. The account type picks Regulation E or Z, not the agent. |
 | `dispute.provisional_credit` | R3 | An open Regulation E dispute, a dispute manager, 500 at most, one for each dispute, 1,000 for each customer in 30 days. |
 | `payee.set_up` | R3 | The customer signed a request with these exact details, and a second person agrees. |
@@ -40,17 +41,25 @@ The waiver covers no payments.
 The design intake skill found that version 1 took the customer's statement as free text and nothing
 used it. It was taken out, and the bank's own dispute form holds the customer's words.
 
-The stories include a payment split into pieces, one person trying both halves of a wire, two approved wires racing for the last of a limit, and bank details changed after approval.
+The stories include a payment split into pieces, one person trying both halves of a wire, two approved wires racing for the last of a limit, and a payee filed again after approval, clearing its call-back.
 
 ## Read this before you copy it
 
-The sample keeps records in memory. A wire instruction is a ceiling per payment.
+A payee retry uses the original version, even after a new account is on file.
+The deal analyst sample reads the protected note. The adviser story uses published fields.
+
+The sample keeps records in memory. A restart needs the same bank object. In a real
+bank, check the request and post the result under the bank's own transaction lock.
+Keep both by key across restarts. A wire instruction is a ceiling per payment.
 It is not a single-use order. Use your payment system to track each real order,
 its remaining amount and its key across restarts.
 
 - FINRA's 2027 oversight report lists keeping agents away from payment and account modification systems as an effective practice. A broker-dealer should start by deleting the two payment capabilities.
 - A registered principal is a person with that registration. A model supervisor in this framework is a critic. It is neither a supervisor nor a principal, and it cannot vote.
 - The evidence chain shows that a record was changed. Alone it meets neither electronic record option of SEC Rule 17a-4(f).
+- Record the call-back with `bank.record_callback(payee_id, ref, version=checked_version)`.
+  Keep the version you checked during the call. If the payee has changed since then,
+  call again about the new details.
 - A hold or a missing call-back gives the same answer, so a refusal does not hint at a suspicious activity report. The exact reason is in restricted evidence. Control who reads it.
 - A bare three digit card code has no shape. It is found next to its name only. Keep card entry out of the chat.
 - Messages are counted by `piece_id`, which has to be on the register. The same text under two registered ids is not counted together. The principal who reads every message is the control for that.

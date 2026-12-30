@@ -1,0 +1,72 @@
+never = "Lint must never silently lose a folder, a closure's argument alias or a configured client."
+harm = "An app author could miss a log of protected arguments or a call outside the handler."
+strength = 4
+why_not_stronger = "Lint reads Python source without controlling execution or directory access."
+attacked = "Independent VERDICT reader. Found captured defaults and nonlocal names. Rechecked the fixes, shadowing, action ids and configured clients."
+ways_in = "does not apply: static analysis runs no action"
+same = "does not apply: source bindings use the existing project scope"
+
+[honest]
+"an action id alone in a log" = "tests/test_lint_source.py::test_log_action_id"
+"readable folder and empty client list" = "tests/test_lint_source.py::test_readable_client"
+
+[later]
+repeated = "tests/test_lint_source.py::test_lost_folder"
+restarted = "does not apply: each analysis reads the source afresh"
+stopped_half_way = "tests/test_lint_source.py::test_lost_folder"
+waits_for_a_person = "does not apply: no human gate during discovery"
+two_releases = "does not apply: each analysis covers one tree"
+disposed = "does not apply: lint keeps no app data"
+
+[silence]
+missing = "tests/test_lint_source.py::test_lost_folder"
+unknown = "tests/test_lint_source.py::test_false_client_map"
+part = "tests/test_lint_source.py::test_alias_in_log"
+
+[settings]
+left_out = "tests/test_lint_source.py::test_readable_client"
+cannot_work = "tests/test_lint_source.py::test_false_client_map"
+
+[outside]
+real_form = "tests/test_lint_source.py::test_alias_in_log"
+odd_text = "tests/test_lint_source.py::test_lost_folder"
+fewer_rights = "tests/test_lint_source.py::test_lost_folder"
+large = "does not apply: traversal and propagation have no new size limit"
+unsigned = "does not apply: no external statements used"
+who_pays = "tests/test_lint_source.py::test_readable_client"
+
+[[guard]]
+file = "src/causeway/lint/source.py"
+line = 'self._pass_on(inner, values, parts - local, todo)'
+without = "pass"
+red = ["tests/test_lint_source.py::test_alias_in_log"]
+green = ["tests/test_lint_source.py::test_log_action_id"]
+
+[[guard]]
+file = "src/causeway/lint/coverage.py"
+line = 'os.walk(root, onerror=unreadable)'
+without = 'os.walk(root)'
+red = ["tests/test_lint_source.py::test_lost_folder[ordinaire]"]
+green = ["tests/test_lint_source.py::test_readable_client"]
+
+[[guard]]
+file = "src/causeway/lint/coverage.py"
+line = 'os.walk(folder, onerror=unreadable)'
+without = 'os.walk(folder)'
+red = ["tests/test_lint_source.py::test_lost_folder[build]"]
+green = ["tests/test_lint_source.py::test_readable_client"]
+
+[[guard]]
+file = "src/causeway/lint/project.py"
+line = 'clients = {} if extra_outbound is None else dict(extra_outbound)'
+without = 'clients = dict(extra_outbound or {})'
+red = ["tests/test_lint_source.py::test_false_client_map"]
+green = ["tests/test_lint_source.py::test_readable_client"]
+
+# Review: a closure captures both free names and the defaults bound by its parent.
+[[guard]]
+file = "src/causeway/lint/source.py"
+line = 'if binding.kind == "expr" and binding.scope is function.scope:'
+without = "if False:"
+red = ["tests/test_lint_source.py::test_bound_log"]
+green = ["tests/test_lint_source.py::test_log_action_id"]

@@ -12,80 +12,19 @@ Two behaviours here are platform requirements rather than adapter details:
   returns a default, a zero or a "probably fine", because every caller in this
   platform treats an unavailable judgment as a reason to fail closed. A reply with
   a missing field, an extra answer or a number out of range counts as no answer.
-* Every call is recorded with its model id, so evidence can answer which model
-  version informed a decision months later.
+* The adapter requires the model that actually answered. The gateway records
+  calls made through it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 
-from ..contracts.judgment import (
-    Answer,
-    ChoiceAnswer,
-    JudgmentResult,
-    NoulAnswer,
-    Question,
-    ScoreAnswer,
-    State,
-    Usage,
-)
+from ..contracts.judgment import JudgmentResult, Question, State
 from ..errors import ConfigurationError, JudgmentUnavailable, NotSent
-from .validation import in_our_words, validate_answers
+from .validation import read_reply
 
 DEFAULT_MODEL = "jev"
-
-
-def _get(source: Any, key: str, default: Any = None) -> Any:
-    """Read ``key`` from an object or a mapping, whichever the SDK returned."""
-    if isinstance(source, Mapping):
-        return source.get(key, default)
-    return getattr(source, key, default)
-
-
-def _number(key: str, raw: Any, name: str) -> float:
-    """A required number. A missing confidence is a fault, not a confidence of zero."""
-    value = _get(raw, name)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise JudgmentUnavailable(f"question {key!r}: a number is missing or malformed")
-    return float(value)
-
-
-def _distribution(key: str, raw: Any) -> dict[str, float]:
-    value = _get(raw, "probabilities")
-    if not isinstance(value, Mapping):
-        raise JudgmentUnavailable(f"question {key!r}: the probabilities are missing")
-    return {str(option): _number(key, value, option) for option in value}
-
-
-def _count(raw: Any, name: str) -> int | None:
-    """What the provider counted, or ``None`` if it did not say. Never zero for that."""
-    value = _get(raw, name)
-    whole = isinstance(value, int) and not isinstance(value, bool)
-    return value if whole and value >= 0 else None
-
-
-def _parse_answer(key: str, raw: Any) -> Answer:
-    """Map one wire answer onto the platform's typed answer."""
-    kind = _get(raw, "type")
-    match kind:
-        case "noul":
-            return NoulAnswer(noul=_number(key, raw, "noul"))
-        case "choice":
-            return ChoiceAnswer(
-                choice=str(_get(raw, "choice")),
-                probabilities=_distribution(key, raw),
-                confidence=_number(key, raw, "confidence"),
-            )
-        case "score":
-            return ScoreAnswer(
-                score=_number(key, raw, "score"),
-                probabilities=_distribution(key, raw),
-                legend={},  # filled in from the question, not from what the judge says
-                confidence=_number(key, raw, "confidence"),
-            )
-    raise JudgmentUnavailable(f"question {key!r} returned an unrecognised answer type")
 
 
 class HostedSystemOne:
@@ -111,7 +50,7 @@ class HostedSystemOne:
 
     @property
     def model_id(self) -> str:
-        """The identifier recorded in evidence for every judgment."""
+        """The requested model. The reply names the served model."""
         return self._model
 
     def ask(self, state: State, questions: dict[str, Question]) -> JudgmentResult:
@@ -136,27 +75,4 @@ class HostedSystemOne:
             # so that it does not reach a log through ``__context__`` either.
             raise failure(f"hosted judge: call failed ({fault}): check the endpoint and retry")
 
-        raw_answers = _get(response, "answers")
-        if not raw_answers:
-            raise JudgmentUnavailable("system one returned no answers")
-        if isinstance(raw_answers, Mapping) and set(raw_answers) - set(questions):
-            raise JudgmentUnavailable("system one answered questions nobody asked")
-
-        answers: dict[str, Answer] = {}
-        for key in questions:
-            raw = _get(raw_answers, key)
-            if raw is None:
-                raise JudgmentUnavailable(f"system one did not answer question {key!r}")
-            answers[key] = _parse_answer(key, raw)
-
-        usage_raw = _get(response, "usage") or {}
-        result = JudgmentResult(
-            model=str(_get(response, "model", self._model)),
-            answers=answers,
-            usage=Usage(
-                input_tokens=_count(usage_raw, "input_tokens"),
-                output_tokens=_count(usage_raw, "output_tokens"),
-            ),
-        )
-        validate_answers(questions, result)
-        return in_our_words(questions, result)
+        return read_reply(response, questions)

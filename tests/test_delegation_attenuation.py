@@ -171,3 +171,32 @@ def test_the_verifier_names_what_is_wrong() -> None:
     for envelope, changes, error in cases:
         with pytest.raises(error):
             verify(envelope, **changes)
+
+
+def test_zero_grant() -> None:
+    with pytest.raises(ConfigurationError, match="positive"):
+        root(lifetime=timedelta(0))
+    with pytest.raises(ConfigurationError, match="positive"):
+        type(ISSUER)(SIGNER, purposes=ISSUER._purposes, default_lifetime=timedelta(0))
+    with pytest.raises(ConfigurationError, match="positive"):
+        ISSUER.attenuate(root(), now=NOW, lifetime=timedelta(0))
+
+
+def test_equal_scope() -> None:
+    parent = root(lifetime=timedelta(seconds=1))
+    child = ISSUER.attenuate(parent, now=NOW).body
+    assert child.capabilities == parent.body.capabilities
+    assert child.expires_at == parent.body.expires_at == NOW + timedelta(seconds=1)
+    assert "root and narrowed" not in (type(ISSUER).__doc__ or "")
+    assert "same or narrower" in (ISSUER.attenuate.__doc__ or "")
+
+
+def test_elapsed_grant() -> None:
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    local = datetime(2026, 11, 1, 1, 55, tzinfo=ZoneInfo("America/Los_Angeles"))
+    parent = root(now=local)
+    child = ISSUER.attenuate(parent, now=local, lifetime=timedelta(minutes=6))
+    assert parent.body.expires_at - local.astimezone(UTC) == timedelta(minutes=10)
+    assert child.body.expires_at - local.astimezone(UTC) == timedelta(minutes=6)

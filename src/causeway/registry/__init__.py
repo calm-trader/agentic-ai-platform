@@ -3,6 +3,7 @@
 from .capability import (
     INSIDE,
     OPEN,
+    RETURN_OF,
     ArgumentBindings,
     ArgumentSpec,
     ArgumentType,
@@ -18,6 +19,7 @@ from .models import ModelCard, ModelCatalog, ModelKind, ModelRefused, ModelStatu
 __all__ = [
     "INSIDE",
     "OPEN",
+    "RETURN_OF",
     "ArgumentBindings",
     "ArgumentSpec",
     "ArgumentType",

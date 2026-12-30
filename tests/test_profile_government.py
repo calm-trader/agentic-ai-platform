@@ -470,3 +470,25 @@ def test_appeal_hint() -> None:
                      if e.event_type == events.POLICY_DENIED)
         detail = platform.store.protected(event.protected_ref, reader=caseworker(), reason="Read")
         assert "no_match_used" in reason and detail["detail"] in reason
+
+
+def test_security_logs_cover_thirty_months() -> None:
+    from calendar import monthrange
+    from datetime import timedelta
+
+    # Every start date in one full Gregorian cycle. Clip to the last day of the month.
+    def elapsed(start: date) -> timedelta:
+        year, month = divmod(start.month - 1 + 30, 12)
+        end_year = start.year + year
+        day = min(start.day, monthrange(end_year, month + 1)[1])
+        return date(end_year, month + 1, day) - start
+
+    first = date(2000, 1, 1)
+    cycle = (date(2400, 1, 1) - first).days
+    longest = max(elapsed(first + timedelta(days=n)) for n in range(cycle))
+    assert longest == date(2025, 9, 1) - date(2023, 3, 1)
+    assert elapsed(date(2021, 8, 31)) == date(2024, 2, 29) - date(2021, 8, 31)
+    schedule = load_profile("government").retention_days
+    assert schedule["security_event_log"] == longest.days
+    assert schedule["transitory"] == 180
+    assert schedule["access_record_special"] is None

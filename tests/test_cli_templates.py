@@ -83,7 +83,10 @@ def test_starter_scope_and_effects(profile: str, tmp_path: Path) -> None:
     read, effect = spec.capabilities
     (statement,) = spec.statements
     assert session.capabilities == {read.id, effect.id, f"say.{statement.id}"}
-    assert session.subject and all(s.subject == session.subject for s in spec.samples)
+    assert session.subject
+    people = {session.subject, "CUS-1002"} if profile == "general" else {session.subject}
+    for cap in (read, effect):
+        assert {s.subject for s in spec.samples if s.capability == cap.id} == people
     assert spec.tenants == {session.principal.tenant}
     assert read.touches == {Touches.NOTHING}
     assert all(o.said for cap in spec.capabilities for o in cap.outputs)

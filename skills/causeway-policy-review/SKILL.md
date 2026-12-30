@@ -50,14 +50,10 @@ rules still count. Check the recipient's choice of channel. For `say.quote` chec
 public source and review date. After `holds_address=True`, test the 72-hour review for money
 and labelled messages, even under a waiver. The person who changed it cannot approve.
 
-A lasting note needs a pack that owns `memory`, permission for `memory.keep` and a fact
-about the owner or a person. Check `memory.forget` separately. Owning the domain registers
-both operations and grants neither.
-
 ## The table of cases
 
-`policy_cases.json` is a list. Every capability needs one case that is permitted and one that is
-refused. Give the exact `reason` for a refusal, or a case can pass because of a typo.
+`policy_cases.json` is a list. For a prohibited capability, use an ordinary request refused for
+`prohibited_autonomy`. For other capabilities, give one permitted and one refused case. Give the exact `reason` for a refusal, or a case can pass because of a typo.
 
     {"name": "no consent, no release", "capability": "record.release",
      "arguments": {"case_id": "C-1", "partner": "north"}, "purpose": "claims_handling",
@@ -71,7 +67,7 @@ Policy can also trim an answer instead of refusing it, and then the effect is st
 read, add `"fields": [...]` with exactly what this person gets back; `[]` means nothing. Add a
 case for every widening, so the next reader sees what was meant.
 
-Exercise both outcomes for fixed words and lasting notes. Simulation cannot create a
+Exercise both outcomes for fixed words. Simulation cannot create a
 verified receipt. For a statement about an action, put a missing action in the table
 (`no_such_action`) and test the permitted case in the app with an actual receipt.
 Check waiting and wrong-subject actions there too. Never treat a simulated denial as
@@ -90,9 +86,9 @@ The policy owner accepts a widening. They write `accepted_widenings.json`, passe
 for them.
 
     {"from": "<digest of the live pack>", "to": "<digest of the new pack>",
-     "accepted_by": "Director of Claims", "widenings": [{"path": "rules[...]", "reason": "..."}]}
-
+     "accepted_by": "Director of Claims", "widenings": [{"path": "rules[...]", "reason": "The register updates daily."}]}
 If the digests are wrong, the check prints the right ones.
+Give a name and a reason. A placeholder such as “To be determined” leaves the change unaccepted.
 
 ## Report
 

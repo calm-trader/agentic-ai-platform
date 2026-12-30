@@ -11,49 +11,53 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from causeway.errors import ValidationFailed
+from causeway.errors import ContractViolation, ValidationFailed
 from causeway.protect.detect import Detector, detect
-from causeway.runtime.workflow import RunState, Step, StepOutcome, Workflow, WorkflowRunner
+from causeway.runtime.workflow import Case, RunState, Step, StepOutcome, Workflow, WorkflowRunner
 
-from .capabilities import CREDIT, DISPUTE, MESSAGE
-from .facts import REG_E
+from .capabilities import CREDIT, DISPUTE, MESSAGE, READ_DISPUTE
+from .facts import REG_E, message_text
 
 if TYPE_CHECKING:
     from causeway.sdk.run import AgentRun
 
 
+def _ids(state: Mapping[str, Any]) -> dict[str, Any]:
+    return {name: state[name] for name in ("customer_id", "transaction_id")}
+
+
 def _open(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
-    receipt = run.act(
-        DISPUTE,
-        {
-            "customer_id": state["customer_id"],
-            "transaction_id": state["transaction_id"],
-            "reason": state["reason"],
-        },
-        key=f"{run.run_id}:open",
-    )
-    found = receipt.output
+    ids = _ids(state)
+    run.act(DISPUTE, {**ids, "reason": state["reason"]}, part="open")
+    found = run.act(READ_DISPUTE, ids).output
     # Provisional credit belongs to Regulation E. A credit card dispute goes on without it.
     step = "credit" if found["regime"] == REG_E else "tell"
-    return StepOutcome.go(step, **{name: found[name] for name in found}, credit_id=None)
+    return StepOutcome.go(step, **found)
+
+
+def _posting(run: AgentRun, state: Mapping[str, Any], field: str) -> str:
+    ref = run.act(READ_DISPUTE, _ids(state)).output.get(field)
+    if not isinstance(ref, str) or not ref:
+        raise ContractViolation("dispute: posting missing: check the record with the bank")
+    return ref
 
 
 def _credit(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
-    receipt = run.act(
+    run.act(
         CREDIT,
         {
             "customer_id": state["customer_id"],
             "dispute_id": state["dispute_id"],
             "amount": state["amount"],
         },
-        key=f"{run.run_id}:credit",
+        part="credit",
         note=f"Credit is due by {state['first_deadline']} if the investigation is still open.",
     )
-    return StepOutcome.go("tell", credit_id=receipt.output["credit_id"])
+    return StepOutcome.go("tell", credit_id=_posting(run, state, "credit_id"))
 
 
 def _tell(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
-    receipt = run.act(
+    run.act(
         MESSAGE,
         {
             "customer_id": state["customer_id"],
@@ -61,21 +65,9 @@ def _tell(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
             "channel": "secure_inbox",
             "body": message_text(state),
         },
-        key=f"{run.run_id}:tell",
+        part="tell",
     )
-    return StepOutcome.go("done", message_id=receipt.output["message_id"])
-
-
-def message_text(state: Mapping[str, Any]) -> str:
-    """The message, from fixed text and values the bank's records returned."""
-    lines = [f"We have opened dispute {state['dispute_id']}."]
-    if state["credit_id"]:
-        lines.append(
-            "We have credited the disputed amount to your account while we look into it. "
-            "You can use it in the meantime."
-        )
-    lines.append(f"We will finish by {state['final_deadline']} and write to you with the result.")
-    return " ".join(lines)
+    return StepOutcome.go("done", message_id=_posting(run, state, "message_id"))
 
 
 def _done(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
@@ -83,6 +75,7 @@ def _done(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
 
 
 DISPUTE_JOURNEY = Workflow(
+    case=Case("dispute", "transaction_id", "txn-####"),
     id="dispute-journey",
     version="2",
     start="open",
@@ -93,21 +86,21 @@ DISPUTE_JOURNEY = Workflow(
             _open,
             "Record the notice of error",
             edges=frozenset({"credit", "tell"}),
-            capabilities=frozenset({DISPUTE}),
+            capabilities=frozenset({DISPUTE, READ_DISPUTE}),
         ),
         Step(
             "credit",
             _credit,
             "Propose provisional credit. Waits for a dispute manager",
             edges=frozenset({"tell"}),
-            capabilities=frozenset({CREDIT}),
+            capabilities=frozenset({CREDIT, READ_DISPUTE}),
         ),
         Step(
             "tell",
             _tell,
             "Propose the message. Waits for a registered principal",
             edges=frozenset({"done"}),
-            capabilities=frozenset({MESSAGE}),
+            capabilities=frozenset({MESSAGE, READ_DISPUTE}),
         ),
         Step("done", _done, "End", terminal=True),
     ),

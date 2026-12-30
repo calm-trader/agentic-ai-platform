@@ -24,6 +24,7 @@ from causeway.errors import (
     CausewayError,
     ConfigurationError,
     ContractViolation,
+    JudgmentUnavailable,
     LimitReached,
     NotExecuted,
     OutcomeUnknown,
@@ -37,11 +38,12 @@ from causeway.evidence.replay import reconstruct
 from causeway.gateway.model_gateway import ModelReply, ModelUnavailable, RunContext
 from causeway.judgment import default_judge
 from causeway.judgment.systemone import HostedSystemOne
-from causeway.knowledge.memory import MemoryScope
 from causeway.profiles import load_profile
-from causeway.registry.models import ModelCard, ModelCatalog, ModelRefused, Validation
+from causeway.registry import CapabilityResult
+from causeway.registry.models import ModelCard, ModelCatalog, ModelKind, ModelRefused, Validation
 from causeway.runtime.budgets import RunBudget
 from causeway.runtime.workflow import (
+    Case,
     Step,
     StepOutcome,
     Workflow,
@@ -82,7 +84,8 @@ def library(
     """The tool library with an ordinary model next to the judge."""
     spec = Desk(MemoryStore()).platform.spec
     writer = ModelCard(
-        "writer", "1", "test", max_call_tokens=most, **card,
+        "writer", "1", "test", max_call_tokens=most, residency="eu", **card,
+        kind=ModelKind.SYSTEM_TWO,
         serves=frozenset({"writer"}), validation=REPORT,
     )
     return Platform.build(
@@ -185,7 +188,7 @@ def test_the_judge_the_guard_and_a_subagent_draw_on_one_budget() -> None:
     run = begin(platform, capabilities=frozenset({"lend_tool"}))
     run.complete("writer", client, SAY)
     assert run.model_use.calls == 1
-    run.ask("state", QUESTION)
+    run.ask("state", QUESTION, risk_tier=RiskTier.R1_INTERNAL_READ)
     assert run.model_use.calls == 2
     helper = run.spawn(capabilities=frozenset({"lend_tool"}))
     helper.complete("writer", client, SAY)
@@ -280,7 +283,7 @@ def test_an_ended_run_asks_no_model() -> None:
     """Also not through a judge that somebody still holds."""
     platform, client = library(), Writer(1, 1)
     run = begin(platform)
-    judge = run.judge()
+    judge = run.judge(risk_tier=RiskTier.R1_INTERNAL_READ)
     run.end()
     with pytest.raises(CausewayError):
         run.complete("writer", client, SAY)
@@ -323,9 +326,15 @@ def test_a_profile_sets_what_a_run_may_use_at_most() -> None:
 def test_usage_that_nobody_measured_is_null_and_costs_the_most(usage: tuple[Any, ...]) -> None:
     platform = library(most=700)
     run = begin(platform)
-    run.complete("writer", Writer(*usage), SAY)
-    (said,) = of(platform, events.MODEL_ANSWERED)
-    assert None in (said["input_tokens"], said["output_tokens"])
+    if usage and None not in usage:
+        with pytest.raises(ModelUnavailable):
+            run.complete("writer", Writer(*usage), SAY)
+        (said,) = of(platform, events.MODEL_REFUSED)
+        assert not of(platform, events.MODEL_ANSWERED)
+    else:
+        run.complete("writer", Writer(*usage), SAY)
+        (said,) = of(platform, events.MODEL_ANSWERED)
+        assert None in (said["input_tokens"], said["output_tokens"])
     assert said["charged_tokens"] == run.model_use.tokens == 700
     assert run.model_use.unmeasured_calls == 1
 
@@ -373,12 +382,15 @@ def test_a_hosted_judge_that_does_not_count_says_unknown() -> None:
             self.usage = usage
 
         def system_one(self, **_: Any) -> Any:
-            return {"answers": {"q": {"type": "noul", "noul": 0.2}}, "usage": self.usage}
+            return {"model": "m", "answers": {"q": {"type": "noul", "noul": 0.2}},
+                    "usage": self.usage}
 
     def used(usage: Any) -> Usage:
         return HostedSystemOne(client=Client(usage)).ask("x", QUESTION).usage
 
-    assert used(None) == used({}) == used({"input_tokens": -3}) == Usage(None, None)
+    assert used(None) == used({}) == Usage(None, None)
+    with pytest.raises(JudgmentUnavailable):
+        used({"input_tokens": -3})
     assert used({"input_tokens": 12, "output_tokens": 0}) == Usage(12, 0)
     assert Usage() == Usage(None, None)
     reply = ModelReply("x", served_by="writer")
@@ -417,26 +429,23 @@ def _live_a_full_life(tmp_path: Path) -> None:
     from causeway.knowledge import Chunk
     from causeway.policy import NoPerson
     from guard_kit import NOTICE, NOW, fields_only
-    from test_guard_items import ASK, Loans
+    from test_guard_transitions import late_check
+
+    late_check(Desk(MemoryStore()))
 
     waiver = NoPerson("W-1", "send_notice", "Desk lead", "Staff approved this letter", NOW.date())
-    loans = Loans()
-    batch = Desk(
-        MemoryStore(), loans, waivers=(waiver,), change=fields_only("lend_tool", loans.batch)
-    )
-    batch.run().act("send_notice", NOTICE, key="notice")
-    loans.after = lambda: batch.platform.set_switch("all", off=True, by="ops", reason="freeze")
-    assert batch.run().act("lend_tool", ASK, key="batch").items_done == 1
-    batch.platform.set_switch("all", off=False, by="ops", reason="resume")
-    loans.after = lambda: (_ for _ in ()).throw(TimeoutError())
-    with pytest.raises(OutcomeUnknown) as missing:
-        batch.run().act("lend_tool", ASK, key="next")
-    batch.platform.approvals.settle(action_id=missing.value.action_id, person=LEAD, happened=True,
-                                    reason="I checked the loan records", now=batch.now)
+    Desk(MemoryStore(), waivers=(waiver,)).run().act("send_notice", NOTICE, key="notice")
+    desk = Desk(MemoryStore(), change=fields_only("read_member", lambda cap: replace(
+        cap, handler=lambda i, g: (_ for _ in ()).throw(TimeoutError()),
+        reconciler=lambda i, k: CapabilityResult({"tools_out": 2}, subject=i.subject,
+                                               tenant=CLERK.tenant))))
+    with pytest.raises(OutcomeUnknown) as slow:
+        desk.run().act("read_member", READ)
+    desk.guard.reconcile(slow.value.action_id)
     desk = Desk(MemoryStore())
 
     def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
-        run.act("refund_deposit", REFUND, key="k")
+        run.act("refund_deposit", REFUND, part="k")
         return StepOutcome.finish()
 
     def breaks(run: Any, state: Mapping[str, Any]) -> StepOutcome:
@@ -444,23 +453,25 @@ def _live_a_full_life(tmp_path: Path) -> None:
 
     def one(step: Any) -> WorkflowRunner:
         steps = (Step("s", step, capabilities=frozenset({"refund_deposit"}), terminal=True),)
-        return WorkflowRunner(Workflow("w", "1", "s", steps))
+        return WorkflowRunner(Workflow("w", "1", "s", steps, case=Case("desk", "case", "@")))
 
     run = desk.run()
-    waiting = one(serve).start(run)
+    waiting = one(serve).start(run, initial={"case": "A"})
     assert waiting.pending_approval_id is not None
     desk.queue()
     desk.vote(waiting.pending_approval_id)
+    desk.platform.custody(reader=AUDITOR, run_id=run.run_id)
     desk.platform.approvals.tally(waiting.pending_approval_id, reader=AUDITOR, now=desk.now)
     one(serve).resume(run)
-    one(breaks).start(desk.run())
+    one(serve).start(desk.run(), initial={"case": "A"})
+    one(breaks).start(desk.run(), initial={"case": "A"})
 
     run = desk.run()
     run.spawn(capabilities=frozenset({"read_member"}))
     with pytest.raises(PolicyDenied), run.limited_to(frozenset()):
         run.act("read_member", READ)
     suite = FalsificationSuite("s", "One way", (Falsifier("f", "It is fine", "Is it so?"),))
-    run.falsify(suite, "state")
+    run.falsify(suite, "state", risk_tier=RiskTier.R1_INTERNAL_READ)
     case = ReviewCase.build(subject={"x": 1}, risk_tier=RiskTier.R3_CUSTOMER_IMPACT)
     run.deliberate(case, [Clear()])
     from test_model_fallback import Providers
@@ -468,18 +479,18 @@ def _live_a_full_life(tmp_path: Path) -> None:
     page = Chunk("a", "Ladders", "guide", "1", "desk", DataClass.PUBLIC, NOW, tenant=LEAD.tenant)
     desk.platform.retrieval.ingest(page)
     run.retrieve("ladders")
+    run.remember("note", "Bring the ladder back")
+    run.recall("note")
+    with pytest.raises(ConfigurationError, match=r"use MemoryScope\.TASK without case_id"):
+        run.recall("note", case_id="old-case")
+    with pytest.raises(PolicyDenied):
+        run.remember("note", "Bearer abc.def-123")
     desk.platform.retrieval.withdraw(
         page.citation(), person=replace(LEAD, roles=frozenset({"platform-approver"})),
         reason="The instructions have changed",
     )
-    run.remember("note", "Bring the ladder back")
-    run.recall("note")
-    for refused in (
-        lambda: run.remember("n", "x", scope=MemoryScope.ENTERPRISE),
-        lambda: run.recall("n", scope=MemoryScope.CASE, case_id="not-mine"),
-    ):
-        with pytest.raises(PolicyDenied):
-            refused()
+    with pytest.raises(PolicyDenied):
+        run.recall("note")
     desk.library.after = lambda: (_ for _ in ()).throw(TimeoutError())
     with pytest.raises(OutcomeUnknown) as lost:
         run.act("lend_tool", LEND, key="lost")
@@ -513,7 +524,15 @@ def test_every_field_an_event_may_have_is_written_by_some_code(
     written: set[tuple[str, str]], tmp_path: Path
 ) -> None:
     """32 fields could stand in the record and never did, among them latency and cost."""
+    from contextlib import nullcontext
+
     _live_a_full_life(tmp_path)
+    for error in (None, TimeoutError()):
+        with library() as platform:
+            run, client = begin(platform), Writer(2, 1, error=error)
+            client.before = run.end
+            with pytest.raises(ModelRefused) if error else nullcontext():
+                run.complete("writer", client, SAY)
     run_conformance(build_clinic())
     allowed = {(kind, name) for kind, names in events.OPEN_FIELDS.items() for name in names}
     assert allowed == written
@@ -523,13 +542,14 @@ def test_the_events_of_a_run_say_what_ran_and_what_it_used() -> None:
     desk = Desk(MemoryStore())
 
     def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
-        run.ask("state", QUESTION)
-        run.act("lend_tool", LEND, key="k")
+        run.ask("state", QUESTION, risk_tier=RiskTier.R1_INTERNAL_READ)
+        run.act("lend_tool", LEND, part="k")
         return StepOutcome.finish()
 
     steps = (Step("s", serve, capabilities=frozenset({"lend_tool"}), terminal=True),)
     run = desk.run()
-    WorkflowRunner(Workflow("w", "7", "s", steps)).start(run)
+    flow = Workflow("w", "7", "s", steps, case=Case("desk", "case", "@"))
+    WorkflowRunner(flow).start(run, initial={"case": "A"})
     (start,), (end,) = desk.events(events.RUN_STARTED), desk.events(events.RUN_FINISHED)
     versions = {
         "workflow": "w",
@@ -563,9 +583,12 @@ def test_an_application_cannot_record_a_platform_event(desk: Desk, kind: str) ->
     before = desk.store.head()
     with pytest.raises(ContractViolation):
         run.record(kind, protected={"x": 1})
-    assert desk.store.head() == before
+    # Entering and leaving active time may record budget rows, never an app event.
+    for tick in desk.store.events(after=before.sequence):
+        assert tick.event_type == events.CHECKPOINT and tick.run_rows
+        assert not tick.payload and not tick.protected_ref and tick.run_id == events.PLATFORM
     run.record("app.note", protected={"x": 1})
-    assert desk.store.events()[-1].event_type == "app.note"
+    assert desk.store.events(run_id=run.run_id)[-1].event_type == "app.note"
 
 
 @pytest.mark.parametrize(
@@ -577,7 +600,6 @@ def test_an_application_cannot_record_a_platform_event(desk: Desk, kind: str) ->
         "begin_action",
         "save_review",
         "add_vote",
-        "save_run",
         "swap_run",
         "use_default_retention",
     ],
@@ -638,6 +660,7 @@ def in_production(
 ) -> Platform:
     terms = {
         "id": "judge",
+        "kind": ModelKind.SYSTEM_ONE,
         "version": "1",
         "provider": "test",
         "validation": REPORT,
@@ -664,7 +687,8 @@ def in_production(
             return replace(CLERK, authenticated_at=now)
 
     return Platform.build(
-        spec, environment="production", sign_in=Login(), release=proof_for(spec), **options
+        spec, environment="production", sign_in=Login(), release=proof_for(spec),
+        can_read_packet=lambda reader, queue, tenant: reader.tenant == tenant, **options
     )
 
 
@@ -732,7 +756,8 @@ def test_an_app_without_a_version_cannot_be_written() -> None:
 )
 def test_a_start_records_every_term_of_every_model(change: dict[str, Any]) -> None:
     card = ModelCard(
-        "writer", "1", "test", validation=REPORT, serves=frozenset({"writer"}), max_call_tokens=1000
+        "writer", "1", "test", validation=REPORT, serves=frozenset({"writer"}),
+        kind=ModelKind.SYSTEM_TWO, max_call_tokens=1000,
     )
 
     def started(card: ModelCard) -> Mapping[str, Any]:
@@ -770,7 +795,7 @@ def test_a_run_begun_twice_counts_once() -> None:
 def test_a_judge_call_reserves_against_the_day() -> None:
     platform = library(daily=Daily(model_tokens=1))
     with pytest.raises(LimitReached, match=r"daily.model_tokens") as refused:
-        begin(platform).ask("x", QUESTION)
+        begin(platform).ask("x", QUESTION, risk_tier=RiskTier.R1_INTERNAL_READ)
     assert refused.value.reason_code == "daily_tokens"
     assert not of(platform, events.MODEL_CALLED)
 
@@ -894,12 +919,12 @@ def test_a_refused_retry_keeps_the_reservation() -> None:
     platform.models._judge = HostedSystemOne(client=Retry())
     run = begin(platform)
     with pytest.raises(JudgmentUnavailable) as error:
-        run.ask("x", QUESTION)
+        run.ask("x", QUESTION, risk_tier=RiskTier.R1_INTERNAL_READ)
     assert "private" not in str(error.value)
     assert run.model_use.unmeasured_calls == 1
     assert of(platform, events.MODEL_REFUSED)[0]["charged_tokens"] == run.model_use.tokens > 0
     with pytest.raises(LimitReached):
-        begin(platform).ask("x", QUESTION)
+        begin(platform).ask("x", QUESTION, risk_tier=RiskTier.R1_INTERNAL_READ)
 
 
 def test_hosted_judge_refusal_returns_tokens() -> None:
@@ -913,7 +938,7 @@ def test_hosted_judge_refusal_returns_tokens() -> None:
     platform.models._judge = HostedSystemOne(client=Down())
     run = begin(platform)
     with pytest.raises(JudgmentUnavailable) as error:
-        run.ask("x", QUESTION)
+        run.ask("x", QUESTION, risk_tier=RiskTier.R1_INTERNAL_READ)
     assert "private" not in str(error.value)
     assert run.model_use.tokens == run.model_use.unmeasured_calls == 0
 
@@ -1014,7 +1039,7 @@ def test_the_runner_keeps_the_clock(desk: Desk, seconds: list[int]) -> None:
 
     def step(run: Any, data: Any) -> StepOutcome:
         seconds[0] += 1
-        run.act("lend_tool", LEND, key="lend")
+        run.act("lend_tool", LEND, part="lend")
         seconds[0] += 2
         return StepOutcome.finish()
 
@@ -1024,8 +1049,8 @@ def test_the_runner_keeps_the_clock(desk: Desk, seconds: list[int]) -> None:
     desk.library.after = work
     flow = Workflow("loans", "1", "ask", (
         Step("ask", step, terminal=True, capabilities=frozenset({"lend_tool"})),
-    ))
-    state = WorkflowRunner(flow).start(run)
+    ), case=Case("desk", "case", "@"))
+    state = WorkflowRunner(flow).start(run, initial={"case": "A"})
     assert state.status.value == "completed"
     assert state.budget["active_seconds"] == 6
 
@@ -1039,7 +1064,7 @@ def test_two_servers_finish_a_late_approval(desk: Desk, seconds: list[int]) -> N
     seconds[0] += 660
     desk.wait(minutes=11)
     second = Client(Desk(desk.store, desk.library, now=desk.now))
-    desk.vote(desk.queue()[0].approval_id)
+    desk.vote(desk.queue()[0].approval_id, signed_in=desk.now)
     done = second.call("refund_deposit", REFUND)
     assert done["status"] == "done" and done["action_id"] == waiting["action_id"]
     assert first.call("refund_deposit", REFUND)["code"] == "duplicate"

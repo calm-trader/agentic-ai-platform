@@ -295,3 +295,19 @@ def test_visible_variants() -> None:
 
     for text in ("👩‍👩‍👧‍👧", "葛\U000e0100城", "ᠠ\u180b", "❤️‍🔥", "👩🏽‍💻", "a\tb\nc"):
         assert format_problem(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Open Mon.Tue/Wed only.", "Use the side door (Dr. Moss/Dr. Vale).",
+    "Open Fri.Sat/Sun.", "Call 312-555-0142 or desk@example.org.",
+])
+def test_dotted_prose(text: str) -> None:
+    assert all(hit.detector is not Detector.LINK for hit in detect(text))
+    for link in ("https://mon.tue/wed", "dr.moss/login", "dr.moss/dr.vale?q=1"):
+        assert any(hit.detector is Detector.LINK for hit in detect(link))
+
+
+def test_dotted_hosts() -> None:
+    for link in ("Use the side door (Dr.Moss/Dr.Vale).",
+                 "dr.com/dr.net", "dr.org/dr.example", "mon.tue/wed", "Dr.com/dr.net"):
+        assert any(hit.detector is Detector.LINK for hit in detect(link))

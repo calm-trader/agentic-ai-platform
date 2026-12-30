@@ -1,0 +1,80 @@
+never = "A retry needs the signed scope of its caller and an expired session cannot start a waiting request."
+harm = "A helper could spend another approval."
+strength = 3
+why_not_stronger = "The caller, configured host and committed state meet at run time."
+attacked = "Independent source review and reread. The caller could lose roles or outlive the sign-in. See test_reduced_role, test_reduced_after_settlement and test_session_cutoff."
+
+[honest]
+"late read" = "tests/test_adapters_mcp.py::test_late_read"
+
+[ways_in]
+act = "tests/test_core2.py::test_signed_resume"
+workflow = "tests/test_core_start.py::test_small_helper"
+adapters = "tests/test_adapters_mcp.py::test_late_payment"
+other_run = "tests/test_core2.py::test_no_budget_for_expired_session"
+undo = "does not apply: reversal is a separate proposal through the same guard"
+person = "tests/test_platform_start.py::test_queue_reader"
+
+[later]
+repeated = "tests/test_core2.py::test_reduced_after_settlement"
+restarted = "tests/test_core2.py::test_expired_restart"
+stopped_half_way = "tests/test_adapters_mcp.py::test_late_token"
+waits_for_a_person = "tests/test_adapters_mcp.py::test_late_payment"
+two_releases = "tests/test_core_start.py::test_two_apps"
+disposed = "tests/test_repeats.py::test_disposal_takes_the_agents_words_too"
+
+[silence]
+missing = "tests/test_core2.py::test_signed_resume"
+unknown = "tests/test_adapters_tools.py::test_lost_store"
+part = "tests/test_adapters_mcp.py::test_late_read"
+
+[same]
+"where is the shared decision made" = "causeway.gateway.transaction_guard:TransactionGuard.resume"
+
+[settings]
+left_out = "tests/test_platform_start.py::test_queue_boundary"
+cannot_work = "tests/test_adapters_mcp.py::test_bad_session"
+
+[outside]
+real_form = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+odd_text = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+fewer_rights = "tests/test_core2.py::test_reduced_role"
+large = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+unsigned = "tests/test_core2.py::test_signed_resume"
+who_pays = "tests/test_core2.py::test_session_cutoff"
+
+[[guard]]
+file = "src/causeway/adapters/session.py"
+line = "until=self._ends,"
+without = "until=None,"
+red = ["tests/test_core2.py::test_session_cutoff"]
+green = ["tests/test_core2.py::test_expired_restart"]
+
+# A queue needs the site's reader rule even for two readers in one tenant.
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "if can_read_packet is None:"
+without = "if False:"
+red = ["tests/test_platform_start.py::test_queue_boundary"]
+green = ["tests/test_platform_start.py::test_a_site_can_supply_its_own_mint"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "prove=people.check, can_read_packet=can_read_packet,"
+without = "prove=people.check,"
+red = ["tests/test_platform_start.py::test_queue_reader"]
+green = ["tests/test_platform_start.py::test_queue_boundary"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "who.roles != original.roles"
+without = "False"
+red = ["tests/test_core2.py::test_reduced_after_settlement"]
+green = ["tests/test_core2.py::test_board"]
+
+[[guard]]
+file = "src/causeway/adapters/session.py"
+line = "if now >= self._ends:"
+without = "if False:"
+red = ["tests/test_core2.py::test_session_cutoff"]
+green = ["tests/test_adapters_mcp.py::test_late_payment"]

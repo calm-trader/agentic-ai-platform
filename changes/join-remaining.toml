@@ -1,0 +1,135 @@
+never = "A missing decision or setting must not become consent. A file name must identify a single store."
+harm = "An empty reply can release a hold, lose a delivery or discard a reason for review."
+strength = 3
+why_not_stronger = "Only the store can see an earlier vote or the files already at this path."
+attacked = "Independent review found a directory alias missed by the idle check. The last look found no serious issue. Other processes remain a limit."
+# Require actual text, booleans and usable settings, and check the same file on every opening. Signed queues still read and verify all answers.
+
+[honest]
+"normal call" = "tests/test_join_remaining.py::test_ordinary"
+"empty preview" = "tests/test_guard_steps.py::test_empty_preview"
+"complete queue" = "tests/test_review_people.py::test_a_review_for_two_is_kept_until_it_is_answered"
+
+[ways_in]
+"act" = "tests/test_join_remaining.py::test_preview"
+"workflow" = "tests/test_join_remaining.py::test_outbox"
+"adapters" = "tests/test_join_remaining.py::test_switch"
+"other_run" = "tests/test_join_remaining.py::test_hold"
+"undo" = "tests/test_repeats.py::test_renamed_loan_and_return"
+"person" = "tests/test_join_remaining.py::test_answers"
+
+[later]
+"repeated" = "tests/test_join_remaining.py::test_answers"
+"restarted" = "tests/test_join_remaining.py::test_idle"
+"stopped_half_way" = "tests/test_backup.py::test_a_job_that_is_stopped_leaves_no_backup"
+"waits_for_a_person" = "tests/test_join_remaining.py::test_preview"
+"two_releases" = "tests/test_join_release.py::test_former_name"
+"disposed" = "tests/test_join_remaining.py::test_hold"
+
+[silence]
+"missing" = "tests/test_join_remaining.py::test_switch"
+"unknown" = "tests/test_join_remaining.py::test_provider"
+"part" = "tests/test_join_remaining.py::test_preview"
+
+[same]
+"whose approval" = "causeway.life.approval:answered"
+"which path" = "causeway.stores.sqlite:_identity"
+"which preview" = "causeway.gateway.transaction_guard:TransactionGuard._preview"
+
+[settings]
+"left_out" = "tests/test_join_remaining.py::test_settings"
+"cannot_work" = "tests/test_join_remaining.py::test_broker"
+
+[outside]
+"real_form" = "tests/test_join_remaining.py::test_outbox"
+"odd_text" = "tests/test_join_remaining.py::test_preview"
+"fewer_rights" = "tests/test_join_remaining.py::test_alias"
+"large" = "tests/test_join_account.py::test_large_search"
+"unsigned" = "tests/test_review_people.py::test_a_review_for_two_is_kept_until_it_is_answered"
+"who_pays" = "tests/test_join_remaining.py::test_answers"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "strict.boolean(off, \"switch.off\")"
+without = "pass"
+red = ["tests/test_join_remaining.py::test_switch"]
+green = ["tests/test_join_remaining.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "strict.boolean(active, \"hold.active\")"
+without = "pass"
+red = ["tests/test_join_remaining.py::test_hold"]
+green = ["tests/test_join_remaining.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/gateway/facts.py"
+line = "strict.sync(getattr(provider, \"fetch\", None), \"provider.fetch\")"
+without = "pass"
+red = ["tests/test_join_remaining.py::test_provider"]
+green = ["tests/test_join_remaining.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/gateway/credentials.py"
+line = "self._lifetime = duration(lifetime, \"grant.lifetime\", maximum=MAX_LIFETIME)"
+without = "self._lifetime = lifetime"
+red = ["tests/test_join_remaining.py::test_broker"]
+green = ["tests/test_join_remaining.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/sdk/speech.py"
+line = "if send is not None else CapabilityResult()"
+without = "if send else CapabilityResult()"
+red = ["tests/test_join_remaining.py::test_outbox"]
+green = ["tests/test_join_remaining.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "before = _identity(self._path)"
+without = "before = self._path.stat()"
+red = ["tests/test_join_remaining.py::test_alias"]
+green = ["tests/test_join_remaining.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = 'shown = strict.mapping(preview, "preview", strict.optional_text)'
+without = 'shown = dict(preview)'
+red = ["tests/test_join_remaining.py::test_preview"]
+green = ["tests/test_join_remaining.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/sdk/app.py"
+line = "if not isinstance(self.daily, Daily):"
+without = "if False:"
+red = ["tests/test_join_remaining.py::test_settings"]
+green = ["tests/test_join_remaining.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/sdk/app.py"
+line = "if self.agent_model is not None and (\n            not isinstance(self.agent_model, str) or not self.agent_model.strip()\n        ):"
+without = "if False:"
+red = ["tests/test_join_remaining.py::test_settings"]
+green = ["tests/test_join_remaining.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if include_answered or not questions.review(item)"
+without = "if True"
+red = ["tests/test_join_remaining.py::test_answers"]
+green = ["tests/test_join_remaining.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "WHERE json_extract(v.body, '$.fields.outcome.$enum[1]') = ?"
+without = "WHERE ? IS NOT NULL"
+red = ["tests/test_join_remaining.py::test_answers[memory-False]"]
+green = ["tests/test_join_remaining.py::test_answers[memory-True]"]
+
+# Count local backup peers by resolved path, including a parent directory alias.
+# An idle waiting process elsewhere cannot be seen until it joins the log.
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "and other.path.resolve() == self.path.resolve() for other in _waiting"
+without = "and other.path == self.path for other in _waiting"
+red = ["tests/test_join_remaining.py::test_idle[True]"]
+green = ["tests/test_join_remaining.py::test_idle[False]"]

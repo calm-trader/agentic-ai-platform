@@ -15,6 +15,7 @@ APPS = (
     "apps.patient_access.app",
     "apps.client_service.app",
     "apps.benefits_casework.app",
+    "apps.sparring_partner.app",
     "causeway.templates.general.app",
     "causeway.templates.healthcare.app",
     "causeway.templates.financial.app",
@@ -34,7 +35,7 @@ def tested(request: pytest.FixtureRequest) -> tuple[AppSpec, ConformanceReport, 
 
 def test_every_control_holds_in_time(tested: tuple[AppSpec, ConformanceReport, float]) -> None:
     _, report, seconds = tested
-    assert report.failures == ()
+    assert report.ok, report.verdict.problems
     assert report.counts()["pass"] >= 45
     assert seconds < 40
 

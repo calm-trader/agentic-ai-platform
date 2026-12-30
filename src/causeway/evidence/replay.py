@@ -7,37 +7,21 @@ what happened?". These three functions are that someone's starting point.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final
 
+from .. import strict
 from ..contracts.evidence import EventDomain, EvidenceEvent
 from ..contracts.identity import Principal, check_reader
-from ..contracts.risk import RiskTier
 from ..contracts.store import EventDraft, Store
 from ..errors import ContractViolation, EvidenceChainBroken
+from ..life import action as life
+from ..life import model as calls
+from ..life import run as runs
 from . import events as names
-from .view import whole
-
-_ACTION_STATUS: Final = {
-    names.ACTION_PROPOSED: "proposed",
-    names.APPROVAL_REQUESTED: "waiting",
-    names.ACTION_STARTED: "started",
-    names.ACTION_SUCCEEDED: "succeeded",
-    names.ACTION_PART_DONE: "part_done",
-    names.ACTION_UNVERIFIED: "unverified",
-    names.ACTION_UNKNOWN: "unknown",
-    names.ACTION_NOT_EXECUTED: "not_executed",
-    names.ACTION_STALE: "stale",
-    names.POLICY_DENIED: "denied",
-    names.ACTION_DUPLICATE: "duplicate",
-}
-"""A ``duplicate`` is the same request again. It did nothing itself: its
-``original_action_id`` names the action that may have."""
-_MAY_HAVE_HAPPENED: Final = frozenset(
-    {"started", "succeeded", "part_done", "unverified", "unknown"}
-)
+from .view import snapshot, whole
 
 
 @dataclass(slots=True)
@@ -64,31 +48,21 @@ class RunReconstruction:
     def possible_side_effects(self) -> tuple[str, ...]:
         """Actions that changed something or may have. Doubt counts as yes. A read
         changes nothing, so it is not here; ``history_for`` says who read what."""
-        return tuple(
-            key
-            for key in self._with_status(_MAY_HAVE_HAPPENED)
-            if _can_have_side_effect(self.actions[key])
-        )
+        return life.effects(self.actions)
 
     @property
     def open_model_calls(self) -> tuple[str, ...]:
-        """Calls to a model that started and have no end on record: still going, or lost. A
-        latency is only known for the others, so count these with it, or an outage in
-        which nothing answers looks fast."""
-        ended = {item.get("call_id") for item in self.models if "latency_ms" in item}
-        return tuple(
-            item["call_id"]
-            for item in self.models
-            if item["event_type"] == names.MODEL_CALLED and item["call_id"] not in ended
-        )
+        """Calls with a reservation and no recorded end."""
+        return calls.open_calls(self.models)
 
     @property
     def to_reconcile(self) -> tuple[str, ...]:
-        """Actions whose outcome nobody has confirmed. Do not retry these blindly."""
-        return self._with_status(frozenset({"started", "unverified", "unknown"}))
+        """Actions with an open outcome. Do not retry these blindly.
 
-    def _with_status(self, statuses: frozenset[str]) -> tuple[str, ...]:
-        return tuple(key for key, item in self.actions.items() if item["status"] in statuses)
+        A delivery that a person confirmed stays here until its check ends, or until its
+        details are erased.
+        """
+        return life.effects(self.actions, open_only=True)
 
 
 def reconstruct(store: Store, run_id: str) -> RunReconstruction:
@@ -106,86 +80,21 @@ def reconstruct(store: Store, run_id: str) -> RunReconstruction:
         "human": run.approvals,
         "policy": run.decisions,
     }
-    started: set[str] = set()
-    for event in _verified(store, run_id):
+    chain = snapshot(store).events
+    for event in _of_run(chain, run_id):
         run.timeline.append(event)
         run.tenant = run.tenant or event.tenant
         entry = {"event_type": event.event_type, "action_id": event.action_id, **event.payload}
-        match event.event_type:
-            case names.RUN_STARTED:
-                run.started_at = event.recorded_at
-                run.status = "running"
-            case names.RUN_PAUSED:
-                run.status = "paused"
-            case names.RUN_RESUMED:
-                run.status = "running"
-            case names.RUN_FINISHED:
-                run.finished_at = event.recorded_at
-                run.status = str(event.payload.get("status", "finished"))
-            case names.RUN_FAILED:
-                run.finished_at = event.recorded_at
-                run.status = str(event.payload.get("status", "failed"))
         group = groups.get(event.event_type.split(".", 1)[0])
         if group is not None:
             group.append(entry)
-        if event.action_id is not None:
-            action = run.actions.setdefault(event.action_id, {"status": "unknown"})
-            if event.event_type == names.ACTION_STARTED:
-                started.add(event.action_id)
-            _apply_to_action(action, event, started=event.action_id in started)
-    run.principal_id = _principal(run.timeline)
-    return run
+    life.history(chain, run_id, run.actions)
+    run.principal_id = life.principal(run.timeline)
+    return dataclasses.replace(run, **runs.history(run.timeline))
 
 
-def _verified(store: Store, run_id: str | None = None) -> list[EvidenceEvent]:
-    """Every event of the verified chain, or those of one run.
-
-    The filter is here and not in the query. A query may use an index, and whoever can
-    write the database can empty an index and leave the chain, and so the anchor, whole.
-    """
-    store.verify()
-    return _of_run(store.events(), run_id)
-
-
-def _of_run(events: Sequence[EvidenceEvent], run_id: str | None) -> list[EvidenceEvent]:
-    return [event for event in events if run_id is None or event.run_id == run_id]
-
-
-def _apply_to_action(action: dict[str, Any], event: EvidenceEvent, *, started: bool) -> None:
-    if event.event_type == names.ACTION_RECONCILED:
-        landed = event.payload.get("landed")
-        # Older events carried a count only after a person settled a list.
-        settled = event.payload.get(
-            "settled_by_person", "items_done" in event.payload and "items" not in event.payload
-        )
-        if not settled and event.payload.get("verified", True) is not True:
-            action["status"] = "unverified"
-        elif landed == "part_done":
-            action["status"] = "part_done"
-        else:
-            action["status"] = "succeeded" if landed else "not_executed"
-    elif event.event_type == names.POLICY_DENIED and (
-        started or _outlives_a_refusal(action["status"], event)
-    ):
-        return
-    elif event.event_type in _ACTION_STATUS:
-        action["status"] = _ACTION_STATUS[event.event_type]
-    if event.event_type.startswith("tool."):
-        action.update(event.payload)
-
-
-def _outlives_a_refusal(status: str, event: EvidenceEvent) -> bool:
-    """Whether the action stands although an attempt at it was refused.
-
-    An approval survives a fact service that was down. And of two processes that resume
-    one action, the loser records a refusal while the winner has started it.
-    """
-    return status == "stale" or (status == "waiting" and event.payload.get("retryable") is True)
-
-
-def _can_have_side_effect(action: Mapping[str, Any]) -> bool:
-    tier = action.get("risk_tier")
-    return tier is None or RiskTier(tier).has_side_effect
+def _of_run(events: Sequence[EvidenceEvent], run_id: str) -> list[EvidenceEvent]:
+    return [event for event in events if event.run_id == run_id]
 
 
 _ACCESS_LOG: Final = frozenset({names.PROTECTED_READ, names.EVIDENCE_EXPORTED})
@@ -209,32 +118,30 @@ def forensic_package(
     A package from a broken chain is still made, and says so. An investigator needs
     it most then.
     """
+    strict.boolean(include_protected, "include_protected")
     store = whole(store)
     check_reader(reader)
     if not reason.strip():
         raise ContractViolation("a forensic package needs a reader and a reason")
-    error: str | None = None
-    try:
-        store.verify()
-    except EvidenceChainBroken as exc:
-        error = str(exc)
-    head = store.head()
-    run_events = _of_run(store.events(), run_id)
-    if not run_events:
+    sample = snapshot(store, forensic=True)
+    run_events = _of_run(sample.events, run_id)
+    unreadable = [(seq, tenant) for seq, run, tenant in sample.unreadable if run == run_id]
+    tenants = {event.tenant for event in run_events}
+    if not tenants:
         raise ContractViolation(f"there is no evidence for run {run_id!r}")
-    if run_events[0].tenant != reader.tenant:
-        store.append(names.reader_refused(reader, run_id=run_id, tenant=run_events[0].tenant))
+    if tenants != {reader.tenant}:
+        store.append(names.reader_refused(reader, run_id=run_id, tenant=next(iter(tenants))))
         raise ContractViolation("this run belongs to another tenant")
     store.append(
         EventDraft(
             domain=EventDomain.HUMAN,
             event_type=names.EVIDENCE_EXPORTED,
             run_id=run_id,
-            tenant=run_events[0].tenant,
+            tenant=reader.tenant,
             actor=reader.id,
             payload={
                 "format": "forensic-package",
-                "event_count": len(run_events),
+                "event_count": len(run_events) + len(unreadable),
                 "include_protected": include_protected,
             },
             protected={"reason": reason},
@@ -246,16 +153,23 @@ def forensic_package(
         entry["event_hash"] = event.event_hash
         if include_protected and event.protected_ref and event.event_type not in _ACCESS_LOG:
             try:
+                if sample.error:
+                    raise EvidenceChainBroken("protected detail cannot be checked")
                 entry["protected"] = store.protected(
                     event.protected_ref, reader=reader, reason=reason
                 )
             except (ContractViolation, EvidenceChainBroken) as exc:
                 entry["protected_unavailable"] = str(exc)
         exported.append(entry)
+    for missing in unreadable:
+        exported.append({"sequence": missing[0], "unreadable": True})
+    if unreadable:
+        exported.sort(key=lambda row: row["sequence"])
+    head = sample.head
     return {
         "run_id": run_id,
-        "chain_intact": error is None,
-        "integrity_error": error,
+        "chain_intact": sample.error is None,
+        "integrity_error": sample.error,
         "chain_head": {"sequence": head.sequence, "event_hash": head.event_hash},
         "event_count": len(exported),
         "events": exported,
@@ -289,35 +203,21 @@ class HistoryEntry:
     """Which model was sent the data, for a call to a model."""
     model_version: str | None = None
     provider: str | None = None
+    delivery: str | None = None
 
 
 _HISTORY: Final = {
-    names.ACTION_STARTED: "may_have_accessed",
-    names.ACTION_SUCCEEDED: "accessed",
-    names.ACTION_PART_DONE: "accessed",
-    names.ACTION_UNVERIFIED: "accessed",
     names.RETRIEVAL_PERFORMED: "accessed",
     names.MEMORY_READ: "accessed",
-    names.MODEL_CALLED: "may_have_been_shown_to_model",
-    names.APPROVAL_REQUESTED: "may_have_accessed",
     names.PACKET_OPENED: "opened_for_review",
     names.VOTE_CAST: "reviewed",
-    names.EMERGENCY_REVIEW_OPENED: "may_have_accessed",
-    names.DISCLOSURE_RECORDED: "disclosed",
+    names.EMERGENCY_REVIEW_OPENED: "queue",
     names.PROTECTED_READ: "evidence_read",
 }
-_SETTLES: Final = frozenset(
-    {names.ACTION_SUCCEEDED, names.ACTION_PART_DONE, names.ACTION_UNVERIFIED,
-     names.ACTION_NOT_EXECUTED}
-)
-_SHOWN_TO_A_QUEUE: Final = frozenset({names.APPROVAL_REQUESTED, names.EMERGENCY_REVIEW_OPENED})
-"""Anyone who works that queue may have seen the item, on a screen that reads the store
-itself. An opening through ``HumanDecisionService.look`` has its own event."""
 _ACTOR_IS_THE_PERSON: Final = frozenset(
     {names.VOTE_CAST, names.PROTECTED_READ, names.PACKET_OPENED}
 )
 _NOBODY_NAMED: Final = {
-    names.MODEL_CALLED: "may_have_been_shown_to_model",
     names.MEMORY_READ: "may_have_accessed",
 }
 """A run about nobody in particular can still act on somebody's record. What its model saw
@@ -339,11 +239,18 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
     not asked, because it is not in the chain and anyone who can write it could name
     somebody else.
 
-    It is as complete as the events are: an access outside the guard, or an event
-    written without a ``subject_ref``, is not here.
+    This ledger view includes possible spelling matches, as holds do. An action
+    predating party links can only be found under its recorded subject. Never
+    use this view as authority to release a record.
     """
-    chain = _verified(store)
-    about = [e for e in chain if e.subject_ref == subject_ref]
+    subject_ref = strict.text(subject_ref, "subject_ref from an event about this person")
+    chain = snapshot(store).events
+    access, proposers, disclosures, unanswered = life.access(chain)
+    target = names.hold_target(subject_ref)
+    linked = {e.action_id for e in chain if target in e.payload.get("parties", ())
+              and e.action_id is not None}
+    about = [e for e in chain if e.action_id in linked or
+             (e.subject_ref and names.hold_target(e.subject_ref) == target)]
     actions = {e.action_id for e in about if e.action_id is not None}
     seen = {e.sequence for e in about}
     first = {e.run_id: e.sequence for e in reversed(about)}
@@ -351,9 +258,6 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
     for event in chain:
         if event.run_id in runs:
             runs[event.run_id].append(event)
-    proposers = {
-        e.action_id: e.actor for e in chain if e.event_type == names.ACTION_PROPOSED
-    }
     votes = [
         e
         for run in runs.values()
@@ -365,61 +269,24 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
         for run_id, run in runs.items()
         for e in run
         if e.event_type in _NOBODY_NAMED
-        and e.subject_ref is None
+        and e.subject_ref is None and e.sequence not in seen
         and e.sequence > first[run_id]
     ]
     events = sorted([*about, *votes, *unnamed], key=lambda e: e.sequence)
-    principals = {run_id: _principal(run) for run_id, run in runs.items()}
-    reconciled = {
-        e.action_id: bool(e.payload.get("landed"))
-        for e in events
-        if e.event_type == names.ACTION_RECONCILED and e.payload.get("landed") is not None
-    }
-    settled = {
-        e.action_id
-        for e in events
-        if e.event_type in _SETTLES
-        or (e.event_type == names.ACTION_RECONCILED and e.payload.get("landed") is False)
-    }
-    answered = {
-        _call_id(e) for e in chain if e.event_type == names.MODEL_ANSWERED
-    }
-    confirmed = {
-        e.action_id: e
-        for e in events
-        if e.event_type == names.DISCLOSURE_RECORDED and e.action_id is not None
-        and e.payload.get("certain") is True
-    }
-    told: set[str] = set()
+    principals = {run_id: life.principal(run) for run_id, run in runs.items()}
+    answered = calls.shown(chain)
     entries = []
     for event in events:
-        kind = _HISTORY.get(event.event_type)
-        if kind is None or (
-            event.event_type == names.ACTION_STARTED and event.action_id in settled
-        ):
-            continue
-        if _came_back_empty(event):
+        kind = (access.get(event.sequence) or calls.exposure(event, answered)
+                or _HISTORY.get(event.event_type))
+        if kind is None or _came_back_empty(event):
             continue
         if event.subject_ref is None:
             kind = _NOBODY_NAMED.get(event.event_type, kind)
-        elif event.event_type == names.MODEL_CALLED and _call_id(event) in answered:
-            kind = "shown_to_model"
-        detail = event
-        if event.event_type == names.ACTION_STARTED and reconciled.get(event.action_id):
-            kind = "accessed"
-        if event.event_type == names.DISCLOSURE_RECORDED:
-            # A lookup can confirm delivery without confirming which fields went out.
-            if event.action_id is not None:
-                if event.action_id in told:
-                    continue
-                told.add(event.action_id)
-                detail = confirmed.get(event.action_id, event)
-            if detail.payload.get("certain") is False:
-                if reconciled.get(event.action_id) is False:
-                    continue
-                kind = "may_have_been_disclosed"
+        detail = disclosures.get(event.sequence, event)
         person = event.actor
-        if event.event_type in _SHOWN_TO_A_QUEUE:
+        if kind == "queue":
+            kind = "may_have_accessed"
             person = f"queue:{event.payload.get('queue', 'unknown')}"
         elif event.event_type not in _ACTOR_IS_THE_PERSON:
             person = proposers.get(event.action_id) or principals[event.run_id] or event.actor
@@ -438,14 +305,11 @@ def history_for(store: Store, subject_ref: str) -> tuple[HistoryEntry, ...]:
                 model_id=event.payload.get("model_id"),
                 model_version=event.payload.get("model_version"),
                 provider=event.payload.get("provider"),
+                delivery=unanswered.get(event.action_id) if event.action_id
+                and kind == "accessed" else None,
             )
         )
     return tuple(entries)
-
-
-def _call_id(event: EvidenceEvent) -> str:
-    """What joins the end of a model call to its start."""
-    return str(event.payload["call_id"])
 
 
 def _came_back_empty(event: EvidenceEvent) -> bool:
@@ -457,20 +321,6 @@ def _came_back_empty(event: EvidenceEvent) -> bool:
         case names.RETRIEVAL_PERFORMED:
             return payload.get("returned") == 0
     return False
-
-
-def _principal(run: Sequence[EvidenceEvent]) -> str | None:
-    """Who a run acted for.
-
-    A proposal says it best, because the guard writes the person into it. A run that never
-    acted has the minted envelope or the start of its workflow. The actor of any other
-    event may be the agent's service or the guard.
-    """
-    for wanted in (names.ACTION_PROPOSED, names.DELEGATION_MINTED, names.RUN_STARTED):
-        for event in run:
-            if event.event_type == wanted:
-                return event.actor
-    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -492,7 +342,7 @@ def hidden_values_written(store: Store) -> tuple[HiddenValues, ...]:
     One or two are usually a value the person typed in. A long row is worth a question.
     """
     found: dict[tuple[str, str, str | None], list[EvidenceEvent]] = {}
-    for event in _verified(store):
+    for event in snapshot(store).events:
         if event.event_type == names.HIDDEN_VALUE_WRITTEN:
             key = (event.actor, event.tenant, event.subject_ref)
             found.setdefault(key, []).append(event)

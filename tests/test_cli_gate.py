@@ -87,7 +87,8 @@ def test_the_starter_app_passes_conformance_and_its_control_claims(
     pytest.importorskip("causeway.conformance")
     causeway(tmp_path, "init", "my_app", "--profile", profile)
     code, document = gate(tmp_path, "--skip", "policy", "--skip", "evidence")
-    assert code == 0, document
+    assert code == 0 and not document["open_conditions"], document
+
 
 
 @pytest.mark.parametrize("name", ["json", "causeway", "class", "My App", "../up", "a-b", "", "1x"])
@@ -128,7 +129,7 @@ def change_policy(repo: Path, **rule: Any) -> None:
 def test_the_gate_passes_what_did_not_change_and_names_what_it_left_out(repo: Path) -> None:
     code, document = gate(repo, "--against", "HEAD", *REST)
     assert code == 0 and document["ok"] is True, document
-    assert part(document, "conformance")["state"] == "skipped"
+    assert part(document, "conformance")["state"] == "not_applicable"
     assert part(document, "policy")["state"] == "pass"
 
 
@@ -251,22 +252,58 @@ def test_one_part_that_breaks_does_not_hide_the_others(repo: Path) -> None:
     evidence = ("--skip", "conformance", "--evidence", "gone.jsonl")
     code, document = gate(repo, "--against", "HEAD", *evidence)
     assert code == 2
-    assert part(document, "evidence")["state"] == "could not run"
+    assert part(document, "evidence")["state"] == "open"
     assert part(document, "policy")["state"] == "fail"
 
 
 def test_the_first_line_says_what_ran(tmp_path: Path) -> None:
+    from causeway.conformance.adapters import adapter_plan
+    from causeway.sdk.release import read_proof
+    from causeway.templates.general.app import build
+
+    def check_proof(requested: bool) -> None:
+        proof = read_proof(tmp_path / "proof.json")
+        state = "pass" if requested else "not_applicable"
+        assert proof.adapters == proof.parts["adapters"] == state
+        part, = [r for r in proof.results if r.key.part == "release" and r.key.id == "adapters"]
+        assert part.state == state and part.origin == ("executed" if requested else "automatic")
+        rows = [r for r in proof.results if r.key.part == "adapters"]
+        if requested:
+            assert {r.key for r in rows} == adapter_plan(build())
+            assert {r.key.id for r in rows if r.state == "pass"} >= {"CW-ADP-01", "CW-ADP-02",
+                                                                     "CW-ADP-03"}
+        else:
+            assert not rows
+
     write_template("general", "my_app", tmp_path)
     args = ("gate", "--app", "my_app.app:build", "--proof", "proof.json")
     for extra, words in [((), "not run"), (("--adapters",), "run on your test system")]:
         done = causeway(tmp_path, *args, *extra)
         assert done.returncode == 0, done.stdout + done.stderr
-        first = f"PASS my-app: declarations and guard; handlers {words}"
+        expected = f"PASS my-app: declarations and guard; handlers {words}"
+        assert done.stdout.splitlines()[0] == expected
+        assert (tmp_path / "proof.json").is_file()
+        check_proof(bool(extra))
+    # Keep both missing ownership controls on a private one-person fixture.
+    with (tmp_path / "my_app/app.py").open("a") as stream:
+        stream.write("\nfrom dataclasses import replace\noriginal = build\n"
+                     "def build():\n    app = original()\n"
+                     "    return replace(app, samples=app.samples[:2])\n")
+    for extra, words in [((), "not run"), (("--adapters",), "run on your test system")]:
+        done = causeway(tmp_path, *args, *extra)
+        assert done.returncode == (2 if extra else 0), done.stdout + done.stderr
+        verdict = "INCOMPLETE" if extra else "PASS"
+        first = f"{verdict} my-app: declarations and guard; handlers {words}"
+        if extra:
+            first += "; 2 open, production will not start"
         assert done.stdout.splitlines()[0] == first
         for name in ("refund.issue", "money", "RESOURCE", "25", "OPEN", "daily"):
             assert name in done.stdout
-        proof = json.loads((tmp_path / "proof.json").read_text())
-        assert proof["adapters"] == ("pass" if extra else "skipped")
+        if extra:
+            assert "CW-ADP-03" in done.stdout and "ownership not tested" in done.stdout
+            assert not (tmp_path / "proof.json").exists()
+        else:
+            check_proof(False)
 
 
 def test_not_here_closes_a_condition(tmp_path: Path) -> None:
@@ -276,8 +313,8 @@ def test_not_here_closes_a_condition(tmp_path: Path) -> None:
     proof = tmp_path / "release.json"
     args = ("--proof", str(proof))
     code, result = gate(tmp_path, *args)
-    assert code == 0 and result["open_conditions"]
-    assert read_proof(proof).parts["controls"] == "open"
+    assert code == 0 and not result["open_conditions"]
+    assert "GOV-PA-01" in read_proof(proof).not_here
     reason = "this app discloses no record"
     code, result = gate(tmp_path, *args, "--not-here", "GOV-PA-01=" + reason)
     assert code == 0 and not result["open_conditions"]
@@ -334,6 +371,7 @@ def test_gate_then_production_then_a_changed_handler(
         options: dict[str, Any] = dict(
             sign_in=Login(), credentials=Broker(), judge=judge, judge_model_id=judge.model_id,
             catalog=ModelCatalog([card]), store=store,
+            can_read_packet=lambda reader, queue, tenant: reader.tenant == tenant,
             signer=HmacSigner({"test": os.urandom(32)}, "test"),
         )
         Platform.build(spec, environment=PRODUCTION, release=proof, **options)
@@ -346,7 +384,6 @@ def test_gate_then_production_then_a_changed_handler(
 
 
 def test_gate_counts_waiting_from_other_builds(tmp_path: Path) -> None:
-    from causeway.contracts.store import ActionStatus
     from causeway.sdk.release import read_proof
     from store_helpers import approval_for, move, proposed, record
 
@@ -357,7 +394,7 @@ def test_gate_counts_waiting_from_other_builds(tmp_path: Path) -> None:
         for build_id in (build, "old", ""):
             item = record(build=build_id, run_id=f"run-{build_id or 'none'}")
             store.create_action(item, proposed(item))
-            move(store, item, ActionStatus.WAITING, approval=approval_for(item))
+            move(store, item, "human.approval_requested", approval=approval_for(item))
     code, data = gate(tmp_path, "--store", "queue.db", "--skip", "policy",
                       "--skip", "controls", "--skip", "conformance")
     assert code == 0, data
@@ -375,6 +412,9 @@ def test_an_ended_waiver_stops_the_gate(tmp_path: Path) -> None:
     policy.write_text(json.dumps(pack))
     code, data = gate(tmp_path, "--skip", "conformance", "--skip", "controls",
                       "--proof", "release.json")
+    assert code == 2 and "W-1: waiver ended" in str(data)
+    assert not (tmp_path / "release.json").exists()
+    code, data = gate(tmp_path, "--proof", "release.json")
     assert code == 1 and "W-1: waiver ended" in str(data)
     assert not (tmp_path / "release.json").exists()
 
@@ -415,21 +455,26 @@ def test_a_failed_rerun_retires_the_proof_first(tmp_path: Path) -> None:
 
 
 def test_proof_is_published_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from causeway.cli import proof
-    from causeway.sdk.platform import Platform
-    from causeway.templates.general.app import build
+    from causeway.cli import main
 
     target = tmp_path / "release.json"
 
+    linked = []
+    link = os.link
+
     def interrupted(path: Path, destination: Path) -> None:
-        assert destination == target and not target.exists()
+        if destination != target:
+            link(path, destination)
+            return
+        assert not target.exists()
         assert json.loads(path.read_text())["app"] == "starter-app"
+        linked.append(path)
         raise OSError("interrupted")
 
-    monkeypatch.setattr(Path, "replace", interrupted)
-    with Platform.build(build()) as platform, pytest.raises(OSError, match="interrupted"):
-        proof.write(str(target), platform, {}, {}, ())
-    assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(os, "link", interrupted)
+    assert main(["gate", "--app", "causeway.templates.general.app:build",
+                 "--proof", str(target)]) == 2
+    assert len(linked) == 1 and not linked[0].exists() and not target.exists()
 
 
 def test_personal_open_reads_come_first(tmp_path: Path) -> None:
@@ -440,7 +485,7 @@ def test_personal_open_reads_come_first(tmp_path: Path) -> None:
     app.write_text(text.replace("capabilities=capabilities(shop)",
                                 "capabilities=capabilities(shop)[::-1]"))
     code, data = gate(tmp_path, "--proof", "proof.json", *REST, "--skip", "controls")
-    assert code == 0
+    assert code == 2 and not (tmp_path / "proof.json").exists()
     rows = [r for r in data["declarations"] if r.startswith("OPEN ")]
     assert rows[0] == "OPEN order.read.paid (reads a record of one person)"
     assert "refund.issue.status" in rows[1] and "money" in rows[1] and "person" in rows[1]
@@ -462,10 +507,11 @@ def build():
                    domain_packs=(replace(pack, rules=pack.rules[:1]),))
 """)
     code, data = gate(tmp_path, "--adapters", "--proof", "proof.json")
-    assert code == 0, data
+    assert code == 2, data
     assert "CW-ADP-02" in str(data["open_conditions"])
     assert part(data, "adapters")["state"] == "open"
-    assert json.loads((tmp_path / "proof.json").read_text())["parts"]["controls"] == "open"
+    assert not (tmp_path / "proof.json").exists()
+    assert part(data, "controls")["state"] == "not_applicable"
 
 
 def test_whitespace_cannot_accept_a_widening(repo: Path) -> None:
@@ -501,7 +547,7 @@ def test_untried_conformance_cannot_pass(
     code = main(["gate", "--app", "causeway.templates.general.app:build",
                  "--proof", str(proof)])
     assert code != 0 and not proof.exists()
-    assert "no conformance check ran" in capsys.readouterr().out
+    assert "empty, missing, extra or repeated checks" in capsys.readouterr().out
 
 
 def test_unbound_ids() -> None:

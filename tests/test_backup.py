@@ -261,7 +261,7 @@ def test_what_was_read_without_a_lock_from_a_changed_file_is_worth_nothing(
     assert main(["evidence", "verify", "--store", str(live)]) == 0
     capsys.readouterr()
 
-    def verify(store: SqlStore) -> None:
+    def verify(store: SqlStore, **_: bool) -> None:
         one_job(live, 1)
         raise EvidenceChainBroken("half of the old and half of the new")
 
@@ -343,3 +343,27 @@ def test_the_command_says_what_to_do(
     assert "switched off in the copy" in capsys.readouterr().out
     with pytest.raises(PolicyDenied):
         Desk(open_store(copy)).run().act("lend_tool", LEND, key="k")
+
+
+def test_link_error(tmp_path: Path, open_store: Open, monkeypatch: pytest.MonkeyPatch) -> None:
+    live, saved = tmp_path / "live", tmp_path / "saved"
+    open_store(live)
+
+    def competing(source, target):
+        saved.write_bytes(b"winner")
+        raise OSError("link unavailable")
+
+    monkeypatch.setattr(os, "link", competing)
+    with pytest.raises(ConfigurationError, match=r"backup:.*publish"):
+        SqliteStore.back_up(live, saved, by="ops")
+    assert saved.read_bytes() == b"winner"
+
+
+def test_no_writable_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A restricted directory must not need writable side files, even for a backup."""
+    path = tmp_path / "data.db"
+    with SqliteStore(path) as store:
+        store.set_switch("all", off=True, by="ops", reason="maintenance")
+    monkeypatch.setattr(os, "access", lambda *args: False)
+    SqliteStore.back_up(path, tmp_path / "out.db", by="ops")
+    assert not Path(f"{path}-wal").exists() and not Path(f"{path}-shm").exists()

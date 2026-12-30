@@ -10,8 +10,6 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable
-from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,11 +23,9 @@ import charts_records  # noqa: E402
 import charts_runtime  # noqa: E402
 from draw import MUTED, SMALL, Chart  # noqa: E402
 
-from causeway.contracts.action import ExecutionReceipt, ResultClass  # noqa: E402
-from causeway.contracts.risk import RiskTier  # noqa: E402
-from causeway.contracts.store import TRANSITIONS, ActionStatus  # noqa: E402
 from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS  # noqa: E402
-from causeway.stores._rules import settled_receipt  # noqa: E402
+from causeway.life import action  # noqa: E402
+from causeway.life.action import TABLE, ActionStatus  # noqa: E402
 
 CHARTS: dict[str, Callable[[], Chart]] = {}
 
@@ -348,7 +344,7 @@ _GROUPS = (
     ("Entry and assembly", "sdk adapters runtime registry profiles templates"),
     ("Decisions and calls", "contracts authority policy human gateway protect"),
     ("Knowledge and advice", "knowledge judgment verify"),
-    ("History", "stores evidence"),
+    ("History", "life stores evidence"),
     ("Inspection and release", "cli lint conformance failures"),
 )
 
@@ -383,46 +379,14 @@ def components() -> Chart:
     return c
 
 
-def _settlements() -> frozenset[ActionStatus]:
-    """Exercise both answers on a single call and at either position in a list."""
-    sample = ExecutionReceipt(
-        action_id="action", action_digest="digest", run_id="run", capability="lend",
-        risk_tier=RiskTier.R2_REVERSIBLE_WRITE, result_class=ResultClass.UNVERIFIED,
-        executed_at=datetime(2000, 1, 1, tzinfo=UTC), policy_version="version",
-        decision_id="decision", evidence_ref="event",
-    )
-    moves = set()
-    for receipt in (sample, replace(sample, items=2, items_done=0),
-                    replace(sample, items=2, items_done=1)):
-        for happened in (True, False):
-            status, result = settled_receipt(receipt, happened)
-            if happened and result.verified is not None:
-                raise ValueError("settlement and verification differ")
-            moves.add(status)
-    return frozenset(moves)
-
-
-def _check_columns(
-    before: ActionStatus, lookup: tuple[ActionStatus, ...], person: tuple[ActionStatus, ...],
-) -> None:
-    # _check_landed accepts a conclusive absence only from UNKNOWN. A human
-    # settlement is a separate route to NOT_EXECUTED from UNVERIFIED.
-    s = ActionStatus
-    allowed = TRANSITIONS[before]
-    if before is s.UNVERIFIED:
-        allowed = allowed - {s.NOT_EXECUTED}
-    if set(lookup) != allowed or set(person) != _settlements():
-        raise ValueError(f"lookup or settlement moves differ for {before}")
-
-
 @chart("l4-states")
 def states() -> Chart:
     s = ActionStatus
     c = Chart(
         "What can happen next to this action?",
         "A proposal can wait, start or be denied. Waiting can also lapse. After a start, "
-        "delivery and verification can differ. A person can confirm the last item and "
-        "leave a succeeded list with a pending check.",
+        "delivery and verification can differ. A person can confirm delivery while "
+        "verification is pending.",
     )
 
     def title(state: ActionStatus) -> str:
@@ -449,43 +413,44 @@ def states() -> Chart:
     c.text(374, 310, "votes and fresh checks", size=SMALL)
     ends = (
         (s.SUCCEEDED, "delivered or read"),
-        (s.PART_DONE, "list stopped early"),
         (s.UNVERIFIED, "check failed or pending"),
         (s.UNKNOWN, "outcome in doubt"),
         (s.NOT_EXECUTED, "no effect"),
     )
     for index, (state, body) in enumerate(ends):
-        x = 28 + index * 135
+        x = 51 + index * 165
         shape = c.refuse if state is s.NOT_EXECUTED else c.paper
         shape(x, 482, 124, 100, title(state), body)
-        distance = index - 2
-        start = 360 + 43 * distance
+        distance = 2 * index - 3
+        start = 360 + 28 * distance
         turn = 470 - 20 * abs(distance)
         move(s.STARTED, state, (start, 406), (start, turn), (x + 62, turn), (x + 62, 480))
 
-    by_person = (s.UNVERIFIED, s.PART_DONE, s.SUCCEEDED, s.NOT_EXECUTED)
-    rows = (
-        (s.UNKNOWN, (s.SUCCEEDED, s.PART_DONE, s.UNVERIFIED, s.NOT_EXECUTED)),
-        (s.UNVERIFIED, (s.SUCCEEDED, s.PART_DONE, s.UNVERIFIED)),
-    )
     labels = []
-    for before, lookup in rows:
-        _check_columns(before, lookup, by_person)
-        drawn.update((before, after) for after in (*lookup, *by_person))
+    for before in (s.UNKNOWN, s.UNVERIFIED):
+        lookup, person = set(), set()
+        for row in TABLE:
+            if before in row.sources.split() and row.target != "=":
+                into = person if row.event.startswith("settle_") else lookup
+                into.add(s(row.target))
+        drawn.update((before, after) for after in lookup | person)
         labels.append((title(before), *(
-            ", ".join(title(after).lower() for after in moves).capitalize()
-            for moves in (lookup, by_person)
+            ", ".join(title(after).lower() for after in s if after in moves).capitalize()
+            for moves in (lookup, person)
         )))
-    real = {(a, b) for a, after in TRANSITIONS.items() for b in after}
+    # The note below covers late answers that reopen a finished delivery.
+    drawn.update({(s.SUCCEEDED, s.UNVERIFIED), (s.NOT_EXECUTED, s.UNVERIFIED)})
+    real = {(s(source), s(row.target)) for row in action.TABLE for source in row.sources.split()
+            if source != "empty" and row.target != "="}
     if {state for pair in drawn for state in pair} != set(ActionStatus):
         raise ValueError("the action states and the drawing differ")
     if drawn != real:
-        raise ValueError(f"the chart and TRANSITIONS differ: {drawn ^ real}")
+        raise ValueError(f"the chart and table differ: {drawn ^ real}")
     c.rule(602)
     y = c.table(608, ("From", "By lookup", "By human settlement"), labels,
                 widths=(116, 274, 274))
-    c.note(y + 12, "A person can confirm the last item and make a list succeed. "
-           "Only a check can verify it. If a lookup is inconclusive, the state can stay unchanged.")
+    c.note(y + 12, "A late answer can reopen a finished action as unverified. "
+           "Only a check can verify delivery.")
     return c
 
 

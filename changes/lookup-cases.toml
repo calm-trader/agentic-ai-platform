@@ -1,0 +1,28 @@
+never = "The example tables must catch a read allowed without the fact its rule requires."
+harm = "A team copying an example could show another customer's dispute or an unregistered proposal."
+strength = 4
+why_not_stronger = "The tables exercise the existing policies in simulation."
+attacked = "not yet"
+
+ways_in = "does not apply: only example cases and replay instructions change"
+later = "does not apply: a simulation saves no action"
+same = "does not apply: the examples use the app's own rules and add no comparison"
+settings = "does not apply: the skill limits and app settings stay the same"
+outside = "does not apply: both examples use local records and simulated facts"
+
+[honest]
+"staff read their customer's dispute and an engineer reads a registered proposal" = "tests/test_skills_apps.py::test_the_table_of_cases_holds"
+"the replay guide fits the skill limit" = "tests/test_skills_layout.py::test_the_skill_text"
+
+[silence]
+missing = "tests/test_skills_apps.py::test_the_table_of_cases_holds"
+unknown = "does not apply: no live provider answers the simulation"
+part = "does not apply: neither lookup changes a record"
+
+# If the simulator assumes the required fact for these reads, both tables must object.
+[[guard]]
+file = "skills/causeway-policy-review/scripts/check_policy.py"
+line = 'facts=case.get("facts", {}),'
+without = 'facts=dict.fromkeys(case.get("facts", {}), True) if case["capability"] in ("dispute.read", "read_model_review_case") else case.get("facts", {}),'
+red = ["tests/test_skills_apps.py::test_the_table_of_cases_holds[client_service]", "tests/test_skills_apps.py::test_the_table_of_cases_holds[sparring_partner]"]
+green = ["tests/test_skills_apps.py::test_the_table_of_cases_holds[patient_access]"]

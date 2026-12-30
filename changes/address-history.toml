@@ -7,7 +7,7 @@ never = "Never infer a party from shared data on a change, hide a payee by bindi
 harm = "A redirected payment could pass or an unrelated payment could be held up."
 strength = 3
 why_not_stronger = "The start checks declarations. A change can still start while a payment waits."
-attacked = "An independent reviewer who did not write the change looked three times. The first look found that a payee written as prose was hidden. The second found that shared codes, notes and numbers tied strangers together. The guess was replaced by the declared names_party. The last look found nothing serious. It did find that a wrong False on a likely payee went unnoticed, which CWL221 now reports. A last look at CWL221 found nothing serious."
+attacked = "not yet"
 
 # CWL221 warns when a payment excludes a possible payee from address checks.
 # A channel or branch may be intentional. Only the author can decide.
@@ -34,7 +34,7 @@ attacked = "An independent reviewer who did not write the change looked three ti
 "a corrected payment" = "tests/test_address_votes.py::test_corrected"
 "two subject names" = "tests/test_address_votes.py::test_different_names"
 "two members" = "tests/test_address_votes.py::test_other_member"
-"one vote after the last item" = "tests/test_address_votes.py::test_fresh_vote"
+"one vote with a current warning" = "tests/test_record_answer.py::test_address"
 "an independent voter" = "tests/test_returns.py::test_mixed_roles"
 
 [ways_in]
@@ -48,15 +48,15 @@ person = ["tests/test_returns.py::test_settled_address", "tests/test_named_parti
 [later]
 repeated = "tests/test_returns.py::test_reinstatement"
 restarted = ["tests/test_named_parties.py::test_changed_party", "tests/test_returns.py::test_new_address_rule", "tests/test_returns.py::test_recover_first"]
-stopped_half_way = ["tests/test_returns.py::test_last_item_start", "tests/test_returns.py::test_item_age"]
-waits_for_a_person = ["tests/test_address_votes.py::test_later_item", "tests/test_guard_last_moment.py::test_new_address_after_the_vote_stops_payment"]
-two_releases = ["tests/test_named_parties.py::test_later_undo", "tests/test_named_parties.py::test_proposal", "tests/test_store_forms.py::test_old_work", "tests/test_address_votes.py::test_old_chain", "tests/test_address_votes.py::test_link_during_list", "tests/test_address_votes.py::test_old_write", "tests/test_returns.py::test_new_address_rule", "tests/test_guard_last_moment.py::test_a_renamed_return_restores_the_old_address"]
+stopped_half_way = ["tests/test_returns.py::test_settled_address", "tests/test_returns.py::test_settled_address"]
+waits_for_a_person = ["tests/test_record_answer.py::test_address", "tests/test_guard_last_moment.py::test_new_address_after_the_vote_stops_payment"]
+two_releases = ["tests/test_named_parties.py::test_later_undo", "tests/test_named_parties.py::test_proposal", "tests/test_store_forms.py::test_old_work", "tests/test_address_votes.py::test_old_chain", "tests/test_record_answer.py::test_address", "tests/test_address_votes.py::test_old_write", "tests/test_returns.py::test_new_address_rule", "tests/test_guard_last_moment.py::test_a_renamed_return_restores_the_old_address"]
 disposed = ["tests/test_named_parties.py::test_prose_warning", "tests/test_named_parties.py::test_erased_person", "tests/test_address_votes.py::test_spelling", "tests/test_review_people.py::test_disposal_keeps_the_address_warning_without_the_address", "tests/test_review_people.py::test_disposed_original"]
 
 [silence]
 missing = ["tests/test_named_parties.py::test_unreadable_history", "tests/test_returns.py::test_undo_party", "tests/test_named_parties.py::test_missing_tags"]
 unknown = ["tests/test_returns.py::test_unclear_notice", "tests/test_returns.py::test_settled_address"]
-part = "tests/test_address_votes.py::test_failed_item"
+part = "tests/test_record_answer.py::test_address"
 
 [same]
 "which declarations can hide a payee" = "causeway.lint.declarations:_capability"
@@ -95,13 +95,6 @@ line = "OR json_extract(body, '$.fields.can_restore_address')"
 without = "OR 0"
 red = ["tests/test_returns.py::test_missing_original"]
 green = ["tests/test_returns.py::test_settled_address"]
-
-[[guard]]
-file = "src/causeway/gateway/transaction_guard.py"
-line = "self._store.start_item(intent.action_id, self._clock())"
-without = "pass"
-red = ["tests/test_returns.py::test_last_item_start", "tests/test_address_votes.py::test_link_during_list"]
-green = ["tests/test_returns.py::test_mixed_roles"]
 
 [[guard]]
 file = "src/causeway/registry/capability.py"
@@ -150,33 +143,19 @@ file = "src/causeway/contracts/store.py"
 line = "*self.approvers})"
 without = "*()})"
 red = ["tests/test_address_votes.py::test_money_writer"]
-green = ["tests/test_address_votes.py::test_fresh_vote"]
-
-[[guard]]
-file = "src/causeway/stores/_sql.py"
-line = "change.list_start != item.packet.address_starts.get(action)"
-without = "False"
-red = ["tests/test_address_votes.py::test_later_item"]
-green = ["tests/test_address_votes.py::test_fresh_vote"]
+green = ["tests/test_record_answer.py::test_address"]
 
 [[guard]]
 file = "src/causeway/stores/_sql.py"
 line = "offset = len(item.address_changes)"
 without = "offset = 0"
 red = ["tests/test_address_votes.py::test_corrected"]
-green = ["tests/test_address_votes.py::test_fresh_vote"]
-
-[[guard]]
-file = "src/causeway/human/decisions.py"
-line = "or change.status is ActionStatus.PART_DONE"
-without = "or False"
-red = ["tests/test_address_votes.py::test_failed_item"]
-green = ["tests/test_address_votes.py::test_fresh_vote"]
+green = ["tests/test_record_answer.py::test_address"]
 
 [[guard]]
 file = "src/causeway/stores/_sql.py"
-line = '                    intent.party or "",'
-without = "intent.subject or '',"
+line = 'subject_key=intent.party or "",'
+without = "subject_key=intent.subject or '',"
 red = ["tests/test_address_votes.py::test_total"]
 green = ["tests/test_address_votes.py::test_other_member"]
 
@@ -192,7 +171,7 @@ file = "src/causeway/contracts/store.py"
 line = "if changes_address:"
 without = "if False:"
 red = ["tests/test_address_votes.py::test_old_write"]
-green = ["tests/test_address_votes.py::test_fresh_vote"]
+green = ["tests/test_record_answer.py::test_address"]
 
 [[guard]]
 file = "src/causeway/contracts/store.py"
@@ -231,9 +210,9 @@ green = ["tests/test_named_parties.py::test_person_lookup"]
 
 [[guard]]
 file = "src/causeway/stores/_sql.py"
-line = "SCHEMA_VERSION: Final = 10"
-without = "SCHEMA_VERSION: Final = 9"
-red = ["tests/test_store_forms.py::test_old_work[form9]"]
+line = "SCHEMA_VERSION: Final = 11"
+without = "SCHEMA_VERSION: Final = 10"
+red = ["tests/test_store_forms.py::test_old_work[form10]"]
 green = ["tests/test_store_forms.py::test_current"]
 
 [[guard]]
@@ -245,8 +224,8 @@ green = ["tests/test_named_parties.py::test_changed_party"]
 
 [[guard]]
 file = "src/causeway/stores/_sql.py"
-line = "if self._tag is None and db.execute(\n            f\"SELECT 1 FROM actions WHERE redacted = 1 AND {where}"
-without = "if False and db.execute(\n            f\"SELECT 1 FROM actions WHERE redacted = 1 AND {where}"
+line = "if self._tag is None and db.execute(\n            f\"SELECT 1 FROM actions WHERE {_BLANK} AND {where}"
+without = "if False and db.execute(\n            f\"SELECT 1 FROM actions WHERE {_BLANK} AND {where}"
 red = ["tests/test_named_parties.py::test_unreadable_history[memory-False]"]
 green = ["tests/test_named_parties.py::test_other_party"]
 
@@ -257,13 +236,13 @@ without = "if False:"
 red = ["tests/test_named_parties.py::test_unreadable_history[sqlite-True]"]
 green = ["tests/test_named_parties.py::test_other_party"]
 
-# Evidence readers can check form 9. The worker still needs form 10.
+# Readers and writers both require the current form.
 [[guard]]
-file = "src/causeway/cli/reading.py"
-line = "if found[1] not in (7, 8, 9):"
-without = "if found[1] not in (7, 8):"
+file = "src/causeway/stores/sqlite.py"
+line = "_check_form(path, _version(db))"
+without = "pass"
 red = ["tests/test_store_forms.py::test_restore[form9]", "tests/test_store_forms.py::test_checks[form9]"]
-green = ["tests/test_store_forms.py::test_old_work[form9]"]
+green = ["tests/test_store_forms.py::test_old_work[form10]"]
 
 # A direct store can retain the audit id but have no tag provider.
 # An unrelated erased action must not stop a limit. Count the same person.
@@ -285,9 +264,9 @@ green = ["tests/test_named_parties.py::test_bare_total[False]"]
 [[guard]]
 file = "src/causeway/stores/_sql.py"
 line = """if intent.party_arguments and (record.tier is None or record.tier.has_side_effect):
-                extra = {resource_key(v) for v in named_ids(intent, change=True)}"""
+        extra = {resource_key(v) for v in named_ids(intent, change=True)}"""
 without = """if record.tier is None or record.tier.has_side_effect:
-                extra = {resource_key(v) for v in named_ids(intent)}"""
+        extra = {resource_key(v) for v in named_ids(intent)}"""
 red = ["tests/test_named_parties.py::test_shared_data", "tests/test_named_parties.py::test_currency_without_amount"]
 green = ["tests/test_named_parties.py::test_supplier_destination"]
 
@@ -341,5 +320,14 @@ green = ["tests/test_named_parties.py::test_prose_neighbour"]
 file = "src/causeway/lint/declarations.py"
 line = "if arg.names_party is False and (arg.name == destination or arg.resolves is not None):"
 without = "if False:"
-red = ["tests/test_lint_declarations.py::test_possible_payee[destination]", "tests/test_lint_declarations.py::test_possible_payee[lookup]", "tests/test_lint_declarations.py::test_lookup_present_even_with_an_empty_name"]
+red = ["tests/test_lint_declarations.py::test_possible_payee[destination]", "tests/test_lint_declarations.py::test_possible_payee[lookup]"]
 green = ["tests/test_lint_declarations.py::test_party_neighbours"]
+
+# An empty resolver is rejected in the constructor before lint can inspect it.
+# Keep both lint cases and prove that earlier rejection at its enforcing line.
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'strict.name(arg.resolves, f"{path}.resolves")'
+without = 'pass'
+red = ["tests/test_lint_declarations.py::test_lookup_present_even_with_an_empty_name"]
+green = ["tests/test_lint_declarations.py::test_possible_payee[lookup]"]

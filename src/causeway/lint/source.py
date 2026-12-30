@@ -9,7 +9,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .catalogue import AUTHORITY_TYPES, DYNAMIC, finding, rule_for
-from .coverage import find_python_files
+from .coverage import find_python_files, incomplete
 from .flow import exits, handles, wraps
 from .project import Function, Module, Project, Scope, Values
 from .report import Finding, LintReport, Waiver, sort_findings
@@ -100,11 +100,7 @@ def lint_paths(
     sheets: dict[str, WaiverSheet] = {}
     seen: set[Path] = set()
     for path in paths:
-        root = Path(path)
-        files = find_python_files(root, found)
-        if not files:
-            found.append(finding("CWL001", str(path), 0, "no Python file was found here"))
-        for file in files:
+        for file in find_python_files(Path(path), found):
             if file.resolve() in seen:
                 continue
             seen.add(file.resolve())
@@ -118,7 +114,10 @@ def lint_paths(
                 found.append(finding("CWL001", shown, line, f"cannot read this file: {exc}"))
                 continue
             found.extend(sheets[module.path].problems)
+    if not sheets and not found:
+        found.append(finding("CWL001", "paths", 0, "no source paths: name a Python file or folder"))
     found.extend(_Checker(project).run())
+    found.extend(incomplete(project))
     kept: list[Finding] = []
     waivers: list[Waiver] = []
     for shown, sheet in sheets.items():
@@ -551,14 +550,17 @@ class _Checker:
             return True
         # Of unknown origin, such as an ``agent`` parameter with no type. Nothing else
         # called ``act`` takes an idempotency key.
-        return not value.startswith("causeway") and any(k.arg == "key" for k in call.keywords)
+        return not value.startswith("causeway") and any(
+            k.arg in {"key", "part"} for k in call.keywords
+        )
 
     def _dispatches(self, call: ast.Call) -> bool:
         return any(is_causeway(v, "dispatch") for v in self._values(call.func))
 
     def _key_of(self, call: ast.Call) -> ast.expr | None:
         """The idempotency key given to ``run.act`` or ``dispatch``."""
-        return argument(call, "key", 3 if self._dispatches(call) else None)
+        return (argument(call, "part", None)
+                or argument(call, "key", 3 if self._dispatches(call) else None))
 
     def _asked(self, call: ast.Call) -> tuple[str, str]:
         """The capability and the key of a call, as written."""
@@ -569,7 +571,9 @@ class _Checker:
     def _is_new(self, expr: ast.AST) -> bool:
         """Whether ``expr`` holds a call that answers differently each time."""
         return any(
-            isinstance(n, ast.Call) and any(last(v) in _NEW_EACH_TIME for v in self._values(n.func))
+            (isinstance(n, ast.Attribute) and n.attr == "run_id")
+            or (isinstance(n, ast.Call)
+                and any(last(v) in _NEW_EACH_TIME for v in self._values(n.func)))
             for n in ast.walk(expr)
         )
 
@@ -673,6 +677,14 @@ class _Checker:
                 self._suppressed(function, node)
             if isinstance(node, ast.Call):
                 self._dispatched_again(function, node)
+                part = argument(node, "part", None)
+                if part and "run" in self._submit_kinds(node) and (
+                    self._is_new(part) or _names(part) & {"call_id", "tool_call_id"}
+                    or any(isinstance(n, ast.Attribute) and n.attr in {"call_id", "tool_call_id"}
+                           for n in ast.walk(part))
+                ):
+                    self._add("CWL117", function, node,
+                              "unstable part: read the proposal and use a stable named part")
         self._retry_decorator(function)
 
     def _refusal_clauses(
@@ -1251,11 +1263,23 @@ class _Checker:
         todo = list(objects)
         while todo:
             function = todo.pop()
-            for inner in function.inner:  # a closure sees the names around it
-                self._pass_on(inner, objects, objects.get(function, set()), todo)
-                self._pass_on(inner, values, values.get(function, set()), todo)
-            whole, parts = objects.get(function, set()), values.setdefault(function, set())
+            whole, parts = objects.setdefault(function, set()), values.setdefault(function, set())
             self._spread(function, whole, parts)
+            for inner in function.inner:
+                local = set(inner.scope.names) | inner.scope.outward
+                for node in inner.nodes:
+                    if isinstance(node, ast.Nonlocal):
+                        local.difference_update(node.names)
+                for name, bindings in inner.scope.names.items():
+                    for binding in bindings:
+                        if binding.kind == "expr" and binding.scope is function.scope:
+                            assert binding.expr is not None
+                            if isinstance(binding.expr, ast.Name) and binding.expr.id in whole:
+                                self._pass_on(inner, objects, {name}, todo)
+                            elif self._carries(binding.expr, whole, parts):
+                                self._pass_on(inner, values, {name}, todo)
+                self._pass_on(inner, objects, whole - local, todo)
+                self._pass_on(inner, values, parts - local, todo)
             for call in self._roles.calls(function):
                 for target in self._roles.targets(call):
                     if target not in self._roles.inside:

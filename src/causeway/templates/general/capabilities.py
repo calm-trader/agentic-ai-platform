@@ -44,14 +44,10 @@ def capabilities(shop: Shop) -> tuple[Capability, ...]:
 
     def issue_refund(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         key, order_id, amount = intent.idempotency_key, intent.resource, intent.amount
-        if key is None or order_id is None or amount is None:
-            raise NotExecuted("part of the request is missing")
-        if shop.order(order_id, intent.subject) is None:
-            raise NotExecuted("this customer has no such order")
-        if not shop.refund(key, order_id, amount):
-            # NotExecuted is a promise that nothing happened. Any other error means
-            # "it may have", and somebody has to look.
-            raise NotExecuted("nothing was refunded: that is more than is left of the order")
+        if not key or not order_id or amount is None or not intent.subject:
+            raise NotExecuted("refund: missing details: supply the customer, order, amount and key")
+        if not shop.refund(key, order_id, amount, intent.subject):
+            raise NotExecuted("refund: request refused: check the order, balance and key")
         return confirmation(key)
 
     def confirmation(key: str) -> CapabilityResult:
@@ -59,12 +55,17 @@ def capabilities(shop: Shop) -> tuple[Capability, ...]:
 
     def refund_landed(intent: ActionIntent, result: CapabilityResult) -> bool:
         done = shop.refunds.get(intent.idempotency_key or "")
-        return done is not None and (done.order_id, done.amount) == (intent.resource, intent.amount)
+        return done is not None and (
+            done.order_id, done.amount, done.customer
+        ) == (intent.resource, intent.amount, intent.subject)
 
     def did_it_land(intent: ActionIntent, key: str | None) -> CapabilityResult | bool | None:
-        if key is None:
+        if not key or key != intent.idempotency_key:
             return None
-        return confirmation(key) if key in shop.refunds else False
+        if key not in shop.refunds:
+            return False
+        result = confirmation(key)
+        return result if refund_landed(intent, result) else None
 
     return (
         Capability(

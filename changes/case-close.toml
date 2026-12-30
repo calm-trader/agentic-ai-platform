@@ -1,0 +1,129 @@
+never = "A step cannot escape its case, repeat a refused request, reveal a private no, finish with doubt or write a note past its time."
+harm = "A member could get two loans, a wrong letter or a false report that work finished."
+strength = 3
+why_not_stronger = "The saved form, permissions, current words, clock and outcome are known only at the call."
+attacked = "not yet"
+
+[honest]
+"helpers read inside a step" = "tests/test_workflow_place.py::test_nested"
+"a corrected letter goes back for review" = "tests/test_case_close.py::test_letter"
+"the next step may tell someone" = "tests/test_case_close.py::test_tell"
+
+[ways_in]
+act = "tests/test_case_close.py::test_letter"
+workflow = "tests/test_case_close.py::test_nested_workflow"
+adapters = "tests/test_case_close.py::test_nested_begin"
+other_run = "tests/test_case_close.py::test_private_no"
+undo = "does not apply: an undo has its own part and no new entry"
+person = "tests/test_case_close.py::test_age"
+
+[later]
+repeated = "tests/test_case_close.py::test_letter"
+restarted = "tests/test_case_close.py::test_earlier"
+stopped_half_way = "tests/test_case_close.py::test_conflict"
+waits_for_a_person = "tests/test_case_close.py::test_age"
+two_releases = "tests/test_case_close.py::test_saved_form"
+disposed = "tests/test_review_people.py::test_disposed_case"
+
+[silence]
+missing = "tests/test_workflow_place.py::test_bad_case"
+unknown = "tests/test_case_close.py::test_tell"
+part = "tests/test_case_close.py::test_conflict"
+
+[same]
+"which run is active" = "causeway.runtime.workflow:outside_step"
+"which form" = "causeway.runtime.workflow:check_form"
+"which request was refused" = "causeway.stores._rules:refused_request"
+"may this person see the action" = "causeway.human.decisions:case_visible"
+
+[settings]
+left_out = "tests/test_workflow_place.py::test_case_required"
+cannot_work = "tests/test_case_close.py::test_app_form"
+
+[outside]
+real_form = "tests/test_case_close.py::test_nested_begin"
+odd_text = "tests/test_case_close.py::test_letter"
+fewer_rights = "tests/test_case_close.py::test_private_no"
+large = "does not apply: a single case part and letter"
+unsigned = "tests/test_case_close.py::test_note_time"
+who_pays = "tests/test_case_close.py::test_note_time"
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "        outside_step()"
+without = "        pass"
+red = ["tests/test_case_close.py::test_nested_begin"]
+green = ["tests/test_workflow_place.py::test_nested"]
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = "        outside_step()"
+without = "        pass"
+red = ["tests/test_case_close.py::test_nested_workflow"]
+green = ["tests/test_workflow_place.py::test_nested"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "check_form(case.form, forms.setdefault(case.kind, case.form))"
+without = "pass"
+red = ["tests/test_case_close.py::test_app_form"]
+green = ["tests/test_case_close.py::test_saved_form"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "check_form(form, known[0])"
+without = "pass"
+red = ["tests/test_case_close.py::test_saved_form"]
+green = ["tests/test_workflow_place.py::test_replay"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "asked, ask.preview"
+without = "asked, None"
+red = ["tests/test_case_close.py::test_letter"]
+green = ["tests/test_workflow_place.py::test_case_no"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "not self._approvals.case_visible(old, principal)"
+without = "False"
+red = ["tests/test_case_close.py::test_private_no"]
+green = ["tests/test_workflow_place.py::test_case_no"]
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = "            state.data = {**state.data, **data}"
+without = """            if outcome.next_step is not None and run.pending is not None:
+                return record.wait(state, runs.BLOCK, "work_open")
+            state.data = {**state.data, **data}"""
+red = ["tests/test_case_close.py::test_tell", "tests/test_case_close.py::test_ask",
+       "tests/test_case_close.py::test_conflict"]
+green = ["tests/test_case_close.py::test_earlier"]
+
+[[guard]]
+file = "src/causeway/knowledge/memory.py"
+line = "            budget.check_time()"
+without = "            pass"
+red = ["tests/test_case_close.py::test_note_time", "tests/test_case_close.py::test_note_step"]
+green = ["tests/test_case_close.py::test_note"]
+
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = 'return (count, *lines)'
+without = 'return (f"{count} in the last 30 days", *lines)'
+red = ["tests/test_case_close.py::test_age"]
+green = ["tests/test_workflow_place.py::test_case_no"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if state.get("case") and intent.idempotency_key and intent.resource is not None:'
+without = "if False:"
+red = ["tests/test_case_close.py::test_conflict"]
+green = ["tests/test_case_close.py::test_tell"]
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = 'if r.intent.idempotency_key'
+without = 'if False'
+red = ["tests/test_case_close.py::test_earlier"]
+green = ["tests/test_case_close.py::test_tell"]

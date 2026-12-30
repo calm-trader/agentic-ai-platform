@@ -33,6 +33,7 @@ from causeway.gateway.model_gateway import ModelGateway
 from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS, TransactionGuard
 from causeway.human.decisions import HumanDecisionService, count_votes
 from causeway.judgment.questions import GuardrailReading, read_guardrails
+from causeway.life import approval
 from causeway.policy import engine
 from causeway.stores import _rules
 from causeway.stores._sql import SqlStore
@@ -94,12 +95,6 @@ class OldApproval(TransactionGuard):
             super()._reverify_authority(attempt)
 
 
-class IgnoresStop(TransactionGuard):
-    def _run_items(self, attempt: Any, name: str) -> None:
-        with mock.patch.object(self, "_check_switches", lambda item: None):
-            super()._run_items(attempt, name)
-
-
 class ShowsTokens(TransactionGuard):
     def _resolve_tokens(self, attempt: Any) -> None:
         super()._resolve_tokens(attempt)
@@ -124,8 +119,8 @@ class SmallAmounts(TransactionGuard):
 
 
 class SharesResults(TransactionGuard):
-    def _settled(self, record: Any, *, run_id: str) -> Any:
-        return super()._settled(record, run_id=record.intent.run_id)
+    def _settled(self, record: Any, *, run_id: str, whole: bool = True) -> Any:
+        return super()._settled(record, run_id=record.intent.run_id, whole=True)
 
 
 class Talkative(TransactionGuard):
@@ -158,7 +153,7 @@ def _ignores_denial() -> Iterator[Guard]:
         return save(store, db, record)
 
     with mock.patch.object(SqlStore, "_save_action", forget), mock.patch.object(
-        _rules, "check_people", _nothing
+        approval, "check_people", lambda *a, **kw: ()
     ):
         yield TransactionGuard
 
@@ -245,9 +240,26 @@ class StartsTooLate(TransactionGuard):
     )
 
 
+class AcceptsUnconfirmed(TransactionGuard):
+    def _verify_effect(self, attempt: Any) -> None:
+        super()._verify_effect(attempt)
+        if attempt.cap.verifier is not None:
+            attempt.verdict = guards.life.check_answer(True)
+
+
+class WrongFields(TransactionGuard):
+    after_timeout = False
+
+    def _observe(self, record: Any, attempt: Any, *, lookup: bool) -> Any:
+        if lookup == self.after_timeout and attempt.result.disclosed:
+            attempt.result = replace(attempt.result, disclosed=("acknowledgement",))
+        return super()._observe(record, attempt, lookup=lookup)
+
+
 class AlwaysCertain(TransactionGuard):
-    def _disclosure(self, *args: Any, **given: Any) -> Any:
-        return super()._disclosure(*args, **{**given, "certain": True})
+    @staticmethod
+    def _uncertain(record: Any, fields: Any) -> Any:
+        return guards.events.disclosure(record, fields or frozenset({"notice"}), certain=True)
 
 
 @contextlib.contextmanager
@@ -281,9 +293,23 @@ def _nothing(real: Callable[..., Any], *args: Any, **given: Any) -> None:
     return None
 
 
-def _only_what_was_named(real: Callable[..., Any], *args: Any, **given: Any) -> Any:
-    """What the first version of this check asked: a request without fields asks nothing."""
-    return args[0].requested_fields or frozenset()
+@contextlib.contextmanager
+def _only_what_was_named() -> Iterator[Guard]:
+    """Ask consent about no fields while the real policy still releases the record."""
+    from causeway.gateway import facts
+
+    request = engine.fact_request
+
+    def changed(name: str, intent: Any, **given: Any) -> Any:
+        given["fields"] = intent.requested_fields or frozenset()
+        return request(name, intent, **given)
+
+    # The provider and the engine must agree on the question, or even the
+    # ordinary call fails before the attack can inspect the requested fields.
+    with (mock.patch.object(engine, "fact_request", changed),
+          mock.patch.object(facts, "fact_request", changed),
+          mock.patch.object(guards, "fact_request", changed)):
+        yield TransactionGuard
 
 
 def _in_clear(real: Callable[..., Any], gateway: Any, *args: Any, **given: Any) -> Any:
@@ -298,6 +324,7 @@ def _plain(guard: Guard) -> Callable[[], contextlib.AbstractContextManager[Guard
 STEPS = (*ENTRY_STEPS, *COMMIT_STEPS)
 
 SUBTLE: dict[str, Callable[[], contextlib.AbstractContextManager[Guard]]] = {
+    "A failed verification counts as success": _plain(AcceptsUnconfirmed),
     "A token stays in the request": _plain(ShowsTokens),
     "A negative fact still counts as a yes": lambda: _changed(
         FactCondition, "met_by", _old_yes
@@ -311,7 +338,6 @@ SUBTLE: dict[str, Callable[[], contextlib.AbstractContextManager[Guard]]] = {
     "Each run starts unmarked": lambda: _changed(
         SqlStore, "marks_since", lambda *_: (frozenset(), DataClass.PUBLIC)
     ),
-    "A list runs to the end after a stop": _plain(IgnoresStop),
     "Any judge may answer": lambda: _changed(ModelGateway, "_check_model", _nothing),
     "An unknown name falls back to another capability": _plain(AnyCapability),
     "Used envelopes are forgotten": _plain(ForgetsNonces),
@@ -330,6 +356,7 @@ SUBTLE: dict[str, Callable[[], contextlib.AbstractContextManager[Guard]]] = {
     ),
     "The start is stored after the handler ran": _plain(StartsTooLate),
     "The evidence chain is not recomputed": lambda: _changed(SqlStore, "verify", _nothing),
+    "The acknowledgement replaces the fields sent": _plain(WrongFields),
     "A release that timed out is recorded as certain": _plain(AlwaysCertain),
     "Legal holds are not stored": lambda: _changed(SqlStore, "set_hold", _nothing),
     "The requester may vote on their own action": _requester_may_vote,
@@ -352,9 +379,7 @@ SUBTLE: dict[str, Callable[[], contextlib.AbstractContextManager[Guard]]] = {
     "The store does not look at switches and ended runs when an action starts": lambda: _changed(
         _rules, "check_not_stopped", _nothing
     ),
-    "Leaving out the fields is taken to mean none": lambda: _changed(
-        engine, "released_fields", _only_what_was_named
-    ),
+    "Leaving out the fields is taken to mean none": _only_what_was_named,
 }
 """Mistakes a reviewer could miss, because every step is still there."""
 
@@ -484,8 +509,22 @@ def _checks(row: Row) -> str:
     return ", ".join(f"{c}{'*' if c in row.caught_later else ''}" for c in row.failed)
 
 
+def require_baseline() -> None:
+    """Refuse missing checks as well as broken ones before the study starts."""
+    report = run_conformance(conform_kit.build())
+    # This study builds from an AppSpec. Only a running platform has wiring to compare.
+    missing = [check for check in CHECKS if report.status_of(check) != (
+        "not_applicable" if check == WIRING_CHECK else "pass"
+    )]
+    if not report.ok or missing:
+        sys.exit(f"nothing written: fix the unchanged guard or its samples: "
+                 f"{missing or report.verdict.reason}")
+
+
 def main() -> None:
-    """Write the page."""
+    """Write the page, but only if the unbroken guard passes. A suite that fails anyway
+    says nothing about a broken one."""
+    require_baseline()
     TABLE.write_text(render(study_all((*STEPS, *SUBTLE))), encoding="utf-8")
 
 

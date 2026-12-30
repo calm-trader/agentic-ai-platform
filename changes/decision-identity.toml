@@ -64,7 +64,7 @@ green = ["tests/test_security_team.py::test_one_person_in_two_spellings_is_one_p
 
 [[guard]]
 file = "src/causeway/human/decisions.py"
-line = "if who == person_key(requester):"
+line = "if requester is not None and who == person_key(requester):"
 without = "if approver.id == requester:"
 red = ["tests/test_security_team.py::test_one_person_in_two_spellings_is_one_person"]
 green = ["tests/test_security_team.py::test_an_argument_can_name_who_decides"]

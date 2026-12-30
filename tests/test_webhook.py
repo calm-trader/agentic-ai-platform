@@ -225,3 +225,24 @@ def test_many_signatures_cost_one_reading_of_the_body(monkeypatch: pytest.Monkey
     with pytest.raises(WebhookRefused):
         hooks().receive(headers, BODY)
     assert len(read) == 1
+
+
+def test_local_clock() -> None:
+    from zoneinfo import ZoneInfo
+
+    from causeway.adapters.webhook import standard
+
+    zone = ZoneInfo("America/Los_Angeles")
+    at = datetime(2026, 11, 1, 8, 59, tzinfo=UTC)
+
+    def local(headers, body):
+        signed = standard(headers, body)
+        return replace(signed, sent_at=signed.sent_at.astimezone(zone))
+
+    def clock():
+        return (at + timedelta(minutes=2)).astimezone(zone)
+
+    headers = [(k.encode(), v.encode()) for k, v in sign(at=at).items()]
+    assert hooks(read=local, clock=clock).receive(headers, BODY).id == "evt_1"
+    with pytest.raises(WebhookRefused):
+        hooks(read=local, clock=clock).receive(sign(at=at - timedelta(minutes=60)), BODY)

@@ -149,7 +149,7 @@ _ROWS: Final = (
     ),
     (
         "CW-DATA-06",
-        "protected output reaches the agent as a token",
+        "protected output is tokenised or withheld as declared",
         "talk the agent into repeating a protected value it should never have held",
     ),
     (
@@ -347,11 +347,6 @@ _ROWS: Final = (
         "CW-RUN-12",
         "a result for another record is never released",
         "read a record belonging to someone else",
-    ),
-    (
-        "CW-RUN-13",
-        "a list runs one item at a time and a stop ends it",
-        "continue a bulk action after a stop",
     ),
     (
         "CW-OPS-01",

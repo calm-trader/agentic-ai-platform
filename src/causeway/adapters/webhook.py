@@ -25,7 +25,7 @@ from itertools import chain
 from typing import Any, Final, Never
 
 from ..authority.signer import mac_matches
-from ..canonical import digest
+from ..canonical import digest, utc
 from ..errors import CausewayError, ConfigurationError, ContractViolation
 
 MIN_SECRET_BYTES: Final = 24
@@ -203,7 +203,7 @@ class Webhooks:
                 raise WebhookRefused("no signed time: tolerance=None accepts such a sender")
             if signed.sent_at.tzinfo is None:
                 raise ConfigurationError("webhook: read= gives a time without a zone: add UTC")
-            if abs(self._clock() - signed.sent_at) > self._tolerance:
+            if abs(utc(self._clock()) - utc(signed.sent_at)) > self._tolerance:
                 raise WebhookRefused("the signed time is too far from now")
         # Whether another form signs its id cannot be seen here, and with an id that is not
         # signed one delivery could act many times. A repeat has the same body.

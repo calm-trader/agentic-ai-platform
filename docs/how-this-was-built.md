@@ -64,6 +64,8 @@ Models write untrue things in a sure voice. The first version of these pages sta
 that were wrong. Now a script fills in the counts and runs the examples, and a test compares names, commands
 and links with the code. It cannot tell whether a sentence is true.
 
+See [the latest checks and limits](how-it-works/checks-and-limits.md) for the separate reviews of patient data, payments, operations and the guides.
+
 ## What nobody has checked
 
 No independent person has reviewed or tested this code. Agents reviewed agents, and agents from two vendors

@@ -1,0 +1,172 @@
+# EDGE R006-R010 R035 R050 R054 R205 R212. Keep the evidence and its verdict together.
+# Keep verification and the rows in one store transaction.
+# The sampled head also bounds external readers. CORE owns the eventual Store method.
+# test_reconciliation_settles_the_story must supply a positive verification for success.
+# test_an_auditor_checks_an_export_without_the_platform uses one bundle and checks a request
+# in the exported file. The completion event cannot precede publication.
+# test_a_shared_secret_has_no_public_half_to_give_away checks the bundle option too.
+never = "Readers must not certify unseen events, say unknown work failed, or publish unfinished evidence."
+harm = "An investigator could close an unresolved incident or rely on an incomplete copy."
+strength = 3
+why_not_stronger = "An event, a file or a concurrent append is known only at the time of the read or write."
+attacked = "not yet"
+ways_in = "does not apply: the readers accept a store or a file and do not dispatch actions"
+
+[honest]
+"healthy chain" = "tests/test_evidence_chain.py::test_making_a_package_is_recorded"
+"complete bundle" = "tests/test_cli_commands.py::test_an_auditor_checks_an_export_without_the_platform"
+"unanchored chain" = "tests/test_cli_evidence.py::test_plain"
+"positive and negative settlements" = "tests/test_evidence_chain.py::test_reconciliation_settles_the_story"
+
+[later]
+repeated = "tests/test_evidence_chain.py::test_no_overwrite"
+restarted = "tests/test_cli_evidence.py::test_rotation"
+stopped_half_way = "tests/test_evidence_chain.py::test_sync"
+waits_for_a_person = "does not apply: these reads never wait on a vote"
+two_releases = "does not apply: no change to the store form or event hash"
+disposed = "tests/test_evidence_chain.py::test_no_story_is_told_from_a_broken_chain"
+
+[silence]
+missing = "tests/test_evidence_chain.py::test_no_verification"
+unknown = "tests/test_evidence_chain.py::test_uncertain"
+part = "tests/test_evidence_chain.py::test_unreadable"
+
+[same]
+"which chain" = "causeway.evidence.view:snapshot"
+"which file" = "causeway.stores.sqlite:_identity"
+"which delivery" = "causeway.life.action:access"
+
+[settings]
+left_out = "tests/test_cli_evidence.py::test_key"
+cannot_work = "tests/test_cli_evidence.py::test_link"
+
+[outside]
+real_form = "tests/test_cli_commands.py::test_an_auditor_checks_an_export_without_the_platform"
+odd_text = "tests/test_evidence_chain.py::test_naive"
+fewer_rights = "tests/test_evidence_chain.py::test_sync"
+large = "tests/test_evidence_chain.py::test_long"
+unsigned = "tests/test_evidence_chain.py::test_a_changed_anchor_is_refused"
+who_pays = "tests/test_cli_evidence.py::test_snapshot"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "with store._reading() as db:"
+without = "with nullcontext(store._db) as db:"
+red = ["tests/test_cli_evidence.py::test_snapshot", "tests/test_cli_evidence.py::test_same_read"]
+green = ["tests/test_cli_evidence.py::test_plain"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if payload[\"landed\"] is True and (verified is True or payload.get(\"read\")):"
+without = "if payload[\"landed\"] is True and (verified is not False or payload.get(\"read\")):"
+red = ["tests/test_evidence_chain.py::test_no_verification"]
+green = ["tests/test_evidence_chain.py::test_reconciliation_settles_the_story"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "landed = key and states[key].delivery is True"
+without = "landed = key and states[key].delivery is not False"
+red = ["tests/test_delivery_decision.py::test_history"]
+green = ["tests/test_evidence_chain.py::test_reconciliation_settles_the_story"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if not os.path.samestat(before, current):"
+without = "if False:"
+red = ["tests/test_cli_evidence.py::test_changed_identity"]
+green = ["tests/test_cli_evidence.py::test_plain"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = '?mode=rw"'
+without = '?mode=rwc"'
+red = ["tests/test_cli_evidence.py::test_rotation"]
+green = ["tests/test_cli_evidence.py::test_plain"]
+
+[[guard]]
+file = "src/causeway/evidence/replay.py"
+line = "for missing in unreadable:"
+without = "for missing in ():"
+red = ["tests/test_evidence_chain.py::test_unreadable"]
+green = ["tests/test_evidence_chain.py::test_making_a_package_is_recorded"]
+
+[[guard]]
+file = "src/causeway/evidence/export.py"
+line = "publish(target, write, kind=\"file\")"
+without = "write(target)"
+red = ["tests/test_evidence_chain.py::test_no_overwrite"]
+green = ["tests/test_evidence_chain.py::test_an_export_verifies_without_the_store"]
+
+[[guard]]
+file = "src/causeway/evidence/export.py"
+line = "event_count=head.sequence"
+without = "event_count=head.sequence - 1"
+red = ["tests/test_evidence_chain.py::test_export_count"]
+green = ["tests/test_evidence_chain.py::test_export_failed"]
+
+[[guard]]
+file = "src/causeway/evidence/anchor.py"
+line = 'publish(Path(path), write, kind="file")'
+without = "write(Path(path))"
+red = ["tests/test_evidence_chain.py::test_sync", "tests/test_evidence_chain.py::test_interrupted"]
+green = ["tests/test_evidence_chain.py::test_single"]
+
+[[guard]]
+file = "src/causeway/evidence/anchor.py"
+line = 'publish(Path(path), build, kind="directory")'
+without = "build(Path(path))"
+red = ["tests/test_cli_evidence.py::test_partial_bundle"]
+green = ["tests/test_cli_evidence.py::test_bundle"]
+
+[[guard]]
+file = "src/causeway/evidence/chain.py"
+line = 'utc(datetime.fromisoformat(data["recorded_at"]))'
+without = 'datetime.fromisoformat(data["recorded_at"])'
+red = ["tests/test_evidence_chain.py::test_naive"]
+green = ["tests/test_evidence_chain.py::test_an_export_verifies_without_the_store"]
+
+[[guard]]
+file = "src/causeway/evidence/export.py"
+line = 'if type(header.get("events")) is not int:'
+without = 'if False:'
+red = ["tests/test_evidence_chain.py::test_boolean_count"]
+green = ["tests/test_evidence_chain.py::test_an_empty_export_verifies"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = "        evidence_options(args.anchor, args.public_key)\n    except ValueError as exc:"
+without = "        pass\n    except ValueError as exc:"
+red = ["tests/test_cli_evidence.py::test_key"]
+green = ["tests/test_cli_evidence.py::test_plain"]
+
+# The incident command asks the existing stuck classifier, then checks for intervening writes.
+[[guard]]
+file = "src/causeway/cli/act.py"
+line = "if platform.store.head() != sampled:"
+without = "if False:"
+red = ["tests/test_cli_evidence.py::test_incident"]
+green = ["tests/test_cli_evidence.py::test_quiet"]
+
+# The lived fixture supplies certain=True for test_who_saw_this_persons_data.
+# The handler writes the flag. Omitting it is not evidence of delivery.
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "detail.payload.get(\"certain\") is True"
+without = "detail.payload.get(\"certain\") is not False"
+red = ["tests/test_evidence_chain.py::test_disclosure_without_answer"]
+green = ["tests/test_evidence_chain.py::test_who_saw_this_persons_data"]
+
+# The operator sees the final records. A local exception is no proof of non-delivery.
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if record.status is S.NOT_EXECUTED:"
+without = "if record.status in (S.NOT_EXECUTED, S.UNKNOWN):"
+red = ["tests/test_cli_evidence.py::test_unrecorded_absence"]
+green = ["tests/test_cli_evidence.py::test_quiet"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if record.facts.check == \"failed\":\n            return \"happened, verification failed\", True"
+without = "if False:\n            return \"happened, verification failed\", True"
+red = ["tests/test_verdict_q2.py::test_landed"]
+green = ["tests/test_cli_commands.py::test_reconcile_asks_the_other_system"]

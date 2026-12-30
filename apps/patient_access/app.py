@@ -32,6 +32,10 @@ WORKLOAD: Final = WorkloadIdentity(
 )
 
 
+START = datetime(2026, 12, 22, 14, tzinfo=UTC)
+"""When the staff signed in for the synthetic clinic scenarios."""
+
+
 def person(name: str, *roles: str) -> Principal:
     """A member of staff, signed in with two factors."""
     return Principal(
@@ -40,7 +44,7 @@ def person(name: str, *roles: str) -> Principal:
         tenant=TENANT,
         roles=frozenset(roles),
         auth_strength=AuthStrength.MULTI_FACTOR,
-        authenticated_at=datetime.now(UTC),
+        authenticated_at=START,
     )
 
 

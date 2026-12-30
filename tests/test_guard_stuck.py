@@ -162,10 +162,10 @@ def left_started(desk: Desk) -> str:
     """The handler ran, and then the store failed."""
     real = desk.store.move_action
 
-    def broken(action_id: str, *, expected: ActionStatus, **how: Any) -> Any:
-        if expected is S.STARTED:
+    def broken(action_id: str, **how: Any) -> Any:
+        if desk.store.action(action_id).status is S.STARTED:
             raise StoreUnavailable("disk full")
-        return real(action_id, expected=expected, **how)
+        return real(action_id, **how)
 
     desk.store.move_action = broken
     with pytest.raises(OutcomeUnknown) as caught:
@@ -420,7 +420,7 @@ def test_a_write_that_fails_after_the_effect_is_heard_of(
     assert desk.library.did("lend_tool") == 1
     assert lines(caplog) == [
         f"store write failed action={action_id} event={name} error=StoreUnavailable"
-        for name in (events.ACTION_SUCCEEDED, events.ACTION_UNKNOWN)
+        for name in (events.ACTION_SUCCEEDED, events.ACTION_SUCCEEDED, events.ACTION_UNKNOWN)
     ]
     assert {r.levelno for r in caplog.records} == {logging.ERROR}
 
@@ -450,7 +450,15 @@ def test_nothing_protected_gets_into_the_log(
         ("change_address", {"member_id": "M-1001", "address": SECRET}),
         ("send_notice", NOTICE),
     )
+    from causeway.knowledge.access import mark_subject_read
+
     for turn, (name, write) in enumerate(real.items()):
+        if name == "swap_run":
+            setattr(desk.store, name, failing(name))
+            with pytest.raises(Quoting):
+                mark_subject_read(desk.guard._store, SECRET)
+            setattr(desk.store, name, write)
+            continue
         for number, (capability, arguments) in enumerate(asks):
             run = desk.run()
             setattr(desk.store, name, failing(name))
@@ -462,27 +470,6 @@ def test_nothing_protected_gets_into_the_log(
     with pytest.raises(PolicyDenied):
         run.act("lend_tool", LEND, key="k-e")
     desk.store.save_review = real["save_review"]
-    from guard_kit import LEAD
-    from test_guard_items import ASK, Loans
-
-    loans = Loans()
-    batch = Desk(MemoryStore(), loans, change=fields_only("lend_tool", loans.batch))
-    loans.after = raising(TimeoutError())
-    with pytest.raises(OutcomeUnknown) as lost:
-        batch.run().act("lend_tool", ASK, key="loan")
-    batch.platform.approvals.settle(action_id=lost.value.action_id, person=LEAD, happened=True,
-                                    reason="I checked the loan records", now=batch.now)
-    batch.store.verify_settled = failing("verify_settled")
-    with pytest.raises(Quoting):
-        batch.guard.reconcile(lost.value.action_id)
-    from test_guard_last_moment import address_book
-
-    batch = Desk(desk.store, loans, change=lambda cap: loans.batch(cap)
-                 if cap.id == "take_back" else address_book(cap))
-    batch.store.start_item = failing("start_item")
-    loans.after = lambda: None
-    with pytest.raises(OutcomeUnknown):
-        batch.run().act("take_back", ASK, key="return")
     assert names == set(real), "each of them was made to fail"
     said = lines(caplog)
     shape = r"store write failed action=(act_[0-9A-Z]{26}|\?) event=[a-z_.,-]+ error=\?"
@@ -537,10 +524,16 @@ def test_a_log_that_fails_does_not_spoil_a_payment(
 def test_every_write_of_the_guard_is_watched() -> None:
     source = Path(transaction_guard.__file__).read_text()
     used = set(re.findall(r"self\._store\.(\w+)\(", source))
+    from inspect import getsource
+
+    from causeway.contracts.store import report
+    from causeway.knowledge.access import mark_subject_read
+    for code in (getsource(mark_subject_read), getsource(report), source):
+        used.update(re.findall(r"\bstore\.(\w+)\(", code))
     reads = {
         *("action", "action_by_key", "actions", "alone", "approval", "events", "load_run"),
         *("marks_since", "overview", "people_behind", "refusal", "spend", "switched_off"),
-        "address_warnings", "check_payment",
+        "action_history", "address_warnings", "check_payment", "denials", "owns_run",
         "raise_run_class",  # Without a class argument this only reads.
     }
     assert used <= store_watch._WRITES | reads, "a new call is neither watched nor a read"

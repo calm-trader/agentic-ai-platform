@@ -18,10 +18,16 @@ from typing import Any
 
 import pytest
 
-from causeway.contracts.action import ActionIntent
+from causeway.contracts.action import ActionIntent, ResultClass
 from causeway.contracts.human import EvidencePacket
 from causeway.contracts.store import SETTLED, ActionRecord, ActionStatus
-from causeway.errors import ContractViolation, DigestMismatch, EvidenceChainBroken, LimitReached
+from causeway.errors import (
+    ContractViolation,
+    DigestMismatch,
+    EvidenceChainBroken,
+    LimitReached,
+    PolicyDenied,
+)
 from causeway.evidence import events
 from causeway.stores import MemoryStore, SqliteStore
 from store_helpers import (
@@ -42,6 +48,7 @@ from store_helpers import (
     vote_event,
     vote_on,
 )
+from store_helpers import checkpoint as run_checkpoint
 
 AnyStore = MemoryStore | SqliteStore
 CANARY = "canary-5521"
@@ -70,7 +77,7 @@ def store(request: pytest.FixtureRequest, tmp_path: Path, clock: Clock) -> Itera
         else SqliteStore(tmp_path / "s.db", clock=clock)
     )
     with made:
-        made.use_default_retention("std")
+        made.use_default_retention("std", days={"std": 1, "7y": 1})
         yield made
 
 
@@ -81,6 +88,16 @@ def dump(store: AnyStore) -> str:
 
 def dispose(store: AnyStore, kind: str = "std", before: datetime = LATER) -> int:
     return store.dispose(before=before, retention_class=kind, authority="schedule-3")
+
+
+def test_future_cutoff(store: AnyStore, clock: Clock) -> None:
+    store.append(draft("app.note", protected={"text": CANARY}))
+    with pytest.raises(ContractViolation, match="kept for 1 days"):
+        dispose(store)
+    assert clock.now == NOW and CANARY in dump(store)
+    clock.now = LATER + timedelta(days=1)
+    assert dispose(store) == 1
+    assert store.events()[-1].recorded_at == clock.now
 
 
 def full(run_id: str = "run-1", **changes: Any) -> ActionRecord:
@@ -96,9 +113,6 @@ def full(run_id: str = "run-1", **changes: Any) -> ActionRecord:
             "destination": CANARY,
             "salt": f"salt-{CANARY}",
             "build": CANARY,
-            "item": CANARY,
-            "item_index": 5521,
-            "items_argument": CANARY,
             "non_party_arguments": frozenset({CANARY}),
             "party_arguments": frozenset({CANARY}),
             "destination_argument": CANARY,
@@ -125,15 +139,22 @@ def live_to(store: AnyStore, status: ActionStatus, item: ActionRecord, **last: A
         ActionStatus.DENIED: [ActionStatus.DENIED],
         ActionStatus.STALE: [ActionStatus.WAITING, ActionStatus.STALE],
     }.get(status, [ActionStatus.STARTED, status])
-    now = ActionStatus.PROPOSED
+    kinds = {
+        ActionStatus.SUCCEEDED: events.ACTION_SUCCEEDED,
+        ActionStatus.DENIED: events.POLICY_DENIED,
+        ActionStatus.STALE: events.ACTION_STALE,
+        ActionStatus.UNKNOWN: events.ACTION_UNKNOWN,
+        ActionStatus.UNVERIFIED: events.ACTION_UNVERIFIED,
+        ActionStatus.WAITING: events.APPROVAL_REQUESTED,
+        ActionStatus.NOT_EXECUTED: events.ACTION_NOT_EXECUTED,
+    }
     for step in path:
         changes = last if step is status else {}
         if step is ActionStatus.STARTED:
             begin(store, item, **changes)
         else:
             question = approval_for(item) if step is ActionStatus.WAITING else None
-            move(store, item, step, was=now, approval=question, **changes)
-        now = step
+            move(store, item, kinds[step], approval=question, **changes)
 
 
 def add(
@@ -156,8 +177,12 @@ def add(
     return item
 
 
-def test_nothing_about_the_person_is_left(store: AnyStore) -> None:
-    item = full(idempotency_key="k")
+def test_nothing_about_the_person_is_left(store: AnyStore, clock: Clock) -> None:
+    from causeway.contracts.risk import Touches
+
+    base = full(idempotency_key="k")
+    item = replace(base, touches=frozenset({Touches.MESSAGE}), undo_tags=frozenset({"first"}),
+                   intent=replace(base.intent, arguments={**base.intent.arguments, CANARY: ["a"]}))
     store.create_action(
         item,
         [
@@ -191,12 +216,12 @@ def test_nothing_about_the_person_is_left(store: AnyStore) -> None:
     approval = approval_for(
         item, packet=packet, packet_digest=packet.digest, excluded=frozenset({CANARY})
     )
-    move(store, item, ActionStatus.WAITING, approval=approval)
+    move(store, item, "human.approval_requested", approval=approval)
     store.add_vote(vote_on(approval, rationale=CANARY), vote_event(approval))
-    begin(
+    item = begin(
         store,
         item,
-        expected=ActionStatus.WAITING,
+        revision=1,
         approval_id=approval.approval_id,
         signals={CANARY: 0.5},
         obligations=frozenset({CANARY}),
@@ -204,17 +229,17 @@ def test_nothing_about_the_person_is_left(store: AnyStore) -> None:
     move(
         store,
         item,
-        ActionStatus.SUCCEEDED,
-        was=ActionStatus.STARTED,
+        "tool.action_succeeded",
         reason_code=CANARY,
         receipt=replace(
-            receipt_for(item), output={"x": CANARY}, external_ref=CANARY, notes=(CANARY,)
+            receipt_for(item), output={}, external_ref=CANARY, notes=(CANARY,),
         ),
     )
-    store.save_run("run-1", {"status": "completed", "state": CANARY})
+    run_checkpoint(store, "run-1", {"state": CANARY}, "run.finished")
     intent, effect = item.intent, item.intent.effect_digest
     assert CANARY in dump(store) and "5521.77" in dump(store)
 
+    clock.now = LATER + timedelta(days=1)
     assert dispose(store) == 4  # the action, two details and the run
 
     left = dump(store)
@@ -231,7 +256,7 @@ def test_nothing_about_the_person_is_left(store: AnyStore) -> None:
     body = back.delegation
     assert not SIGNER.verify("delegation", body.body, body.signature, body.key_id)
     assert store.load_run("run-1") == {"status": "completed"}
-    disposal = store.events()[-1]
+    disposal, = (e for e in store.events() if e.event_type == events.PROTECTED_DISPOSED)
     assert disposal.payload["action_ids"] == [intent.action_id]
     assert disposal.payload["run_ids"] == ["run-1"]
 
@@ -250,7 +275,7 @@ def test_nothing_about_the_person_is_left(store: AnyStore) -> None:
     )
     assert found is not None and found.redacted
     with pytest.raises(ContractViolation):
-        again = full(idempotency_key="k")
+        again = full("run-retry", idempotency_key="k")
         store.create_action(again, asked(again))
     assert dispose(store) == 0
 
@@ -261,14 +286,17 @@ def test_a_new_intent_field_must_be_considered_here() -> None:
         *("action_id", "run_id", "tenant", "capability", "capability_version", "arguments"),
         *("purpose", "principal_id", "salt", "resource", "subject", "destination", "amount"),
         *("currency", "requested_fields", "labels", "idempotency_key"),
-        "build", "item", "item_index", "items_argument", "non_party_arguments", "party",
+        "build", "non_party_arguments", "party",
         "party_arguments", "destination_argument",
     }
 
 
 @pytest.mark.parametrize("status", sorted(SETTLED))
-def test_every_settled_action_is_disposed_of(store: AnyStore, status: ActionStatus) -> None:
+def test_every_settled_action_is_disposed_of(
+    store: AnyStore, clock: Clock, status: ActionStatus,
+) -> None:
     item = add(store, status)
+    clock.now = LATER + timedelta(days=1)
     assert dispose(store) == 2
     assert CANARY not in dump(store)
     assert store.action(item.intent.action_id).status is status
@@ -276,10 +304,15 @@ def test_every_settled_action_is_disposed_of(store: AnyStore, status: ActionStat
 
 
 @pytest.mark.parametrize("status", LIVE)
-def test_an_open_action_is_never_touched(store: AnyStore, status: ActionStatus) -> None:
+def test_an_open_action_is_never_touched(
+    store: AnyStore, clock: Clock, status: ActionStatus,
+) -> None:
     add(store, status)
-    store.save_run("run-1", {"status": "completed", "x": 1})
+    with pytest.raises(PolicyDenied, match="work still open"):
+        run_checkpoint(store, "run-1", {"x": 1}, "run.finished")
+    run_checkpoint(store, "run-1", {"x": 1}, "run.cancel")
     before = dump(store)
+    clock.now = LATER + timedelta(days=1)
     assert dispose(store) == 0
     assert dump(store) == before
 
@@ -288,15 +321,17 @@ def test_the_period_runs_from_settlement(store: AnyStore, clock: Clock) -> None:
     """A proposal older than the cutoff stays while its action is younger."""
     item = add(store, ActionStatus.STARTED)
     clock.now = NOW + timedelta(days=10)
-    move(store, item, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED)
+    move(store, item, "tool.action_succeeded")
+    clock.now += timedelta(days=2)
     assert dispose(store, before=NOW + timedelta(days=10)) == 0
     assert dispose(store, before=NOW + timedelta(days=11)) == 2
 
 
-def test_a_rule_class_governs_all_of_the_actions_evidence(store: AnyStore) -> None:
+def test_a_rule_class_governs_all_of_the_actions_evidence(store: AnyStore, clock: Clock) -> None:
     """The proposal was stamped with the default before any rule was known."""
     item = add(store, ActionStatus.SUCCEEDED, retention_class="7y")
     assert store.events()[0].retention_class == "std"
+    clock.now = LATER + timedelta(days=1)
     assert dispose(store, "std") == 0
     assert store.action(item.intent.action_id).retention_class == "7y"
     assert dispose(store, "7y") == 2
@@ -304,9 +339,10 @@ def test_a_rule_class_governs_all_of_the_actions_evidence(store: AnyStore) -> No
 
 def test_a_class_given_at_the_start_survives_a_crash_and_reconciliation(store: AnyStore) -> None:
     item = add(store, ActionStatus.STARTED, retention_class="7y")
-    move(store, item, ActionStatus.UNKNOWN, was=ActionStatus.STARTED)
+    move(store, item, "tool.action_unknown")
     settled = move(
-        store, item, ActionStatus.SUCCEEDED, was=ActionStatus.UNKNOWN, retention_class=None
+        store, item, "tool.action_reconciled",
+        payload={"landed": True, "verified": True}, retention_class=None
     )
     assert settled.retention_class == "7y"
 
@@ -318,7 +354,7 @@ def test_the_default_is_stamped_on_every_event_without_a_class(tmp_path: Path) -
         with SqliteStore(tmp_path / "s.db") as other:  # another process would see it too
             assert other.append(draft(events.RUN_STARTED)).retention_class == "std"
         store.set_switch("all", off=True, by="ops", reason="x")
-        store.set_hold(run_id="r", hold_id="h", active=True, authority="counsel")
+        store.set_hold(run_id="run-1", hold_id="h", active=True, authority="counsel")
         assert {e.retention_class for e in store.events()[1:]} == {"std"}
         kept = store.append(draft(events.RUN_STARTED, retention_class="7y"))
         assert kept.retention_class == "7y"
@@ -328,8 +364,11 @@ def test_the_default_is_stamped_on_every_event_without_a_class(tmp_path: Path) -
         store.verify()
 
 
-def test_a_denial_before_an_action_exists_follows_its_own_class(store: AnyStore) -> None:
+def test_a_denial_before_an_action_exists_follows_its_own_class(
+    store: AnyStore, clock: Clock,
+) -> None:
     store.append(draft(events.POLICY_DENIED, action_id="act-x", protected={"d": CANARY}))
+    clock.now = LATER + timedelta(days=1)
     assert dispose(store) == 1
     assert CANARY not in dump(store)
 
@@ -338,12 +377,15 @@ def test_a_denial_before_an_action_exists_follows_its_own_class(store: AnyStore)
 
 
 @pytest.mark.parametrize("scope", [{"run_id": "run-1"}, {"subject_ref": REF}])
-def test_a_hold_stops_everything_about_the_run(store: AnyStore, scope: dict[str, str]) -> None:
+def test_a_hold_stops_everything_about_the_run(
+    store: AnyStore, clock: Clock, scope: dict[str, str],
+) -> None:
     add(store, ActionStatus.SUCCEEDED)
     store.append(draft(events.MODEL_CALLED, protected={"prompt": CANARY}))  # names nobody
-    store.save_run("run-1", {"status": "completed", "x": CANARY})
+    run_checkpoint(store, "run-1", {"x": CANARY}, "run.finished")
     store.set_hold(hold_id="h", active=True, authority="counsel", **scope)
     before = dump(store)
+    clock.now = LATER + timedelta(days=1)
     assert dispose(store) == 0
     assert dump(store) == before
     store.set_hold(hold_id="h", active=False, authority="counsel", **scope)
@@ -353,7 +395,7 @@ def test_a_hold_stops_everything_about_the_run(store: AnyStore, scope: dict[str,
 
 
 def test_a_hold_on_a_person_covers_runs_that_start_later_and_no_one_else(
-    store: AnyStore,
+    store: AnyStore, clock: Clock,
 ) -> None:
     store.set_hold(subject_ref=REF, hold_id="h", active=True, authority="counsel")
     mine = add(store, ActionStatus.SUCCEEDED, full("run-later"))
@@ -367,6 +409,7 @@ def test_a_hold_on_a_person_covers_runs_that_start_later_and_no_one_else(
     )
     held = store.append(about_me).protected_ref
     free = store.append(about_nobody).protected_ref
+    clock.now = LATER + timedelta(days=1)
     dispose(store)
     assert not store.action(mine.intent.action_id).redacted
     assert store.action(other.intent.action_id).redacted
@@ -406,7 +449,7 @@ def test_disposal_cannot_create_headroom(store: AnyStore, clock: Clock) -> None:
         store.create_action(item, asked(item))
         limit = check(item, window=timedelta(days=30), max_amount=Decimal(100))
         begin(store, item, limits=[limit], now=clock.now)
-        move(store, item, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED)
+        move(store, item, "tool.action_succeeded")
 
     pay(90)
     clock.now = NOW + timedelta(days=20)
@@ -419,21 +462,30 @@ def test_disposal_cannot_create_headroom(store: AnyStore, clock: Clock) -> None:
     pay(90)
 
 
-def test_an_emergency_nobody_reviewed_is_kept(store: AnyStore) -> None:
+def test_an_emergency_nobody_reviewed_is_kept(store: AnyStore, clock: Clock) -> None:
+    from functools import partial
+
+    from causeway.human.decisions import reviewed
+
     item = add(store, ActionStatus.SUCCEEDED)
+    check = (item.delegation.body.audience, partial(reviewed, SIGNER))
+    store.use_default_retention("std", reviewed=check)
     later = approval_for(item, after_the_fact=True)
     review(store, later)
+    clock.now = LATER + timedelta(days=1)
     assert dispose(store) == 0
     store.add_vote(vote_on(later), vote_event(later))
-    assert dispose(store) == 3
+    clock.now += timedelta(days=2)  # The vote has its own retention period.
+    assert dispose(store, before=clock.now - timedelta(days=1)) == 3
 
 
-def test_a_disposed_item_can_no_longer_be_decided(store: AnyStore) -> None:
+def test_a_disposed_item_can_no_longer_be_decided(store: AnyStore, clock: Clock) -> None:
     item = add(store, ActionStatus.PROPOSED)
     approval = approval_for(item)
-    move(store, item, ActionStatus.WAITING, approval=approval)
+    move(store, item, "human.approval_requested", approval=approval)
     assert store.approvals() == (approval,)
-    move(store, item, ActionStatus.DENIED, was=ActionStatus.WAITING)
+    move(store, item, "policy.denied")
+    clock.now = LATER + timedelta(days=1)
     dispose(store)
     assert store.approvals() == store.approvals(queue="payments") == ()
     before = dump(store)
@@ -453,36 +505,44 @@ def test_blanking_an_action_by_hand_is_detected(store: AnyStore) -> None:
 
 
 def test_a_failed_disposal_removes_nothing(
-    store: AnyStore, monkeypatch: pytest.MonkeyPatch
+    store: AnyStore, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     add(store, ActionStatus.SUCCEEDED)
     before = dump(store)
     monkeypatch.setattr(events, "MAX_OPEN_STRING", 1)
     with pytest.raises(ContractViolation):
+        clock.now = LATER + timedelta(days=1)
         dispose(store)
     monkeypatch.undo()
     assert dump(store) == before
 
 
-def test_a_run_id_with_a_space_can_be_disposed_of(store: AnyStore) -> None:
-    """An app may use the ids of its case system. One of them stopped every later disposal."""
-    store.save_run("case 42", {"status": "completed", "x": 1})
+def test_a_run_id_with_a_space_can_be_disposed_of(store: AnyStore, clock: Clock) -> None:
+    """A case number with spaces belongs in the facts, outside the open event id."""
+    with pytest.raises(ContractViolation, match="use an identifier"):
+        run_checkpoint(store, "case 42", {"x": 1}, "run.finished")
+    run_checkpoint(store, "case-42", {"case": "case 42"}, "run.finished")
+    clock.now = LATER + timedelta(days=1)
     dispose(store)
-    assert store.load_run("case 42") == {"status": "completed"}  # only that it ended
+    assert store.load_run("case-42") == {"status": "completed"}  # only that it ended
     store.verify()
 
 
-def test_a_run_waits_for_its_last_action(store: AnyStore) -> None:
+def test_a_run_waits_for_its_last_action(store: AnyStore, clock: Clock) -> None:
     add(store, ActionStatus.SUCCEEDED)
     waiting = add(store, ActionStatus.WAITING)
-    store.save_run("run-1", {"status": "completed", "x": 1})
-    store.save_run("run-idle", {"status": "completed", "x": 1})  # never acted
+    with pytest.raises(PolicyDenied, match="work still open"):
+        run_checkpoint(store, "run-1", {"x": 1}, "run.finished")
+    run_checkpoint(store, "run-1", {"x": 1}, "run.cancel")
+    run_checkpoint(store, "run-idle", {"x": 1}, "run.finished")  # never acted
+    clock.now = LATER + timedelta(days=1)
     dispose(store)
     assert store.load_run("run-1") is not None
     assert store.load_run("run-idle") == {"status": "completed"}
-    move(store, waiting, ActionStatus.DENIED, was=ActionStatus.WAITING, retention_class="7y")
-    dispose(store, "7y")
-    assert store.load_run("run-1") == {"status": "completed"}
+    move(store, waiting, "policy.denied", retention_class="7y")
+    clock.now += timedelta(days=2)
+    dispose(store, "7y", before=clock.now - timedelta(days=1))
+    assert store.load_run("run-1") == {"status": "cancelled"}
 
 
 def test_a_vote_cannot_carry_text_that_was_not_signed(store: AnyStore) -> None:
@@ -505,25 +565,31 @@ def test_a_vote_cannot_carry_text_that_was_not_signed(store: AnyStore) -> None:
     assert not SIGNER.verify("vote", changed.signed_body(), vote.signature, vote.key_id)
 
 
-def test_the_text_is_gone_from_the_files_too(tmp_path: Path) -> None:
-    with SqliteStore(tmp_path / "s.db") as store:
-        store.use_default_retention("std")
+def test_the_text_is_gone_from_the_files_too(tmp_path: Path, clock: Clock) -> None:
+    with SqliteStore(tmp_path / "s.db", clock=clock) as store:
+        store.use_default_retention("std", days={"std": 1})
         add(store, ActionStatus.SUCCEEDED)
         assert any(CANARY.encode() in f.read_bytes() for f in tmp_path.iterdir())
-        dispose(store, before=NOW + timedelta(days=36500))
+        clock.now = LATER + timedelta(days=1)
+        dispose(store)
         assert not any(CANARY.encode() in f.read_bytes() for f in tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("status", ["running", "waiting", "blocked"])
-def test_a_run_that_can_go_on_keeps_its_state(store: AnyStore, status: str) -> None:
-    state = {"status": status, "data": {"case": CANARY}}
-    store.save_run("run-1", state)
+def test_a_run_that_can_go_on_keeps_its_state(store: AnyStore, clock: Clock, status: str) -> None:
+    state = {"status": status, "data": {"case": CANARY}, "workflow_id": "flow"}
+    run_checkpoint(store, "run-1", {"data": state["data"], "workflow_id": "flow"}, "run.started")
+    if status != "running":
+        run_checkpoint(store, "run-1", {"data": state["data"], "workflow_id": "flow"},
+                   "run.paused" if status == "waiting" else "run.block")
+    clock.now = LATER + timedelta(days=1)
     dispose(store)
     assert store.load_run("run-1") == state
-    store.save_run("run-1", {**state, "status": "cancelled"})
-    assert dispose(store) == 1
+    run_checkpoint(store, "run-1", {"data": state["data"]}, "run.cancel")
+    clock.now += timedelta(days=2)
+    assert dispose(store, before=clock.now - timedelta(days=1)) == 1
     assert store.load_run("run-1") == {"status": "cancelled"}  # and nobody starts it again
-    assert dispose(store) == 0
+    assert dispose(store, before=clock.now - timedelta(days=1)) == 0
 
 
 # -- the shortest time of a class ------------------------------------------------
@@ -560,13 +626,14 @@ def test_text_that_a_reader_kept_in_the_file_goes_with_the_next_write(
     monkeypatch.setattr("causeway.stores.sqlite.LOCK_TIMEOUT_SECONDS", 0.2)
     path = tmp_path / "s.db"
     with SqliteStore(path, clock=clock) as first:
-        first.use_default_retention("std")
+        first.use_default_retention("std", days={"std": 1})
         first.append(replace(draft("app.note"), protected={"text": CANARY}))
     with SqliteStore(path, clock=clock) as store:
         reader = sqlite3.connect(path, isolation_level=None)
         reader.execute("BEGIN")
         reader.execute("SELECT count(*) FROM events").fetchone()
         with pytest.warns(RuntimeWarning, match="still in the file"):
+            clock.now = LATER + timedelta(days=1)
             assert dispose(store) == 1
         assert _copies(path)
         store.append(draft("app.note"))  # not stopped by the reader
@@ -586,13 +653,14 @@ def test_the_next_write_of_another_process_finishes_what_a_disposal_job_left(
     path = tmp_path / "s.db"
     log = Path(f"{path}-wal")
     with SqliteStore(path, clock=clock) as worker:
-        worker.use_default_retention("std")
+        worker.use_default_retention("std", days={"std": 1})
         worker.append(replace(draft("app.note"), protected={"text": CANARY}))
         worker.append(draft("app.note"))
         reader = sqlite3.connect(path, isolation_level=None)
         reader.execute("BEGIN")
         reader.execute("SELECT count(*) FROM events").fetchone()
         with SqliteStore(path, clock=clock) as job, pytest.warns(RuntimeWarning, match="still in"):
+            clock.now = LATER + timedelta(days=1)
             assert dispose(job) == 1
         reader.execute("COMMIT")
         reader.close()
@@ -617,16 +685,18 @@ def test_a_log_that_came_with_a_copy_is_made_private(tmp_path: Path, clock: Cloc
         assert modes == {0o600}
 
 
-def test_a_disposed_return_does_not_prove_the_whole_amount(store: AnyStore) -> None:
+def test_a_disposed_return_does_not_prove_the_whole_amount(store: AnyStore, clock: Clock) -> None:
     from causeway.contracts.store import undo_states
 
     tags = frozenset({"order"})
     first = replace(record(amount=Decimal(40)), compensation="return", undo_tags=tags)
-    back = replace(record(capability="return", amount=Decimal(5)), undo_tags=tags)
+    back = replace(record(capability="return", amount=Decimal(5)), undo_tags=tags,
+                   return_of=first.intent.action_id)
     for payment in (first, back):
         add(store, ActionStatus.SUCCEEDED, payment, receipt=receipt_for(payment))
     assert undo_states(store.actions())[first.intent.action_id] == "part"
-    store.save_run(first.intent.run_id, {"status": "completed"})
+    run_checkpoint(store, first.intent.run_id, {}, "run.finished")
+    clock.now = LATER + timedelta(days=1)
     dispose(store)
     assert all(r.redacted and not r.intent.arguments for r in store.actions())
     assert undo_states(store.actions())[first.intent.action_id] == "part"
@@ -651,26 +721,20 @@ def test_an_operator_releases_an_abandoned_checkpoint(store: AnyStore, clock: Cl
 
 
 @pytest.mark.parametrize("answer", [False, None])
-@pytest.mark.parametrize("many", [False, True])
 def test_dispose_after_a_person_confirmed_delivery(
-    store: AnyStore, clock: Clock, answer: bool | None, many: bool,
+    store: AnyStore, clock: Clock, answer: bool | None,
 ) -> None:
-    from causeway.contracts.policy import Obligation
     from causeway.errors import OutcomeUnknown
-    from causeway.policy.pack import Rule, RuleEffect
     from causeway.profiles import load_profile
-    from guard_kit import LEAD, REFUND, Desk, fields_only
-    from test_guard_items import ASK, Loans
+    from guard_kit import LEAD, REFUND, Desk, ToolLibrary
 
     profile = load_profile("general")
     schedule = replace(profile.retention[0], days=365)
-    loans = Loans()
-    ask = Rule("ask", RuleEffect.REQUIRE, capabilities=frozenset({"lend_tool"}),
-               obligations=frozenset({Obligation.REQUIRE_HUMAN_APPROVAL}))
-    desk = Desk(store, loans, profile=replace(profile, retention=(schedule,)),
-                rules=(ask,), change=fields_only("lend_tool", loans.batch))
+    loans = ToolLibrary()
+    desk = Desk(store, loans, profile=replace(profile, retention=(schedule,)))
+
     clock.now = desk.now
-    name, args = ("lend_tool", ASK) if many else ("refund_deposit", REFUND)
+    name, args = "refund_deposit", REFUND
     run, pause = desk.approved(name, args, key="paid", note=CANARY)
     loans.confirms = answer
     with pytest.raises(OutcomeUnknown):
@@ -681,19 +745,26 @@ def test_dispose_after_a_person_confirmed_delivery(
     run.end()
     original = store.action(action)
     assert original.receipt and original.receipt.verified is answer
-    assert original.status == (ActionStatus.PART_DONE if many else ActionStatus.UNVERIFIED)
+    assert original.status == ActionStatus.UNVERIFIED
     assert original.retention_class == schedule.id
     clock.now += timedelta(days=400)
     before = desk.now + timedelta(days=2)
     for held in (True, False):
         store.set_hold(run_id=run.run_id, hold_id="case", active=held, authority="counsel")
         dispose(store, schedule.id, before)
-        assert store.action(action).redacted is not held
+        if held:
+            assert store.action(action) == original
+            assert original.verification_pending is (answer is None)
+            assert store.overview({original.status})[0].verification_pending is (answer is None)
+            assert CANARY in dump(store)
+        else:
+            assert store.action(action).redacted
+            assert not store.overview({original.status})[0].verification_pending
     blank = store.action(action)
     assert blank.status == original.status and blank.settled_by_person
     assert blank.receipt and blank.receipt.verified is answer
     assert not blank.intent.arguments and not blank.written and not blank.receipt.output
-    assert blank.item_tags == original.item_tags and blank.subject_tag == original.subject_tag
+    assert blank.undo_tags == original.undo_tags and blank.subject_tag == original.subject_tag
     assert store.load_run(run.run_id) == {"status": "completed"}
     item, (vote,), spent = store.approval(pause.approval_id)
     assert spent and not item.packet.arguments and not vote.rationale_salt
@@ -777,7 +848,10 @@ def test_a_certain_outcome_stays_certain_after_disposal(
     desk = Desk(store, profile=replace(profile, retention=(schedule,)))
     clock.now = desk.now
     run, pause = desk.approved()
-    desk.library.before = raising(TimeoutError())
+    if happened:
+        desk.library.after = raising(TimeoutError())
+    else:
+        desk.library.before = raising(TimeoutError())
     with pytest.raises(OutcomeUnknown):
         desk.resume(pause)
     action = pause.action_id
@@ -796,8 +870,9 @@ def test_a_certain_outcome_stays_certain_after_disposal(
             desk.guard.reconcile(action)
 
 
+@pytest.mark.parametrize("answer", [False, None])
 def test_settlement_still_waits_for_the_emergency_review(
-    store: AnyStore, clock: Clock,
+    store: AnyStore, clock: Clock, answer: bool | None,
 ) -> None:
     from causeway.contracts.delegation import BreakGlass
     from causeway.errors import OutcomeUnknown
@@ -810,7 +885,7 @@ def test_settlement_still_waits_for_the_emergency_review(
                 change=fields_only("lend_tool", lambda c: replace(c, approval=AUTHORITY)))
     clock.now = desk.now
     desk.library.facts["member_in_good_standing"] = False
-    desk.library.confirms = False
+    desk.library.confirms = answer
     flood = BreakGlass("the cellar is flooding", CLERK.id, desk.now + timedelta(days=1))
     run = desk.run(emergency=flood)
     with pytest.raises(OutcomeUnknown) as caught:
@@ -828,21 +903,24 @@ def test_settlement_still_waits_for_the_emergency_review(
     assert not store.action(action).redacted
     desk.vote(entry.approval_id, SECOND_LEAD)
     dispose(store, schedule.id, before)
+    assert not store.action(action).redacted  # The vote and the action go together.
+    clock.now += timedelta(days=366)
+    dispose(store, schedule.id, clock.now - timedelta(days=365))
     assert store.action(action).redacted
 
 
-def test_a_message_quoting_an_amount_is_not_a_payment(store: AnyStore) -> None:
+def test_a_message_quoting_an_amount_is_not_a_payment(store: AnyStore, clock: Clock) -> None:
     from causeway.contracts.risk import Touches
 
     item = replace(full(), touches=frozenset({Touches.MESSAGE}), undo_tags=frozenset({"record"}))
     add(store, ActionStatus.SUCCEEDED, item, receipt=receipt_for(item))
+    clock.now = LATER + timedelta(days=1)
     dispose(store)
     assert store.action(item.intent.action_id).redacted
     assert "5521.77" not in dump(store)
 
 
 def test_disposed_key_still_knows_the_request(store: AnyStore, clock: Clock) -> None:
-    from causeway.contracts.action import ResultClass
     from causeway.errors import PolicyDenied
     from causeway.profiles import load_profile
     from guard_kit import AUDITOR, REFUND, Desk
@@ -860,39 +938,44 @@ def test_disposed_key_still_knows_the_request(store: AnyStore, clock: Clock) -> 
     again = desk.run().act("refund_deposit", REFUND, key="k-1")
     assert again.action_id == pause.action_id and again.result_class is ResultClass.DUPLICATE
     assert not again.output
-    for args in ({**REFUND, "amount": "10"}, {**REFUND, "member_id": "M-1002"}):
-        later = desk.run(subject=args["member_id"])
-        with pytest.raises(PolicyDenied) as refused:
-            later.act("refund_deposit", args, key="k-1")
-        assert refused.value.action_id != pause.action_id
-        why = desk.platform.why(refused.value.action_id, reader=AUDITOR, reason="review")
-        assert why == "idempotency_key_conflict: idempotency key: different request: use a new key"
+    with pytest.raises(PolicyDenied) as refused:
+        desk.run().act("refund_deposit", dict(REFUND, amount="10"), key="k-1")
+    assert refused.value.action_id != pause.action_id
+    why = desk.platform.why(refused.value.action_id, reader=AUDITOR, reason="review")
+    assert why == (
+        "idempotency_key_conflict: The request differs. "
+        "Check the original request with a person."
+    )
+    _, other = desk.waiting(arguments=dict(REFUND, member_id="M-1002"),
+                            run=desk.run(subject="M-1002"), key="k-1")
+    assert other.action_id != pause.action_id
     assert desk.library.did("refund_deposit") == 1
 
 
 def test_same_words_do_not_share_a_key_between_subjects(store: AnyStore, clock: Clock) -> None:
     from test_speech import FIXED, office
 
-    desk = office(FIXED, store=store)
+    desk = office(FIXED, store=store, days=30)
     clock.now = desk.now
     caps = frozenset({"say.hours"})
     run = desk.run(capabilities=caps)
     said = run.say("hours", key="reply")
     run.end()
     schedule = desk.platform.spec.profile.default_retention
-    store.use_default_retention(schedule, days={schedule: 30})
     clock.now += timedelta(days=45)
     dispose(store, schedule, desk.now + timedelta(days=1))
     assert store.action(said.action_id).redacted
     other = desk.run(subject="M-1002", capabilities=caps)
-    assert desk.refused(lambda: other.say("hours", key="reply")) == "idempotency_key_conflict"
+    assert other.say("hours", key="reply").action_id != said.action_id
 
 
-def test_former_keys_survive_disposal(store: AnyStore) -> None:
+def test_former_keys_survive_disposal(store: AnyStore, clock: Clock) -> None:
     payment = replace(full(idempotency_key="key"), request_tag="asked",
                       former_tags={"old.pay": ("old-key", "old-request")},
                       undoes=frozenset({"charge"}))
-    add(store, ActionStatus.SUCCEEDED, payment, receipt=receipt_for(payment))
+    add(store, ActionStatus.SUCCEEDED, payment,
+        receipt=replace(receipt_for(payment), output={"x": CANARY}))
+    clock.now = LATER + timedelta(days=1)
     dispose(store)
     old = store.action_by_key(tenant=payment.intent.tenant, capability="old.pay",
                               principal_id=payment.intent.principal_id, key="old-key")
@@ -906,33 +989,68 @@ def test_hold_drill_counts_actions(
     store: AnyStore, clock: Clock, capsys: pytest.CaptureFixture[str],
 ) -> None:
     from causeway.profiles import load_profile
-    from guard_kit import READ, Desk, fields_only
-    from test_guard_items import ASK, IDS, Loans
+    from guard_kit import LEND, READ, Desk
 
     profile = load_profile("general")
     schedule = replace(profile.retention[0], days=365)
-    loans = Loans()
-    desk = Desk(store, loans, change=fields_only("lend_tool", loans.batch),
+    desk = Desk(store,
                 profile=replace(profile, retention=(schedule,)))
     clock.now = desk.now
     run = desk.run()
-    batch = run.act("lend_tool", ASK, key="loans")
+    loan = run.act("lend_tool", LEND, key="loan")
     read = run.act("read_member", READ)
     run.end()
     page = Path(__file__).parents[1] / "docs/guides/operate-and-handle-incidents.md"
     _, marker, example = page.read_text().partition("# Count before placing a hold\n")
-    assert marker, "show how many actions and items a run hold keeps"
+    assert marker, "show how many actions a run hold keeps"
     drill = example.split("```")[0]
     exec(drill, {"store": desk.platform.store, "run_id": run.run_id})
     output = capsys.readouterr().out
-    assert "2 actions" in output and f"{len(IDS)} items" in output
+    assert "2 actions" in output
     clock.now += timedelta(days=400)
     for held in (True, False):
         store.set_hold(run_id=run.run_id, hold_id="case", active=held, authority="counsel")
         dispose(store, schedule.id, before=desk.now + timedelta(days=2))
         assert store.action(read.action_id).redacted is not held
-        arguments = store.action(batch.action_id).intent.arguments
-        assert tuple(arguments.get("tools", ())) == (IDS if held else ())
+        arguments = store.action(loan.action_id).intent.arguments
+        assert bool(arguments) is held
+
+
+def test_disposed_payments(store: AnyStore, clock: Clock) -> None:
+    from causeway.profiles import load_profile
+    from guard_kit import CLERK, REFUND
+    from test_limits import give_back, pay, returns
+
+    profile = load_profile("general")
+    schedule = replace(profile.retention[0], days=1)
+    desk = returns(store, "1000", profile=replace(profile, retention=(schedule,)))
+    clock.now = desk.now
+    first = pay(desk, "one")
+    partial = give_back(desk, first, "20", "part")
+    second = pay(desk, "two")
+    for run in desk._asking.values():
+        run.end()
+    clock.now += timedelta(days=3)
+    assert dispose(store, schedule.id, desk.now + timedelta(days=2))
+    desk.now = clock.now
+    for key in (first, partial, second):
+        assert store.action(key).redacted
+
+    def refund(target: str, amount: str, key: str) -> None:
+        run = desk.run(replace(CLERK, authenticated_at=desk.now))
+        args = dict(REFUND, amount=amount, return_of=target)
+        _, pause = desk.approved("take_back", args, run=run, key=key, signed_in=desk.now)
+        assert desk.resume(pause).verified
+
+    assert desk.refused(lambda: refund(first, "30.01", "too-much")) == "limit_reached"
+    refund(second, "50", "second")
+    refund(first, "30", "rest")
+    assert store.action_history(store.action(first)).undo == "all"
+    run = desk.run(replace(CLERK, authenticated_at=desk.now))
+    _, pause = desk.approved(run=run, key="new", signed_in=desk.now)
+    third = desk.resume(pause)
+    refund(third.action_id, "40", "new-return")
+    store.verify()
 
 
 def test_disposal_keeps_only_the_units_for_a_return(store: AnyStore, clock: Clock) -> None:
@@ -947,8 +1065,8 @@ def test_disposal_keeps_only_the_units_for_a_return(store: AnyStore, clock: Cloc
     run = desk.run()
     args = dict(member_id="M-1001", tool_id="T-042", quantity=20)
     first = run.act("lend_tool", args, key="one")
+    run.act("take_back", dict(args, quantity=5, return_of=first.action_id), key="back")
     run.act("lend_tool", args, key="two")
-    run.act("take_back", dict(args, quantity=5), key="back")
     assert "later undone in part" in run.report().text()
     run.end()
     clock.now += timedelta(days=3)
@@ -958,3 +1076,38 @@ def test_disposal_keeps_only_the_units_for_a_return(store: AnyStore, clock: Cloc
     assert "T-042" not in dump(store)
     assert desk.refused(lambda: desk.run().act("lend_tool", args, key="extra")) == "limit_reached"
     desk.run().act("lend_tool", dict(args, quantity=5), key="edge")
+
+
+def test_missing_quantity_stops_start(store: Any, clock: Any) -> None:
+    from causeway.errors import ConfigurationError
+    from causeway.profiles import load_profile
+    from guard_kit import SELL, Desk
+    from test_limits import count_only, quantity
+
+    profile = load_profile("general")
+    profile = replace(profile, retention=(replace(profile.retention[0], days=1),))
+    old = Desk(store, change=count_only, profile=profile)
+    clock.now = old.now
+    first = old.run().act("lend_tool", dict(SELL, quantity=20), key="first")
+    clock.now += timedelta(days=3)
+    old.now = clock.now
+    store.dispose(before=old.now - timedelta(days=1), retention_class=profile.retention[0].id,
+                  authority="test")
+    assert store.action(first.action_id).redacted
+    before = store.head()
+    with pytest.raises(ConfigurationError, match="quantity: missing history: wait"):
+        Desk(store, change=quantity, profile=profile, now=clock.now)
+    assert store.head() == before
+    clock.now += timedelta(days=27)
+    old.now = clock.now
+    new = Desk(store, change=quantity, profile=profile, now=clock.now)
+    assert new.run().act("lend_tool", dict(SELL, quantity=20), key="new").verified
+
+
+def test_untyped_payment_after_disposal(store: AnyStore, clock: Clock) -> None:
+    item = add(store, ActionStatus.SUCCEEDED, record())
+    clock.now = LATER + timedelta(days=1)
+    dispose(store)
+    kept = store.action(item.intent.action_id)
+    assert kept.redacted and not kept.intent.arguments
+    assert kept.intent.amount == item.intent.amount and kept.intent.currency == "EUR"

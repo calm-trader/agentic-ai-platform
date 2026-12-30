@@ -179,6 +179,18 @@ def accepts_prose(
     return None
 
 
+def minimum_width(pattern: object, any_script: bool) -> int | None:
+    """Check even prose patterns at startup, before they reach a request."""
+    if not isinstance(pattern, str):
+        return None
+    try:
+        flags = 0 if any_script else re.ASCII
+        re.compile(pattern, flags)
+        return int(_parser.parse(pattern, flags).getwidth()[0])
+    except (TypeError, re.error, ValueError, OverflowError, RecursionError):
+        return None
+
+
 def id_limit(pattern: str, any_script: bool, address: bool = False) -> int:
     return MAX_ADDRESS if address else _shape(pattern, any_script)[1]
 

@@ -14,8 +14,6 @@ from collections.abc import Iterator
 from types import FunctionType
 from typing import Any, Final
 
-from ..authority.issuer import DelegationIssuer
-from ..authority.verifier import DelegationVerifier
 from ..gateway.facts import FactDirectory
 from ..gateway.model_gateway import ModelGateway
 from ..gateway.store_watch import behind
@@ -27,18 +25,18 @@ from ..policy.engine import PolicyEngine
 from ..policy.pack import compose
 from ..registry.capability import CapabilityRegistry
 from ..registry.code import _Sources
-from ..sdk.platform import Platform
+from ..sdk.platform import Platform, _WorkerIssuer, _WorkerVerifier
 from ..stores import MemoryStore, SqliteStore
 from .stores import StoreReport
 
 _SHIPPED: Final[dict[str, tuple[type, ...]]] = {
     "guard": (TransactionGuard,),
     "policy": (PolicyEngine,),
-    "verifier": (DelegationVerifier,),
+    "verifier": (_WorkerVerifier,),
     "store": (MemoryStore, SqliteStore),
     "registry": (CapabilityRegistry,),
     "facts": (FactDirectory,),
-    "issuer": (DelegationIssuer,),
+    "issuer": (_WorkerIssuer,),
     "models": (ModelGateway,),
     "approvals": (HumanDecisionService,),
     "retrieval": (RetrievalGateway,),

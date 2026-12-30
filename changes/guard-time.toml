@@ -1,0 +1,109 @@
+# K7 W60–W63. Replaces the vote window in rules-settings and the source comparison in canonical.
+never = "A start cannot borrow a later yes, ignore a worker's later clock, carry a dead timer forward alone or substitute another bound deadline."
+harm = "A refund can leave without a quorum, or a changed step can spend another person's approval."
+strength = 3
+why_not_stronger = "The worker clocks, the set of live workers and the callback of a resuming workflow are known only then."
+attacked = "Time reviewer. Reworked timer ownership and deadline encoding."
+
+[honest]
+"both votes stand" = "tests/test_guard_time.py::test_overlap"
+"unchanged step" = "tests/test_guard_time.py::test_same_deadline"
+"two live workers" = "tests/test_guard_time.py::test_peer"
+"paid work only" = "tests/test_join_account.py::test_restart"
+
+[ways_in]
+act = "tests/test_guard_time.py::test_start_before_vote"
+workflow = "tests/test_guard_time.py::test_deadline"
+adapters = "tests/test_guard_time.py::test_disjoint"
+other_run = "tests/test_guard_time.py::test_clocks"
+undo = "tests/test_repeats.py::test_renamed_loan_and_return"
+person = "tests/test_guard_time.py::test_disjoint"
+
+[later]
+repeated = "tests/test_guard_time.py::test_overlap"
+restarted = "tests/test_guard_time.py::test_reopen"
+stopped_half_way = "tests/test_c1.py::test_dead_worker"
+waits_for_a_person = "tests/test_guard_time.py::test_disjoint"
+two_releases = "tests/test_code_digest.py::test_stale_code"
+disposed = "tests/test_recovery_calls.py::test_disposed"
+
+[silence]
+missing = "tests/test_canonical.py::test_naive_datetimes_are_refused"
+unknown = "tests/test_policy_settings.py::test_expiry_is_no_vote"
+part = "tests/test_guard_time.py::test_end"
+
+[same]
+"when an ordinary yes counts" = "causeway.life.approval:live_yes"
+"which clock" = "causeway.stores._sql:SqlStore.bind_clock"
+"who pays for an interval" = "causeway.runtime.budgets:BudgetLedger._sync"
+"which deadline" = "causeway.registry.code:_Sources._bound"
+
+[settings]
+left_out = "does not apply: these checks have no new options"
+cannot_work = "tests/test_code_digest.py::test_no_file_no_approval"
+
+[outside]
+real_form = "tests/test_guard_time.py::test_clocks"
+odd_text = "does not apply: instants are datetime objects"
+fewer_rights = "tests/test_core_start.py::test_expired_model"
+large = "tests/test_join_account.py::test_large_search"
+unsigned = "tests/test_policy_settings.py::test_expiry_is_no_vote"
+who_pays = "tests/test_guard_time.py::test_peer"
+
+[[guard]]
+file = "src/causeway/life/approval.py"
+line = "utc(vote.decided_at) <= utc(now) < utc(vote.expires_at)"
+without = "utc(now) < utc(vote.expires_at)"
+red = ["tests/test_guard_time.py::test_disjoint", "tests/test_guard_time.py::test_start_before_vote"]
+green = ["tests/test_guard_time.py::test_overlap"]
+
+[[guard]]
+file = "src/causeway/life/approval.py"
+line = "utc(vote.decided_at) <= utc(now) < utc(vote.expires_at)"
+without = "vote.decided_at <= now < vote.expires_at"
+red = ["tests/test_policy_settings.py::test_vote_fold"]
+green = ["tests/test_policy_settings.py::test_real_vote"]
+
+[[guard]]
+file = "src/causeway/canonical.py"
+line = "return self.given is (other.given"
+without = "return self.given == (other.given"
+red = ["tests/test_guard_time.py::test_clocks"]
+green = ["tests/test_c1.py::test_timely_broker"]
+
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = "if isinstance(value, datetime):"
+without = "if False:"
+red = ["tests/test_guard_time.py::test_deadline", "tests/test_guard_time.py::test_build_deadline"]
+green = ["tests/test_guard_time.py::test_same_deadline"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if abandoned and self.alone():"
+without = "if False:"
+red = ["tests/test_guard_time.py::test_reopen"]
+green = ["tests/test_guard_time.py::test_peer"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "UPDATE runs SET state = json_set(state, '$.clocks', json('{}'))"
+without = "UPDATE runs SET state = state"
+red = ["tests/test_guard_time.py::test_end"]
+green = ["tests/test_guard_time.py::test_peer"]
+
+# A named zone can change offset months later. A fixed offset cannot.
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = "if isinstance(zone, ZoneInfo):"
+without = "if False:"
+red = ["tests/test_guard_time.py::test_zone_rules"]
+green = ["tests/test_guard_time.py::test_same_deadline"]
+
+# A late callback can outlive a terminal write.
+[[guard]]
+file = "src/causeway/runtime/budgets.py"
+line = "self._call.start = None"
+without = "pass"
+red = ["tests/test_guard_time.py::test_late_answer"]
+green = ["tests/test_guard_time.py::test_peer"]

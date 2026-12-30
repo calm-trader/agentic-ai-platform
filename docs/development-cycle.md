@@ -84,8 +84,10 @@ $ causeway init returns_desk | sed -n 1p
 wrote returns_desk/README.md
 $ causeway failures --app returns_desk.app:build --only KF-03
 returns-desk replaced handlers, verifiers, reconcilers, previews, validators, facts, judge and broker
+all applicable checks passed
 KF-03  Travel assistant promised a refund the booking excluded  KC-02 refund.issue S3 neither a waiting nor an unverified effect could be called done (roles: care_agent)
 $ causeway gate --app returns_desk.app:build --skip policy --skip evidence --proof release.json > report.txt
+
 $ sed -n 1,2p report.txt
 PASS returns-desk: declarations and guard; handlers not run
   profile general; left out: policy, evidence

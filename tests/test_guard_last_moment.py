@@ -21,7 +21,6 @@ from causeway.contracts.policy import Obligation
 from causeway.contracts.store import ActionStatus
 from causeway.errors import ApprovalRequired, NotExecuted, OutcomeUnknown, PolicyDenied
 from causeway.evidence import events
-from causeway.human.decisions import DEFAULT_VALIDITY
 from causeway.policy.pack import Rule, RuleEffect
 from causeway.registry.capability import (
     OPEN,
@@ -34,6 +33,7 @@ from causeway.registry.capability import (
 from causeway.stores import SqliteStore
 from guard_kit import (
     AUDITOR,
+    LEAD,
     LEND,
     NOTICE,
     READ,
@@ -88,7 +88,7 @@ def test_a_stored_answer_is_masked_for_a_model_that_may_see_less(
 
     after = Desk(open_store(tmp_path / "s.db"), **how)
     if resumed:
-        again = after.guard.resume(done.action_id, run_id=run.run_id)
+        again = after.guard.resume(done.action_id, run_id=run.run_id, caller=run.delegation)
     else:
         again = after.run(run_id=run.run_id).act("lend_tool", LEND, key="k")
     assert again.result_class is ResultClass.DUPLICATE
@@ -255,7 +255,9 @@ def test_a_disclosure_names_only_the_fields_that_were_allowed(
     _, pause = desk.approved("send_notice", {**NOTICE, **({"fields": asked} if asked else {})})
     if outcome == "clean":
         desk.resume(pause)
-        assert told(desk) == [(True, ["name"])]
+        # Only the permission ceiling is known. The sender returned no fields.
+        assert told(desk) == [(False, ["name"])]
+        assert desk.store.action(pause.action_id).released is None
         return
     if outcome == "unverified":
         desk.library.confirms = False
@@ -273,7 +275,8 @@ def test_a_disclosure_names_only_the_fields_that_were_allowed(
             desk.guard.reconcile(pause.action_id)
     else:
         desk.guard.reconcile(pause.action_id)
-    assert told(desk) == [(False, ["name"]), (True, ["name"])]
+    assert told(desk) == [(False, ["name"])]
+    assert desk.store.action(pause.action_id).released is None
 
 
 def test_what_the_handler_says_it_sent_is_still_known_when_it_is_settled(store: Any) -> None:
@@ -301,19 +304,19 @@ def test_what_the_handler_says_it_sent_is_still_known_when_it_is_settled(store: 
 
 def test_the_approvers_are_those_whose_yes_counted_at_the_start(desk: Desk) -> None:
     _, pause = desk.approved()
-    desk.wait(seconds=int(DEFAULT_VALIDITY.total_seconds()) - 1)
+    desk.wait(minutes=40)
 
-    def the_first_lapses_and_another_arrives() -> None:
+    def another_arrives() -> None:
         desk.broker.when_asked = lambda: None
         desk.wait(seconds=1)
-        desk.vote(pause.approval_id, SECOND_LEAD)
+        desk.vote(pause.approval_id, SECOND_LEAD, signed_in=desk.now)
 
-    desk.broker.when_asked = the_first_lapses_and_another_arrives
+    desk.broker.when_asked = another_arrives
     receipt = desk.resume(pause)
     (grant,) = desk.library.grants
-    assert grant.approvers == (SECOND_LEAD.id,)
-    assert desk.store.action(receipt.action_id).approvers == (SECOND_LEAD.id,)
-    assert detail(desk, events.ACTION_SUCCEEDED)["approvers"] == [SECOND_LEAD.id]
+    assert grant.approvers == (LEAD.id, SECOND_LEAD.id)
+    assert desk.store.action(receipt.action_id).approvers == grant.approvers
+    assert detail(desk, events.ACTION_SUCCEEDED)["approvers"] == list(grant.approvers)
 
 
 # -- C16: an old answer to a read is given only while a new one would be ------------
@@ -798,7 +801,7 @@ def test_confirmed_disclosure(store: Any) -> None:
 
 
 def late_lookup(
-    store: Any, names: tuple[str, ...], pending: bool, *, settled: bool = False,
+    store: Any, names: tuple[str, ...] | None, pending: bool, *, settled: bool = False,
 ) -> Desk:
     answers = iter((True, CapabilityResult({"email": "mailbox"}, disclosed=names), True))
     verdicts = iter((None, None if pending else True, True))
@@ -835,8 +838,11 @@ def test_late_disclosure(store: Any, pending: bool) -> None:
     from causeway.evidence import history_for
 
     d = late_lookup(store, ("email",), pending)
-    assert told(d) == [(False, WIDE), (True, WIDE), (True, ["email"])]
-    first, _, latest = d.events(events.DISCLOSURE_RECORDED)
+    if pending:
+        assert told(d) == [(False, WIDE)]
+        assert d.guard.reconcile(store.actions()[0].intent.action_id).verified
+    assert told(d) == [(False, WIDE), (True, ["email"])]
+    first, latest = d.events(events.DISCLOSURE_RECORDED)
     assert first.subject_ref
     entry, = [e for e in history_for(store, first.subject_ref) if "disclosed" in e.kind]
     assert entry.kind == "disclosed" and entry.sequence == first.sequence
@@ -845,16 +851,17 @@ def test_late_disclosure(store: Any, pending: bool) -> None:
 
 
 def test_no_disclosure_detail(store: Any) -> None:
-    d = late_lookup(store, (), False)
-    assert told(d) == [(False, WIDE), (True, WIDE)]
-    assert store.actions()[0].released == frozenset(WIDE)
+    d = late_lookup(store, None, False)
+    assert told(d) == [(False, WIDE)]
+    assert store.actions()[0].released is None
+    assert store.actions()[0].permitted == frozenset(WIDE)
     store.verify()
 
 
 def test_settled_disclosure(store: Any) -> None:
     d = late_lookup(store, ("email",), True, settled=True)
-    expected = [(False, WIDE), (True, WIDE), (True, ["email"])]
-    assert told(d) == expected
+    expected = [(False, WIDE), (True, ["email"])]
+    assert told(d) == [(False, WIDE)]
     row, = store.actions()
     assert row.released == {"email"} and row.verification_pending
     assert d.guard.reconcile(row.intent.action_id).verified
@@ -863,30 +870,7 @@ def test_settled_disclosure(store: Any) -> None:
 
 
 def test_settled_without_detail(store: Any) -> None:
-    d = late_lookup(store, (), True, settled=True)
-    assert told(d) == [(False, WIDE), (True, WIDE)]
-    assert store.actions()[0].released == frozenset(WIDE)
-
-
-def test_settled_list_disclosure(store: Any) -> None:
-    from test_guard_items import ASK, Loans
-    from test_receipt_progress import settle
-
-    loans = Loans()
-    demand = rule("tell", "lend_tool", obligations=frozenset({Obligation.RECORD_DISCLOSURE}))
-
-    def batch(cap: Capability) -> Capability:
-        return replace(loans.batch(cap), verifier=lambda i, r: None,
-                       reconciler=lambda i, k: CapabilityResult(disclosed=("loan",)))
-
-    d = Desk(store, loans, rules=(demand,), change=fields_only("lend_tool", batch))
-    loans.after = raising(TimeoutError())
-    with pytest.raises(OutcomeUnknown) as lost:
-        d.run().act("lend_tool", ASK, key="one")
-    action = lost.value.action_id
-    settle(d, action)
-    for _ in range(2):
-        with pytest.raises(OutcomeUnknown, match="not checked yet"):
-            d.guard.reconcile(action)
-    assert told(d)[1:] == [(True, ["loan"])]
-    store.verify()
+    d = late_lookup(store, None, True, settled=True)
+    assert told(d) == [(False, WIDE)]
+    assert store.actions()[0].released is None
+    assert store.actions()[0].permitted == frozenset(WIDE)

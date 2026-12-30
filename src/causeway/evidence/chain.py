@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
-from ..canonical import digest
+from ..canonical import digest, utc
 from ..contracts.evidence import EventDomain, EvidenceEvent
 from ..contracts.store import ChainHead
 from ..errors import EvidenceChainBroken
@@ -27,7 +27,7 @@ def protected_digest(payload: Mapping[str, Any], salt: str) -> str:
 
 def check_link(head: ChainHead, event: EvidenceEvent, stored_hash: str) -> ChainHead:
     """Check that ``event`` follows ``head``, and return the new head."""
-    if event.sequence != head.sequence + 1:
+    if type(event.sequence) is not int or event.sequence != head.sequence + 1:
         raise EvidenceChainBroken(
             f"expected event {head.sequence + 1}, found {event.sequence}: events are missing"
         )
@@ -52,7 +52,7 @@ def event_from_json(data: Mapping[str, Any]) -> EvidenceEvent:
         return EvidenceEvent(
             **{
                 **data,
-                "recorded_at": datetime.fromisoformat(data["recorded_at"]),
+                "recorded_at": utc(datetime.fromisoformat(data["recorded_at"])),
                 "domain": EventDomain(data["domain"]),
             }
         )

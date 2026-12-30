@@ -1,17 +1,18 @@
 """A different stored form needs a fresh file. Keep the original for checks."""
 
+from argparse import Namespace
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 
 from causeway.cli import main
-from causeway.cli.proof import waiting
+from causeway.cli.check import _verify
 from causeway.errors import ConfigurationError
 from causeway.stores import SqliteStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "store_forms"
-WRITERS = {"form7": 7, "form8a": 8, "form8b": 8, "form9": 9}
+WRITERS = {"form7": 7, "form8a": 8, "form8b": 8, "form9": 9, "form10": 10}
 
 
 @pytest.fixture(params=WRITERS)
@@ -73,7 +74,7 @@ def test_old_work(writer, tmp_path):
 def test_disposed(case, tmp_path):
     path = tmp_path / "old.db"
     make("form8a", path, case)
-    assert main(["evidence", "verify", "--store", str(path)]) == 0
+    assert main(["evidence", "verify", "--store", str(path)]) == 2
     refused(path, 8)
 
 
@@ -105,21 +106,21 @@ def test_restore(writer, tmp_path):
     restored = tmp_path / "é.db"
     source = Path(f"{path}.copy") if form >= 8 else path
     restored.write_bytes(source.read_bytes())
-    assert main(["evidence", "verify", "--store", str(restored)]) == 0
+    assert main(["evidence", "verify", "--store", str(restored)]) == 2
+    with pytest.raises(ConfigurationError, match=f"form {form} is older"):
+        SqliteStore.open_existing(restored).close()
     refused(restored, form)
     assert restored.read_bytes() == source.read_bytes()
 
 
 def test_checks(writer, tmp_path):
-    from causeway.stores import MemoryStore
-    from guard_kit import Desk
-
     path = tmp_path / "check.db"
     make(writer, path, "waiting")
     before = path.read_bytes()
-    assert main(["evidence", "verify", "--store", str(path)]) == 0
-    with MemoryStore() as store:
-        assert waiting(str(path), Desk(store).platform) == 1
+    assert main(["evidence", "verify", "--store", str(path)]) == 2
+    form = WRITERS[writer]
+    with pytest.raises(ConfigurationError, match=f"form {form} is older"):
+        _verify(Namespace(store=path, file=None, anchor=None, public_key=None), None, "build")
     assert path.read_bytes() == before
 
 

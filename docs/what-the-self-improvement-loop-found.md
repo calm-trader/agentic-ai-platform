@@ -147,7 +147,7 @@ list that had stopped early ended with the word “Landed”. It now says
 | Group and finding | What could happen | What stops it now | Where |
 |---|---|---|---|
 | Undo 1 | Cancelling one visit made both visits look cancelled | The guard matches text and whole number ids. A missing booking id can leave the match unclear, even with a slot on file | At run time |
-| Undo 2 | Returning 5 of 50 euros made two payments look fully reversed | The guard adds returns in the same currency and reports a partial return across the matching payments | At run time |
+| Undo 2 | Returning 5 of 50 euros made two payments look fully reversed | The guard applies the 5 to the named payment in the same currency | At run time |
 | Undo 3 | A new booking listed the previous visit. Cancelling that visit cancelled both in the report | Only an output named like the undo's resource or list argument can identify the booking that way | At run time |
 | Undo 4 | A late lookup confirmed a payment after the money came back. The customer could be told the payment stood | The guard compares the order in which the calls started | At run time |
 | Undo 5 | A cancellation named the record alone and never matched the original action | If the action binds a subject, its undo must bind one too | At start |
@@ -196,9 +196,9 @@ also shows why asking a bank to recall a payment needs its own action.
 ### What the framework still cannot know
 
 The guard cannot tell whether a bank returned the money just because
-it accepted a request. If two payments share a record, a partial return
-may say nothing about which payment it covered. Give each payment an id
-and [use it for the undo](how-it-works/states.md#what-an-undo-changes).
+it accepted a request. Verify the return with the bank and
+[name the original payment](how-it-works/states.md#what-an-undo-changes)
+even if only one payment appears on the account.
 
 The gateway has to trust the client's word that no attempt left the
 machine. A timeout alone cannot tell it that. A worker that forgets
@@ -293,7 +293,7 @@ They were changed before the round was closed.
 
 | What could happen | What holds now |
 |---|---|
-| **Serious.** A worker of the old release did not count what the new release paid under the new name: 175 paid against a limit of 100 | A store serving this app alone blocks starts under the [old name](guides/releases.md#keep-name-history) even during overlap. The protected reason is `stale_code`. |
+| **Serious.** A worker of the old release did not count what the new release paid under the new name: 175 paid against a limit of 100 | The store blocks the displaced worker and keeps the [old names](guides/releases.md#keep-name-history) together. The protected reason is `stale_code`. |
 | **Serious.** An account was changed for a supplier, bound as the resource. The next payment showed the reviewer nothing | The rule checks the subject, resource and any other parties marked `names_party=True` on the change |
 | `cus-1001` and `CUS-1001` were two people for the address rule | Capitals make no difference, as in the limits |
 | An old id given to a new capability took the history with it, and a limit started again at zero | Such a release does not start |

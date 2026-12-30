@@ -1,0 +1,66 @@
+never = "A caller must never choose the next action state or replace a newer observation."
+harm = "A stale worker could spend an approval twice or erase a reply."
+strength = 3
+why_not_stronger = "Only the locked record can tell whether a worker has lost a race."
+attacked = "not yet"
+
+[honest]
+"delivery while a check waits" = "tests/test_action_life.py::test_pending"
+"one event with extra evidence" = "tests/test_store_telling.py::test_a_move_can_still_bring_other_events_of_its_own"
+
+[ways_in]
+act = "tests/test_guard_transitions.py::test_the_guard_makes_this_move"
+workflow = "tests/test_keys.py::test_restart"
+adapters = "tests/test_action_life.py::test_boundary"
+other_run = "tests/test_late_answer.py::test_late_after_retry"
+undo = "tests/test_returns.py::test_redo"
+person = "tests/test_delivery_decision.py::test_orders"
+
+[later]
+repeated = "tests/test_action_life.py::test_start_once"
+restarted = "tests/test_delivery_decision.py::test_reopen"
+stopped_half_way = "tests/test_late_answer.py::test_killed_lookup"
+waits_for_a_person = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+two_releases = "tests/test_keys.py::test_old_tags"
+disposed = "tests/test_settled_disposal.py::test_closed"
+
+[silence]
+missing = "tests/test_action_life.py::test_pending"
+unknown = "tests/test_delivery_decision.py::test_silence"
+part = "tests/test_delivery_decision.py::test_verdict"
+
+[same]
+"what happened" = "causeway.life.action:apply"
+
+[settings]
+left_out = "tests/test_action_life.py::test_table"
+cannot_work = "tests/test_action_life.py::test_table"
+
+[outside]
+real_form = "tests/test_late_answer.py::test_late_reply"
+odd_text = "does not apply: facts use a closed alphabet without private reply text"
+fewer_rights = "tests/test_keys.py::test_narrow_status"
+large = "does not apply: one action and a bounded set of facts"
+unsigned = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+who_pays = "tests/test_late_answer.py::test_late_after_retry"
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = 'Delivery alone does not pass a check.", dict(delivery=True, yes_seen=True)'
+without = 'Delivery alone does not pass a check.", dict(delivery=True, yes_seen=False)'
+red = ["tests/test_action_life.py::test_delivery_memory"]
+green = ["tests/test_action_life.py::test_dispute"]
+
+[[guard]]
+file = "tools/action_boundary.py"
+line = 'if single_state(node):'
+without = 'if False:'
+red = ["tests/test_action_life.py::test_single_state"]
+green = ["tests/test_action_life.py::test_owner_decision"]
+
+[[guard]]
+file = "tools/action_boundary.py"
+line = "if arg.annotation"
+without = "if False"
+red = ["tests/test_action_life.py::test_label_helper"]
+green = ["tests/test_action_life.py::test_boundary"]

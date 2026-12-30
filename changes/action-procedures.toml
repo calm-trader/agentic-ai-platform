@@ -1,0 +1,61 @@
+never = "The action rule must never reach into a guard or store to decide what happened."
+harm = "A decision that fetches fresh data may disagree with the locked record or the evidence."
+strength = 4
+why_not_stronger = "The gate checks module dependencies and reads before release."
+attacked = "not yet"
+
+[honest]
+"display through the owner" = "tests/test_action_life.py::test_display"
+"an unrelated status" = "tests/test_action_life.py::test_boundary"
+
+[ways_in]
+act = "tests/test_guard_transitions.py::test_the_guard_makes_this_move"
+workflow = "tests/test_keys.py::test_restart"
+adapters = "tests/test_action_life.py::test_boundary"
+other_run = "tests/test_late_answer.py::test_late_after_retry"
+undo = "tests/test_returns.py::test_redo"
+person = "tests/test_delivery_decision.py::test_orders"
+
+[later]
+repeated = "tests/test_action_life.py::test_start_once"
+restarted = "tests/test_delivery_decision.py::test_reopen"
+stopped_half_way = "tests/test_late_answer.py::test_killed_lookup"
+waits_for_a_person = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+two_releases = "tests/test_keys.py::test_old_tags"
+disposed = "tests/test_settled_disposal.py::test_closed"
+
+[silence]
+missing = "tests/test_action_life.py::test_pending"
+unknown = "tests/test_delivery_decision.py::test_silence"
+part = "tests/test_delivery_decision.py::test_verdict"
+
+[same]
+"what happened" = "causeway.life.action:fold"
+"what to show" = "causeway.life.action:display"
+"what reply to record" = "causeway.life.action:completion"
+
+[settings]
+left_out = "tests/test_action_life.py::test_table"
+cannot_work = "tests/test_action_life.py::test_table"
+
+[outside]
+real_form = "tests/test_late_answer.py::test_late_reply"
+odd_text = "does not apply: facts use a closed alphabet without private reply text"
+fewer_rights = "tests/test_keys.py::test_narrow_status"
+large = "does not apply: one action and a bounded set of facts"
+unsigned = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+who_pays = "tests/test_late_answer.py::test_late_after_retry"
+
+[[guard]]
+file = "tools/action_boundary.py"
+line = "if not allowed_import(node):"
+without = "if False:"
+red = ["tests/test_action_life.py::test_rule_imports"]
+green = ["tests/test_action_life.py::test_contract_imports"]
+
+[[guard]]
+file = "src/causeway/authority/signer.py"
+line = 'return hmac.digest(key, row, "sha256").hex()'
+without = 'return "0" * 64'
+red = ["tests/test_action_life.py::test_row_tag"]
+green = ["tests/test_signer.py::test_no_other_module_uses_hmac"]

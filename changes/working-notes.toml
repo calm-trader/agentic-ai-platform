@@ -2,7 +2,7 @@ never = "Working notes must never keep accepting reads or writes after the tenan
 harm = "An operator could stop the desk while its agents continued exchanging notes."
 strength = 3
 why_not_stronger = "A switch may change during a run."
-attacked = "not yet"
+attacked = "The independent MODEL reviewer checked the repairs and found no serious issue on the last look."
 
 [honest]
 "a narrow switch leaves unrelated work alone" = "tests/test_people.py::test_another_tenants_switch_and_a_narrow_one_leave_them_alone"
@@ -18,7 +18,7 @@ person = "tests/test_security_team.py::test_working_notes_stop_with_everything_e
 
 [later]
 repeated = "tests/test_security_team.py::test_working_notes_stop_with_everything_else"
-restarted = "tests/test_memory_plane.py::test_keep_after_restart"
+restarted = "tests/test_memory_plane.py::test_fresh_plane"
 stopped_half_way = "tests/test_memory_plane.py::test_memory_without_a_store_or_with_a_failing_one_keeps_nothing"
 waits_for_a_person = "does not apply: task notes need no human vote"
 two_releases = "does not apply: the switches are read from the shared store without any version filter"
@@ -34,14 +34,14 @@ part = "tests/test_memory_plane.py::test_memory_without_a_store_or_with_a_failin
 
 [settings]
 left_out = "tests/test_memory_plane.py::test_memory_without_a_store_or_with_a_failing_one_keeps_nothing"
-cannot_work = "tests/test_memory_plane.py::test_a_case_id_goes_with_case_memory_only"
+cannot_work = "tests/test_memory_plane.py::test_retired_scope"
 
 [outside]
 real_form = "tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"
-odd_text = "tests/test_memory_plane.py::test_note_spelling"
+odd_text = "tests/test_memory_plane.py::test_fresh_plane"
 fewer_rights = "tests/test_memory_plane.py::test_a_lapsed_envelope_reads_nothing"
 large = "does not apply: a working note is a single value addressed by one key"
-unsigned = "tests/test_memory_plane.py::test_signed_owner"
+unsigned = "tests/test_memory_plane.py::test_working_notes_belong_to_one_run"
 who_pays = "tests/test_people.py::test_another_tenants_switch_and_a_narrow_one_leave_them_alone"
 
 [[guard]]
@@ -50,3 +50,18 @@ line = "if off := self._evidence().switched_off([\"all\", f\"tenant:{body.tenant
 without = "if off := self._evidence().switched_off([f\"tenant:{body.tenant}\"]):"
 red = ["tests/test_security_team.py::test_working_notes_stop_with_everything_else"]
 green = ["tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"]
+
+# A note needs a positive lifetime. Drop expired text on reads too.
+[[guard]]
+file = "src/causeway/knowledge/memory.py"
+line = 'duration(ttl, "memory.ttl")'
+without = 'pass'
+red = ["tests/test_memory_plane.py::test_task_lifetime[ttl0]", "tests/test_memory_plane.py::test_task_lifetime[ttl1]"]
+green = ["tests/test_memory_plane.py::test_lifetimes_can_only_be_shortened"]
+
+[[guard]]
+file = "src/causeway/knowledge/memory.py"
+line = "self._purge(moment)\n        entry = self._entries.get(owner, {}).get(key)"
+without = "entry = self._entries.get(owner, {}).get(key)"
+red = ["tests/test_memory_plane.py::test_read_drops_expired_text"]
+green = ["tests/test_memory_plane.py::test_working_notes_belong_to_one_run"]

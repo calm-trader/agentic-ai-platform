@@ -1,0 +1,63 @@
+never = "A disconnected account service must never prove a payment rule."
+harm = "A maintainer could report a closed hole without reaching policy."
+strength = 3
+why_not_stronger = "The exact reason is stored only after the call."
+attacked = "Independent VERDICT reader. Found a lost reason lookup. Rechecked outages, wrong reasons and real payments after repair."
+settings = "does not apply: fixed local historical examples have no user settings"
+
+[honest]
+"normal payment after each challenge" = "tests/test_holes.py::test_the_attack_fails_here_and_honest_use_works"
+
+[ways_in]
+act = "tests/test_holes.py::test_wrong_payment_refusal"
+workflow = "does not apply: no workflow in this comparison"
+adapters = "does not apply: no external adapter in this comparison"
+other_run = "tests/test_holes.py::test_wrong_payment_refusal"
+undo = "does not apply: no undo in the historical comparison"
+person = "tests/test_holes.py::test_the_exit_code_tells_the_truth"
+
+[later]
+repeated = "tests/test_holes.py::test_wrong_payment_refusal"
+restarted = "does not apply: each example has a fresh bank"
+stopped_half_way = "tests/test_holes.py::test_wrong_payment_refusal"
+waits_for_a_person = "tests/test_holes.py::test_a_vote_by_the_requester_would_be_noticed"
+two_releases = "tests/test_holes.py::test_the_same_attacks_work_on_the_old_release"
+disposed = "does not apply: no retained payments across comparisons"
+
+[silence]
+missing = "tests/test_holes.py::test_missing_receipt"
+unknown = "tests/test_holes.py::test_wrong_payment_refusal"
+part = "tests/test_holes.py::test_a_forgotten_bound_would_be_noticed"
+
+[same]
+"which refusal" = "causeway.sdk.platform:why"
+
+[outside]
+real_form = "tests/test_holes.py::test_wrong_payment_refusal"
+odd_text = "does not apply: fixed amounts and destinations"
+fewer_rights = "tests/test_holes.py::test_a_vote_by_the_requester_would_be_noticed"
+large = "tests/test_holes.py::test_a_forgotten_bound_would_be_noticed"
+unsigned = "does not apply: use the platform's own recorded reason"
+who_pays = "tests/test_holes.py::test_wrong_payment_refusal"
+
+[[guard]]
+file = "tools/holes/v02.py"
+line = 'return actual.partition(": ")[0] == expected'
+without = 'return True'
+red = ["tests/test_holes.py::test_wrong_payment_refusal[wrong-amount]"]
+green = ["tests/test_holes.py::test_the_attack_fails_here_and_honest_use_works[amount_in_arguments_only]"]
+
+[[guard]]
+file = "tools/holes/v02.py"
+line = 'except CausewayError:  # no evidence for this rule'
+without = "except CausewayError:\n            return True"
+red = ["tests/test_holes.py::test_wrong_payment_refusal[offline-to]"]
+green = ["tests/test_holes.py::test_the_attack_fails_here_and_honest_use_works[amount_in_arguments_only]"]
+
+# Review: no verdict if the reason itself cannot be read.
+[[guard]]
+file = "tools/holes/v02.py"
+line = "except CausewayError:  # the reason could not be read"
+without = "except CausewayError:\n                return True"
+red = ["tests/test_holes.py::test_missing_reason"]
+green = ["tests/test_holes.py::test_the_attack_fails_here_and_honest_use_works[amount_in_arguments_only]"]

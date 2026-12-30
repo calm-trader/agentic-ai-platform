@@ -123,6 +123,6 @@ def test_rejoin_keeps_subject(subject: str | Nobody) -> None:
 def test_same_run_keeps_subject_choice(first: str | Nobody, other: str | Nobody) -> None:
     platform = Platform.build(small_app())
     run = platform.begin(**WHO, capabilities=READ, subject=first)
-    message = "this run id is in use for another person or subject"
+    message = "run id: original details differ: reopen"
     with pytest.raises(ContractViolation, match=message):
         platform.begin(**WHO, capabilities=READ, run_id=run.run_id, subject=other)

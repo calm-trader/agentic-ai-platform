@@ -1,0 +1,122 @@
+never = "Never count a return as a new loan, lock unrelated writers to read limits or erase unsettled or unscheduled work."
+harm = "A clerk loses a loan, a stop is delayed or a reviewer loses the only record of an unsettled delivery."
+strength = 3
+why_not_stronger = "The prior calls, votes and schedules are known only in the store."
+attacked = "not yet"
+
+[honest]
+"partial return" = "tests/test_limits.py::test_new_quantity_with_return"
+"ordinary scheduled disposal" = "tests/test_store_history.py::test_scheduled"
+"settled delivery" = "tests/test_store_disposal.py::test_dispose_after_a_person_confirmed_delivery"
+
+[ways_in]
+act = "tests/test_store_history.py::test_aged_return"
+workflow = "tests/test_store_history.py::test_unscheduled"
+adapters = "tests/test_limits.py::test_split_quantity"
+other_run = "tests/test_store_history.py::test_stop_during_scan"
+undo = "tests/test_store_history.py::test_return_without_saved_units"
+person = "tests/test_store_disposal.py::test_dispose_after_a_person_confirmed_delivery"
+
+[later]
+repeated = "tests/test_limits.py::test_a_return_frees_only_what_came_back"
+restarted = "tests/test_store_history.py::test_unscheduled"
+stopped_half_way = "tests/test_store_disposal.py::test_a_failed_disposal_removes_nothing"
+waits_for_a_person = "tests/test_store_disposal.py::test_dispose_after_a_person_confirmed_delivery"
+two_releases = "tests/test_store_history.py::test_aged_return"
+disposed = "tests/test_store_history.py::test_aged_return"
+
+[silence]
+missing = "tests/test_store_history.py::test_unscheduled"
+unknown = "tests/test_store_disposal.py::test_missing_quantity_stops_start"
+part = "tests/test_store_disposal.py::test_dispose_after_a_person_confirmed_delivery"
+
+[same]
+"which starts are returns" = "causeway.contracts.store:_walk_undos"
+"which measure was written" = "causeway.stores._sql:_measured"
+"which checks still wait" = "causeway.contracts.store:ActionRecord.verification_pending"
+
+[settings]
+left_out = "tests/test_store_history.py::test_unscheduled"
+cannot_work = "tests/test_store_disposal.py::test_missing_quantity_stops_start"
+
+[outside]
+real_form = "tests/test_store_codec.py::test_stored_form"
+odd_text = "tests/test_store_codec.py::test_duration_window"
+fewer_rights = "does not apply: the same store transactions own every write"
+large = "tests/test_store_history.py::test_stop_during_scan"
+unsigned = "does not apply: no new caller values or votes"
+who_pays = "tests/test_store_history.py::test_stop_during_scan"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if (unit and unit not in record.quantities and unit in record.intent.arguments"
+without = "if (False"
+red = ["tests/test_store_history.py::test_return_without_saved_units"]
+green = ["tests/test_limits.py::test_new_quantity_with_return"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if self.durable and conditions.limits:"
+without = "if False:"
+red = ["tests/test_store_history.py::test_stop_during_scan"]
+green = ["tests/test_limits.py::test_currency_of_a_direct_check"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+# Put back the veto that kept settled content forever.
+line = "elif task == \"review\" and self._under_review(db, record):"
+without = "elif record.verification_pending or (task == \"review\" and self._under_review(db, record)):"
+red = ["tests/test_store_disposal.py::test_dispose_after_a_person_confirmed_delivery"]
+green = ["tests/test_store_history.py::test_scheduled"]
+
+[[guard]]
+file = "src/causeway/life/custody.py"
+line = "if prior == \"keep\" or not terms or None in terms:"
+without = "if prior == \"keep\" or not terms or None in terms: return \"0\"\n    if False:"
+red = ["tests/test_store_history.py::test_unscheduled"]
+green = ["tests/test_store_history.py::test_scheduled"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "11: \"a2e8e70ce72ba4ffad3c0462545a3ebbef2ee6bc1d6626fbe8e59d82a956e0ae\""
+without = "11: \"old\""
+red = ["tests/test_store_codec.py::test_stored_form"]
+green = ["tests/test_store_codec.py::test_duration_window"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "and record.started_at > since"
+without = "and True"
+red = ["tests/test_store_history.py::test_old_codes"]
+green = ["tests/test_store_history.py::test_return_without_saved_units"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = '        self._minimum(db, "run", run_id, run_id)'
+without = """        if "status" in state:
+            self._minimum(db, "run", run_id, run_id)"""
+red = ["tests/test_store_history.py::test_early_state"]
+green = ["tests/test_store_history.py::test_scheduled"]
+
+# CW-STO-15 must still catch both Forgets_limit_reached and Forgets_contract_violation.
+# Reader clock.py. Never use a limit from later than the committed start.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if pending is not conditions and now < observed:"
+without = "if False:"
+red = ["tests/test_store_history.py::test_clock_reversed"]
+green = ["tests/test_store_history.py::test_exact_window"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if conditions.limits and now < observed:"
+without = "if False:"
+red = ["tests/test_store_history.py::test_reversed_inside_write", "tests/test_store_history.py::test_reversed_inside_read"]
+green = ["tests/test_store_history.py::test_exact_window"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "stamp == _version_of_data(db)"
+without = "True"
+red = ["tests/test_store_history.py::test_last_place"]
+green = ["tests/test_store_history.py::test_exact_window"]

@@ -18,6 +18,8 @@ has no such route. The offline judge is a sandbox fixture.
 A model card declares who serves the model, what it can read and which
 decisions it may inform. List alternatives in the requested card's `fallbacks`, in order.
 The [catalogue](../../src/causeway/registry/models.py) checks the cards at build time.
+Remove or replace links to retired stand-ins before startup. You can keep
+a retired card for history. Set the same explicit `residency` on both cards.
 The build stops if a stand-in is missing or fails the card comparison. The substitute must match kind and
 residency, cover the agreements and permitted labels, and reach at least the same risk
 tier. It cannot introduce retention or training the first card excluded. Explicit
@@ -29,7 +31,7 @@ The [gateway](../../src/causeway/gateway/model_gateway.py) checks the run, risk 
 data class and, in production mode, profile requirements. A global or tenant stop
 ends the request. Switching off one model can leave another eligible. A call at a
 tier with a side effect needs current validation. The card uses today's UTC date
-on the host, even if the platform uses a test clock. Tell `run.complete` the risk tier
+from the platform clock. Tell `run.complete` the risk tier
 its answer will inform. The default is an internal read.
 
 The next model needs clearance for what the run has read in clear. The gateway masks
@@ -65,7 +67,7 @@ from dataclasses import replace
 from apps.patient_access.app import PHYSICIAN, WORKLOAD, build
 from causeway.errors import LimitReached
 from causeway.gateway.model_gateway import ModelReply
-from causeway.registry.models import ModelCard, ModelCatalog
+from causeway.registry.models import ModelCard, ModelCatalog, ModelKind
 from causeway.runtime.budgets import RunBudget
 from causeway.sdk import Platform
 from causeway.sdk.app import Daily
@@ -82,8 +84,8 @@ spec = replace(build(), daily=Daily(model_tokens=2000))
 catalog = ModelCatalog(offline_catalog(spec).all())
 for route, backups in (("first", ("spare",)), ("spare", ())):
     catalog.register(ModelCard(
-        route, "1", "local", serves=frozenset({route}),
-        max_call_tokens=1000, fallbacks=backups,
+        route, "1", "local", kind=ModelKind.SYSTEM_TWO, serves=frozenset({route}),
+        max_call_tokens=1000, fallbacks=backups, residency="local",
     ))
 with Platform.build(spec, catalog=catalog) as clinic:
     run = clinic.begin(
@@ -120,14 +122,21 @@ See the [fallback tests](../../tests/test_model_fallback.py).
 | What the client reports | Charge and next step |
 |---|---|
 | A permitted name and credible counts | Charge input plus output, even above the reservation. An overrun can stop the next call. |
-| A usable reply with unknown token counts | Return the reply and keep the reservation. Even zero input counts as unknown. |
-| Timeout or malformed completion | Keep the reservation. Another eligible model may be tried. |
+| A usable reply with unknown token counts | Charge the larger of the reservation and the known count. |
+| Timeout or malformed completion | Charge at least the reservation and any higher measured use. Another eligible model may be tried. |
 | `NotSent` | Release the tokens for the run and day. The call counts. Another completion may be tried. |
-| An otherwise valid reply with a name outside `serves` | Discard the answer, keep the reservation and stop. Investigate `model_changed`. |
+| An otherwise valid reply with a name outside `serves` | Discard the answer, charge at least the reservation and stop. Investigate `model_changed`. |
 
 Raise `NotSent` only if **no attempt left the client**, including internal retries.
 A final connection error cannot establish that. A missing or empty `served_by`
-in `ModelReply` is a client configuration error. Fix the client before trying again.
+in `ModelReply` is a client configuration error. The gateway stops without trying
+a stand-in. Fix the client before trying again.
+
+A `ModelReply` subclass may carry extra fields for the client. The run gets a plain
+reply with the text, counts and serving name. Report positive input and nonnegative
+output counts as integers. Leave an unknown count out. On a refusal, protected
+detail records each credible count separately. A missing or invalid count stays
+unknown. The rejected answer text stays out of the record.
 
 The [gateway](../../src/causeway/gateway/model_gateway.py) counts retryable failures
 locally by tenant, client type and model. A successful reply resets that model's count.
@@ -141,19 +150,18 @@ after a failed attempt in the same request.
 
 ## Reconcile a lost reply
 
-The [budget code](../../src/causeway/gateway/model_budget.py) charges the UTC day first,
-then records the run reservation and `model.called` together before sending.
+The [budget code](../../src/causeway/gateway/model_budget.py) records the day and run
+reservations together with `model.called` before sending.
 `instead_of` identifies a substitution. Match `call_id` to `model.answered` or
 `model.refused` for the final charge. Settlement adjusts the original day even
 after midnight. If the stand-in starts on the next UTC day, its reservation
-counts against that new day. Day and run writes are separate. An interruption between them can
-leave the counters out of step.
+counts against that new day.
 
 Check `open_calls` for starts without an end and `unmeasured_calls` for calls that
-ended with the full reservation because usage was unknown. This includes
-timeouts and rejected model names. `NotSent` settles at zero. An open call keeps its run reservation. The record
+ended with incomplete counts. A rejected answer can still have both counts. `NotSent` settles at zero. An open call keeps its run reservation. The record
 alone cannot distinguish a busy provider from a lost process or prove delivery.
-Compare provider records before retrying.
+Ending the run closes its open calls as lost at their reserved cost. A late answer
+adds evidence without changing that cost. Compare provider records before retrying.
 
 Set client timeouts, enforce the combined input and output ceiling and monitor
 money separately. Token accounting cannot cap a provider invoice.

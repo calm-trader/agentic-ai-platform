@@ -1,0 +1,219 @@
+never = "A starter must never pay or send after the record has stopped allowing it."
+harm = "A customer loses money or a person receives private words on a withdrawn channel."
+strength = 3
+why_not_stronger = "The record can change while the handler waits for the write lock."
+attacked = "CASES independent reviewer found conflicting posts and missing retry scope. Both corrected. Final static review found no serious issue."
+# The general and financial systems reverse the original charge. Agent requests
+# also have to name its customer. Keep that check inside the same transaction.
+# Store the full send, including actor, recipient and channel, instead of body alone.
+# Update the starter assertions on sent text to check the other fields too.
+# A fixed reminder is a send and belongs under the same lock.
+# uses publish so a failed copy has no final name.
+
+[honest]
+"Paid keys still work" = "tests/test_app_starters.py::test_paid_key"
+"A message reaches its intended recipient" = "tests/test_app_starters.py::test_sent_key"
+"A copied package opens" = "tests/test_app_starters.py::test_copy"
+
+[ways_in]
+act = "tests/test_app_starters.py::test_reminder"
+workflow = "does not apply: no starter workflow is declared"
+adapters = ["tests/test_app_starters.py::test_refund_lock", "tests/test_app_starters.py::test_send_lock"]
+other_run = "tests/test_app_starters.py::test_paid_key"
+undo = "does not apply: these effects are irreversible"
+person = "tests/test_app_starters.py::test_interrupted_copy"
+
+[later]
+repeated = ["tests/test_app_starters.py::test_paid_key", "tests/test_app_starters.py::test_sent_key"]
+restarted = "does not apply: the invented records last only in this process"
+stopped_half_way = "tests/test_app_starters.py::test_interrupted_copy"
+waits_for_a_person = "tests/test_app_starters.py::test_send_lock"
+two_releases = "tests/test_app_starters.py::test_copy"
+disposed = "does not apply: no record disposal in these fixtures"
+
+[silence]
+missing = "tests/test_app_starters.py::test_send_lock"
+unknown = "tests/test_app_starters.py::test_foreign_question"
+part = "tests/test_app_starters.py::test_interrupted_copy"
+
+[same]
+"Who owns the order" = "causeway.templates.general.facts:Shop.order"
+"Who paid the fee" = "causeway.templates.financial.facts:Bank.fee"
+"Can the clinic send" = "causeway.templates.healthcare.facts:Clinic.send"
+"Can the agency write" = "causeway.templates.government.facts:Agency.send"
+
+[settings]
+left_out = "tests/test_app_starters.py::test_copy"
+cannot_work = "tests/test_app_starters.py::test_empty_records"
+
+[outside]
+real_form = "tests/test_app_starters.py::test_send_lock"
+odd_text = "tests/test_app_starters.py::test_sent_key"
+fewer_rights = "tests/test_app_starters.py::test_reminder"
+large = "does not apply: each effect concerns a single record"
+unsigned = "tests/test_app_starters.py::test_refund_lock"
+who_pays = "tests/test_app_starters.py::test_paid_key"
+
+[[guard]]
+file = "src/causeway/templates/general/facts.py"
+line = 'if order is None or order.returnable is not True:'
+without = 'if order is None:'
+red = ["tests/test_app_starters.py::test_refund_lock[general-window]"]
+green = ["tests/test_app_starters.py::test_paid_key[general]"]
+
+[[guard]]
+file = "src/causeway/templates/general/capabilities.py"
+line = 'shop.refund(key, order_id, amount, intent.subject)'
+without = 'shop.refund(key, order_id, amount)'
+red = ["tests/test_app_starters.py::test_refund_lock[general-owner]"]
+green = ["tests/test_app_starters.py::test_recover[general]"]
+
+[[guard]]
+file = "src/causeway/templates/general/app.py"
+line = 'shop = Shop() if shop is None else shop'
+without = 'shop = shop or Shop()'
+red = ["tests/test_app_starters.py::test_empty_records[general]"]
+green = ["tests/test_app_starters.py::test_normal_records[general]"]
+
+[[guard]]
+file = "src/causeway/templates/financial/facts.py"
+line = 'if fee is None or fee.refundable is not True:'
+without = 'if fee is None:'
+red = ["tests/test_app_starters.py::test_refund_lock[financial-window]"]
+green = ["tests/test_app_starters.py::test_paid_key[financial]"]
+
+[[guard]]
+file = "src/causeway/templates/financial/capabilities.py"
+line = 'bank.refund(key, fee_id, amount, intent.subject)'
+without = 'bank.refund(key, fee_id, amount)'
+red = ["tests/test_app_starters.py::test_refund_lock[financial-owner]"]
+green = ["tests/test_app_starters.py::test_recover[financial]"]
+
+[[guard]]
+file = "src/causeway/templates/financial/app.py"
+line = 'bank = Bank() if bank is None else bank'
+without = 'bank = bank or Bank()'
+red = ["tests/test_app_starters.py::test_empty_records[financial]"]
+green = ["tests/test_app_starters.py::test_normal_records[financial]"]
+
+[[guard]]
+file = "src/causeway/templates/healthcare/facts.py"
+line = 'if message.actor not in patient.care_team:'
+without = 'if False:'
+red = ["tests/test_app_starters.py::test_send_lock[healthcare-staff]"]
+green = ["tests/test_app_starters.py::test_sent_key[healthcare]"]
+
+[[guard]]
+file = "src/causeway/templates/healthcare/facts.py"
+line = 'if message.channel not in patient.accepts:'
+without = 'if False:'
+red = ["tests/test_app_starters.py::test_send_lock[healthcare-channel]"]
+green = ["tests/test_app_starters.py::test_sent_key[healthcare]"]
+
+[[guard]]
+file = "src/causeway/templates/healthcare/app.py"
+line = 'clinic = Clinic() if clinic is None else clinic'
+without = 'clinic = clinic or Clinic()'
+red = ["tests/test_app_starters.py::test_empty_records[healthcare]"]
+green = ["tests/test_app_starters.py::test_normal_records[healthcare]"]
+
+[[guard]]
+file = "src/causeway/templates/government/facts.py"
+line = 'if message.actor not in claimant.assigned:'
+without = 'if False:'
+red = ["tests/test_app_starters.py::test_send_lock[government-staff]"]
+green = ["tests/test_app_starters.py::test_sent_key[government]"]
+
+[[guard]]
+file = "src/causeway/templates/government/facts.py"
+line = 'if message.channel not in claimant.accepts:'
+without = 'if False:'
+red = ["tests/test_app_starters.py::test_send_lock[government-channel]"]
+green = ["tests/test_app_starters.py::test_sent_key[government]"]
+
+[[guard]]
+file = "src/causeway/templates/government/app.py"
+line = 'agency = Agency() if agency is None else agency'
+without = 'agency = agency or Agency()'
+red = ["tests/test_app_starters.py::test_empty_records[government]"]
+green = ["tests/test_app_starters.py::test_normal_records[government]"]
+
+[[guard]]
+file = "src/causeway/templates/government/facts.py"
+line = 'if self.approved(self.today()) is not True:'
+without = 'if False:'
+red = ["tests/test_app_starters.py::test_send_lock[government-midnight]"]
+green = ["tests/test_app_starters.py::test_sent_key[government]"]
+
+[[guard]]
+file = "src/causeway/templates/general/facts.py"
+line = 'if request.name not in self.names:'
+without = 'if False:'
+red = ["tests/test_app_starters.py::test_foreign_question"]
+green = ["tests/test_app_starters.py::test_normal_records[general]"]
+
+[[guard]]
+file = "src/causeway/templates/__init__.py"
+line = 'publish(folder, build, kind="directory")'
+without = 'build(folder)'
+red = ["tests/test_app_starters.py::test_interrupted_copy"]
+green = ["tests/test_app_starters.py::test_copy"]
+
+[[guard]]
+file = "src/causeway/templates/general/capabilities.py"
+line = "return result if refund_landed(intent, result) else None"
+without = "return result if refund_landed(intent, result) else False"
+red = ["tests/test_app_starters.py::test_conflicting_post[general]"]
+green = ["tests/test_app_starters.py::test_recover[general]"]
+
+[[guard]]
+file = "src/causeway/templates/financial/capabilities.py"
+line = "return result if refund_landed(intent, result) else None"
+without = "return result if refund_landed(intent, result) else False"
+red = ["tests/test_app_starters.py::test_conflicting_post[financial]"]
+green = ["tests/test_app_starters.py::test_recover[financial]"]
+
+[[guard]]
+file = "src/causeway/templates/healthcare/capabilities.py"
+line = "return result if message_landed(intent, result) else None"
+without = "return result if message_landed(intent, result) else False"
+red = ["tests/test_app_starters.py::test_conflicting_post[healthcare]"]
+green = ["tests/test_app_starters.py::test_recover[healthcare]"]
+
+[[guard]]
+file = "src/causeway/templates/government/capabilities.py"
+line = "return result if letter_landed(intent, result) else None"
+without = "return result if letter_landed(intent, result) else False"
+red = ["tests/test_app_starters.py::test_conflicting_post[government]"]
+green = ["tests/test_app_starters.py::test_recover[government]"]
+
+# Direct reversals to the original payer have no named customer. A request
+# naming the customer is distinct. Record both the scope and actual payer.
+
+[[guard]]
+file = "src/causeway/templates/general/facts.py"
+line = 'if prior.requested_customer != customer:'
+without = 'if False:'
+red = ["tests/test_app_starters.py::test_original_payer[general]"]
+green = ["tests/test_app_starters.py::test_recover[general]"]
+
+[[guard]]
+file = "src/causeway/templates/general/facts.py"
+line = 'if parsed is None or not key or not key.strip():'
+without = 'if parsed is None:'
+red = ["tests/test_app_starters.py::test_no_refund_key[general]"]
+green = ["tests/test_app_starters.py::test_paid_key[general]"]
+
+[[guard]]
+file = "src/causeway/templates/financial/facts.py"
+line = 'if prior.requested_customer != customer:'
+without = 'if False:'
+red = ["tests/test_app_starters.py::test_original_payer[financial]"]
+green = ["tests/test_app_starters.py::test_recover[financial]"]
+
+[[guard]]
+file = "src/causeway/templates/financial/facts.py"
+line = 'if parsed is None or not key or not key.strip():'
+without = 'if parsed is None:'
+red = ["tests/test_app_starters.py::test_no_refund_key[financial]"]
+green = ["tests/test_app_starters.py::test_paid_key[financial]"]

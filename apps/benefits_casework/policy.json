@@ -23,6 +23,7 @@
       "purposes": ["eligibility_determination", "continuing_review"],
       "permitted_fields": [
         "case_status", "missing_evidence", "evidence_ids", "household_size",
+        "letter_id", "notice_id", "mail_ref",
         "stated_income", "claimant_name", "match_result", "document_text"
       ],
       "description": "A caseworker may read what a decision needs. No contact details."
@@ -34,7 +35,7 @@
       "principal_roles": ["caseworker", "contact_agent"],
       "purposes": ["claimant_service"],
       "permitted_fields": ["case_status", "missing_evidence"],
-      "description": "Answering a question about a case needs its status, not the file."
+      "description": "A contact agent sees the status and missing evidence."
     },
     {
       "id": "ask-for-evidence",

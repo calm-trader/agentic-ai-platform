@@ -7,7 +7,7 @@ what: that is in ``policy.json`` and in the profile's guardrails.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Final
@@ -17,7 +17,7 @@ from causeway.contracts.human import ApprovalRequirement
 from causeway.contracts.identity import AuthStrength, DataClass
 from causeway.contracts.limits import Limit, LimitScope
 from causeway.contracts.risk import RiskTier, Touches
-from causeway.errors import ValidationFailed
+from causeway.errors import NotExecuted, ValidationFailed
 from causeway.registry.capability import (
     INSIDE,
     OPEN,
@@ -31,8 +31,9 @@ from causeway.registry.capability import (
     Text,
 )
 
-from .facts import Bank, BankDetails, Dispute
+from .facts import Bank, BankDetails, Dispute, message_text
 
+READ_DISPUTE: Final = "dispute.read"
 DISPUTE: Final = "dispute.open"
 CREDIT: Final = "dispute.provisional_credit"
 PAYEE: Final = "payee.set_up"
@@ -90,12 +91,11 @@ def ending(details: BankDetails) -> str:
 def capabilities(bank: Bank) -> tuple[Capability, ...]:
     """Every capability of the app, over one bank."""
 
+    def dispute_request(intent: ActionIntent) -> tuple[str, str, str]:
+        return str(intent.subject), str(intent.resource), intent.arguments["reason"]
+
     def open_dispute(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        dispute = bank.open_dispute(
-            str(intent.subject), str(intent.resource), intent.arguments["reason"],
-            intent.idempotency_key,
-        )
-        return dispute_result(dispute)
+        return dispute_result(bank.open_dispute(*dispute_request(intent), intent.idempotency_key))
 
     def dispute_result(dispute: Dispute) -> CapabilityResult:
         return CapabilityResult(
@@ -110,38 +110,66 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             dispute.id, subject=dispute.customer_id,
         )
 
+    def read_dispute(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+        with bank._lock:
+            dispute = next((
+                d for d in bank.disputes.values()
+                if d.transaction_id == intent.resource and d.customer_id == intent.subject
+            ), None)
+            if dispute is None or bank.down:
+                raise NotExecuted("dispute: unavailable: check the transaction with the bank")
+            result = dispute_result(dispute)
+            fields = result.output
+            fields["credit_id"] = next((ref for ref, (case, _) in bank.credits.items()
+                                        if case == dispute.id), None)
+            message = (dispute.customer_id, message_text(fields))
+            fields["message_id"] = next((ref for ref, posted in bank.messages.items()
+                                         if posted == message), None)
+            return result
+
+    def credit_request(intent: ActionIntent) -> tuple[str, str | None, Decimal]:
+        return str(intent.resource), intent.subject, intent.amount or Decimal(0)
+
     def give_credit(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        ref = bank.credit(
-            str(intent.resource), intent.subject, intent.amount or Decimal(0),
-            intent.idempotency_key,
-        )
+        ref = bank.credit(*credit_request(intent), intent.idempotency_key)
         return CapabilityResult({"credit_id": ref}, ref)
 
-    def set_up_payee(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+    def payee_request(intent: ActionIntent) -> tuple[str, str, BankDetails]:
         given = intent.arguments
-        ref, version = bank.set_payee(
-            str(intent.subject),
-            str(intent.resource),
+        return (
+            str(intent.subject), str(intent.resource),
             BankDetails(given["payee_name"], given["routing_number"], given["account_number"]),
-            intent.idempotency_key,
         )
+
+    def payee_result(ref: str, version: int) -> CapabilityResult:
         return CapabilityResult({"payee_version": version}, ref)
 
-    def release_wire(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        ref = bank.wire(
-            str(intent.subject),
-            str(intent.resource),
-            intent.arguments["payee_version"],
-            intent.amount or Decimal(0),
-            intent.idempotency_key,
+    def set_up_payee(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+        request = payee_request(intent)
+        with bank._lock:
+            prior = bank.posting("payee", intent.idempotency_key, request)
+            if prior is None and show_payee(intent) != grant.preview:
+                raise NotExecuted("payee: record changed: review the current payee")
+            return payee_result(*bank.set_payee(*request, intent.idempotency_key))
+
+    def wire_request(intent: ActionIntent) -> tuple[str, str, int, Decimal]:
+        return (
+            str(intent.subject), str(intent.resource),
+            intent.arguments["payee_version"], intent.amount or Decimal(0),
         )
+
+    def release_wire(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+        ref = bank.wire(*wire_request(intent), intent.idempotency_key)
         return CapabilityResult({"wire_id": ref}, ref)
 
-    def send_message(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        ref = bank.message(
-            intent.principal_id, str(intent.subject), str(intent.resource),
-            intent.arguments["body"], intent.idempotency_key,
+    def message_request(intent: ActionIntent) -> tuple[str, str, str, str]:
+        return (
+            intent.principal_id, str(intent.subject),
+            str(intent.resource), intent.arguments["body"],
         )
+
+    def send_message(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+        ref = bank.message(*message_request(intent), intent.idempotency_key)
         return CapabilityResult({"message_id": ref}, ref)
 
     def look_up(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
@@ -200,29 +228,57 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
         )
 
     def payee_set(intent: ActionIntent, result: CapabilityResult) -> bool:
-        payee = bank.payees.get(str(intent.resource))
-        args = intent.arguments
-        return payee is not None and payee.customer_id == intent.subject and payee.details == (
-            BankDetails(args["payee_name"], args["routing_number"], args["account_number"])
-        )
+        try:
+            posted = bank.payee_reply(*payee_request(intent), intent.idempotency_key)
+        except NotExecuted:
+            return False
+        return result == payee_result(*posted)
 
-    def landed(operation: str) -> Reconciler:
+    def landed(
+        operation: str, request: Callable[[ActionIntent], tuple[object, ...]],
+    ) -> Reconciler:
         def check(intent: ActionIntent, key: str | None) -> CapabilityResult | bool | None:
-            if bank.down or key is None:
+            if bank.down or not key or key != intent.idempotency_key:
                 return None
-            ref = bank.by_key.get(f"{operation}|{key}")
+            try:
+                ref = bank.posting(operation, key, request(intent))
+            except NotExecuted:
+                return None
             if ref is None:
                 return False
             if operation == "dispute" and ref in bank.disputes:
                 return dispute_result(bank.disputes[ref])
-            # The bank keeps no history of payee versions.
             if operation == "payee":
-                return CapabilityResult(external_ref=ref)
+                return payee_result(*bank.payee_reply(*payee_request(intent), key))
             return CapabilityResult({f"{operation}_id": ref}, ref)
 
         return check
 
+    dispute_fields = (
+        OutputSpec("dispute_id", OPEN),
+        OutputSpec("regime", OPEN),
+        OutputSpec("amount", label="npi"),
+        OutputSpec("first_deadline", OPEN),
+        OutputSpec("final_deadline", OPEN),
+        OutputSpec("in_time", OPEN),
+    )
     return (
+        Capability(
+            id=READ_DISPUTE,
+            version="1",
+            owner="dispute-operations",
+            domain="servicing",
+            summary="Read the dispute and its postings for this customer's transaction",
+            touches=Touches.NOTHING,
+            risk_tier=RiskTier.R1_INTERNAL_READ,
+            arguments=(CUSTOMER, _id("transaction_id", "txn", "The disputed transaction")),
+            bindings=ArgumentBindings(subject="customer_id", resource="transaction_id"),
+            outputs=(*dispute_fields, OutputSpec("credit_id", OPEN),
+                     OutputSpec("message_id", OPEN)),
+            labels=frozenset({"npi"}),
+            handler=read_dispute,
+            required_auth_strength=AuthStrength.MULTI_FACTOR,
+        ),
         # Version 1 also took the customer's own words, and nothing here read them. The bank's
         # own dispute form holds them, so version 2 does not ask for a second copy.
         Capability(
@@ -244,18 +300,11 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
                 ),
             ),
             bindings=ArgumentBindings(subject="customer_id", resource="transaction_id"),
-            outputs=(
-                OutputSpec("dispute_id", OPEN),
-                OutputSpec("regime", OPEN),
-                OutputSpec("amount", label="npi"),
-                OutputSpec("first_deadline", OPEN),
-                OutputSpec("final_deadline", OPEN),
-                OutputSpec("in_time", OPEN),
-            ),
+            outputs=dispute_fields,
             labels=frozenset({"npi"}),
             handler=open_dispute,
             verifier=dispute_recorded,
-            reconciler=landed("dispute"),
+            reconciler=landed("dispute", dispute_request),
             approval=ApprovalRequirement("dispute-review", frozenset({"dispute-manager"})),
             irreversible=True,  # The notice starts a legal clock. Nothing un-receives it.
             required_auth_strength=AuthStrength.MULTI_FACTOR,
@@ -285,7 +334,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             labels=frozenset({"npi"}),
             handler=give_credit,
             verifier=credited,
-            reconciler=landed("credit"),
+            reconciler=landed("credit", credit_request),
             preview=show_credit,
             semantic_validators=(_positive,),
             irreversible=True,  # Taking it back needs a finding and a notice to the customer.
@@ -344,7 +393,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             destinations=INSIDE,
             handler=set_up_payee,
             verifier=payee_set,
-            reconciler=landed("payee"),
+            reconciler=landed("payee", payee_request),
             preview=show_payee,
             irreversible=True,
             required_auth_strength=AuthStrength.MULTI_FACTOR,
@@ -378,7 +427,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             labels=frozenset({"npi"}),
             handler=release_wire,
             verifier=wired,
-            reconciler=landed("wire"),
+            reconciler=landed("wire", wire_request),
             preview=show_wire,
             semantic_validators=(_positive,),
             irreversible=True,
@@ -427,7 +476,7 @@ def capabilities(bank: Bank) -> tuple[Capability, ...]:
             labels=frozenset({"npi"}),
             handler=send_message,
             verifier=sent,
-            reconciler=landed("message"),
+            reconciler=landed("message", message_request),
             semantic_validators=(_clean_message,),
             irreversible=True,
             destinations={"secure_inbox": DataClass.RESTRICTED},

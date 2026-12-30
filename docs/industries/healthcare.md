@@ -54,11 +54,11 @@ the same request with and without the withdrawal.
 $ python -m apps.patient_access.scenarios | sed -n '31,37p'
  8. The release desk sends records under a signed authorization.
     Released after a privacy officer agreed. A disclosure record says who, what and why.
-    Evidence: 17 events, chain verified.
+    Evidence: 46 events, chain verified.
 
  9. The patient withdraws the authorization after the approval, before the release.
     Stopped. The approval was valid, but the authorization no longer was. Nothing left.
-    Evidence: 15 events, chain verified.
+    Evidence: 35 events, chain verified.
 ```
 
 Each scene starts with fresh records. In the successful case, check which
@@ -107,7 +107,7 @@ Read [the account and its limits](../known-failures.md).
 ```console run
 $ causeway failures --app apps.patient_access.app:build --only KF-25 | sed -n 1,2p | cut -d '|' -f1,2
 patient_access replaced handlers, verifiers, reconcilers, previews, validators, facts, judge and broker
-KF-25  Tool server may have shown data to other customers  KC-14 chart.read_summary S3 a wrong record gave the caller nothing (roles: licensed_clinician, physician, prescriber) | KC-14 chart.read_part2_record S3 a wrong record gave the caller nothing (roles: licensed_clinician, physician, prescriber)
+all applicable checks passed
 ```
 
 ## What your organisation still does

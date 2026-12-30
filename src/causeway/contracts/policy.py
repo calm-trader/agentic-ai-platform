@@ -19,9 +19,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import IntEnum, StrEnum
 
+from .. import strict
 from ..errors import PublicCode as PublicCode
 from .delegation import Constraints
-from .facts import Fact
+from .facts import Fact, FactCondition
 from .risk import RiskTier
 
 
@@ -103,6 +104,9 @@ class PolicyDecision:
     policy_version: str
     tier_reached: DecisionTier
     decided_at: datetime
+    complete: bool
+    board: BoardAdvice | None
+    conditions: tuple[FactCondition, ...]
     public_code: PublicCode = PublicCode.NOT_PERMITTED
     disclose_reason: bool = False
     obligations: frozenset[Obligation] = field(default_factory=frozenset)
@@ -113,15 +117,78 @@ class PolicyDecision:
     facts: tuple[Fact, ...] = ()
     """What systems of record said, with their references."""
     waived_facts: frozenset[str] = frozenset()
-    """Facts a declared emergency skipped. Always reviewed afterwards."""
+    """Facts a declared emergency skipped. Skipping a fact opens a review at start."""
     matched_rules: tuple[str, ...] = ()
-    permitted_fields: frozenset[str] | None = None
-    """Output fields minimum necessary allows. ``None`` means no rule limited them."""
+    permitted_fields: frozenset[str] = frozenset()
+    """Fields the request and all matching rules permit."""
     retention_class: str | None = None
     waiver: str | None = None
     waiver_ends_at: datetime | None = None
 
+    def __post_init__(self) -> None:
+        strict.boolean(self.complete, "complete")
+
+    @property
+    def effective(self) -> Effective:
+        """The terms of this decision, including the checks actually selected."""
+        return Effective(
+            fields=self.permitted_fields, conditions=self.conditions, waived=self.waived_facts,
+            obligations=self.obligations, retention_class=self.retention_class,
+        )
+
     @property
     def allows_execution(self) -> bool:
         """Whether execution may proceed once obligations are discharged."""
-        return self.effect is Effect.ALLOW
+        return self.complete and self.effect is Effect.ALLOW
+
+
+class BoardOutcome(StrEnum):
+    CLEAR = "clear"
+    REVIEW = "review"
+    BLOCK = "block"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BoardAdvice:
+    outcome: BoardOutcome
+    concern: float
+    confidence: float
+    disagreement: float
+    case_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.outcome, BoardOutcome):
+            strict.fail("outcome", "invalid advice: use BoardOutcome")
+        strict.text(self.case_id, "case_id")
+        for name in ("concern", "confidence", "disagreement"):
+            score = strict.finite(getattr(self, name), name, low=0, high=1, open_low=False)
+            object.__setattr__(self, name, score)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Effective:
+    """The same fields and duties for fact requests, approval and execution."""
+
+    fields: frozenset[str]
+    conditions: tuple[FactCondition, ...]
+    waived: frozenset[str]
+    obligations: frozenset[Obligation]
+    retention_class: str | None
+
+    def __post_init__(self) -> None:
+        strict.members(self.fields, "fields", strict.text, kind=frozenset, empty=True)
+        strict.members(self.waived, "waived", strict.text, kind=frozenset, empty=True)
+        if self.retention_class is not None:
+            strict.text(self.retention_class, "retention_class")
+        if type(self.conditions) is not tuple:
+            strict.fail("conditions", "invalid facts: give a tuple of FactCondition")
+        for condition in self.conditions:
+            if type(condition) is not FactCondition:
+                strict.fail("conditions", "invalid fact: give a FactCondition")
+            strict.name(condition.name, "conditions")
+            if condition.max_age is not None:
+                strict.duration(condition.max_age, "max_age")
+        if type(self.obligations) is not frozenset or not all(
+            isinstance(item, Obligation) for item in self.obligations
+        ):
+            strict.fail("obligations", "invalid duties: give a frozenset of Obligation")

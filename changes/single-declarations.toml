@@ -1,0 +1,28 @@
+never = "An application using list dispatch must never start as a single dispatch."
+harm = "An approval could cover several independent changes under one key."
+strength = 2
+why_not_stronger = "Old declarations are Python calls that must be rejected when evaluated."
+attacked = "not yet"
+ways_in = "does not apply: this change concerns declarations evaluated before a platform can accept an action"
+later = "does not apply: the check uses a single fixed input without a stored transition"
+same = "does not apply: the declaration is rejected before a record exists"
+outside = "does not apply: local Python declarations and fixtures only"
+
+[honest]
+"one ordinary request" = "tests/test_interface.py::test_single_binding"
+
+[silence]
+missing = "tests/test_interface.py::test_removed_binding"
+unknown = "does not apply: the fixture is local and supplies every input"
+part = "does not apply: list outcomes are removed"
+
+[settings]
+left_out = "tests/test_interface.py::test_single_binding"
+cannot_work = "tests/test_interface.py::test_removed_binding"
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'check_removed("items", kind=cls.__name__)'
+without = "args = args[:7]"
+red = ["tests/test_interface.py::test_removed_binding"]
+green = ["tests/test_interface.py::test_single_binding"]

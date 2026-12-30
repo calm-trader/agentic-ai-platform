@@ -1,17 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1690" viewBox="0 0 720 1690" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1754" viewBox="0 0 720 1754" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
 <title>What can still stop an approved action?</title>
 <desc>The guard checks the build, votes, preview and facts, then obtains a grant. The store can still refuse the start. A lost reply after the handler runs leaves doubt.</desc>
-<rect x="1" y="1" width="718" height="1688" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<rect x="1" y="1" width="718" height="1752" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
 <path d="M28 159h180.987" stroke="#cfccc3" stroke-width="1.2"/>
 <path d="M511.013 159h180.987" stroke="#cfccc3" stroke-width="1.2"/>
 <path d="M28 1078h155.833" stroke="#cfccc3" stroke-width="1.2"/>
 <path d="M536.167 1078h155.833" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M28 1561h111.399" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M580.601 1561h111.399" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M133.333 118V1625" stroke="#cfccc3" stroke-width="2"/>
-<path d="M360 118V1625" stroke="#cfccc3" stroke-width="2"/>
-<path d="M586.667 118V1625" stroke="#cfccc3" stroke-width="2"/>
-<path d="M28 1641h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 1625h111.399" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M580.601 1625h111.399" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M133.333 118V1689" stroke="#cfccc3" stroke-width="2"/>
+<path d="M360 118V1689" stroke="#cfccc3" stroke-width="2"/>
+<path d="M586.667 118V1689" stroke="#cfccc3" stroke-width="2"/>
+<path d="M28 1705h664" stroke="#cfccc3" stroke-width="1.2"/>
 <path data-arrow="1" d="M360.0 205.0L140.3 205.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,205.0 143.4,209.5 143.4,200.5" fill="#1f2328"/>
 <path data-arrow="1" d="M133.3 250.0L353.0 250.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,250.0 350.0,245.5 350.0,254.5" fill="#1f2328"/>
 <path data-arrow="1" d="M360.0 389.0L140.3 389.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,389.0 143.4,393.5 143.4,384.5" fill="#1f2328"/>
@@ -22,10 +22,11 @@
 <path data-arrow="1" d="M133.3 1045.0L353.0 1045.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,1045.0 350.0,1040.5 350.0,1049.5" fill="#1f2328"/>
 <path data-arrow="1" d="M360.0 1236.0L579.7 1236.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,1236.0 576.6,1231.5 576.6,1240.5" fill="#1f2328"/>
 <path data-arrow="1" d="M586.7 1281.0L367.0 1281.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,1281.0 370.0,1285.5 370.0,1276.5" fill="#1f2328"/>
-<path data-arrow="1" d="M360.0 1400.0L579.7 1400.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,1400.0 576.6,1395.5 576.6,1404.5" fill="#1f2328"/>
-<path data-arrow="1" d="M586.7 1464.0L367.0 1464.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,1464.0 370.0,1468.5 370.0,1459.5" fill="#1f2328"/>
-<path data-arrow="1" d="M360.0 1528.0L140.3 1528.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,1528.0 143.4,1532.5 143.4,1523.5" fill="#1f2328"/>
-<path data-arrow="1" d="M360.0 1607.0L140.3 1607.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,1607.0 143.4,1611.5 143.4,1602.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 1419.0L140.3 1419.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,1419.0 143.4,1423.5 143.4,1414.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 1464.0L579.7 1464.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="586.7,1464.0 576.6,1459.5 576.6,1468.5" fill="#1f2328"/>
+<path data-arrow="1" d="M586.7 1528.0L367.0 1528.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,1528.0 370.0,1532.5 370.0,1523.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 1592.0L140.3 1592.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,1592.0 143.4,1596.5 143.4,1587.5" fill="#1f2328"/>
+<path data-arrow="1" d="M360.0 1671.0L140.3 1671.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="133.3,1671.0 143.4,1675.5 143.4,1666.5" fill="#1f2328"/>
 <text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What can still stop an approved action?</text>
 <g data-shape="26,64,214.667,54" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M26 72v38a107.333 8 0 0 0 214.667 0v-38a107.333 8 0 0 0 -214.667 0a107.333 8 0 0 0 214.667 0"/></g>
 <text x="133.333" y="104.28" font-size="16" fill="#1f2328" data-in="26,64,214.667,54" font-weight="650" text-anchor="middle">Store</text>
@@ -74,12 +75,14 @@
 <g data-shape="184.667,1301,350.667,60" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="184.667" y="1301" width="350.667" height="60" rx="4"/><rect x="184.667" y="1301" width="7" height="60" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="202.667" y="1326.53" font-size="16" fill="#1f2328" data-in="184.667,1301,350.667,60" font-weight="650">Check the result</text>
 <text x="202.667" y="1346.35" font-size="15" fill="#1f2328" data-in="184.667,1301,350.667,60">Compare any returned subject and tenant.</text>
-<text x="473.333" y="1389" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Is the request key on file?</text>
-<text x="473.333" y="1434" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Yes. The clinic</text>
-<text x="473.333" y="1453" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">recorded the request.</text>
-<text x="246.667" y="1498" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">After filtering output, save</text>
-<text x="246.667" y="1517" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">the outcome and receipt.</text>
-<text x="360" y="1566" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">Alternative if the handler lost the reply before verification</text>
-<text x="246.667" y="1596" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Try to record unknown.</text>
-<text x="28" y="1669" font-size="16" fill="#1f2328" font-weight="650">If the reply is lost, check the clinic record. Starting again could spend another refill.</text>
+<text x="246.667" y="1389" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Filter the output and</text>
+<text x="246.667" y="1408" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">save the first reply.</text>
+<text x="473.333" y="1453" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Is the request key on file?</text>
+<text x="473.333" y="1498" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Yes. The clinic</text>
+<text x="473.333" y="1517" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">recorded the request.</text>
+<text x="246.667" y="1562" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Save the outcome</text>
+<text x="246.667" y="1581" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">and receipt.</text>
+<text x="360" y="1630" font-size="15" fill="#4b535d" font-weight="650" text-anchor="middle">Alternative if the handler lost the reply before verification</text>
+<text x="246.667" y="1660" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Try to record unknown.</text>
+<text x="28" y="1733" font-size="16" fill="#1f2328" font-weight="650">If the reply is lost, check the clinic record. Starting again could spend another refill.</text>
 </svg>

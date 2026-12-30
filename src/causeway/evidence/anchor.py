@@ -8,17 +8,18 @@ write the store closes that gap, up to the moment it was taken.
 
 from __future__ import annotations
 
-import os
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from .. import strict
 from ..authority.signer import Signer
-from ..canonical import canonical_json
+from ..canonical import canonical_json, utc
 from ..contracts.store import ChainHead, Store
 from ..errors import EvidenceChainBroken, SignatureInvalid
-from ..policy import strict
+from ..publish import publish
+from .view import snapshot
 
 FORMAT: Final = "causeway-anchor/1"
 
@@ -50,10 +51,8 @@ def _body(head: ChainHead, taken_at: datetime) -> dict[str, Any]:
 
 def anchor(store: Store, signer: Signer, *, now: datetime | None = None) -> Anchor:
     """Sign the current head. Refuses a chain that is already broken."""
-    # Head first: an event added in between is then simply not covered.
-    head = store.head()
-    store.verify()
-    taken_at = now or datetime.now(UTC)
+    head = snapshot(store).head
+    taken_at = datetime.now(UTC) if now is None else utc(now)
     signature, key_id = signer.sign("anchor", _body(head, taken_at))
     return Anchor(
         sequence=head.sequence,
@@ -70,10 +69,25 @@ def write_anchor(held: Anchor, path: str | Path) -> None:
 
     Keep it where nobody who can write the store can reach it.
     """
-    with Path(path).open("x", encoding="utf-8", newline="\n") as handle:
+    def write(file: Path) -> None:
+        _write(held, file)
+
+    publish(Path(path), write, kind="file")
+
+
+def _write(held: Anchor, path: Path) -> None:
+    with path.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write(canonical_json({"format": FORMAT, **asdict(held)}) + "\n")
-        handle.flush()
-        os.fsync(handle.fileno())
+
+
+def write_bundle(held: Anchor, path: str | Path, key: bytes) -> None:
+    """Make both files visible together."""
+    def build(folder: Path) -> None:
+        folder.mkdir(mode=0o700)
+        _write(held, folder / "anchor.json")
+        (folder / "key.pem").write_bytes(key)
+
+    publish(Path(path), build, kind="directory")
 
 
 def read_anchor(path: str | Path) -> Anchor:
@@ -85,7 +99,7 @@ def read_anchor(path: str | Path) -> Anchor:
         return Anchor(
             sequence=obj.need("sequence", strict.integer(0)),
             event_hash=obj.need("event_hash", strict.optional(strict.text)),
-            taken_at=datetime.fromisoformat(obj.need("taken_at", strict.text)),
+            taken_at=obj.need("taken_at", strict.moment),
             signature=obj.need("signature", strict.text),
             key_id=obj.need("key_id", strict.text),
             algorithm=obj.need("algorithm", strict.text),
@@ -107,12 +121,29 @@ def verify_anchor(store: Store, held: Anchor, signer: Signer) -> None:
     * an event that was false, or never written, in the first place;
     * a change to the action, approval or run tables, which are not in the chain.
     """
+    verified_head(store, strict.required(held, SignatureInvalid(
+        "verify_anchor: missing anchor: give the anchor and signer"
+    )), signer)
+
+
+def verified_head(
+    store: Store, held: Anchor | None, signer: Signer | None, *, records: bool = False,
+) -> ChainHead:
+    """The head actually checked, including the anchor check if requested."""
+    sample = snapshot(store, records=records)
+    if held is not None and signer is not None:
+        check_anchor(held, signer, {e.sequence: e.event_hash for e in sample.events})
+    elif held is not None or signer is not None:
+        raise SignatureInvalid("checking an anchor needs both the anchor and a signer")
+    return sample.head
+
+
+def check_anchor(held: Anchor, signer: Signer, hashes: dict[int, str]) -> None:
     if held.algorithm != signer.algorithm or not signer.verify(
         "anchor", held.signed_body(), held.signature, held.key_id
     ):
         raise SignatureInvalid("the anchor is not authentic")
-    store.verify()
-    check_contains(held.head, {e.sequence: e.event_hash for e in store.events()})
+    check_contains(held.head, hashes)
 
 
 def check_contains(head: ChainHead, hashes: dict[int, str]) -> None:

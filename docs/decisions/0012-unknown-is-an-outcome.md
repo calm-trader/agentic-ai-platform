@@ -40,6 +40,6 @@ landed can stay unverified. It counts toward totals but no longer blocks a
 ## What it costs
 
 - Somebody has to look at unknown actions every day.
-- Lists require a `reconciler`. For other writes, leaving it out can leave an
+- Leaving out a `reconciler` for a write can leave an
   uncertain action open indefinitely. Test the lookup before the first incident.
 - A customer may wait longer for a second try that would have been safe.

@@ -21,6 +21,17 @@ Answer = tuple[bool, str]
 """Whether it holds, and the record that shows it."""
 
 
+def _fetch(
+    questions: dict[str, Callable[[FactRequest], Answer | None]], request: FactRequest, source: str,
+) -> Fact | None:
+    if request.name not in questions:
+        return None
+    found = questions[request.name](request)
+    if found is None:
+        return None
+    return answer(request, holds=found[0], source=source, ref=found[1])
+
+
 @dataclass(frozen=True, slots=True)
 class ConsentRegistry:
     """Signed forms: authorizations, Part 2 consents, and their withdrawals."""
@@ -36,10 +47,7 @@ class ConsentRegistry:
         """Look the form up now. A withdrawal counts from the moment it is recorded."""
         if self.records.consent_registry_down:
             raise ConnectionError("the consent registry cannot be reached")
-        found = self._questions()[request.name](request)
-        if found is None:
-            return None
-        return answer(request, holds=found[0], source="consent-registry", ref=found[1])
+        return _fetch(self._questions(), request, "consent-registry")
 
     def _questions(self) -> dict[str, Callable[[FactRequest], Answer | None]]:
         return {
@@ -89,10 +97,7 @@ class ClinicFacts:
 
     def fetch(self, request: FactRequest) -> Fact | None:
         """Look the record up."""
-        found = self._questions()[request.name](request)
-        if found is None:
-            return None
-        return answer(request, holds=found[0], source="clinic-records", ref=found[1])
+        return _fetch(self._questions(), request, "clinic-records")
 
     def _questions(self) -> dict[str, Callable[[FactRequest], Answer | None]]:
         return {
@@ -107,7 +112,8 @@ class ClinicFacts:
         patient = self.records.patients.get(request.subject or "")
         if patient is None:
             return None
-        return request.principal_id in patient.care_team, f"care-team/{patient.id}"
+        treating = self.records.treating(request.principal_id, request.subject)
+        return treating, f"care-team/{patient.id}"
 
     def _recipient(self, request: FactRequest) -> Answer | None:
         if not self.records.release_for(request.resource, request.subject, request.counterparty):

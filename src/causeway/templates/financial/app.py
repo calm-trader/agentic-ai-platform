@@ -29,7 +29,7 @@ def staff(person: str, role: str) -> Principal:
 
 def build(bank: Bank | None = None) -> AppSpec:
     """Declare the app over ``bank``, or over invented records."""
-    bank = bank or Bank()
+    bank = Bank() if bank is None else bank
     agent = staff("agent-1", "service_agent")
     fee = {"fee_id": "FEE-1001", "customer_id": "CUS-1001"}
     return AppSpec(

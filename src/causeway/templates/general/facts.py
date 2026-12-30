@@ -12,6 +12,7 @@ from threading import Lock
 
 from causeway.contracts.facts import Fact, FactRequest
 from causeway.gateway.facts import answer
+from causeway.templates import refund_amount, refund_fits
 
 
 @dataclass
@@ -31,6 +32,8 @@ class Refund:
 
     order_id: str
     amount: Decimal
+    customer: str = field(repr=False)
+    requested_customer: str | None = field(repr=False)
 
 
 @dataclass
@@ -40,6 +43,7 @@ class Shop:
     orders: dict[str, Order] = field(
         default_factory=lambda: {
             "ORD-1001": Order("CUS-1001", "Robin Vale", "robin@example.com", Decimal("40"), True),
+            "ORD-1003": Order("CUS-1002", "Sam Moss", "sam@example.com", Decimal("35"), True),
             "ORD-1002": Order("CUS-1002", "Sam Moss", "sam@example.com", Decimal("90"), False),
         }
     )
@@ -52,20 +56,28 @@ class Shop:
         found = self.orders.get(order_id or "")
         return found if found is not None and found.customer == customer else None
 
-    def refund(self, key: str, order_id: str, amount: Decimal) -> bool:
-        """Give money back, never more in total than was paid. ``False``: nothing happened.
-
-        The sum and the write are one step, or two refunds at once would both see room.
-        In your system that is one database transaction that locks the order.
-        """
-        asked = Refund(order_id, amount)
+    def refund(
+        self, key: str, order_id: str, amount: Decimal, customer: str | None = None
+    ) -> bool:
+        """Reverse a charge to its payer. An agent must also name that payer."""
+        parsed = refund_amount(amount)
+        if parsed is None or not key or not key.strip():
+            return False
+        amount = parsed
         with self._one_at_a_time:
-            if key in self.refunds:
-                return self.refunds[key] == asked  # the same request again: done already
-            given = sum(r.amount for r in self.refunds.values() if r.order_id == order_id)
-            if amount <= 0 or given + amount > self.orders[order_id].paid:
+            prior = self.refunds.get(key)
+            if prior is not None:
+                if prior.requested_customer != customer:
+                    return False
+                return (prior.order_id, prior.amount) == (order_id, amount)
+            order = (self.orders.get(order_id) if customer is None
+                     else self.order(order_id, customer))
+            if order is None or order.returnable is not True:
                 return False
-            self.refunds[key] = asked
+            given = (r.amount for r in self.refunds.values() if r.order_id == order_id)
+            if not order.customer or not refund_fits(order.paid, amount, given):
+                return False
+            self.refunds[key] = Refund(order_id, amount, order.customer, customer)
             return True
 
 
@@ -79,6 +91,8 @@ class ShopFacts:
 
     def fetch(self, request: FactRequest) -> Fact | None:
         """Yes or no with the record that proves it. ``None`` means no record, and denies."""
+        if request.name not in self.names:
+            return None
         order = self._shop.order(request.resource, request.subject)
         if order is None:
             return None

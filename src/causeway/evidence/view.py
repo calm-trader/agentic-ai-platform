@@ -15,7 +15,9 @@ from __future__ import annotations
 
 from typing import Any, Final, cast
 
-from ..contracts.store import Store
+from ..contracts.store import Snapshot, Store
+from ..errors import StoreUnavailable
+from .chain import check_links
 
 OFFERED: Final = frozenset(
     {
@@ -74,3 +76,17 @@ def view(store: Store) -> Store:
 def whole(store: Store) -> Store:
     """The store behind a view, for the framework's own readers. They write down who read."""
     return store._store if isinstance(store, StoreView) else store
+
+
+def snapshot(store: Store, *, forensic: bool = False, records: bool = False) -> Snapshot:
+    """Keep verification and every read it vouches for in one transaction."""
+    store = whole(store)
+    if hasattr(store, "snapshot"):
+        return store.snapshot(forensic=forensic, records=records)
+    # External stores without snapshots must show a stable, matching head.
+    head = store.head()
+    chain = store.events()
+    store.verify()
+    if store.head() != head or check_links((e, e.event_hash) for e in chain) != head:
+        raise StoreUnavailable("evidence: changed while reading: run the check again")
+    return Snapshot(head, chain)

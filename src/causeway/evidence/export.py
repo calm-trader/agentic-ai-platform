@@ -8,9 +8,7 @@ store, reachable by its reference.
 from __future__ import annotations
 
 import dataclasses
-import json
 import os
-import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
@@ -19,11 +17,13 @@ from ..authority.signer import Signer
 from ..canonical import canonical_json
 from ..contracts.evidence import EventDomain, EvidenceEvent
 from ..contracts.store import ChainHead, EventDraft, Store
-from ..errors import ContractViolation, EvidenceChainBroken, SignatureInvalid
+from ..errors import ConfigurationError, ContractViolation, EvidenceChainBroken, SignatureInvalid
+from ..publish import publish
+from ..strict import parse_json
 from . import events as names
-from .anchor import Anchor, check_contains
+from .anchor import Anchor, check_anchor
 from .chain import EMPTY, check_link, event_from_json
-from .view import whole
+from .view import snapshot, whole
 
 FORMAT: Final = "causeway-evidence/1"
 _HEADER: Final = {"format", "events", "head"}
@@ -35,48 +35,47 @@ def export_jsonl(
     """Write the whole chain to ``path``, readable by its owner only.
 
     Always the whole chain: a file with one run's events could not be checked,
-    because its links would point at events that are not in it. The file appears
-    under its name only when it is complete.
+    because its links would point at events that are not in it. On drives without
+    hard links an interruption can leave a prefix. Check it with verify_jsonl.
 
-    With ``reader`` and ``reason``, taking the copy is itself recorded, and the copy
-    includes that record.
+    With a named reader the file includes the request. The store records the
+    result only after publication. Check the destination before retrying an
+    unanswered request, since the process may have stopped between those steps.
     """
     store = whole(store)
-    store.verify()
-    if bool(reader.strip()) != bool(reason.strip()):
+    if (reader or reason) and (not reader.strip() or not reason.strip()):
         raise ContractViolation("recording an export needs both a reader and a reason")
-    if reader.strip():
-        store.append(
+    request = None
+    if reader:
+        request = store.append(
             EventDraft(
-                domain=EventDomain.HUMAN,
-                event_type=names.EVIDENCE_EXPORTED,
-                run_id=names.PLATFORM,
-                tenant=names.PLATFORM,
-                actor=reader,
-                payload={
-                    "format": FORMAT,
-                    "event_count": store.head().sequence,
-                    "include_protected": False,
-                },
+                domain=EventDomain.HUMAN, event_type=names.EXPORT_REQUESTED,
+                run_id=names.PLATFORM, tenant=names.PLATFORM, actor=reader,
+                payload={"format": FORMAT, "include_protected": False},
                 protected={"reason": reason},
             )
         )
-    events = store.events()
-    head = ChainHead(events[-1].sequence, events[-1].event_hash) if events else EMPTY
-    target = Path(path)
-    descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+    sample = snapshot(store)
+    head, target = sample.head, Path(path)
+
+    def write(file: Path) -> None:
+        with file.open("w", encoding="utf-8", newline="\n") as handle:
+            os.fchmod(handle.fileno(), 0o600)
             header = {"format": FORMAT, "events": head.sequence, "head": head.event_hash}
             handle.write(canonical_json(header) + "\n")
-            for event in events:
+            for event in sample.events:
                 handle.write(_line(event, event.event_hash) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+
+    publish(target, write, kind="file")
+    if request is not None:
+        store.append(
+            EventDraft(
+                domain=EventDomain.HUMAN, event_type=names.EVIDENCE_EXPORTED,
+                run_id=names.PLATFORM, tenant=names.PLATFORM, actor=reader,
+                payload=dict(request.payload, request_sequence=request.sequence,
+                             event_count=head.sequence, head=head.event_hash),
+            )
+        )
     return head
 
 
@@ -99,6 +98,8 @@ def verify_jsonl(
         # is compared too, for the same reason as below.
         if header.keys() != _HEADER or canonical_json(header) != first:
             raise EvidenceChainBroken("the first line says more than an export says")
+        if type(header.get("events")) is not int:
+            raise EvidenceChainBroken("events: invalid count: use a nonnegative integer")
         head = EMPTY
         hashes: dict[int, str] = {}
         for record, raw in lines:
@@ -114,11 +115,7 @@ def verify_jsonl(
     if (header.get("events"), header.get("head")) != (head.sequence, head.event_hash):
         raise EvidenceChainBroken("the file is incomplete: its end is not where it says")
     if held is not None and signer is not None:
-        if held.algorithm != signer.algorithm or not signer.verify(
-            "anchor", held.signed_body(), held.signature, held.key_id
-        ):
-            raise SignatureInvalid("the anchor is not authentic")
-        check_contains(held.head, hashes)
+        check_anchor(held, signer, hashes)
     return head
 
 
@@ -131,6 +128,6 @@ def _records(lines: Iterator[str]) -> Iterator[tuple[Any, str]]:
     try:
         for line in lines:
             raw = line.removesuffix("\n")
-            yield json.loads(raw), raw
-    except ValueError as exc:
+            yield parse_json(raw, "evidence", number=float), raw
+    except (ConfigurationError, ValueError) as exc:
         raise EvidenceChainBroken("the file is not valid JSON lines") from exc

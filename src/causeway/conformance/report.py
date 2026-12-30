@@ -6,19 +6,18 @@ import json
 import textwrap
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any
 
+from . import assessment
+from .assessment import NOT_TESTED as NOT_TESTED
+from .assessment import CheckKey, Report, Result, assess
 from .catalogue import APP_CHECK, CHECKS, THEMES, Check
 
 if TYPE_CHECKING:
     from .stores import StoreReport
 
-Status = Literal["pass", "fail", "not_applicable"]
-
-NOT_TESTED: Final = "not tested: "
-"""Starts the detail of a check that could not run. It counts as a failure when the ordinary
-call fails, because an untested control is not a working one. When the sample only gives the
-check nothing to try, it is ``not_applicable``, and the report names it."""
+Status = assessment.State
+ControlStatus = assessment.State
 
 _WIDTH = 96
 
@@ -36,6 +35,21 @@ class CheckResult:
     """What was tried, or what went wrong. Never a protected value."""
     facts: frozenset[str] | None = None
     """Only those asked for by this sample. None for a check without a sample."""
+    case_id: str = ""
+
+    @property
+    def key(self) -> CheckKey:
+        return CheckKey("conformance", self.check_id, self.capability or "*", self.case_id)
+
+    def observation(self) -> Result:
+        return assessment.observation(self.key, self.status, self.detail, self.facts)
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "capability": self.capability, "status": self.status, "detail": self.detail,
+            "facts": None if self.facts is None else sorted(self.facts),
+            "case_id": self.case_id, "state": self.observation().state,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,28 +65,41 @@ class ConformanceReport:
     """By capability, the facts policy asked for in its ordinary call. A check on facts says
     nothing about a fact that is not here."""
 
+    expected: frozenset[CheckKey] = frozenset()
+    required: frozenset[CheckKey] = frozenset()
+
+    selected: frozenset[str] = frozenset()
+    plan: Mapping[tuple[str, str], str] = field(default_factory=dict)
+
+    @property
+    def verdict(self) -> Report:
+        rows = [r.observation() for r in self.results]
+        if self.store is not None:
+            rows.append(Result(
+                CheckKey("store", "contract", self.app),
+                self.store.verdict.state, self.store.store,
+            ))
+        return assess(self.expected, assessment.apply_plan(rows, self.plan),
+                      required=self.required, selected=self.selected)
+
     @property
     def ok(self) -> bool:
-        """Whether something was checked and nothing failed, the given store included."""
-        tried = any(result.status == "pass" for result in self.results)
-        return tried and not self.failures and (self.store is None or self.store.ok)
+        """Whether something was checked and nothing went missing or failed."""
+        return self.verdict.ok
 
     @property
     def failures(self) -> tuple[CheckResult, ...]:
         """The results on the application that failed. ``store`` has its own."""
         return tuple(result for result in self.results if result.status == "fail")
 
-    def status_of(self, check_id: str) -> Status | None:
+    def status_of(self, check_id: str) -> ControlStatus | None:
         """One answer for a check over all capabilities. ``None`` if it did not run.
 
         A single failing capability fails the check: an attacker needs only one.
         """
-        found = {result.status for result in self.results if result.check_id == check_id}
-        order: tuple[Status, ...] = ("fail", "pass", "not_applicable")
-        for status in order:
-            if status in found:
-                return status
-        return None
+        return assessment.status_of(assessment.apply_plan(
+            (r.observation() for r in self._of(check_id)), self.plan,
+        ))
 
     def checked(self) -> tuple[Check, ...]:
         """The checks that ran, in catalogue order."""
@@ -80,9 +107,8 @@ class ConformanceReport:
         return tuple(check for check in CHECKS.values() if check.id in ran)
 
     def counts(self) -> dict[str, int]:
-        """How many checks passed, failed and did not apply."""
-        statuses = [self.status_of(check.id) for check in self.checked()]
-        return {name: statuses.count(name) for name in ("pass", "fail", "not_applicable")}
+        """Count incomplete checks separately from inapplicable ones."""
+        return assessment.counts(self.status_of(c.id) for c in self.checked())
 
     # -- for a program --------------------------------------------------------
 
@@ -92,7 +118,8 @@ class ConformanceReport:
             {
                 "app": self.app,
                 "profile": self.profile,
-                "ok": self.ok,
+                **self.verdict.document(),
+                "facts": {k: sorted(v) for k, v in sorted(self.facts.items())},
                 "counts": self.counts(),
                 "checks": [self._check_document(check) for check in self.checked()],
                 "store_contract": None if self.store is None else self.store.as_document(),
@@ -108,7 +135,7 @@ class ConformanceReport:
             "status": self.status_of(check.id),
             "without_it": check.without_it,
             "results": [
-                {"capability": r.capability, "status": r.status, "detail": r.detail}
+                r.document()
                 for r in self._of(check.id)
             ],
         }
@@ -131,11 +158,15 @@ class ConformanceReport:
         lines = [
             f"Conformance of {name}" + (f", profile {self.profile}" if self.profile else ""),
             "=" * 40,
-            f"{counts['pass'] + counts['fail']} controls attacked on {len(capabilities)} "
+            f"{assessment.tried(counts)} controls attacked on {len(capabilities)} "
             f"{'capability' if len(capabilities) == 1 else 'capabilities'}: "
             f"{counts['pass']} hold, {counts['fail']} failed.",
             f"{counts['not_applicable']} more were not attacked, because they do not apply here.",
         ]
+        if counts["open"]:
+            lines.append(f"Checks awaiting evidence: {counts['open']}.")
+        if not self.ok:
+            lines.append(f"Incomplete or failed: {self.verdict.reason}")
         for change in self.substitutions():
             lines.extend(_wrap(change, "", hang="  "))
         if any(self._reach(check) for check in self.checked()):
@@ -145,8 +176,7 @@ class ConformanceReport:
         for theme in dict.fromkeys(THEMES.values()):
             checks = [check for check in self.checked() if check.theme == theme]
             if checks:
-                held = sum(self.status_of(check.id) == "pass" for check in checks)
-                applies = sum(self.status_of(check.id) != "not_applicable" for check in checks)
+                held, applies = assessment.coverage(self.status_of(c.id) for c in checks)
                 lines += ["", f"{theme}: {held} of {applies} hold", "-" * len(theme)]
                 for check in checks:
                     lines += self._check_lines(check)
@@ -157,12 +187,12 @@ class ConformanceReport:
     def _failure_lines(self) -> Iterable[str]:
         untested: dict[tuple[str | None, str], list[str]] = {}
         for check in self.checked():
-            failed = [r for r in self._of(check.id) if r.status == "fail"]
-            for result in failed:
+            faults = [r for r in self._of(check.id) if r.status == "fail"]
+            for result in faults:
                 if result.detail.startswith(NOT_TESTED) and check.id != APP_CHECK:
                     untested.setdefault((result.capability, result.detail), []).append(check.id)
             shown = [
-                r for r in failed if check.id == APP_CHECK or not r.detail.startswith(NOT_TESTED)
+                r for r in faults if check.id == APP_CHECK or not r.detail.startswith(NOT_TESTED)
             ]
             if shown:
                 yield f"{check.id}  should hold: {check.title}"
@@ -177,22 +207,27 @@ class ConformanceReport:
     def _check_lines(self, check: Check) -> Iterable[str]:
         results = self._of(check.id)
         status = self.status_of(check.id)
-        mark = {"pass": "ok  ", "fail": "FAIL", "not_applicable": "n/a "}[str(status)]
+        mark = assessment.mark(status)
         where = self._reach(check)
         yield from _wrap(f"{mark} {check.id:<10}  {check.title}{where}", "", hang=" " * 17)
         if status == "not_applicable":
             for detail, _ in _grouped(results):
                 yield from _wrap(detail, " " * 17)
-        elif status == "pass":
+        elif status in ("open", "fail"):
             for r in results:
-                if r.status == "not_applicable" and r.detail.startswith(NOT_TESTED):
+                if r.observation().message in self.verdict.issues:
                     yield from _wrap(f"{r.capability}: {r.detail}", " " * 17)
 
     def _reach(self, check: Check) -> str:
         """``  [1 of 3]`` when a control applies to some of the capabilities, not to all."""
-        named = [r for r in self._of(check.id) if r.capability is not None]
-        applied = [r for r in named if r.status != "not_applicable"]
-        return f"  [{len(applied)} of {len(named)}]" if 0 < len(applied) < len(named) else ""
+        samples = [r for r in self._of(check.id) if r.capability is not None]
+        tried = [r for r in samples if r.status != "not_applicable"]
+        named = {r.capability for r in samples}
+        applied = {r.capability for r in tried}
+        reach = f"  [{len(applied)} of {len(named)}]" if 0 < len(applied) < len(named) else ""
+        if len(samples) > len(named) and 0 < len(tried) < len(samples):
+            reach += f"  ({len(tried)} of {len(samples)} samples)"
+        return reach
 
     def _of(self, check_id: str) -> list[CheckResult]:
         return [result for result in self.results if result.check_id == check_id]

@@ -7,7 +7,6 @@ from pathlib import Path
 
 from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.identity import AuthStrength, DataClass, Principal, PrincipalKind
-from causeway.errors import NotExecuted
 from causeway.policy import load_pack
 from causeway.profiles import load_profile
 from causeway.registry.capability import CapabilityResult
@@ -34,16 +33,13 @@ def staff(person: str, role: str) -> Principal:
 
 def build(clinic: Clinic | None = None) -> AppSpec:
     """Declare the app over ``clinic``, or over invented records."""
-    clinic = clinic or Clinic()
+    clinic = Clinic() if clinic is None else clinic
     nurse = staff("nurse-1", "nurse")
     patient = {"patient_id": "PT-1001"}
     message = patient | {"channel": "portal", "body": "Please arrive ten minutes early."}
 
     def remind(intent: ActionIntent, grant: CredentialGrant, text: str) -> CapabilityResult:
-        key = intent.idempotency_key
-        if not key or intent.subject not in clinic.patients:
-            raise NotExecuted("nothing was sent")
-        clinic.reminders[key] = (intent.subject, text)
+        key = clinic.send(intent, text)
         return CapabilityResult(external_ref=f"reminder/{key}")
 
     return AppSpec(

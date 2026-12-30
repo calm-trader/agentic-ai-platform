@@ -2,7 +2,7 @@ never = "A call awaiting a person must never lose its answer solely because the 
 harm = "The operator would have to ask for the same work again."
 strength = 3
 why_not_stronger = "Only the waiting action and the eventual vote identify what can finish."
-attacked = "not yet"
+attacked = "Independent VERDICT reader. Checked live and expired explicit and implicit decimal repeats after restart. No serious finding in these guards."
 
 [honest]
 "a matching late repeat with or without a client key" = "tests/test_security_team.py::test_a_yes_after_the_session_hour_is_not_lost"
@@ -31,8 +31,8 @@ part = "tests/test_adapters_mcp.py::test_two_refunds_wait_independently"
 
 [same]
 "which call is repeated" = "causeway.adapters.mcp:_key"
-"which action is waiting" = "causeway.gateway.transaction_guard:waiting_under"
-"what can still finish" = "causeway.adapters.mcp:_late"
+"which request is on record" = "causeway.gateway.transaction_guard:known"
+"what an expired session may report" = "causeway.adapters.session:finish"
 
 [settings]
 left_out = "tests/test_adapters_mcp.py::test_a_durable_store_needs_a_session_with_an_id"
@@ -48,14 +48,30 @@ who_pays = "tests/test_adapters_mcp.py::test_two_refunds_wait_independently"
 
 [[guard]]
 file = "src/causeway/adapters/mcp.py"
-line = "return _tool_result(self._late(given, name, arguments))"
+line = "return _tool_result(_over() if result is None else result)"
 without = "return _tool_result(_over())"
 red = ["tests/test_security_team.py::test_a_yes_after_the_session_hour_is_not_lost"]
 green = ["tests/test_adapters_mcp.py::test_a_session_ends_an_hour_after_the_sign_in_whenever_the_server_starts"]
 
+# The explicit key skips _key's digest.
 [[guard]]
 file = "src/causeway/adapters/mcp.py"
-line = "arguments = capability.as_written(arguments)"
-without = "arguments = dict(arguments)"
-red = ["tests/test_package1.py::test_late_decimal_after_restart"]
+line = "self._run.finish(capability, key, written)"
+without = "self._run.finish(capability, key, arguments)"
+red = ["tests/test_package1.py::test_late_decimal_after_restart[True]"]
 green = ["tests/test_adapters_mcp.py::test_a_session_ends_an_hour_after_the_sign_in_whenever_the_server_starts"]
+
+[[guard]]
+file = "src/causeway/adapters/mcp.py"
+line = "call_key = self._key(given, name, written)"
+without = "call_key = self._key(given, name, arguments)"
+red = ["tests/test_package1.py::test_implicit_decimal[live]", "tests/test_package1.py::test_implicit_decimal[late]"]
+green = ["tests/test_adapters_mcp.py::test_a_session_ends_an_hour_after_the_sign_in_whenever_the_server_starts"]
+
+# Use the same spelling for the key and the comparison.
+[[guard]]
+file = "src/causeway/adapters/mcp.py"
+line = "result = self._run.finish(capability, key, written)"
+without = "result = self._run.finish(capability, key, capability.as_written(arguments))"
+red = ["tests/test_guard_round2.py::test_one_spelling"]
+green = ["tests/test_package1.py::test_implicit_decimal[late]"]

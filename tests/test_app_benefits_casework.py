@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from apps.benefits_casework.app import build, staff
-from apps.benefits_casework.records import Match
+from apps.benefits_casework.records import Letter, Match
 from apps.benefits_casework.scenarios import (
     DECIDE,
     SCENES,
@@ -471,10 +471,23 @@ def test_every_allowed_capability_has_a_sample() -> None:
 
 
 @pytest.mark.parametrize("sample", build().samples, ids=lambda sample: sample.capability)
-def test_every_sample_is_a_call_that_works(sample: Sample) -> None:
-    platform = Platform.build(build(), judge=OfflineSystemOne())
+@pytest.mark.parametrize("fixed", [False, True])
+def test_every_sample_is_a_call_that_works(
+    sample: Sample, fixed: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from apps.benefits_casework import app
+    from apps.benefits_casework.records import sample_system
+    from apps.benefits_casework.scenarios import Clock
+
+    clock = Clock()
+    if fixed:
+        monkeypatch.setattr(app, "sample_system", lambda: sample_system(clock))
+        platform = Platform.build(build(), judge=OfflineSystemOne(), clock=clock)
+    else:
+        platform = Platform.build(build(), judge=OfflineSystemOne())
     run = platform.begin(
-        principal=staff(sample.principal.id, *sample.principal.roles),
+        principal=staff(sample.principal.id, *sample.principal.roles,
+                        signed_in=clock() if fixed else None),
         workload=WORKLOAD,
         purpose=sample.purpose,
         capabilities=frozenset({sample.capability}),
@@ -668,7 +681,10 @@ def test_missing_items_only(office: Office) -> None:
         assert run.act("evidence.request", ask, key=key).verified
     with pytest.raises(PolicyDenied):
         run.act("evidence.request", ask, key="four")
-    assert office.system.requests == [("CASE-90002", "proof_of_income")] * 3
+    assert office.system.requests == [
+        Letter(f"LTR-{i:05d}", "CASE-90002", "CLM-90002", ("proof_of_income",), office.clock())
+        for i in (1, 2, 3)
+    ]
 
 
 @pytest.mark.parametrize("change", ["newer", "match"])
@@ -743,3 +759,353 @@ def test_blank_authority(office: Office, letter: bool) -> None:
         with pytest.raises(NotExecuted):
             office.resume(waiting)
     assert not office.system.requests and not office.system.releases
+
+
+def missing_notice(office: Office) -> str:
+    return file_notice(
+        office, 90002, outcome="deny", reason_codes=("evidence_not_provided",),
+        reasons="Proof of income did not arrive.",
+    )
+
+
+@pytest.mark.parametrize("gap", ["never asked", "arrived", "other item", "income", "other proof"])
+def test_ground(office: Office, gap: str) -> None:
+    case = office.case(90001)
+    grounds = ("income_over_limit",)
+    if gap == "income":
+        case.stated_income = "1800.00"
+    elif gap == "other proof":
+        case.evidence = {"EVD-10002": "Lease"}
+    else:
+        grounds += ("evidence_not_provided",)
+        case.missing_evidence = ("proof_of_income",)
+        if gap != "never asked":
+            start_review(office, 90001)
+            office.clock.pass_time(days=40)
+            case.missing_evidence = () if gap == "arrived" else ("proof_of_address",)
+    notice = file_notice(office, 90001, reason_codes=grounds)
+    assert refused(office, propose_issue(office, 90001, notice)) == (
+        "fact_missing:notice_states_reasons"
+    )
+    assert case.status == "open"
+
+
+@pytest.mark.parametrize("code", ["not_resident", "household_size_changed"])
+def test_unsupported(office: Office, code: str) -> None:
+    assert refused(office, draft(office, reason_codes=[code])) == "validation_failed"
+    assert not office.case(90001).notices
+
+
+def test_before_deadline(office: Office) -> None:
+    start_review(office, 90002)
+    office.clock.pass_time(days=30, microseconds=-1)
+    notice = missing_notice(office)
+    assert refused(office, propose_issue(office, 90002, notice)) == (
+        "fact_missing:notice_states_reasons"
+    )
+
+
+def send_overdue(office: Office) -> None:
+    notice = missing_notice(office)
+    waiting = paused(propose_issue(office, 90002, notice))
+    office.approve(waiting, "official-3", "deciding_official")
+    assert office.resume(waiting).verified
+    assert office.case(90002).status.startswith("deny decided")
+    sent = office.system.notice(notice)
+    assert sent and "Evidence we used: LTR-00001 sent on 2026-12-22" in sent.text()
+
+
+def test_overdue(office: Office) -> None:
+    start_review(office, 90002)
+    office.clock.pass_time(days=30)
+    send_overdue(office)
+
+
+def test_restart(office: Office) -> None:
+    start_review(office, 90002)
+    office.clock.pass_time(days=40)
+    office.platform.close()
+    office.platform = Platform.build(build(office.system), clock=office.clock)
+    send_overdue(office)
+
+
+def test_rounds(office: Office) -> None:
+    _, first = start_review(office, 90002)
+    assert first.status == RunStatus.COMPLETED and len(office.system.requests) == 1
+    office.clock.pass_time(days=40)
+    _, second = start_review(office, 90002, letter_request="second-letter")
+    assert second.status == RunStatus.COMPLETED
+    assert first.data["letter_id"] != second.data["letter_id"]
+    assert len(office.system.requests) == 2
+    assert "notice_states_reasons" in refused(office, propose_issue(
+        office, 90002, missing_notice(office)
+    ))
+
+
+@pytest.mark.parametrize("kind", ["notice", "release"])
+def test_write_lock(office: Office, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, RLock
+
+    from apps.benefits_casework.records import CaseSystem
+
+    if kind == "notice":
+        waiting = paused(propose_issue(office, 90001, file_notice(office, 90001)))
+        office.approve(waiting, "official-3", "deciding_official")
+    else:
+        waiting = released(office)
+        office.approve(waiting, "privacy-officer-1", "privacy_officer")
+    blocked = Event()
+    lock = RLock()
+
+    class WriteLock:
+        def __enter__(self) -> None:
+            blocked.set()
+            lock.acquire()
+
+        def __exit__(self, *exc: object) -> None:
+            lock.release()
+
+    monkeypatch.setattr(CaseSystem, "lock", WriteLock(), raising=False)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with lock:
+            attempt = pool.submit(office.resume, waiting)
+            assert blocked.wait(2), "the record system never took the write lock"
+            if kind == "notice":
+                office.case(90001).stated_income = "100.00"
+            else:
+                office.system.routine_uses.clear()
+        with pytest.raises(NotExecuted):
+            attempt.result(timeout=5)
+    assert not office.system.releases
+    assert office.case(90001).status == "open"
+
+
+def test_first_refusal(office: Office) -> None:
+    notice = office.system.notice(missing_notice(office))
+    assert notice and "keep your benefit" not in notice.text()
+    assert "60 days to appeal" in notice.text()
+
+
+@pytest.mark.parametrize("outcome", ["reduce", "end"])
+def test_keep_benefit(office: Office, outcome: str) -> None:
+    notice = office.system.notice(file_notice(office, 90001, outcome=outcome))
+    assert notice and "Appeal within 10 days to keep your benefit" in notice.text()
+
+
+def test_live_notice(office: Office) -> None:
+    first = file_notice(office, 90001)
+    second = file_notice(office, 90001, key="later")
+    ids = {"notice_id": second, "claimant_id": "CLM-90001"}
+    assert office.run(90001).act("determination.withdraw_draft", ids, key="undo").verified
+    waiting = paused(propose_issue(office, 90001, first))
+    office.approve(waiting, "official-3", "deciding_official")
+    assert office.resume(waiting).verified
+
+
+def test_long_history(office: Office) -> None:
+    for version in range(1000):
+        latest = file_notice(office, 90001, key=f"v{version}")
+    assert latest == "NTC-90001-v1000"
+    paused(propose_issue(office, 90001, latest))
+
+
+def test_release_preview(office: Office) -> None:
+    waiting = released(office, extra=("monthly_benefit", "household_size"))
+    item, _, _ = office.platform.store.approval(waiting.approval_id)
+    office.approve(waiting, "privacy-officer-1", "privacy_officer")
+    assert office.resume(waiting).verified
+    sent, = office.system.releases
+    assert set(item.packet.releases) == set(sent.fields)
+    assert set(item.packet.preview) - {"recipient", "banner"} == set(sent.fields) == {
+        "monthly_benefit", "case_status",
+    }
+
+
+def test_consent_fields(office: Office) -> None:
+    run = office.run(90001, role="records_clerk", purpose="disclosure_with_consent")
+    ask = dict(CASE, recipient="legal-aid-clinic", fields=["household_size"])
+    waiting = paused(lambda: run.act("record.release", ask, key="consent"))
+    item, _, _ = office.platform.store.approval(waiting.approval_id)
+    office.approve(waiting, "privacy-officer-1", "privacy_officer")
+    assert office.resume(waiting).verified
+    sent, = office.system.releases
+    assert set(item.packet.releases) == set(sent.fields)
+    assert set(item.packet.preview) - {"recipient", "banner"} == set(sent.fields) == {
+        "household_size",
+    }
+
+
+def test_empty_bureau(office: Office) -> None:
+    from apps.benefits_casework.records import CaseSystem
+
+    class Empty(CaseSystem):
+        def __len__(self) -> int:
+            return len(self.cases)
+
+    system = Empty(office.clock)
+    provider = build(system).fact_providers[0]
+    assert provider.answers["notice_not_sent"].__self__._system is system
+
+
+def test_contact(office: Office) -> None:
+    import tomllib
+
+    from apps import benefits_casework
+
+    run = office.run(90002, role="contact_agent", purpose="claimant_service")
+    ask = dict(case_id="CASE-90002", claimant_id="CLM-90002")
+    assert set(run.act("case.read", ask).output) == {"case_status", "missing_evidence"}
+    path = Path(benefits_casework.__file__).with_name("intake.toml")
+    with path.open("rb") as file:
+        read = next(c for c in tomllib.load(file)["capabilities"] if c["id"] == "case.read")
+    assert "A contact agent gets the status and missing evidence" in read["does"]
+
+
+def test_foreign_fact(office: Office) -> None:
+    from causeway.contracts.facts import FactRequest
+
+    request = FactRequest("not_a_question", "tenant", "worker", "case.read", DECIDE,
+                          office.clock(), subject=CASE["claimant_id"], resource=CASE["case_id"])
+    for provider in build(office.system).fact_providers:
+        assert provider.fetch(request) is None
+
+
+def test_next_letter(office: Office) -> None:
+    start_review(office, 90002)
+    office.clock.pass_time(days=30)
+    old = missing_notice(office)
+    start_review(office, 90002, letter_request="second-letter")
+    office.clock.pass_time(days=30)
+    assert "notice_states_reasons" in refused(office, propose_issue(office, 90002, old))
+    assert office.case(90002).status == "open"
+
+
+@pytest.mark.parametrize("action", ["letter", "draft", "withdraw", "issue", "release"])
+def test_lapsed_file(office: Office, action: str) -> None:
+    if action == "letter":
+        ask = dict(case_id="CASE-90002", claimant_id="CLM-90002", channel="claimant-mail",
+                   items=["proof_of_income"])
+        attempt = partial(office.run(90002).act, "evidence.request", ask, key="request")
+    elif action == "draft":
+        attempt = draft(office)
+    elif action == "withdraw":
+        ids = dict(notice_id=file_notice(office, 90001), claimant_id="CLM-90001")
+        attempt = partial(office.run(90001).act, "determination.withdraw_draft", ids, key="undo")
+    else:
+        if action == "issue":
+            waiting = paused(propose_issue(office, 90001, file_notice(office, 90001)))
+            office.approve(waiting, "official-3", "deciding_official")
+        else:
+            waiting = released(office)
+            office.approve(waiting, "privacy-officer-1", "privacy_officer")
+        attempt = partial(office.resume, waiting)
+    after_the_start(office, lambda: lapsed_assessment(office))
+    before = dict(office.system.done)
+    with pytest.raises(NotExecuted, match="the action did not run"):
+        attempt()
+    store = office.platform.store
+    entry, = [e for e in store.events() if e.event_type == "tool.action_not_executed"]
+    assert entry.protected_ref is not None
+    reader = office.person("operator", "operator")
+    detail = store.protected(entry.protected_ref, reader=reader, reason="check the refusal")
+    assert detail["detail"] == "AI file: missing or expired: renew the assessment"
+    assert office.system.done == before
+    assert not office.system.requests and not office.system.releases
+    assert office.case(90001).status == "open"
+
+
+def test_no_verifier(office: Office) -> None:
+    office.system.tell_claimant_of_match("CASE-90003")
+    office.system.verify_match("CASE-90003", by=" ", ref="REF-123")
+    office.clock.pass_time(days=31)
+    notice = file_notice(office, 90003)
+    assert "match_independently_verified" in refused(office, propose_issue(office, 90003, notice))
+
+
+def test_blank_directory(office: Office) -> None:
+    office.system.recipients["state-housing-office"] = ("Housing", " ")
+    assert "recipient_address_on_file" in refused(office, lambda: released(office))
+
+
+def test_fixture_year() -> None:
+    from datetime import UTC, datetime
+
+    from apps.benefits_casework.scenarios import Clock
+
+    office = Office(clock=Clock(datetime(2029, 12, 31, tzinfo=UTC)))
+    assert office.system.authorized(office.clock())
+    office.clock.pass_time(days=365)
+    assert not office.system.authorized(office.clock())
+
+
+@pytest.mark.parametrize("outcome", ["reduce", "end"])
+def test_no_benefit(office: Office, outcome: str) -> None:
+    start_review(office, 90002)
+    office.clock.pass_time(days=31)
+    with pytest.raises(NotExecuted, match="notice: no current benefit: check the outcome"):
+        file_notice(office, 90002, outcome=outcome, reason_codes=("evidence_not_provided",))
+    assert not office.case(90002).notices
+
+
+def test_benefit_ended(office: Office) -> None:
+    waiting = paused(propose_issue(office, 90001, file_notice(office, 90001)))
+    office.approve(waiting, "official-3", "deciding_official")
+    after_the_start(office, lambda: setattr(office.case(90001), "monthly_benefit", "0"))
+    with pytest.raises(NotExecuted):
+        office.resume(waiting)
+    assert office.case(90001).status == "open"
+
+
+def test_letter_retry(office: Office) -> None:
+    case = office.case(90002)
+    send = office.system.ask_for_evidence
+    items = case.missing_evidence
+    ref = send(case.id, items, "one", case.claimant_id)
+    office.clock.pass_time(days=31)
+    assert send(case.id, items, "one", case.claimant_id) == ref
+    with pytest.raises(NotExecuted, match="letter: key already used: repeat the same request"):
+        send(case.id, items, "one", "CLM-90001")
+    assert len(office.system.requests) == 1
+    send_overdue(office)
+
+
+def test_changed_income(office: Office) -> None:
+    from apps.benefits_casework.workflow import CASE_REVIEW
+
+    from causeway.runtime.workflow import WorkflowRunner
+
+    run, state = start_review(office, 90001)
+    office.approve(state, "official-3", "deciding_official")
+    after_the_start(office, lambda: setattr(office.case(90001), "stated_income", "3500.00"))
+    assert WorkflowRunner(CASE_REVIEW).resume(run).status is RunStatus.FAILED
+    assert office.case(90001).status == "open"
+
+
+@pytest.mark.parametrize("number", [90001, 90002])
+def test_case_crash(store, monkeypatch, number):
+    from apps.benefits_casework.workflow import CASE_REVIEW
+
+    from case_crash import crash_after, on_store
+    from causeway.runtime.workflow import WorkflowRunner
+
+    office = on_store(monkeypatch, store, Office)
+
+    runner = WorkflowRunner(CASE_REVIEW)
+
+    def journey():
+        run, state = start_review(office, number)
+        if state.status is RunStatus.WAITING:
+            office.approve(state, "official-3", "deciding_official")
+            state = runner.resume(run)
+        return state
+
+    if number == 90002:
+        state = crash_after(monkeypatch, runner, journey, ("evidence.request",))
+        (letter,) = office.system.requests
+        assert state.data["letter_id"] == letter.id
+    else:
+        state = crash_after(monkeypatch, runner, journey,
+                            ("determination.draft", "determination.issue_adverse"))
+        (notice,) = office.case(number).notices
+        assert notice.sent_at and state.data["mail_ref"] == f"MAIL-{notice.id}"

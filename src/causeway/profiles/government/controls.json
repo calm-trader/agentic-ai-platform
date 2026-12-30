@@ -115,7 +115,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.law.cornell.edu/uscode/text/5/552a",
       "coverage": "enforced",
-      "mechanism": "Outside disclosure is its own purpose with one child per condition. The fact privacy_act_condition_met is asked for that purpose, person and recipient, and read again just before release. A person approves each one.",
+      "mechanism": "The supplied children of outside_disclosure are disclosure_court_order, disclosure_health_or_safety, disclosure_law_enforcement, disclosure_routine_use, disclosure_with_consent. The fact privacy_act_condition_met is asked for that purpose, person and recipient, and read again just before release. A person approves each one.",
       "facts": ["privacy_act_condition_met"],
       "checks": [
         "CW-FACT-01",
@@ -273,7 +273,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.archives.gov/files/isoo/notices/isoo-notice-2026-01-responsible-use-of-cnsi-and-cui-with-ai-508.pdf",
       "coverage": "supported",
-      "mechanism": "A model sees a labelled value only when its card permits that label. Otherwise it gets a token. This holds for the platform's own guardrail judge too. The code trusts the card. It cannot see whether an endpoint is under agency control.",
+      "mechanism": "A model sees a labelled value only when its card permits that label. An uncleared reader gets a token or the marker [withheld], as the label specifies. This holds for the platform's own guardrail judge too. The code trusts the card. It cannot see whether an endpoint is under agency control.",
       "checks": [
         "CW-DATA-06",
         "CW-DATA-07"
@@ -292,7 +292,7 @@
       "status_date": "2026-12-23",
       "url": "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
       "coverage": "enforced",
-      "mechanism": "Only registered capabilities run. Each envelope names one capability, is short-lived and can only narrow. No credential exists before the decision is made.",
+      "mechanism": "Only registered capabilities run. A run can name several capabilities. A helper may keep or narrow that scope. The envelope for one action names one capability. No credential exists before the decision is made.",
       "checks": [
         "CW-REG-01",
         "CW-ID-01",

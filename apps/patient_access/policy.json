@@ -38,7 +38,10 @@
       "capabilities": ["patient.send_portal_message"],
       "principal_roles": ["physician", "nurse", "care_coordinator"],
       "purposes": ["treatment"],
-      "facts": [{"name": "communication.channel_accepted", "max_age_seconds": 300}],
+      "facts": [
+        {"name": "relationship.treating", "max_age_seconds": 300},
+        {"name": "communication.channel_accepted", "max_age_seconds": 300}
+      ],
       "description": "The treating team writes to a patient, on the channel the patient chose.",
       "source": "hipaa.patient-restrictions"
     },

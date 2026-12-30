@@ -6,7 +6,7 @@ why_not_stronger = "Only the store knows which release started while this worker
 attacked = "not yet"
 # Platform.recover builds only for one lookup. A command would also need a factory
 # that can load the original app without starting it. Return only the receipt so
-# even an overlap cannot give the caller a way to start work. Keep rollback separate.
+# recovery cannot give the caller a way to start work. Keep rollback separate.
 
 [honest]
 "concurrent lookups settle once" = "tests/test_recovery_calls.py::test_parallel"
@@ -15,7 +15,7 @@ attacked = "not yet"
 "ordinary reconciliation agrees" = "tests/test_recovery_calls.py::test_states"
 "settle after work under the new name" = "tests/test_old_and_new_release.py::test_recover_after_rename"
 "rollback depends on work under the successor" = "tests/test_old_and_new_release.py::test_a_release_can_go_back"
-"an overlap lets workers finish" = "tests/test_old_and_new_release.py::test_an_overlap_lets_the_old_workers_finish"
+"current workers can finish" = "tests/test_old_and_new_release.py::test_a_switch_stops_existing_runs"
 "the original version can settle a lost reply" = "tests/test_guard_stuck.py::test_another_version_cannot_say_what_became_of_it"
 "a new app version can restore earlier rules" = "tests/test_old_and_new_release.py::test_a_worker_with_the_old_rules_stops"
 
@@ -23,12 +23,12 @@ attacked = "not yet"
 act = "tests/test_old_and_new_release.py::test_a_worker_with_the_old_rules_stops"
 workflow = "tests/test_recovery_calls.py::test_workflow"
 adapters = "does not apply: adapters pass the platform guard its action and cannot choose a release"
-other_run = "tests/test_old_and_new_release.py::test_an_overlap_lets_the_old_workers_finish"
+other_run = "tests/test_old_and_new_release.py::test_a_switch_stops_existing_runs"
 undo = "tests/test_repeats.py::test_renamed_loan_and_return"
 person = "tests/test_recovery_calls.py::test_stopped"
 
 [later]
-repeated = "tests/test_old_and_new_release.py::test_an_overlap_lets_the_old_workers_finish"
+repeated = "tests/test_old_and_new_release.py::test_a_switch_stops_existing_runs"
 restarted = "tests/test_old_and_new_release.py::test_a_worker_with_the_old_rules_stops"
 stopped_half_way = "tests/test_guard_stuck.py::test_another_version_cannot_say_what_became_of_it"
 waits_for_a_person = "tests/test_guard_stuck.py::test_an_approval_does_not_carry_over_to_another_version"
@@ -43,15 +43,15 @@ part = "tests/test_second_look.py::test_a_start_that_fails_halfway_is_not_on_rec
 [same]
 "who can settle the action" = "causeway.gateway.transaction_guard:TransactionGuard.reconcile"
 "which rules does this worker have" = "causeway.sdk.platform:_rules_digest"
-"which release is current" = "causeway.stores._rules:next_release"
-"may these rules still act" = "causeway.stores._rules:Release.allows"
+"which release is current" = "causeway.life.release:derive"
+"may these rules still act" = "causeway.stores._sql:SqlStore._check_release"
 
 [settings]
 left_out = ["tests/test_old_and_new_release.py::test_a_worker_with_the_old_rules_stops", "tests/test_old_and_new_release.py::test_recovery_checks_the_tag_key"]
 cannot_work = "tests/test_package1.py::test_overlap_bounds"
 
 [outside]
-real_form = "tests/test_old_and_new_release.py::test_an_overlap_lets_the_old_workers_finish"
+real_form = "tests/test_old_and_new_release.py::test_a_switch_stops_existing_runs"
 odd_text = "does not apply: the comparison uses a stored rules digest and an exact version string"
 fewer_rights = "does not apply: the same start record applies to every reader"
 large = "does not apply: there is no input batch or page boundary for a release"
@@ -60,7 +60,7 @@ who_pays = "tests/test_old_and_new_release.py::test_a_worker_with_the_old_rules_
 
 [[guard]]
 file = "src/causeway/sdk/platform.py"
-line = "and event.payload.get(\"tag_key_check\") == platform._tag_key_check()"
+line = "and start.get(\"tag_key_check\") == platform._tag_key_check()"
 without = "and True"
 red = ["tests/test_old_and_new_release.py::test_recovery_checks_the_tag_key"]
 green = ["tests/test_old_and_new_release.py::test_recover_after_rename"]
@@ -80,36 +80,37 @@ red = ["tests/test_old_and_new_release.py::test_only_the_original_build_recovers
 green = ["tests/test_old_and_new_release.py::test_recover_after_rename"]
 
 [[guard]]
-file = "src/causeway/stores/_rules.py"
-line = "rules == now.rules or this in now.known"
-without = "rules == now.rules or (this in now.known and now.old_until is not None)"
+file = "src/causeway/life/release.py"
+line = "if now and (rules in now.known"
+without = "if now and (False"
 red = ["tests/test_old_and_new_release.py::test_a_worker_with_the_old_rules_stops"]
-green = ["tests/test_old_and_new_release.py::test_an_overlap_lets_the_old_workers_finish"]
+green = ["tests/test_release_switch.py::test_full_history"]
 
 [[guard]]
 file = "src/causeway/sdk/platform.py"
-line = "to_rfc3339(now + spec.overlap) if spec.overlap else \"\""
-without = 'to_rfc3339(now + spec.overlap * 2) if spec.overlap else ""'
-red = ["tests/test_old_and_new_release.py::test_an_overlap_lets_the_old_workers_finish"]
-green = ["tests/test_old_and_new_release.py::test_a_worker_with_the_old_rules_stops"]
-
-[[guard]]
-file = "src/causeway/sdk/platform.py"
-line = "self._warn_if_replaced(draft.payload[\"release\"])"
+line = "self._warn_if_replaced(rules, trial)"
 without = "pass"
 red = ["tests/test_guard_stuck.py::test_another_version_cannot_say_what_became_of_it"]
-green = ["tests/test_old_and_new_release.py::test_an_overlap_lets_the_old_workers_finish"]
+green = ["tests/test_release_switch.py::test_full_history"]
 
 [[guard]]
 file = "src/causeway/sdk/app.py"
-line = "timedelta(0) <= self.overlap <= timedelta(days=7)"
-without = "timedelta(0) <= self.overlap < timedelta(days=7)"
+line = "self.overlap != NO_OVERLAP"
+without = "False"
 red = ["tests/test_package1.py::test_overlap_bounds"]
-green = ["tests/test_old_and_new_release.py::test_an_overlap_lets_the_old_workers_finish"]
+green = ["tests/test_release_switch.py::test_full_history"]
 
 [[guard]]
 file = "src/causeway/sdk/platform.py"
-line = "if record.redacted:"
+line = "if life.erased(record):"
 without = "if False:"
 red = ["tests/test_recovery_calls.py::test_disposed"]
 green = ["tests/test_old_and_new_release.py::test_only_the_original_build_recovers"]
+
+# A newer catalogue and a new reader each change who can see the same text.
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "repr(spec.daily), models.digest, judge_model_id, spec.agent_model,"
+without = "repr(spec.daily),"
+red = ["tests/test_core_start.py::test_reader_release"]
+green = ["tests/test_core_start.py::test_live_model"]

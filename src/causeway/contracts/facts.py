@@ -23,8 +23,9 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol, runtime_checkable
 
-from ..canonical import digest
-from ..errors import ContractViolation
+from .. import strict
+from ..canonical import CanonicalEncodingError, digest, utc
+from ..errors import ConfigurationError, ContractViolation
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,12 +91,14 @@ class Fact:
     expires_at: datetime | None = None
 
     def __post_init__(self) -> None:
-        if type(self.holds) is not bool:
+        try:
+            strict.boolean(self.holds, "fact.holds")
+        except ConfigurationError:
             raise ContractViolation(
-                f"fact {self.name!r}: holds must be True or False: compare the record's value"
-            )
-        if not self.ref.strip() or not self.source.strip():
-            raise ContractViolation(f"fact {self.name!r} must name its source and record")
+                "fact: holds must be True or False: compare the record's value"
+            ) from None
+        for key in ("source", "ref", "name", "request_digest"):
+            object.__setattr__(self, key, strict.text(getattr(self, key), f"fact.{key}"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,11 +112,15 @@ class FactCondition:
         """Whether ``fact`` answers ``request``, says yes, and is still fresh."""
         if fact is None or not fact.holds or fact.name != self.name:
             return False
-        if fact.request_digest != request.digest or fact.observed_at > request.at:
+        if request.name != self.name or fact.request_digest != request.digest:
             return False
-        if fact.expires_at is not None and request.at >= fact.expires_at:
+        try:
+            at, observed = utc(request.at), utc(fact.observed_at)
+            if fact.expires_at is not None and at >= utc(fact.expires_at):
+                return False
+        except CanonicalEncodingError:
             return False
-        return self.max_age is None or request.at - fact.observed_at <= self.max_age
+        return observed <= at and (self.max_age is None or at - observed <= self.max_age)
 
 
 @runtime_checkable

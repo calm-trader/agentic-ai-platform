@@ -1,0 +1,101 @@
+never = "The examples must never accept incomplete prescription flags, another payee version, a rounded refund total, a wrong instant or a fabricated sign-in."
+harm = "A reader copying these examples could release the wrong record or move money without the right approval."
+strength = 3
+why_not_stronger = "Each record can change while a request waits."
+attacked = "Independent review by doors."
+settings = "does not apply: these are live records rather than deployment settings"
+
+[honest]
+"one refill" = "tests/test_app_patient_access.py::test_scene"
+"the last cent" = "tests/test_example_records.py::test_final_cent"
+
+[ways_in]
+act = "tests/test_example_records.py::test_bad_order"
+workflow = "tests/test_example_records.py::test_repeated_hour"
+adapters = "tests/test_example_records.py::test_overpaid"
+other_run = "tests/test_app_client_service.py::test_a_payee_changed_and_called_again_still_stops_the_old_approval"
+undo = "does not apply: none of these records has a separate undo route"
+person = "tests/test_example_records.py::test_late_callback"
+
+[later]
+repeated = "tests/test_example_records.py::test_final_cent"
+restarted = "tests/test_app_patient_access.py::test_a_withdrawal_is_seen_after_a_restart_too"
+stopped_half_way = "tests/test_app_client_service.py::test_payee_recovery"
+waits_for_a_person = "tests/test_app_patient_access.py::test_refill_after_change"
+two_releases = "does not apply: the examples use one in-memory system of record"
+disposed = "does not apply: these checks read the original record, outside evidence retention"
+
+[silence]
+missing = "tests/test_example_records.py::test_clinic_voter"
+unknown = "tests/test_example_records.py::test_bad_order"
+part = "tests/test_example_records.py::test_overpaid"
+
+[same]
+"the reviewed version" = "apps.client_service.facts:Bank.checked_payee"
+"still refillable" = "apps.patient_access.records:Prescription.refillable"
+"still live" = "apps.patient_access.records:Consent.live"
+"the exact total" = "causeway.templates:refund_fits"
+
+[outside]
+real_form = "tests/test_example_records.py::test_repeated_hour"
+odd_text = "tests/test_example_records.py::test_bad_order"
+fewer_rights = "tests/test_example_records.py::test_clinic_caller"
+large = "tests/test_example_records.py::test_many_refunds"
+unsigned = "tests/test_example_records.py::test_clinic_voter"
+who_pays = "tests/test_example_records.py::test_current_callback"
+
+[[guard]]
+file = "apps/patient_access/records.py"
+line = "self.active is True and self.controlled is False"
+without = "self.active and not self.controlled"
+red = ["tests/test_example_records.py::test_bad_order"]
+green = ["tests/test_app_patient_access.py::test_scene[refill_waits_for_prescriber]"]
+
+[[guard]]
+file = "apps/patient_access/records.py"
+line = "type(self.refills_left) is int and "
+without = "True and "
+red = ["tests/test_example_records.py::test_bad_count"]
+green = ["tests/test_app_patient_access.py::test_scene[refill_waits_for_prescriber]"]
+
+[[guard]]
+file = "apps/client_service/facts.py"
+line = "type(version) is not int or payee.version != version"
+without = "False"
+red = ["tests/test_example_records.py::test_late_callback"]
+green = ["tests/test_example_records.py::test_current_callback"]
+
+[[guard]]
+file = "src/causeway/templates/__init__.py"
+line = "sum(map(Fraction, previous), Fraction(amount))"
+without = "sum(previous, amount)"
+red = ["tests/test_example_records.py::test_overpaid"]
+green = ["tests/test_example_records.py::test_final_cent"]
+
+[[guard]]
+file = "apps/patient_access/records.py"
+line = "at = utc(at)\n        return utc(self.signed_at) <= at < utc(self.expires_at)"
+without = "return self.signed_at <= at < self.expires_at"
+red = ["tests/test_example_records.py::test_repeated_hour"]
+green = ["tests/test_app_patient_access.py::test_scene[release_with_authorization]"]
+
+[[guard]]
+file = "apps/patient_access/scenarios.py"
+line = "principal=who, workload=WORKLOAD,"
+without = "principal=__import__('dataclasses').replace(who, authenticated_at=self.now), workload=WORKLOAD,"
+red = ["tests/test_example_records.py::test_clinic_caller"]
+green = ["tests/test_app_patient_access.py::test_scene[refill_waits_for_prescriber]"]
+
+[[guard]]
+file = "apps/patient_access/scenarios.py"
+line = "approver=who,"
+without = "approver=__import__('dataclasses').replace(who, authenticated_at=self.now),"
+red = ["tests/test_example_records.py::test_clinic_voter"]
+green = ["tests/test_app_patient_access.py::test_scene[refill_waits_for_prescriber]"]
+
+[[guard]]
+file = "src/causeway/templates/__init__.py"
+line = "if isinstance(value, bool) or not isinstance(value, (Decimal, int)):"
+without = "if False:"
+red = ["tests/test_example_records.py::test_invalid_refund"]
+green = ["tests/test_example_records.py::test_whole_refund"]

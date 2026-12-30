@@ -23,10 +23,13 @@ from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, fields
 from datetime import timedelta
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..contracts.risk import RiskTier
 from .pack import FLOORS, PolicyPack, Rule, RuleEffect, Thresholds, rule_document
+
+if TYPE_CHECKING:
+    from ..profiles import Profile
 
 
 class ChangeKind(StrEnum):
@@ -63,18 +66,21 @@ def widens(changes: Collection[PolicyChange]) -> bool:
     return any(change.kind is _W for change in changes)
 
 
-def diff(old: PolicyPack, new: PolicyPack) -> tuple[PolicyChange, ...]:
+def diff(
+    old: PolicyPack, new: PolicyPack, *, profile: Profile | None = None
+) -> tuple[PolicyChange, ...]:
     """Every change from ``old`` to ``new``, widening ones first.
 
     This assumes the old policy passes ``ungrounded`` for the capabilities in use.
     Adding a required fact tightens a policy but can let a bare allow start for
-    the first time.
+    the first time. Supply the shared profile to compare retention periods.
+    Without it, a change that may shorten retention needs a review.
     """
     found = [
         *_identity(old, new),
         *_postures(old, new),
         *_thresholds(old.thresholds, new.thresholds),
-        *_rules(old, new),
+        *_rules(old, new, profile),
     ]
     order = {_W: 0, _T: 1, _N: 2}
     return tuple(sorted(found, key=lambda change: order[change.kind]))
@@ -151,7 +157,7 @@ def _postures(old: PolicyPack, new: PolicyPack) -> Changes:
                 f"{path}.review_queue",
                 was.review_queue,
                 now.review_queue,
-                "who is asked, not whether",
+                "queue advice only. The capability sets the approval queue",
             )
 
 
@@ -171,7 +177,7 @@ def _thresholds(old: Thresholds | None, new: Thresholds | None) -> Changes:
             )
 
 
-def _rules(old: PolicyPack, new: PolicyPack) -> Changes:
+def _rules(old: PolicyPack, new: PolicyPack, profile: Profile | None) -> Changes:
     before = {rule.id: rule for rule in old.rules}
     after = {rule.id: rule for rule in new.rules}
     for rule_id in sorted(before.keys() | after.keys()):
@@ -183,6 +189,8 @@ def _rules(old: PolicyPack, new: PolicyPack) -> Changes:
             yield _removed(was, path)
         elif was is not None and now is not None and was != now:
             yield from _changed(was, now, path)
+        if now is not None and was != now:
+            yield from _retention(was, now, path, profile)
     if [i for i in before if i in after] != [i for i in after if i in before]:
         yield PolicyChange(
             _N, "rules", None, None, "the order changed; it only picks which denial is reported"
@@ -190,12 +198,53 @@ def _rules(old: PolicyPack, new: PolicyPack) -> Changes:
     yield from _overheard(old, new)
 
 
+def _grows(old: Rule, new: Rule) -> bool:
+    return any(
+        _reach(name, getattr(old, name), getattr(new, name))[0]
+        for name in _CONDITIONS
+        if getattr(old, name) != getattr(new, name)
+    )
+
+
+def _retention(old: Rule | None, new: Rule, path: str, profile: Profile | None) -> Changes:
+    """A named class replaces the default, even when that default was longer.
+
+    Other matching classes can only raise the maximum. A wider rule may also
+    reach actions that used the default, so check both previous periods.
+    """
+    was, now = old and old.retention_class, new.retention_class
+    grows = old is None or _grows(old, new)
+    if was == now and (now is None or not grows):
+        return
+    path += ".retention_class"
+    if now is None:
+        yield PolicyChange(_W, path, was, now, "the duty to keep a record is gone")
+        return
+    days = profile.retention_days if profile else {}
+    prior = {was} if was else set()
+    if profile and (grows or not was):
+        prior.add(profile.default_retention)
+    if now not in days or not prior <= days.keys():
+        yield PolicyChange(_W, path, was, now, "cannot compare periods without the schedule")
+        return
+
+    def period(name: str) -> float:
+        value = days[name]
+        return float("inf") if value is None else value
+
+    before, after = max(map(period, prior)), period(now)
+    if after < before:
+        yield PolicyChange(_W, path, was, now, "may be kept for less time")
+    elif was != now:
+        yield PolicyChange(_T, path, was, now, "kept at least as long")
+
+
 def _overheard(old: PolicyPack, new: PolicyPack) -> Changes:
     """Deny rules that tell their reason, and now answer where a private one did.
 
     The first deny rule that matches is the one a caller hears about. So the order, a new
-    rule in front and a wider rule in front can each end a silence. Facts have no such
-    order: the engine sorts them.
+    rule in front and a wider rule in front can each end a silence. A new fact
+    can also come first when sorted by name.
     """
     for rule, silent in overheard(old.rules, new.rules):
         yield PolicyChange(_W, f"rules[{rule}]", None, ", ".join(silent), TELLS)
@@ -207,6 +256,7 @@ TELLS = "tells its reason, and now comes before a rule that keeps its own privat
 def overheard(old: Sequence[Rule], new: Sequence[Rule]) -> Iterator[tuple[str, list[str]]]:
     """Each rule that tells, with the private ones it now answers for. The rules may come
     from several packs, in the order in which the engine reads them."""
+    yield from _fact_reasons(old, new)
     was = {r.id: (n, r) for n, r in enumerate(old) if r.effect is RuleEffect.DENY}
     now = [r for r in new if r.effect is RuleEffect.DENY]
     for place, rule in enumerate(now):
@@ -218,18 +268,36 @@ def overheard(old: Sequence[Rule], new: Sequence[Rule]) -> Iterator[tuple[str, l
         silent = [n for n in silent if _meet(rule, was[n][1]) or _meet(rule, latest[n])]
         if rule.id in was:
             stood, before = was[rule.id]
-            if before.disclose_reason and not any(
-                _reach(name, getattr(before, name), getattr(rule, name))[0]
-                for name in _CONDITIONS
-                if getattr(before, name) != getattr(rule, name)
-            ):
+            if before.disclose_reason and not _grows(before, rule):
                 silent = [name for name in silent if was[name][0] < stood]
         if silent:
             yield rule.id, silent
 
 
+def _fact_reasons(old: Sequence[Rule], new: Sequence[Rule]) -> Iterator[tuple[str, list[str]]]:
+    """A deny comes before any fact. Equal names share the stricter privacy rule."""
+    previous = {r.id: r for r in old}
+    private = [r for r in old if r.facts and not r.disclose_reason]
+    for rule in new:
+        if not rule.disclose_reason:
+            continue
+        was = previous.get(rule.id)
+        if (was and was.disclose_reason and was.effect == rule.effect and not _grows(was, rule)
+                and was.facts == rule.facts and was.unless == rule.unless
+                and was.waivable_facts == rule.waivable_facts):
+            continue
+        silent = [
+            r.id for r in private if _meet(rule, r) and (
+                rule.effect is RuleEffect.DENY
+                or any(a.name < b.name for a in rule.facts for b in r.facts)
+            )
+        ]
+        if silent:
+            yield rule.id, silent
+
+
 def _meet(one: Rule, other: Rule) -> bool:
-    """Whether one action could match both deny rules. An action has one capability and one
+    """Whether one action could match both rules. An action has one capability and one
     domain. It can have several roles and labels, and a purpose counts for its parents."""
     return all(
         not mine or not theirs or bool(mine & theirs)
@@ -370,13 +438,6 @@ def _demands(old: Rule, new: Rule, path: str) -> Changes:
         yield PolicyChange(
             _T if fewer else _W, f"{path}.permitted_fields", fields_before, fields_after,
             "fewer output fields" if fewer else "output fields become visible",
-        )
-    if old.retention_class != new.retention_class:
-        added = old.retention_class is None
-        yield PolicyChange(
-            _T if added else _W, f"{path}.retention_class",
-            old.retention_class, new.retention_class,
-            "kept as a record" if added else "may be kept for less time",
         )
 
 

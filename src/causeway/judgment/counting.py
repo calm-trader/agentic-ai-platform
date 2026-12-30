@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from ..contracts.judgment import JudgmentResult, Question, State, SystemOne
+from .validation import ask
 
 
 class CountingJudge:
@@ -35,4 +36,4 @@ class CountingJudge:
             self._charge(len(questions))
         self.calls += 1
         self.questions += len(questions)
-        return self.inner.ask(state, questions)
+        return ask(self.inner, state, questions)

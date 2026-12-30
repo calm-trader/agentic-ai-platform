@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="580" viewBox="0 0 720 580" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
 <title>When can the runner re-enter a step?</title>
-<desc>Resume from running after interruption, waiting after an answer or blocked after investigation. The runner starts the saved step again. Ended runs cannot resume.</desc>
+<desc>Close a crashed run and start the case again. Resume waiting or blocked work after investigation. The runner starts the saved step again. Ended runs cannot resume.</desc>
 <rect x="1" y="1" width="718" height="578" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
 <path d="M28 510h664" stroke="#cfccc3" stroke-width="1.2"/>
 <path data-arrow="1" d="M210.0 116.0L84.0 116.0L84.0 245.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="84.0,252.0 88.5,242.0 79.5,242.0" fill="#1f2328"/>
@@ -13,8 +13,8 @@
 <text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">When can the runner re-enter a step?</text>
 <g data-shape="210,68,300,96" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M210 68h286l14 14v82h-300z"/><path d="M496 68v14h14" fill="none"/></g>
 <text x="360" y="101.78" font-size="16" fill="#1f2328" data-in="210,68,300,96" font-weight="650" text-anchor="middle">running</text>
-<text x="360" y="121.6" font-size="15" fill="#1f2328" data-in="210,68,300,96" text-anchor="middle">Enter the saved step,</text>
-<text x="360" y="141.1" font-size="15" fill="#1f2328" data-in="210,68,300,96" text-anchor="middle">even if a worker died here.</text>
+<text x="360" y="121.6" font-size="15" fill="#1f2328" data-in="210,68,300,96" text-anchor="middle">After a crash, close this run</text>
+<text x="360" y="141.1" font-size="15" fill="#1f2328" data-in="210,68,300,96" text-anchor="middle">and start the case again.</text>
 <g data-shape="28,254,286,88" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 254h272l14 14v74h-286z"/><path d="M300 254v14h14" fill="none"/></g>
 <text x="171" y="283.78" font-size="16" fill="#1f2328" data-in="28,254,286,88" font-weight="650" text-anchor="middle">waiting</text>
 <text x="171" y="303.6" font-size="15" fill="#1f2328" data-in="28,254,286,88" text-anchor="middle">Approval needed or</text>

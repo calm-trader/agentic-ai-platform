@@ -15,7 +15,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from threading import RLock
 
+from causeway.canonical import utc
 from causeway.errors import NotExecuted
 
 
@@ -72,8 +74,9 @@ class Consent:
 
     def live(self, at: datetime) -> bool:
         """Signed, not expired and not withdrawn at ``at``."""
-        return self.signed_at <= at < self.expires_at and (
-            self.revoked_at is None or at < self.revoked_at
+        at = utc(at)
+        return utc(self.signed_at) <= at < utc(self.expires_at) and (
+            self.revoked_at is None or at < utc(self.revoked_at)
         )
 
 
@@ -101,8 +104,8 @@ class Prescription:
 
     def refillable(self, patient: str | None) -> bool:
         return (
-            self.patient == patient and self.active
-            and not self.controlled and self.refills_left > 0
+            self.patient == patient and self.active is True and self.controlled is False
+            and type(self.refills_left) is int and self.refills_left > 0
         )
 
 
@@ -124,6 +127,7 @@ class ClinicRecords:
     consent_registry_down: bool = False
     """Set to pretend the consent registry cannot be reached."""
 
+    lock: RLock = field(default_factory=RLock, repr=False, compare=False)
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
 
     def patient(self, subject: str | None) -> Patient:
@@ -131,6 +135,10 @@ class ClinicRecords:
         if patient is None:
             raise NotExecuted("chart: unknown patient: check the patient id")
         return patient
+
+    def treating(self, actor: str, subject: str | None) -> bool:
+        patient = self.patients.get(subject or "")
+        return bool(patient and patient.id == subject and actor in patient.care_team)
 
     def contact_allowed(self, patient: str | None, channel: str | None) -> bool:
         record = self.patients.get(patient or "")
@@ -146,10 +154,11 @@ class ClinicRecords:
 
     def revoke_authorization(self, ref: str, at: datetime) -> None:
         """The patient withdraws an authorization in writing."""
-        for consent in self.authorizations:
-            if consent.ref == ref:
-                consent.revoked_at = at
-                return
+        with self.lock:
+            for consent in self.authorizations:
+                if consent.ref == ref:
+                    consent.revoked_at = at
+                    return
         raise KeyError(ref)
 
 

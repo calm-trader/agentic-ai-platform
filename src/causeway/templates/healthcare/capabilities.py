@@ -25,7 +25,7 @@ from causeway.registry.capability import (
     Text,
 )
 
-from .facts import Clinic
+from .facts import Clinic, Message
 
 PATIENT = ArgumentSpec("patient_id", ArgumentType.STRING, "The patient", pattern=r"PT-\d{4}")
 PHI = frozenset({"phi"})
@@ -44,24 +44,22 @@ def capabilities(clinic: Clinic) -> tuple[Capability, ...]:
         )
 
     def send_message(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        key = intent.idempotency_key
-        if key is None or intent.subject not in clinic.patients:
-            # NotExecuted is a promise that nothing happened. Any other error means
-            # "it may have", and somebody has to look.
-            raise NotExecuted("nothing was sent")
-        clinic.sent[key] = str(intent.arguments["body"])
-        return confirmation(key)
+        return confirmation(clinic.send(intent, intent.arguments["body"]))
 
     def confirmation(key: str) -> CapabilityResult:
         return CapabilityResult({"status": "sent"}, external_ref=f"message/{key}")
 
     def message_landed(intent: ActionIntent, result: CapabilityResult) -> bool:
-        return clinic.sent.get(intent.idempotency_key or "") == str(intent.arguments["body"])
+        sent = clinic.sent.get(intent.idempotency_key or "")
+        return sent == Message.from_request(intent, intent.arguments["body"])
 
     def did_it_land(intent: ActionIntent, key: str | None) -> CapabilityResult | bool | None:
-        if key is None:
+        if not key or key != intent.idempotency_key:
             return None
-        return confirmation(key) if key in clinic.sent else False
+        if key not in clinic.sent:
+            return False
+        result = confirmation(key)
+        return result if message_landed(intent, result) else None
 
     return (
         Capability(
