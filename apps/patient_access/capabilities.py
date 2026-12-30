@@ -96,6 +96,8 @@ def _deliver(records: ClinicRecords, intent: ActionIntent, text: str) -> Capabil
     key = _key(intent)
     if not records.contact_allowed(intent.subject, intent.destination):
         raise NotExecuted("message: channel changed: check the patient preference")
+    if not records.treating(intent.principal_id, intent.subject):
+        raise NotExecuted("message: care team changed: check the assignment")
     records.messages[key] = {
         "patient": str(intent.subject),
         "channel": str(intent.destination),
@@ -108,7 +110,8 @@ def refill_confirmation(records: ClinicRecords) -> Statement:
     """A request to the pharmacy says nothing about dispensing the medicine."""
 
     def confirm(intent: ActionIntent, grant: CredentialGrant, text: str) -> CapabilityResult:
-        return _deliver(records, intent, text)
+        with records.lock:
+            return _deliver(records, intent, text)
 
     return Statement(
         id="refill_asked", version="1", owner=OWNER,
@@ -148,7 +151,10 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
         return {"to": records.patient(intent.subject).name, "text": letter(intent)}
 
     def send_message(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        return _deliver(records, intent, letter(intent))
+        with records.lock:
+            if show_message(intent) != grant.preview:
+                raise NotExecuted("message: recipient changed: check the patient again")
+            return _deliver(records, intent, letter(intent))
 
     def parcel(intent: ActionIntent) -> dict[str, list[str]]:
         patient = records.patient(intent.subject)
@@ -170,24 +176,25 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
 
     def release(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         key = _key(intent)
-        facts = ClinicFacts(records)
-        for provider, name in (
-            (ConsentRegistry(records), "authorization.valid"),
-            (facts, "recipient.verified"),
-            (facts, "release.no_part2_content"),
-        ):
-            request = fact_request(name, intent, fields=grant.fields or frozenset(),
-                                   now=records.clock())
-            try:
-                fact = provider.fetch(request)
-            except ConnectionError:
-                raise NotExecuted("release: registry unavailable: check consent later") from None
-            if not fact or not fact.holds:
-                raise NotExecuted("release: authority changed: check the request again")
-        contents = parcel(intent)
-        if contents.keys() != grant.fields or preview(intent, contents) != grant.preview:
-            raise NotExecuted("nothing was sent: the chart changed after the approval")
-        records.releases[key] = contents
+        with records.lock:
+            facts = ClinicFacts(records)
+            for provider, name in (
+                (ConsentRegistry(records), "authorization.valid"),
+                (facts, "recipient.verified"),
+                (facts, "release.no_part2_content"),
+            ):
+                request = fact_request(name, intent, fields=grant.fields or frozenset(),
+                                       now=records.clock())
+                try:
+                    fact = provider.fetch(request)
+                except ConnectionError:
+                    raise NotExecuted("release: registry down: check consent later") from None
+                if not fact or not fact.holds:
+                    raise NotExecuted("release: authority changed: check the request again")
+            contents = parcel(intent)
+            if contents.keys() != grant.fields or preview(intent, contents) != grant.preview:
+                raise NotExecuted("nothing was sent: the chart changed after the approval")
+            records.releases[key] = contents
         # Counts, not contents: the agent has no need to read what was sent.
         return CapabilityResult(
             {name: f"{len(lines)} released" for name, lines in contents.items()},
@@ -205,14 +212,16 @@ def capabilities(records: ClinicRecords) -> tuple[Capability, ...]:
 
     def request_refill(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         key = _key(intent)
-        if show_refill(intent) != grant.preview:
-            raise NotExecuted("nothing was sent: the order changed after the approval")
-        # The order itself is not touched: same drug, same dose, one refill fewer.
-        order = records.prescriptions[str(intent.resource)]
-        if order.id != intent.resource or not order.refillable(intent.subject):
-            raise NotExecuted("order: no longer refillable: check the patient and order")
-        order.refills_left -= 1
-        records.refills[key] = order.id
+        with records.lock:
+            if show_refill(intent) != grant.preview:
+                raise NotExecuted("nothing was sent: the order changed after the approval")
+            if not records.treating(intent.principal_id, intent.subject):
+                raise NotExecuted("refill: care team changed: check the assignment")
+            order = records.prescriptions[str(intent.resource)]
+            if order.id != intent.resource or not order.refillable(intent.subject):
+                raise NotExecuted("order: no longer refillable: check the patient and order")
+            order.refills_left -= 1
+            records.refills[key] = order.id
         return CapabilityResult({"status": "sent to pharmacy"}, external_ref=f"refill/{key}")
 
     def landed(done: Mapping[str, Any]) -> Any:

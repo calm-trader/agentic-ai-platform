@@ -69,6 +69,16 @@ def test_the_agent_never_sees_the_key(skill: str, tmp_path: Path) -> None:
 def test_the_clean_case_has_no_fixed_number() -> None:
     clean = [name for cases in KEY.values() for name, spec in cases.items() if spec.get("clean")]
     assert len(clean) == 6 and len(set(clean)) >= 3
-    for cases in KEY.values():
+    for skill, cases in KEY.items():
         blind = [s for s in cases.values() if not s.get("clean") and s["caught_by"] is None]
-        assert len(cases) == 4 and len(blind) == 1
+        assert len(cases) == 4 and len(blind) == (0 if skill == "causeway-falsify" else 1)
+    assert KEY["causeway-falsify"]["case-3"]["caught_by"] == "REFUTED"
+
+def test_pytest_reports_follow_change_proof() -> None:
+    for skill in ("causeway-release-gate", "causeway-falsify"):
+        scripts = SKILLS / skill / "scripts"
+        assert "from causeway.conformance._results import checked" in (
+            scripts / "_support.py"
+        ).read_text()
+        for name in ("_results.py", "_pytest_proof.py", "_checks.py"):
+            assert not (scripts / name).exists()

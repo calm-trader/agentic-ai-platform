@@ -1,0 +1,114 @@
+# on a986e26. Plan provider requests before the runner and require every occurrence. A declared profile without enforced controls needs no control witness.
+# EDGE. The matching test must demonstrate a real adapter inventory across all samples.
+# An expired waiver fails a full run with 1. test_an_ended_waiver_stops_the_gate
+# also checks 2 when the operator skipped required work alongside that finding.
+# The old fixture checked one adapter result on an app with no samples.
+never = "Deleting observations and their keys together must not hide an adapter sample or required store contract, or move a waiver to another build."
+harm = "A release operator may trust an incomplete review."
+strength = 2
+why_not_stronger = "A proof comes from another process."
+attacked = "Independent VERDICT reviewer."
+ways_in = "does not apply: the startup check runs before actions are allowed"
+
+[honest]
+"whole proof" = "tests/test_cli_controls_edge.py::test_checked_inventory"
+"recorded exception" = "tests/test_cli_controls_edge.py::test_bound_waiver"
+
+[later]
+repeated = "tests/test_cli_controls_edge.py::test_checked_inventory"
+restarted = "tests/test_cli_controls_edge.py::test_lost_adapter"
+stopped_half_way = "tests/test_cli_controls_edge.py::test_missing_results"
+waits_for_a_person = "tests/test_conformance_proof.py::test_supported_condition"
+two_releases = "tests/test_cli_controls_edge.py::test_wrong_waiver"
+disposed = "does not apply: only the proof file is read"
+
+[silence]
+missing = "tests/test_cli_controls_edge.py::test_lost_adapter"
+part = "tests/test_cli_controls_edge.py::test_missing_results"
+unknown = "tests/test_cli_controls_edge.py::test_contract_omitted"
+
+[same]
+"which adapter work" = "causeway.sdk.release:adapter_inventory"
+"which waiver" = "causeway.sdk.release:waiver_id"
+
+[settings]
+left_out = "tests/test_cli_controls_edge.py::test_lost_adapter"
+cannot_work = "tests/test_cli_controls_edge.py::test_wrong_waiver"
+
+[outside]
+real_form = "tests/test_cli_controls_edge.py::test_checked_inventory"
+odd_text = "tests/test_cli_controls_edge.py::test_waiver"
+fewer_rights = "does not apply: reads a proof without opening a provider account"
+large = "does not apply: compares the whole list without a size threshold"
+unsigned = "tests/test_cli_controls_edge.py::test_wrong_waiver"
+who_pays = "tests/test_cli_controls_edge.py::test_lost_adapter"
+
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = "if not required <= actual:"
+without = "if False:"
+red = ["tests/test_cli_controls_edge.py::test_lost_adapter"]
+green = ["tests/test_cli_controls_edge.py::test_checked_inventory"]
+
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = "if not valid_waivers(proof.lint_comments, proof.code.all):"
+without = "if False:"
+red = ["tests/test_cli_controls_edge.py::test_wrong_waiver"]
+green = ["tests/test_cli_controls_edge.py::test_bound_waiver"]
+
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = 'or (k.part == "store" and k.id != "CW-STO-08")'
+without = 'or (k.part == "store" and k.id not in {"CW-STO-08", "contract"})'
+red = ["tests/test_cli_controls_edge.py::test_contract_omitted"]
+green = ["tests/test_cli_controls_edge.py::test_checked_inventory"]
+
+# The reviewer found that deleting a whole store section and its inventory at once
+# left no record of the request. Preserve its class and scope separately in the
+# decision. Record each returned fact case there too. CHECK does not yet expose a
+# plan of the dynamic provider requests before it runs them.
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = 'if scope.scope != "app":'
+without = 'if any(k.part == "store" for k in proof.expected):'
+red = ["tests/test_cli_controls_edge.py::test_store_erased"]
+green = ["tests/test_cli_controls_edge.py::test_store_evidence"]
+
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = 'if recorded.evidence != fact_cases(adapters):'
+without = 'if False:'
+red = ["tests/test_cli_controls_edge.py::test_lost_fact_probe"]
+green = ["tests/test_cli_controls_edge.py::test_checked_inventory"]
+
+# A control that cites an inapplicable check cannot pass on a neighbouring sample.
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = 'elif state == "open" or not witnessed(readings, check, facts):'
+without = "elif False:"
+red = ["tests/test_cli_controls_edge.py::test_no_control_witness"]
+green = ["tests/test_cli_controls_edge.py::test_control_witness"]
+
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = 'if scope.scope == "app" and scope.evidence:'
+without = "if False:"
+red = ["tests/test_cli_controls_edge.py::test_store_disowned"]
+green = ["tests/test_cli_controls_edge.py::test_checked_inventory"]
+
+# An applicable control with multiple facts needs all facts in ordinary calls too.
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = 'missing = [f"add a sample asking for {f}" for f in sorted(facts - asked)]'
+without = "missing = []"
+red = ["tests/test_cli_controls_edge.py::test_one_fact_missing"]
+green = ["tests/test_cli_controls_edge.py::test_control_witness"]
+
+# Both readers require every applicable adapter unit. Requests stay distinct.
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = 'if any(p.names for p in spec.fact_providers):'
+without = 'if False:'
+red = ["tests/test_cli_controls_edge.py::test_erased_provider"]
+green = ["tests/test_cli_controls_edge.py::test_checked_inventory"]

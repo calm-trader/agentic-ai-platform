@@ -79,7 +79,7 @@ class FakeStore:
     off: set[str] = field(default_factory=set)
     broken: bool = False
 
-    def append(self, event: EventDraft) -> SimpleNamespace:
+    def append(self, event: EventDraft, *, caller: Any = None) -> SimpleNamespace:
         if self.broken:
             raise RuntimeError("the store is down")
         for key, value in event.payload.items():
@@ -87,6 +87,12 @@ class FakeStore:
             assert not (isinstance(value, str) and " " in value), key
         self.drafts.append(event)
         return SimpleNamespace(sequence=len(self.drafts))
+
+    def commit_read(self, admission: Any, event: EventDraft, **terms: Any) -> None:
+        self.append(event)
+        self.raise_run_class(event.run_id, terms["level"])
+        if terms["personal"]:
+            self.runs[f"{event.run_id}/subject-read"] = {}
 
     def add_run_labels(self, run_id: str, labels: frozenset[str]) -> frozenset[str]:
         self.run_labels[run_id] = self.run_labels.get(run_id, frozenset()) | labels
@@ -238,39 +244,3 @@ __all__ = [
     "principal",
     "vault",
 ]
-
-
-class PersonalNotes:
-    """A test directory confirms the preference belongs to the signed-in person."""
-
-    names = frozenset({"notes.owner"})
-
-    def fetch(self, request: Any) -> Any:
-        from causeway.gateway.facts import answer
-
-        return answer(request, holds=request.resource == request.principal_id,
-                      source="directory", ref="owner")
-
-
-def with_notes(spec: Any) -> Any:
-    from dataclasses import replace
-
-    from causeway.contracts.facts import FactCondition
-    from causeway.policy.pack import PackKind, PolicyPack, Rule, RuleEffect
-
-    grant = Rule("keep", RuleEffect.ALLOW, capabilities=frozenset({"memory.keep"}),
-                 facts=(FactCondition("notes.owner"),))
-    notes = PolicyPack("notes", "1", PackKind.DOMAIN, (grant,), frozenset({"memory"}))
-    roles = spec.roles.union(*(c.approval.authority for c in spec.capabilities if c.approval))
-    return replace(spec, roles=roles | {"platform-approver"},
-                   domain_packs=(*spec.domain_packs, notes),
-                   fact_providers=(*spec.fact_providers, PersonalNotes()))
-
-
-def allow_notes(desk: Any) -> None:
-    from causeway.sdk import Platform
-
-    desk.platform = Platform.build(
-        with_notes(desk.platform.spec), clock=lambda: desk.now, store=desk.store,
-        signer=desk.platform.signer, judge=desk.judge,
-    )

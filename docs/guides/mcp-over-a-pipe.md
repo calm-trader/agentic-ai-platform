@@ -5,7 +5,7 @@ For client engineers and operators. How can a client finish an approved tool cal
 ![The client repeats a complete refund call with a fresh request id and the original call key. Approval comes through a separate service.](../charts/mcp-pipe.svg)
 
 The Model Context Protocol (MCP) server offers the tools of a single
-session. After approval, repeat the same tool name, arguments and call key
+session. If the pipe expires, **sign in again, same key**. After approval, repeat the same tool name, arguments and call key
 with a fresh message id. If a reply goes missing, check the original action
 before starting a new session. Keep the store, keys and approval service
 on the trusted side of the pipe.
@@ -24,6 +24,13 @@ It names the principal (the person requesting work), tenant, roles, workload,
 purpose, allowed capabilities and subject. A `null` subject means `NOBODY`.
 A [subject-bound tool](../../src/causeway/authority/verifier.py) cannot run without that customer. Leave workload
 attestation off unless your deployment can vouch for the image.
+
+To narrow a session to particular records or destinations, list their
+exact text IDs in `resources` or `destinations`. IDs can contain accents,
+other scripts and punctuation. The file loader rejects empty lists. If
+no IDs are permitted, remove that tool or stop. Omit a key only when
+you intend to add no restriction. In a Python `Session`, an explicit
+empty `frozenset()` permits no IDs.
 
 For a sandbox, have the client launch
 `causeway serve-mcp --app desk.app:build --session desk/session.json`.
@@ -162,7 +169,16 @@ platform.approvals.vote(
     approval_id=item.approval_id, approver=reviewer, outcome=DecisionOutcome.APPROVED,
     packet_digest=packet.packet_digest, now=now,
 )
+expired = call("late", refund)
+assert expired["status"] == "refused" and "sign in again" in expired["next"].lower()
+# Sign in again, same key. The new pipe has its own conversation id.
+person = replace(session.principal, authenticated_at=now)
+server = McpServer(platform, replace(session, id="second", principal=person))
 done = call("B", refund)
+assert done["action_id"] == waiting["action_id"]
+again = call("C", refund)
+assert again["code"] == "duplicate" and again["action_id"] == done["action_id"]
+assert not again["output"]
 print(done["status"], done["action_id"] == waiting["action_id"])
 ```
 
@@ -177,9 +193,11 @@ Supply 1 to 200 characters or omit the field. Explicit `null` is invalid. Withou
 a key the server derives one from the tool name and arguments in the
 capability's representation. For example, equivalent decimal spellings
 of the same refund amount can match. A fresh key can propose another refund.
-The [dispatcher](../../src/causeway/adapters/tools.py) adds the run id to the
-key for an ordinary write. Reusing the same key in a new conversation
-therefore risks another refund. Reads have no effect key. Compiled statements use their own
+An explicit key belongs to this app, tenant, person, subject and capability.
+It survives a new conversation. A changed request under that key conflicts.
+Use a new key and seek approval for a second intentional refund.
+Generated keys and ordinary [tool call numbers](../../src/causeway/adapters/tools.py)
+are local to the conversation. Reads have no effect key. Compiled statements use their own
 [delivery identity](say-something-to-a-customer.md).
 
 ## When the session ends
@@ -187,24 +205,35 @@ therefore risks another refund. Reads have no effect key. Compiled statements us
 Expiry runs from sign-in, including idle time. With a durable store the
 [session](../../src/causeway/adapters/session.py) requires a sign-in time
 and a conversation id. With a non-durable store, a missing sign-in time
-starts the clock at server creation.
+starts the clock at the first server start for that conversation.
+Reusing that id without a later sign-in cannot extend the deadline.
 
 The server checks expiry before routing a valid request and when the
-stream exits. It ends an expired run if no action is waiting for approval.
-Explicit `McpServer.close()` ends the run even with questions open.
+stream exits, including after a restart. Only the latest sign-in can end
+the run this way. Older pipes can still report status. Setting the clock
+back cannot revive a sign-in the server has seen expire.
 
-An expired session refuses new work. While the run remains open, `_late`
-can find a waiting write under this run, person, capability and key.
-For a match, the [guard](../../src/causeway/gateway/transaction_guard.py)
-checks stop switches, authority and build before counting the votes again.
-If approval is still pending, the action waits.
-Only after approval does the guard recheck the facts. The server checks
-expiry again after the attempt. Do not rely on this exception for reads.
+If no approval waits, expiry ends the run. Start the next conversation
+with a new id. If an approval waits, a new sign-in can continue that run.
+Explicit `McpServer.close()` ends the run even with questions open.
+If the tools or limits differ, reopen with the original settings or
+have an authorised person call `Platform.end_run`.
+
+An expired session can report the recorded status of an exact repeat
+of a write, without protected output. It cannot start a waiting action.
+Sign in again and repeat the same request. The [guard](../../src/causeway/gateway/transaction_guard.py)
+checks stop switches, authority and build before counting votes again.
+It rechecks the facts before starting. A vote or the approval itself
+may have expired during the wait.
+
+If the reply says that nothing started because a service was unavailable,
+retry the same request and key when service returns. If the outcome is
+unknown, check the source system before deciding what to do.
 
 For a restart, keep the durable store, keys and conversation id. Include
-the actual zoned `authenticated_at`. To return after fresh sign-in while
-a request waits, use that id with the same tenant, person, purpose and
-subject. Give new conversations fresh ids. See the
+the actual zoned `authenticated_at`. Give a new conversation a fresh id.
+After a new sign-in use the same tenant, person, purpose, subject and explicit
+key to finish a waiting write. Without an explicit key keep the original id. See the
 [reopen tests](../../tests/test_repeats.py).
 
 ## When a reply goes missing

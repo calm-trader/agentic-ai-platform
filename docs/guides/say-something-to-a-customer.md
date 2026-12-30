@@ -153,8 +153,6 @@ value stops the message. For another action use another statement.
 |---|---|
 | `amount`, `currency` | The bound amount and its currency. The run's bounds apply. The confirmation spends no more money |
 | `resource` | The bound id. It must have no white space and fit in 128 characters |
-| `items` | The length of the proposed list, even while it waits |
-| `items_done` | The verified count for a list with `When.DONE` or `When.PART_DONE` |
 | A named output | A declared output on a `When.DONE` receipt |
 
 For a named output give a full pattern, for example
@@ -164,10 +162,6 @@ links stop the message. A date can fit the pattern and still be wrong.
 
 ### Match the outcome
 
-Use `When.PART_DONE` only for a [list](../how-it-works/lists.md) whose
-delivered items passed their checks. A missing or failed check on a
-delivered item leaves `When.UNKNOWN`. Never describe an unknown payment
-as unpaid.
 
 A [later undo](../how-it-works/states.md#what-an-undo-changes) can make
 the old words misleading. Only an undo answer of `none` permits the
@@ -303,7 +297,7 @@ reminders = Platform.build(clinic_app(portal)).begin(
 first = reminders.say("reminder", channel="portal")
 again = reminders.say("reminder", channel="portal")
 print(first.action_id == again.action_id)
-print(list(portal.reminders.values()))
+print([(message.recipient, message.text) for message in portal.sent.values()])
 ```
 
 ```text output

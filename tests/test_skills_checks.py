@@ -83,7 +83,9 @@ def test_an_app_that_does_not_load_is_not_checked(
     (desk / "claims_desk" / "app.py").write_text("raise RuntimeError('no database')\n")
     answer = ask(desk)
     assert answer.code == 2
-    assert "NOT CHECKED" in answer.err and answer.out == ""
+    assert "NOT CHECKED" in answer.err
+    assert answer.result["state"] == "open" and answer.result["data"] is None
+    assert answer.result["exit_code"] == 2 and not answer.result["ok"]
 
 
 # -- design ----------------------------------------------------------------------
@@ -404,7 +406,7 @@ ATTACKS = "attacks/test_attacks.py"
 def test_a_weak_attack_suite_blocks(desk: Path, old: str, new: str, said: str) -> None:
     change(desk, ATTACKS, old, new)
     answer = falsify(desk, "--skip-conformance")
-    assert answer.code == 1
+    assert answer.code == 2 and "NOT-RUN" in answer.blocking
     assert said in problems(answer) and "REFUTED" not in answer.blocking
 
 
@@ -420,7 +422,7 @@ def test_an_app_that_refuses_everything_does_not_survive(desk: Path) -> None:
 
 def test_skipping_conformance_is_never_a_pass(desk: Path) -> None:
     answer = falsify(desk, "--skip-conformance")
-    assert answer.code == 1 and answer.blocking == {"NOT-RUN"}
+    assert answer.code == 2 and answer.blocking == {"NOT-RUN"}
 
 
 @pytest.mark.parametrize(
@@ -473,6 +475,7 @@ def release(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
     spec.loader.exec_module(module)
     yield module
     sys.modules.pop("_support", None)
+    sys.modules.pop("_checks", None)
 
 
 def test_missing_evidence_is_never_a_pass(release: ModuleType) -> None:
@@ -491,12 +494,12 @@ def test_missing_evidence_is_never_a_pass(release: ModuleType) -> None:
         everything[name] = release.PASS
 
 
-def test_a_check_that_does_not_apply_is_confirmed_by_a_person(release: ModuleType) -> None:
+def test_a_check_that_does_not_apply_needs_no_signature(release: ModuleType) -> None:
     controls = load_profile("healthcare").controls
     enforced = next(c for c in controls if c.coverage is Coverage.ENFORCED)
     state = release.judged(enforced, dict.fromkeys(enforced.checks, release.NA))
-    (condition,) = release.settle(enforced, state, "Director")
-    assert condition.item == f"applies:{enforced.id}" and condition.signs == "Director"
+    assert state == release.NA
+    assert list(release.settle(enforced, state, "Director")) == []
 
 
 def test_one_failure_on_one_capability_fails_the_check(release: ModuleType) -> None:
@@ -604,7 +607,11 @@ def test_a_changed_bound_or_profile_is_another_release(
     checks.write_text("def fits(arguments):\n    return 'no'\n")
     ids.append(release.release_id(elsewhere))
     assert len(set(ids)) == len(ids)
-    again = replace(starter(), capabilities=app.capabilities)
+    # Each build closes over its own shop. Preserve its provider and handler pair.
+    fresh = starter()
+    again = replace(fresh, capabilities=tuple(sorted(
+        fresh.capabilities, key=lambda item: item.max_amount is None,
+    )))
     assert release.release_id(again) == ids[0]
 
 
@@ -640,8 +647,10 @@ def test_a_check_on_another_fact_does_not_prove_a_control(release: ModuleType) -
     assert said(["some.other"], "fail") == release.FAIL
     assert said([asked]) == release.PARTLY
     assert said(list(control.facts)) == release.PASS
-    (condition,) = release.settle(control, release.PARTLY, "Director")
-    assert condition.item == "applies:part2.consent"
+    stops = list(release.settle(control, release.PARTLY, "Director"))
+    assert len(stops) == 1
+    stop = stops[0]
+    assert isinstance(stop, release.Finding) and stop.where == control.id
 
 
 def test_a_blocked_stage_stops_the_release(tmp_path: Path) -> None:
@@ -708,13 +717,18 @@ def test_reading_protected_detail_needs_a_reader_and_a_reason(
     base = ("--store", "evidence.db", "--action", action, "--protected")
     blank = ("--reader", " ", "--tenant", "example-mutual", "--reason", "x")
     nowhere = ("--reader", "j.doe", "--reason", "x")
-    for options in ((), ("--reader", "j.doe"), ("--reason", "x"), blank, nowhere):
-        answer = replay(folder, *base, *options)
-        assert answer.code == 2 and answer.out == ""
-    assert store.head() == before
-
     who = ("--reader", "j.doe", "--tenant", "example-mutual")
+    for options in ((), ("--reader", "j.doe"), ("--reason", "x"), blank, nowhere,
+                    who, (*who, "--reason", " ")):
+        answer = replay(folder, *base, *options)
+        assert answer.code == 2 and answer.result["state"] == "open"
+        assert answer.result["data"] is None and answer.result["exit_code"] == 2
+        _check_open_story(answer.out)
+        _check_open_story(answer.err)
+        assert store.head() == before
+
     answer = replay(folder, *base, *who, "--reason", "Incident 42")
+    assert "CL-900001" in answer.out
     assert "'amount': '120'" in answer.out
     reads = [e for e in store.events() if e.event_type == "protected.read"]
     assert reads and {e.actor for e in reads} == {"j.doe"}
@@ -758,7 +772,8 @@ def test_reconcile_asks_the_other_system_once_and_settles(incident: tuple[Path, 
     payments = (folder / "office.json").read_text()
     live = ("--platform", "claims_desk.app:desk_platform", "--action", action)
     answer = replay(folder, *live, "--reconcile")
-    assert answer.code == 0 and "RECONCILED" in problems(answer) and "it did land" in answer.out
+    assert answer.code == 0, answer.out
+    assert "RECONCILED" in problems(answer) and "it did land" in answer.out
     assert (folder / "office.json").read_text() == payments  # nobody was paid twice
     assert replay(folder, *live).code == 0
 
@@ -814,14 +829,11 @@ def test_policy_review_finds_a_bare_payment(desk: Path) -> None:
     assert "Director of Claims" in answer.out and "2027-06-30" in answer.out
 
 
-def test_the_claims_desk_reviews_statements_and_case_notes(desk: Path) -> None:
-    for name in ("say.paid", "memory.keep"):
-        answer = capability(desk, name)
-        assert answer.code == 0, answer.err + answer.out
+def test_the_claims_desk_reviews_statements(desk: Path) -> None:
+    answer = capability(desk, "say.paid")
+    assert answer.code == 0, answer.err + answer.out
     change(desk, "intake.toml", 'when = "done"', 'when = "waiting"')
     assert "say.paid].when" in problems(intake(desk, *APP_OPTION))
-    change(desk, "intake.toml", 'touches = ["record"]', 'touches = ["message"]')
-    assert capability(desk, "memory.keep").blocking == {"TOUCHES"}
 
 
 def test_payment_words_need_a_policy_rule(desk: Path) -> None:
@@ -840,15 +852,6 @@ def test_a_statement_cannot_hide_the_wrong_refusal(desk: Path) -> None:
     assert "no_such_action" in problems(answer)
 
 
-def test_a_lasting_note_needs_both_policy_cases(desk: Path) -> None:
-    path = desk / "policy_cases.json"
-    cases = json.loads(path.read_text())
-    path.write_text(json.dumps([case for case in cases if case["capability"] != "memory.keep"]))
-    answer = policy(desk)
-    assert answer.blocking == {"CASE-MISSING"}
-    assert "memory.keep" in problems(answer)
-
-
 def test_a_missing_action_case_must_reach_the_record_check(desk: Path) -> None:
     change(desk, "policy_cases.json", 'act_' + '0' * 26, 'bad')
     change(desk, "policy_cases.json", '"no_such_action"', '"validation_failed"')
@@ -857,15 +860,11 @@ def test_a_missing_action_case_must_reach_the_record_check(desk: Path) -> None:
     assert "no_such_action" in problems(answer)
 
 
-def test_a_bare_note_blocks_before_the_app_is_written(desk: Path) -> None:
-    change(
-        desk, "intake.toml",
-        'facts = ["claimant_matches"]\napproved_by = []\nundo = "memory.forget"',
-        'facts = []\napproved_by = []\nundo = "memory.forget"',
-    )
+def test_old_note_intake(desk: Path) -> None:
+    change(desk, "intake.toml", 'id = "claim.pay"', 'id = "memory.keep"')
     answer = intake(desk)
     assert "INTAKE-GAP" in answer.blocking
-    assert "memory.keep" in problems(answer)
+    assert "system that owns the record" in problems(answer)
 
 
 @pytest.mark.parametrize("value", [None, False, 20260101, ["name"], {"name": "A"}, "  "])
@@ -973,26 +972,549 @@ def test_review_names_both_paths(desk: Path) -> None:
     assert "signed" in report.out and "or" in report.out and "exempt" in report.out
 
 
-def test_incident_counts_the_landed_items(monkeypatch: pytest.MonkeyPatch) -> None:
-    from causeway.errors import OutcomeUnknown
-    from causeway.evidence import reconstruct
-    from causeway.stores import MemoryStore
-    from guard_kit import Desk, fields_only, raising
-    from test_guard_items import ASK, Loans
+def test_factory_exits(desk: Path) -> None:
+    (desk / "claims_desk/app.py").write_text("def build(): raise SystemExit(0)\n")
+    for answer in (
+        intake(desk, *APP_OPTION), capability(desk), policy(desk), falsify(desk),
+        replay(desk, "--platform", APP_OPTION[1], "--run", "r"), gate(desk),
+    ):
+        assert answer.code == 2 and "SystemExit" in answer.err, answer
 
+
+def test_named_approver(desk: Path) -> None:
+    assert intake(desk, *APP_OPTION).code == 0
+
+
+@pytest.mark.parametrize("name", ["claims_supervisor", "claims_handling", "claimant_matches"])
+def test_unfinished_items(desk: Path, name: str) -> None:
+    change(desk, "intake.toml", f'"{name}"', '"TBD"')
+    assert "INTAKE-GAP" in intake(desk).blocking
+
+
+def test_duplicate_inputs(desk: Path, release: ModuleType) -> None:
+    change(desk, "policy_cases.json", '"claimant_matches": true',
+           '"claimant_matches": false, "claimant_matches": true')
+    assert policy(desk).code == 2
+    path = desk / "input"
+    path.mkdir()
+    file = path / "item.json"
+    file.write_text('{"check":"Falsify","verdict":"blocked","verdict":"passed"}')
+    with pytest.raises(release.CannotCheck, match="twice"):
+        release.results(path, "v")
+    file.write_text('{"release":"v","signoffs":[{"item":"x","item":"y"}]}')
+    with pytest.raises(release.CannotCheck, match="twice"):
+        release.signed([], file, "v")
+
+
+def test_blank_id(desk: Path) -> None:
+    for flag in ("--run", "--action"):
+        for blank in ("", "  "):
+            result = replay(desk, "--platform", "claims_desk.app:desk_platform", flag, blank)
+            assert result.code == 2 and "nonblank" in result.err
+            assert not (desk / "evidence.db").exists()
+
+
+def test_negative_probe(desk: Path) -> None:
+    answer = capability(desk, "claim.pay", "--probe")
+    assert answer.code == 0 and not answer.blocking
+
+
+def test_unanswered_probes(desk: Path) -> None:
+    change(desk, CODE, "found = office.payments.get(str(intent.idempotency_key))",
+           "raise TimeoutError()")
+    change(desk, CODE, "return str(key) in office.payments", "raise TimeoutError()")
+    answer = capability(desk, "claim.pay", "--probe")
+    assert answer.code == 2 and answer.result["verdict"] == "not checked"
+    assert "claim.pay.verifier" in answer.out and "claim.pay.reconciler" in answer.out
+    assert answer.out.count("TimeoutError") >= 2
+
+
+def test_implicit_unknown(desk: Path) -> None:
+    change(desk, CODE, "return str(key) in office.payments",
+           "if str(key) in office.payments:\n            return True")
+    read = capability(desk)
+    assert "FIXED-ANSWER" not in read.blocking and "always answers True" not in read.out
+    asked = capability(desk, "claim.pay", "--probe")
+    assert asked.code == 2 and "unknown" in asked.out
+
+
+def test_store_failure(desk: Path) -> None:
+    (desk / "closed.py").write_text("def open_store(name): raise ConnectionError('offline')\n")
+    answer = gate(desk, "--open-store", "closed:open_store")
+    assert "CONFORMANCE" in answer.blocking
+    assert "CW-STO" in answer.out and "offline" in answer.out
+
+
+def _reviews() -> dict[str, list[dict[str, object]]]:
+    names = ["Design intake", "Policy review", "Falsify"]
+    names += [
+        f"Capability review: {name}" for name in (
+            "claim.read", "claim.pay", "claim.share", "say.paid"
+        )
+    ]
+    data = {
+        "Design intake": {"exceptions": []},
+        "Policy review": {"changes": []},
+        "Falsify": [
+            {"test": f"test_{i}", "control": i == 0, "claim": str(i), "outcome": "survived"}
+            for i in range(4)
+        ],
+    }
+    return {name: [{
+        "check": name, "release": "r", "current": True, "verdict": "passed", "findings": [],
+        "notes": ["checked"], "data": data.get(name),
+    }] for name in names}
+
+
+def test_complete_stages(release: ModuleType) -> None:
+    from skills.evals.base.claims_desk.app import build as claims
+
+    assert list(release.stages(claims(), _reviews())) == []
+
+
+def test_blocked_builtins(release: ModuleType) -> None:
+    from skills.evals.base.claims_desk.app import build as claims
+
+    name = "say.paid"
+    rows = _reviews()
+    title = f"Capability review: {name}"
+    rows[title][0]["verdict"] = "blocked"
+    assert [item.where for item in release.stages(claims(), rows)] == [title]
+    del rows[title]
+    assert [item.where for item in release.stages(claims(), rows)] == [title]
+
+
+def test_valid_waiver(
+    release: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from causeway.lint import LintReport, Waiver
+
+    waiver = Waiver("CWL206", "claims/app.py", 12, "Read only", True)
+    monkeypatch.setattr(release, "lint_paths", lambda *a, **k: LintReport((), (waiver,)))
+    monkeypatch.setattr(release, "lint_app", lambda *a, **k: LintReport(()))
+    path = tmp_path / "signed.json"
+    asked = list(release.linted(starter(), None))
+    entry = {"item": asked[0].item, "by": "A", "role": "B", "on": "2026-01-01",
+             "evidence": "File 2"}
+    path.write_text(json.dumps({"release": "build", "signoffs": [entry]}))
+    rows, errors = release.signed(asked, path, "build")
+    assert rows[0].signed_by and not errors
+    waiver = replace(waiver, reason="Other reason")
+    rows, errors = release.signed(list(release.linted(starter(), None)), path, "build")
+    assert not rows[0].signed_by and errors[0].code == "SIGNOFF"
+
+
+def test_waiver_identity(release: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.lint import LintReport, Waiver
+
+    waivers = tuple(
+        Waiver("CWL206", name, 12, reason, True)
+        for name, reason in (("a/app.py", "A"), ("b/app.py", "A"), ("a/app.py", "B"))
+    )
+    monkeypatch.setattr(release, "lint_paths", lambda *a, **k: LintReport((), waivers))
+    monkeypatch.setattr(release, "lint_app", lambda *a, **k: LintReport(()))
+    items = list(release.linted(starter(), None))
+    assert len({row.item for row in items}) == 3
+    with pytest.raises(release.CannotCheck, match="repeated"):
+        release.signed(items * 2, None, "build")
+
+
+def _parametrised(desk: Path) -> str:
+    attacks = desk / ATTACKS
+    attacks.write_text(attacks.read_text() + '''
+@pytest.mark.parametrize("n", [1, 2], ids=["ok", "slow"])
+def test_positive(n):
+    """Claim: positive. Refuted if: negative. Seen failing: minus one."""
+    assert n > 0
+''')
+    return ATTACKS + "::test_positive"
+
+
+def test_complete_nodes(desk: Path, release: ModuleType) -> None:
+    from types import SimpleNamespace
+
+    node = _parametrised(desk)
+    for selected in (node, node + "[ok]"):
+        controls = [SimpleNamespace(checks=[selected])]
+        assert release.framework(controls, desk) == {selected: release.PASS}
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_filtered_nodes(
+    desk: Path, release: ModuleType, monkeypatch: pytest.MonkeyPatch, stop: bool
+) -> None:
+    from types import SimpleNamespace
+
+    node = _parametrised(desk)
+    if stop:
+        (desk / "attacks/conftest.py").write_text(
+            "def pytest_sessionfinish(session): session.exitstatus = 3\n"
+        )
+        monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    else:
+        monkeypatch.setenv("PYTEST_ADDOPTS", '-k "not slow"')
+    controls = [SimpleNamespace(checks=[node])]
+    assert release.framework(controls, desk).get(node) != release.PASS
+    result = falsify(desk)
+    assert result.code == 2 and result.result["verdict"] != "passed"
+
+
+@pytest.mark.parametrize("scope", ["RESOURCE", "PRINCIPAL", "TENANT"])
+def test_wrong_scope(desk: Path, scope: str) -> None:
+    change(desk, CODE, "LimitScope.SUBJECT", f"LimitScope.{scope}")
+    answer = falsify(desk, "--skip-conformance")
+    assert "REFUTED" in answer.blocking, answer.out
+
+
+@pytest.fixture
+def incident_script(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.syspath_prepend(str(SKILLS / "causeway-incident-replay" / "scripts"))
     monkeypatch.delitem(sys.modules, "_support", raising=False)
     monkeypatch.delitem(sys.modules, "replay", raising=False)
     try:
-        script = importlib.import_module("replay")
+        return importlib.import_module("replay")
     finally:
         sys.modules.pop("_support", None)
         sys.modules.pop("replay", None)
-    loans = Loans()
-    desk = Desk(MemoryStore(), loans, change=fields_only("lend_tool", loans.batch))
-    loans.after = raising(TimeoutError())
-    run = desk.run()
-    with pytest.raises(OutcomeUnknown):
-        run.act("lend_tool", ASK, key="loan")
-    result, = script.settled(desk.platform, reconstruct(desk.store, run.run_id), None)
-    assert "1 of 3" in result.problem
+
+
+def _incident_codes(script: ModuleType, store: object, capsys: pytest.CaptureFixture[str]) -> set:
+    from argparse import Namespace
+
+    from causeway.conformance import _store_records as make
+
+    args = Namespace(run=make.RUN, action=None, protected=False, reconcile=False, json=True)
+    script.told(args, None, store)
+    return {item["code"] for item in json.loads(capsys.readouterr().out)["findings"]}
+
+
+def test_open_call(incident_script: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+    from causeway.conformance import _store_records as make
+    from causeway.contracts.evidence import EventDomain
+    from causeway.evidence import events
+    from causeway.stores import MemoryStore
+
+    with MemoryStore() as store:
+        store.append(make.event(events.MODEL_CALLED, domain=EventDomain.MODEL,
+                                payload={"call_id": "first"}))
+        assert _incident_codes(incident_script, store, capsys) == {"MODEL-OPEN"}
+
+
+def test_answered_call(incident_script: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+    from causeway.conformance import _store_records as make
+    from causeway.contracts.evidence import EventDomain
+    from causeway.evidence import events
+    from causeway.stores import MemoryStore
+
+    with MemoryStore() as store:
+        for event, extra in ((events.MODEL_CALLED, {}), (events.MODEL_ANSWERED, {"latency_ms": 1})):
+            store.append(make.event(event, domain=EventDomain.MODEL,
+                                    payload={"call_id": "first", **extra}))
+        assert not _incident_codes(incident_script, store, capsys)
+
+
+def test_cancelled_review(incident_script: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+    from causeway.conformance import _store_records as make
+    from causeway.stores import MemoryStore
+
+    with MemoryStore() as store:
+        record = make.proposed(store)
+        make.review(store, make.approval(record, after_the_fact=True))
+        make.move(store, record, "policy.denied")
+        assert not _incident_codes(incident_script, store, capsys)
+
+
+def test_replay_detects_concurrent_append(
+    incident_script: ModuleType, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from causeway.conformance import _store_records as make
+    from causeway.contracts.evidence import EventDomain
+    from causeway.evidence import events
+    from causeway.stores import MemoryStore
+
+    with MemoryStore() as store:
+        store.append(make.event(events.RUN_STARTED))
+        original = store.events
+
+        def append_once() -> tuple:
+            result = original()
+            monkeypatch.setattr(store, "events", original)
+            store.append(make.event(events.MODEL_CALLED, domain=EventDomain.MODEL,
+                                    payload={"call_id": "new"}))
+            return result
+
+        monkeypatch.setattr(store, "events", append_once)
+        with pytest.raises(incident_script.CannotCheck, match="changed"):
+            _incident_codes(incident_script, store, capsys)
+        assert _incident_codes(incident_script, store, capsys) == {"MODEL-OPEN"}
+
+
+def test_open_review(incident_script: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+    from causeway.conformance import _store_records as make
+    from causeway.stores import MemoryStore
+
+    with MemoryStore() as store:
+        record = make.proposed(store)
+        make.review(store, make.approval(record, after_the_fact=True))
+        make.start(store, record)
+        assert _incident_codes(incident_script, store, capsys) == {"OUTCOME-UNKNOWN", "REVIEW-OPEN"}
+
+
+def test_partial_collection(desk: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _parametrised(desk)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    (desk / "attacks/conftest.py").write_text(
+        "def pytest_collection_modifyitems(config, items):\n"
+        "    if not config.option.collectonly: items.pop()\n"
+    )
+    result = falsify(desk, "--skip-conformance")
+    assert result.code == 2 and "collection changed" in result.out
+
+
+def test_complete_attacks(desk: Path) -> None:
+    _parametrised(desk)
+    result = falsify(desk, "--skip-conformance")
+    assert {entry["outcome"] for entry in result.result["data"]} == {"survived"}
+
+
+def test_exact_stages(release: ModuleType) -> None:
+    from skills.evals.base.claims_desk.app import build as claims
+
+    rows = _reviews()
+    rows["Design intake"] *= 2
+    assert [item.where for item in release.stages(claims(), rows)] == ["Design intake"]
+
+
+def test_factory_close(desk: Path) -> None:
+    (desk / "live.py").write_text(
+        "from claims_desk.app import build\n"
+        "from causeway.sdk import Platform\n"
+        "from causeway.stores import MemoryStore\n"
+        "class Recorder(MemoryStore):\n"
+        "    def close(self):\n"
+        "        super().close()\n"
+        "        open('closed', 'w').close()\n"
+        "def factory(): return Platform.build(build(), store=Recorder())\n"
+    )
+    result = replay(desk, "--platform", "live:factory", "--run", "unknown")
+    assert result.code == 2 and "no evidence" in result.err
+    assert (desk / "closed").exists()
+
+
+def test_wrong_adapter_scope(desk: Path) -> None:
+    import subprocess
+
+    subprocess.run([sys.executable, SKILLS / "evals/build_case.py", "--inside", "proof"],
+                   check=True, cwd=desk, env={"PYTHONPATH": str(SKILLS.parent / "src")})
+    path = desk / "release.json"
+    proof = json.loads(path.read_text())
+    proof["adapters"] = "pass"
+    path.write_text(json.dumps(proof))
+    answer = gate(desk, "--proof", "release.json")
+    assert "PROOF" in answer.blocking and "handlers not run" in answer.result["scope"]
+
+
+def test_sample_facts_are_optional(release: ModuleType) -> None:
+    rows = release.conformance(starter(), only=["CW-APP-01"])
+    assert any(row["facts"] is None for row in rows)
+    assert any(row["facts"] is not None for row in rows)
+
+
+@pytest.mark.parametrize("field", ["check", "release", "findings", "notes", "data"])
+def test_missing_stage_fields(release: ModuleType, field: str) -> None:
+    from skills.evals.base.claims_desk.app import build as claims
+
+    rows = _reviews()
+    del rows["Design intake"][0][field]
+    assert [item.where for item in release.stages(claims(), rows)] == ["Design intake"]
+
+
+@pytest.mark.parametrize(("blocks", "incomplete"), [(False, True), (True, False), (0, False)])
+def test_contradictory_findings(release: ModuleType, blocks: object, incomplete: bool) -> None:
+    from skills.evals.base.claims_desk.app import build as claims
+
+    rows = _reviews()
+    rows["Policy review"][0]["findings"] = [{
+        "code": "NOT-RUN", "where": "payment", "problem": "no sample", "fix": "Add one.",
+        "blocks": blocks, "incomplete": incomplete,
+    }]
+    assert [item.where for item in release.stages(claims(), rows)] == ["Policy review"]
+
+
+@pytest.mark.parametrize("bad", ["refuted", "not run", "duplicate", "missing", "no control"])
+def test_missing_attack_evidence(release: ModuleType, bad: str) -> None:
+    from skills.evals.base.claims_desk.app import build as claims
+
+    rows = _reviews()
+    attacks = rows["Falsify"][0]["data"]
+    assert isinstance(attacks, list)
+    if bad == "duplicate":
+        attacks[2] = attacks[1]
+    elif bad == "missing":
+        attacks.pop()
+    elif bad == "no control":
+        attacks[0]["control"] = False
+    else:
+        attacks[1]["outcome"] = bad
+    assert [item.where for item in release.stages(claims(), rows)] == ["Falsify"]
+
+
+def test_prohibited_stage(release: ModuleType) -> None:
+    from skills.evals.base.claims_desk.app import build as claims
+
+    from causeway.sdk import Platform
+
+    spec = claims()
+    pack, = spec.domain_packs
+    banned = replace(pack, hard_deny_capabilities=pack.hard_deny_capabilities | {"say.paid"})
+    changed = replace(spec, domain_packs=(banned,))
+    rows = _reviews()
+    del rows["Capability review: say.paid"]
+    with Platform.build(spec) as platform:
+        assert not list(release.stages(changed, rows, platform.registry))
+
+
+def _bank_exception() -> tuple[AppSpec, dict[str, str]]:
+    from apps.client_service.app import build as bank
+
+    spec = bank()
+    waiver, = [w for pack in spec.domain_packs for w in pack.no_person]
+    return spec, {
+        "capability": "dispute.open", "version": "2", "acknowledged_by": spec.use_case.owner,
+        "waiver": waiver.id, "reason": waiver.reason, "owner": waiver.owner,
+        "until": waiver.until.isoformat(),
+    }
+
+
+def test_current_exception(release: ModuleType) -> None:
+    spec, entry = _bank_exception()
+    rows = _reviews()
+    rows["Design intake"][0]["data"] = {"exceptions": [entry]}
+    assert all(item.where != "Design intake" for item in release.stages(spec, rows))
+    condition, = release.waiver_conditions(spec, [entry])
+    assert condition.item == "exception:dispute.open@2"
+
+
+def test_stale_exception(release: ModuleType) -> None:
+    spec, entry = _bank_exception()
+    rows = _reviews()
+    stale = [[entry | {key: "other"}] for key in entry]
+    for records in (*stale, [], [{}], [entry, entry], [entry | {"extra": "field"}]):
+        rows["Design intake"][0]["data"] = {"exceptions": records}
+        assert any(item.where == "Design intake" for item in release.stages(spec, rows))
+        condition, = release.waiver_conditions(spec, records)
+        assert condition.item == "waiver:no_person:dispute.open"
+
+
+def test_policy_change_shape(release: ModuleType) -> None:
+    from skills.evals.base.claims_desk.app import build as claims
+
+    rows = _reviews()
+    change = {"kind": "neutral", "path": "description", "before": None, "after": "new",
+              "why": "identifies the pack"}
+    stage = rows["Policy review"][0]
+    stage["data"] = {"changes": [change]}
+    assert not list(release.stages(claims(), rows))
+    missing = [{k: v for k, v in change.items() if k != key} for key in change]
+    for item in (*missing, change | {"extra": 0}, change | {"kind": "unknown"},
+                 change | {"path": 9}, change | {"why": ""}, change | {"after": [True]}):
+        stage["data"] = {"changes": [item]}
+        assert [f.where for f in release.stages(claims(), rows)] == ["Policy review"]
+
+
+def test_mixed_review(release: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    from causeway import conformance
+    from causeway.conformance.report import NOT_TESTED
+    from causeway.templates.general.app import build
+
+    app = build()
+    report = conformance.run_conformance(app, only=["CW-DATA-06"])
+    rows = list(report.results)
+    rows[0] = replace(rows[0], status="fail", detail="broken example")
+    rows[-1] = replace(rows[-1], status="not_applicable", detail=NOT_TESTED + "missing field")
+    mixed = replace(report, results=tuple(rows))
+    assert mixed.verdict.exit_code == 2
+    monkeypatch.setattr(conformance, "run_conformance", lambda *a, **kw: mixed)
+    with pytest.raises(release.CannotCheck) as fault:
+        release.conformance(app)
+    assert "missing field" in str(fault.value) and "broken example" in str(fault.value)
+
+
+def test_finished_review(release: ModuleType) -> None:
+    from causeway.templates.general.app import build
+
+    rows = release.conformance(build(), only=["CW-DATA-06"])
+    assert any(row["status"] == "pass" and row["check"] == "CW-DATA-06" for row in rows)
+
+
+def test_incident_reader(incident_script: ModuleType, tmp_path: Path) -> None:
+    from contextlib import closing
+
+    path = tmp_path / "store"
+    SqliteStore(path).close()
+    path.chmod(0o640)
+    before = path.stat().st_mode
+    with closing(incident_script.opened(path)) as store:
+        assert store.head().sequence == 0
+    assert path.stat().st_mode == before
+
+
+def test_incident_close(incident_script, capsys, monkeypatch):
+    import sys
+
+    from causeway.conformance import _store_records as make
+    from causeway.errors import ConfigurationError
+    from causeway.evidence import events
+    from causeway.stores import MemoryStore
+
+    store = MemoryStore()
+    store.append(make.event(events.RUN_STARTED))
+    close = store.close
+
+    def changed():
+        close()
+        raise ConfigurationError("store changed")
+
+    monkeypatch.setattr(store, "close", changed)
+    monkeypatch.setattr(incident_script, "opened", lambda *a, **kw: store)
+    monkeypatch.setattr(sys, "argv", ["replay", "--json", "--store", "file", "--run", make.RUN])
+    with pytest.raises(ConfigurationError, match="store changed"):
+        incident_script.main()
+    assert capsys.readouterr().out == ""
+
+
+def test_incident_public(incident_script, capsys, monkeypatch):
+    from causeway.conformance import _store_records as make
+    from causeway.stores import MemoryStore
+
+    with MemoryStore() as store:
+        record = make.proposed(store)
+        begun = make.start(store, record)
+        make.move(store, begun, "tool.action_unverified", payload={"verified": None},
+                  reason_code="not_checked")
+        calls = []
+
+        def load(key):
+            calls.append(key)
+            return record
+
+        monkeypatch.setattr(store, "action", load)
+        assert _incident_codes(incident_script, store, capsys) == {"OUTCOME-UNKNOWN"}
+        assert calls == []
+
+
+def test_incident_quorum(incident_script, capsys):
+    from causeway.conformance import _store_records as make
+    from causeway.stores import MemoryStore
+
+    with MemoryStore() as store:
+        record = make.proposed(store)
+        item = make.approval(record, after_the_fact=True, quorum=2)
+        make.review(store, item)
+        make.start(store, record)
+        make.cast(store, item, "first")
+        assert _incident_codes(incident_script, store, capsys) == {"OUTCOME-UNKNOWN", "REVIEW-OPEN"}
+        make.cast(store, item, "second")
+        assert _incident_codes(incident_script, store, capsys) == {"OUTCOME-UNKNOWN"}

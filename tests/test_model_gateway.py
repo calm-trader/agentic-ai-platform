@@ -40,8 +40,15 @@ from causeway.gateway.model_gateway import (
     RunContext,
 )
 from causeway.judgment.offline import OfflineSystemOne
-from causeway.judgment.questions import groundedness_questions, read_guardrails
-from causeway.registry.models import ModelCard, ModelCatalog, ModelRefused, ModelStatus, Validation
+from causeway.judgment.questions import read_guardrails
+from causeway.registry.models import (
+    ModelCard,
+    ModelCatalog,
+    ModelKind,
+    ModelRefused,
+    ModelStatus,
+    Validation,
+)
 from causeway.runtime.budgets import RunBudget
 
 SSN = "219-09-9999"
@@ -56,6 +63,25 @@ class LiveStore(FakeStore):
     def swap_run(self, *args: Any, alive: str | None = None, **kwargs: Any) -> bool:
         if alive is not None:
             assert alive in ("run_1", "run_2")
+        model = kwargs.pop("model", None)
+        kwargs.pop("daily_tokens", None)
+        opening = kwargs.pop("opening", None)
+        if opening:
+            key, limit = opening
+            day = self.runs.setdefault(key, {"runs": [], "tokens": 0})
+            assert len(day["runs"]) < limit
+            day["runs"].append(args[0].removesuffix("/models"))
+        if model is not None:
+            self.add_run_labels(args[0].split("/")[0], model.labels)
+        if (event := kwargs.get("event")) is not None:
+            from causeway.life.model import apply
+            before = kwargs["was"]
+            prior = next((e.payload for e in reversed(self.drafts)
+                          if e.payload.get("call_id") == event.payload.get("call_id")
+                          and e.payload.get("call_id")), None)
+            entry = apply(before, event, prior, model)
+            args = args[0], entry.account
+            kwargs["event"] = entry.event
         return super().swap_run(*args, **kwargs)
 
 
@@ -91,8 +117,10 @@ def card(card_id: str = "judge", **changes: Any) -> ModelCard:
     report = Validation("check", 2, "lab", date.min, date.max)
     settings: dict[str, Any] = {
         "id": card_id,
+        "kind": ModelKind.SYSTEM_ONE if card_id == "judge" else ModelKind.SYSTEM_TWO,
         "version": "1",
         "provider": "sandbox",
+        "residency": "eu",
         "validation": report,
         "serves": frozenset({OfflineSystemOne().model_id if card_id == "judge" else card_id}),
         "max_call_tokens": 1000,
@@ -174,7 +202,7 @@ def test_a_cleared_judge_sees_the_value_and_the_run_is_marked() -> None:
 
 def test_the_question_is_masked_as_well_as_the_state() -> None:
     models, _, judge = gateway()
-    questions = groundedness_questions({"a": f"{NAME} was discharged"})
+    questions = {"a": Noul(f"Do the records say {NAME} was discharged?")}
     models.judge_for(run(), vault(), {"patient": "phi"}).ask({"patient": NAME}, questions)
     assert "Whitfield" not in judge.sent[0]
 
@@ -191,12 +219,16 @@ def test_a_protected_value_in_an_option_name_is_refused() -> None:
 
 def test_an_argument_may_share_a_name_with_part_of_a_question() -> None:
     models, _, judge = gateway()
+    # Token tags contain only a through p.
+    private = {"criteria": "xyz", "instructions": "uvw"}
     result = models.judge_for(run(), vault(), {"criteria": "phi", "instructions": "phi"}).ask(
-        {"criteria": "abc", "instructions": "def"},
+        private,
         {"s": Score("How?", ["low", "high"]), "c": Choice("Which?", {"b": None, "a": None})},
     )
     assert result.choice("c").choice == "b"  # the author's order survived
-    assert '"low"' in judge.sent[0] and "abc" not in judge.sent[0]
+    assert '"low"' in judge.sent[0]
+    for value in private.values():
+        assert value not in judge.sent[0]
 
 
 # -- the paraphrase rule ------------------------------------------------------
@@ -486,3 +518,219 @@ def test_recent_reads_limit_the_next_runs_model(desk: Any) -> None:
     assert refused.value.reason_code == "no_approved_model" and not client.sent
     assert second.complete("high", client, messages).text == "done"
     assert desk.run(OTHER_CLERK).complete("low", client, messages).text == "done"
+
+
+@pytest.mark.parametrize("usage", [None, {"input_tokens": 3}])
+def test_judge_usage_fault(usage: Any) -> None:
+    class BadUsage(SpyJudge):
+        def ask(self, state: State, questions: dict[str, Question]) -> JudgmentResult:
+            return JudgmentResult(OfflineSystemOne().model_id, {"q": NoulAnswer(.5)}, usage)
+
+    models, store, _ = gateway(judge=BadUsage())
+    with pytest.raises(JudgmentUnavailable):
+        models.judge_for(run(), vault(), {}).ask("x", ASK)
+    assert store.types() == ["model.called", "model.refused"]
+    use = models.use("run_1")
+    assert use and use.tokens == 1000 and use.open_calls == 0
+
+
+def test_reply_text_fault() -> None:
+    from test_true_numbers import SAY, Writer, begin, library, of
+
+    class BrokenText(Writer):
+        def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
+            return ModelReply("private: \ud83d", 2, 2, served_by=model_id)
+
+    platform = library()
+    active = begin(platform)
+    try:
+        with pytest.raises(ModelUnavailable):
+            active.complete("writer", BrokenText(), SAY)
+    finally:
+        assert active.model_use.open_calls == 0
+    assert of(platform, "model.refused")[0]["charged_tokens"] == 1000
+
+
+@pytest.mark.parametrize("counts", [(900_000, None), (None, 900_000)])
+def test_partial_charge(counts: tuple[Any, Any]) -> None:
+    from causeway.errors import LimitReached
+    from causeway.sdk.app import Daily
+    from test_true_numbers import SAY, Writer, begin, library, of
+
+    platform = library(daily=Daily(model_tokens=900_000))
+    active = begin(platform)
+    active.complete("writer", Writer(*counts), SAY)
+    assert active.model_use.tokens == of(platform, "model.answered")[0]["charged_tokens"] == 900_000
+    assert active.model_use.unmeasured_calls == 1
+    client = Writer()
+    with pytest.raises(LimitReached):
+        begin(platform).complete("writer", client, SAY)
+    assert not client.calls
+
+
+@pytest.mark.parametrize("counts,charged", [((5, 0), 5), ((None, None), 1000)])
+def test_valid_counts(counts: tuple[Any, Any], charged: int) -> None:
+    class Honest(SpyClient):
+        def complete(self, model_id: str, messages: Any, *, max_tokens: int) -> ModelReply:
+            return ModelReply("whole 😀", *counts, served_by=model_id)
+
+    models, store, _ = gateway(card("writer"))
+    assert models.complete(run(), vault(), "writer", Honest(), [], {}).text == "whole 😀"
+    assert store.types() == ["model.called", "model.answered"]
+    assert store.drafts[-1].payload["charged_tokens"] == charged
+
+
+@pytest.mark.parametrize("terms", [
+    pytest.param({"max_call_tokens": True}, id="ceiling"),
+    {"max_call_tokens": 1.5}, {"kind": "embedding"}, {"residency": " "},
+    {"agreements": {"a"}}, {"permitted_labels": ["phi"]}, {"retains_data": 0},
+])
+def test_bad_card_terms(terms: dict[str, Any]) -> None:
+    with pytest.raises(ConfigurationError, match=next(iter(terms))):
+        card(**terms)
+
+
+def test_missing_serves() -> None:
+    catalog = ModelCatalog([card(serves=frozenset())])
+    with pytest.raises(ConfigurationError, match="serves=frozenset"):
+        catalog.check(LABELS)
+
+
+@pytest.mark.parametrize("judge", [True, False])
+def test_wrong_card_role(judge: bool) -> None:
+    name = "judge" if judge else "writer"
+    for terms in ({"kind": ModelKind.EMBEDDING}, {"serves": frozenset()},
+                  {"kind": ModelKind.SYSTEM_TWO if judge else ModelKind.SYSTEM_ONE}):
+        models, store, spy = gateway(card(name, **terms))
+        client = SpyClient()
+        with pytest.raises(ModelRefused):
+            if judge:
+                models.judge_for(run(), vault(), {}).ask("x", ASK)
+            else:
+                models.complete(run(), vault(), "writer", client, [], {})
+        assert store.types() == ["model.refused"]
+        assert client.sent == spy.sent == []
+
+
+def test_role_matches() -> None:
+    models, _, _ = gateway(
+        card(kind=ModelKind.SYSTEM_ONE), card("writer", kind=ModelKind.SYSTEM_TWO))
+    assert models.judge_for(run(), vault(), {}).ask("x", ASK).model == "judge"
+    assert models.complete(run(), vault(), "writer", SpyClient(), [], {}).text == "done"
+
+
+def test_unknown_residency() -> None:
+    first = card("a", residency="unspecified", fallbacks=("b",))
+    other = card("b", residency="unspecified")
+    assert not other.meets_bar_of(first)
+    with pytest.raises(ConfigurationError, match="does not meet"):
+        ModelCatalog([first, other]).check(LABELS)
+    models, store, _ = gateway(first, other)
+    store.off.add("model:a")
+    client = SpyClient()
+    with pytest.raises(ModelRefused):
+        models.complete(run(), vault(), "a", client, [], {})
+    assert not client.sent
+
+
+def test_validation_uses_utc() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    day = date(2040, 1, 1)
+    proof = Validation("review", 1, "lab", day, day)
+    models, store, _ = gateway(
+        card("writer", fallbacks=("other",), validation=proof),
+        card("other", validation=proof), card(validation=proof),
+    )
+    store.off.add("model:writer")
+    now = datetime(2040, 1, 2, 5, 44, tzinfo=timezone(timedelta(hours=5, minutes=45)))
+    models._clock = lambda: now
+    models.judge_for(run(), vault(), {}).ask("x", ASK)
+    models.complete(run(), vault(), "writer", SpyClient(), [], {})
+    assert [event.payload["validation_state"] for event in store.drafts[::2]] == [
+        "validated", "validated"]
+    now += timedelta(minutes=1)
+    with pytest.raises(ModelRefused):
+        models.complete(run(), vault(), "writer", SpyClient(), [], {})
+    with pytest.raises(ModelRefused):
+        models.judge_for(run(), vault(), {}).ask("x", ASK)
+
+
+def test_frozen_requirements() -> None:
+    catalog = ModelCatalog([card()])
+    catalog.check(LABELS)
+    catalog.freeze()
+    digest = catalog.digest
+    with pytest.raises(ConfigurationError, match="catalog"):
+        catalog.require_agreements({"phi": frozenset({"changed"})})
+    assert catalog.digest == digest
+
+
+def test_requirements_before_freeze() -> None:
+    catalog = ModelCatalog([card(permitted_labels=frozenset({"phi"}))])
+    terms = {"phi": frozenset({"contract"})}
+    catalog.require_agreements(terms)
+    catalog.freeze()
+    catalog.require_agreements(terms)
+    assert not catalog.cleared_labels(catalog.get("judge"), LABELS)
+
+
+@pytest.mark.parametrize("fault", ["none", "malformed", "unreadable", "answer", "typed"])
+def test_known_property_charge(fault: str) -> None:
+    from causeway.judgment import HostedSystemOne
+
+    class Counts:
+        @property
+        def input_tokens(self) -> int:
+            return 900_000
+
+        @property
+        def output_tokens(self) -> Any:
+            if fault == "unreadable":
+                raise ValueError("bad count")
+            return False if fault == "malformed" else None
+
+    class Client:
+        def system_one(self, **kwargs: Any) -> Any:
+            return {"model": OfflineSystemOne().model_id, "usage": Counts(),
+                    "answers": {} if fault == "answer" else {"q": {"type": "noul", "noul": .5}}}
+
+    class BadTyped(SpyJudge):
+        def ask(self, state: State, questions: dict[str, Question]) -> JudgmentResult:
+            usage: Any = {"input_tokens": 900_000}
+            return JudgmentResult(OfflineSystemOne().model_id, {"q": NoulAnswer(.5)}, usage)
+
+    models, store, _ = gateway()
+    models._judge = BadTyped() if fault == "typed" else HostedSystemOne(client=Client())
+    judge = models.judge_for(run(), vault(), {})
+    if fault == "none":
+        assert judge.ask("x", ASK).usage.input_tokens == 900_000
+        assert store.types() == ["model.called", "model.answered"]
+    else:
+        with pytest.raises(JudgmentUnavailable):
+            judge.ask("x", ASK)
+        assert store.types() == ["model.called", "model.refused"]
+    use = models.use("run_1")
+    assert use and use.open_calls == 0 and use.unmeasured_calls == 1
+    assert use.tokens == store.drafts[-1].payload["charged_tokens"] == 900_000
+
+
+def test_resolve_requires_serves() -> None:
+    for cards in ([card("writer", serves=frozenset())],
+                  [card("writer", retired=True, fallbacks=("other",)),
+                   card("other", serves=frozenset())]):
+        with pytest.raises(ModelRefused):
+            ModelCatalog(cards).resolve(
+                "writer", data_class=DataClass.INTERNAL, risk_tier=RiskTier.R1_INTERNAL_READ,
+                day=date(2026, 1, 1),
+            )
+
+
+def test_ordinary_offline_tier() -> None:
+    reading = read_guardrails(OfflineSystemOne(), "ordinary", propose_risk_tier=True)
+    assert reading.proposed_tier is RiskTier.R2_REVERSIBLE_WRITE
+
+
+def test_missing_role() -> None:
+    with pytest.raises(ConfigurationError, match="kind=ModelKind"):
+        ModelCatalog([card(kind=None)]).check(LABELS)

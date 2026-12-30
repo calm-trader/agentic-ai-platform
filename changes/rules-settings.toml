@@ -1,0 +1,121 @@
+never = "A misspelled switch, impossible policy, or stale answer must never authorize an action."
+harm = "A member could lose privacy or have the wrong person decide their case."
+strength = 3
+why_not_stronger = "Settings fail at construction. Only the request tells us which dated answer is still fresh."
+attacked = "Independent RULES reviewer found no serious issue on recheck."
+ways_in = "does not apply: constructors and the pure checks have no action entry point"
+
+[honest]
+"valid boolean and floor" = "tests/test_policy_settings.py::test_exact_values"
+"public read" = "tests/test_policy_settings.py::test_public_read"
+"same instant" = "tests/test_policy_settings.py::test_same_instant"
+
+[later]
+repeated = "tests/test_policy_settings.py::test_fold"
+restarted = "does not apply: pure time comparisons keep no state"
+stopped_half_way = "does not apply: these checks do no writes"
+waits_for_a_person = "tests/test_policy_settings.py::test_vote_fold"
+two_releases = "does not apply: each pack stands alone"
+disposed = "does not apply: these checks keep no records"
+
+[silence]
+missing = "tests/test_policy_engine.py::test_a_fact_must_hold_be_fresh_and_answer_this_question"
+unknown = "tests/test_policy_settings.py::test_expiry_is_no_vote"
+part = "tests/test_policy_settings.py::test_read_key"
+
+[same]
+"how old is the answer" = "causeway.contracts.facts:FactCondition.met_by"
+"which labels can a call carry" = "causeway.policy.reads:_labels"
+"what counts as a vote" = "causeway.contracts.human:Vote.__post_init__"
+
+[settings]
+left_out = "tests/test_policy_settings.py::test_exact_values"
+cannot_work = "tests/test_policy_settings.py::test_bad_rule"
+
+[outside]
+real_form = "tests/test_policy_settings.py::test_exact_values"
+odd_text = "tests/test_policy_settings.py::test_bad_rule"
+fewer_rights = "tests/test_policy_settings.py::test_protected_read"
+large = "tests/test_policy_settings.py::test_long_duration"
+unsigned = "does not apply: declaration and comparison only, no signing"
+who_pays = "tests/test_policy_settings.py::test_unreachable_key"
+
+[[guard]]
+file = "src/causeway/policy/pack.py"
+line = 'strict.boolean(self.disclose_reason, f"{owner}.disclose_reason")'
+without = "pass"
+red = ["tests/test_policy_settings.py::test_bad_rule[disclose_reason]"]
+green = ["tests/test_policy_settings.py::test_exact_values"]
+
+[[guard]]
+file = "src/causeway/contracts/human.py"
+line = 'strict.boolean(self.named_may_decide, "named_may_decide")'
+without = "pass"
+red = ["tests/test_policy_settings.py::test_bad_vote_setting"]
+green = ["tests/test_policy_settings.py::test_exact_values"]
+
+[[guard]]
+file = "src/causeway/policy/grounds.py"
+line = "if protected_public_read(cap, labels):"
+without = "if False:"
+red = ["tests/test_policy_settings.py::test_protected_read"]
+green = ["tests/test_policy_settings.py::test_public_read"]
+
+[[guard]]
+file = "src/causeway/policy/reads.py"
+line = "possible = _labels(cap, labels)"
+without = "possible = cap.labels"
+red = ["tests/test_policy_settings.py::test_read_key"]
+green = ["tests/test_policy_settings.py::test_unreachable_key"]
+
+[[guard]]
+file = "src/causeway/contracts/facts.py"
+line = "at, observed = utc(request.at), utc(fact.observed_at)"
+without = "at, observed = request.at, fact.observed_at"
+red = ["tests/test_policy_settings.py::test_fold"]
+green = ["tests/test_policy_settings.py::test_same_instant"]
+
+[[guard]]
+file = "src/causeway/contracts/human.py"
+line = "if not any(self.outcome is choice"
+without = "if False and not any(self.outcome is choice"
+red = ["tests/test_policy_settings.py::test_expiry_is_no_vote"]
+green = ["tests/test_policy_settings.py::test_real_vote"]
+
+[[guard]]
+file = "src/causeway/policy/pack.py"
+line = '_check_type(owner, "risk_tier_at_least", self.risk_tier_at_least, RiskTier)'
+without = "pass"
+red = ["tests/test_policy_settings.py::test_bad_rule[risk_tier_at_least]"]
+green = ["tests/test_policy_settings.py::test_exact_values"]
+
+[[guard]]
+file = "src/causeway/contracts/limits.py"
+line = 'strict.integer(1)(self.max_count, "max_count")'
+without = "self.max_count"
+red = ["tests/test_policy_settings.py::test_bad_limit"]
+green = ["tests/test_policy_settings.py::test_exact_values"]
+
+# Independent review of labels, direct settings and unreachable duties.
+[[guard]]
+file = "src/causeway/contracts/labels.py"
+line = 'strict.boolean(self.storable, "label.storable")'
+without = "pass"
+red = ["tests/test_policy_settings.py::test_label_switch"]
+green = ["tests/test_policy_settings.py::test_public_read"]
+
+# A Conditional from required_facts cannot be copied into a plain rule.
+[[guard]]
+file = "src/causeway/policy/pack.py"
+line = "if type(fact) is not FactCondition:"
+without = "if False:"
+red = ["tests/test_policy_settings.py::test_conditional_input"]
+green = ["tests/test_policy_settings.py::test_exact_values"]
+
+# A read with a mandatory denied output cannot reach any key duty.
+[[guard]]
+file = "src/causeway/policy/reads.py"
+line = "fixed = fixed_labels(cap)"
+without = "fixed = cap.labels"
+red = ["tests/test_policy_settings.py::test_denied_read"]
+green = ["tests/test_policy_settings.py::test_read_key"]

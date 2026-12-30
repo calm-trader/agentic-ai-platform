@@ -1,0 +1,117 @@
+never = "A new conversation cannot repeat a payment, or turn elapsed time into a prohibition."
+harm = "A member could pay twice, or abandon an allowed request."
+strength = 3
+why_not_stronger = "The record, votes, clock and the facts can change between calls."
+attacked = "not yet"
+settings = "does not apply: the change adds no settings"
+
+[honest]
+"two conversations may both count from one" = "tests/test_keys.py::test_local"
+"one emergency review" = "tests/test_individual_policy.py::test_one"
+"begin again" = "tests/test_keys.py::test_begin_again"
+
+[ways_in]
+act = "tests/test_keys.py::test_subject"
+workflow = "tests/test_wait.py::test_workflow"
+adapters = "tests/test_keys.py::test_sign_in"
+other_run = "tests/test_keys.py::test_waiting"
+undo = "tests/test_repeats.py::test_renamed_loan_and_return"
+person = "tests/test_keys.py::test_no"
+
+[later]
+repeated = "tests/test_keys.py::test_workers"
+restarted = "tests/test_keys.py::test_restart"
+stopped_half_way = "tests/test_keys.py::test_killed"
+waits_for_a_person = "tests/test_keys.py::test_waiting"
+two_releases = "tests/test_keys.py::test_release"
+disposed = "tests/test_keys.py::test_disposed"
+
+[silence]
+missing = "tests/test_keys.py::test_local"
+unknown = "tests/test_keys.py::test_uncertain"
+part = "tests/test_individual_policy.py::test_one"
+
+[same]
+"which transaction" = "causeway.contracts.identity:Identity.key_tag"
+"what was requested" = "causeway.gateway.transaction_guard:_matches"
+"which rights" = "causeway.gateway.transaction_guard:_beyond"
+
+[outside]
+real_form = "tests/test_keys.py::test_sign_in"
+odd_text = "tests/test_keys.py::test_changed"
+fewer_rights = "tests/test_keys.py::test_waiting"
+large = "does not apply: the lookup uses one key regardless of the size of the result"
+unsigned = "tests/test_wait.py::test_kept"
+who_pays = "tests/test_keys.py::test_other"
+
+[[guard]]
+file = "src/causeway/adapters/mcp.py"
+line = "return given"
+without = 'return f"{self._run.run_id}:{given}"'
+red = ["tests/test_keys.py::test_sign_in", "tests/test_keys.py::test_waiting", "tests/test_keys.py::test_written"]
+green = ["tests/test_keys.py::test_local"]
+
+[[guard]]
+file = "src/causeway/contracts/identity.py"
+line = "person, subject, one_spelling(key)"
+without = "person, None, one_spelling(key)"
+red = ["tests/test_keys.py::test_subject"]
+green = ["tests/test_keys.py::test_other"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "if self._until is not None and now >= parent.body.expires_at:"
+without = "if False:"
+red = ["tests/test_keys.py::test_over"]
+green = ["tests/test_keys.py::test_begin_again"]
+
+# Keep generated keys separate. Closing a second run cannot cancel the first.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "state = self._check_run(db, caller)"
+without = "pass"
+red = ["tests/test_keys.py::test_close_during_mint"]
+green = ["tests/test_keys.py::test_waiting"]
+
+[[guard]]
+file = "src/causeway/evidence/events.py"
+line = '"causeway/tag-key/subject"'
+without = '"causeway/tag-key"'
+red = ["tests/test_keys.py::test_old_tags"]
+green = ["tests/test_keys.py::test_release"]
+
+[[guard]]
+file = "src/causeway/adapters/mcp.py"
+line = 'return self._run._platform.signer.tag('
+without = 'return f"{self.run_id}:action:{digest([name, arguments])}" or self._run._platform.signer.tag('
+red = ["tests/test_keys.py::test_local_collision"]
+green = ["tests/test_keys.py::test_local"]
+
+[[guard]]
+file = "src/causeway/adapters/tools.py"
+line = 'digest(["tool", run.run_id, one_spelling(key)])'
+without = 'digest(["tool", run.run_id, key])'
+red = ["tests/test_keys.py::test_local_spelling"]
+green = ["tests/test_keys.py::test_local"]
+
+# A definite non-effect permits a retry of those words, even after an outage.
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = "and tag == saved"
+without = "and True"
+red = ["tests/test_keys.py::test_changed_after_release"]
+green = ["tests/test_keys.py::test_retry_token"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "key = one_spelling(key)"
+without = "pass"
+red = ["tests/test_keys.py::test_pending_spelling"]
+green = ["tests/test_keys.py::test_pending"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if not self._written_match(prior, body.purpose, written):"
+without = "if not self._written_match(prior, body.purpose, prior.intent.arguments):"
+red = ["tests/test_keys.py::test_written"]
+green = ["tests/test_keys.py::test_before_vote"]

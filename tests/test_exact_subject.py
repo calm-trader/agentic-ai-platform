@@ -9,7 +9,6 @@ from causeway.conformance.adapters import check_adapters
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.policy import Effect
 from causeway.errors import (
-    ApprovalRequired,
     AttenuationViolation,
     ContractViolation,
     NotExecuted,
@@ -18,13 +17,13 @@ from causeway.errors import (
 )
 from causeway.registry import CapabilityResult
 from causeway.runtime.workflow import RunStatus, WorkflowRunner
-from causeway.stores import MemoryStore
+from causeway.stores import MemoryStore, codec
 from causeway.templates.general.app import build
 from guard_kit import AUTHORITY, CLERK, LEAD, LEND, READ, Desk
 from policy_kit import Case, engine
 from test_guard_results import returning
 from test_guard_run import _refund, workflow
-from test_memory_plane import NOTES, PREFERENCE, approved, notes_desk, plane, read, write
+from test_memory_plane import TASK, plane, read, write
 from test_party_delivery import delivery, names
 from test_repeats import READS_WAIT
 from test_retrieval_gateway import chart, found, gateway
@@ -78,33 +77,8 @@ def retrieval(store, subject):
 
 def memory_read(store, subject):
     memory, _ = plane()
-    write(memory, envelope(subject=subject), PREFERENCE, labels=frozenset({"phi"}))
-    assert (read(memory, envelope(subject=SUBJECT), PREFERENCE) is not None) == (subject == SUBJECT)
-
-
-def memory_retry(store, subject):
-    d = notes_desk(store)
-    first = d.run(subject=subject, capabilities=NOTES)
-    note = approved(d, lambda: first.remember("time", "morning", scope=PREFERENCE))
-    run = d.run(capabilities=NOTES)
-    if subject == SUBJECT:
-        assert run.remember("time", "morning", scope=PREFERENCE).action_id == note.action_id
-    else:
-        with pytest.raises(ApprovalRequired):
-            run.remember("time", "morning", scope=PREFERENCE)
-
-
-def memory_pending(store, subject):
-    d = notes_desk(store)
-    run = d.run(capabilities=NOTES)
-    with pytest.raises(ApprovalRequired) as wait:
-        run.remember("time", "morning", scope=PREFERENCE)
-    record = store.action(wait.value.action_id)
-    body = replace(run.delegation.body, subject=subject)
-    memory = d.platform.memory
-    owner = memory._owner(body, PREFERENCE, None, writing=True)
-    key = memory._keep_key(body, owner, record.written, now=d.now)
-    assert (key == record.delegation.body.idempotency_key) == (subject == SUBJECT)
+    write(memory, envelope(subject=subject), TASK, labels=frozenset({"phi"}))
+    assert (read(memory, envelope(subject=SUBJECT), TASK) is not None) == (subject == SUBJECT)
 
 
 def result(store, subject):
@@ -126,7 +100,8 @@ def lookup(store, subject):
     else:
         with pytest.raises(OutcomeUnknown):
             d.guard.reconcile(action)
-        assert store.action(action).reason_code == "wrong_record"
+        # The first reply is on file. This one speaks of somebody else.
+        assert store.action(action).reason_code == "conflicting_reply"
 
 
 def citation(store, subject):
@@ -159,7 +134,7 @@ def repeat(store, subject):
     if subject == SUBJECT:
         assert again().action_id == first.action_id
     else:
-        assert d.refused(again) == "idempotency_key_conflict"
+        assert again().action_id != first.action_id
 
 
 def waiting(store, subject):
@@ -187,7 +162,7 @@ def owner(store, subject):
     if subject == SUBJECT:
         assert d.run(subject=subject, run_id=run.run_id).run_id == run.run_id
     else:
-        with pytest.raises(ContractViolation, match="another person or subject"):
+        with pytest.raises(ContractViolation, match="run id: original details differ: reopen"):
             d.run(subject=subject, run_id=run.run_id)
 
 
@@ -195,11 +170,15 @@ def resume(store, subject):
     d = Desk(store)
     run = d.run()
     runner = WorkflowRunner(workflow(_refund, "refund_deposit"))
-    state = runner.start(run)
+    state = runner.start(run, initial={"case": "A"})
     d.vote(state.pending_approval_id)
     saved = store.load_run(run.run_id)
     saved["owner"]["subject"] = subject
-    store.save_run(run.run_id, saved)
+    with pytest.raises(ContractViolation, match="checkpoint"):
+        store.swap_run(run.run_id, saved, was=store.load_run(run.run_id))
+    # Simulate corruption outside the API so the independent resume check still runs.
+    with store._transaction() as db:
+        db.execute("UPDATE runs SET state = ? WHERE run_id = ?", (codec.dumps(saved), run.run_id))
     if subject == SUBJECT:
         assert runner.resume(run).status is RunStatus.COMPLETED
     else:
@@ -210,7 +189,7 @@ def resume(store, subject):
 def adapters(store, subject):
     spec = build()
     read_cap, pay = spec.capabilities
-    sample, refund = spec.samples
+    sample, refund = spec.samples[:2]
 
     def change(cap):
         args = tuple(replace(a, pattern=r"[Mm]-[0-9]{4,5}") if a.name == "customer_id" else a
@@ -293,7 +272,7 @@ def speech_key(store, subject):
     assert (d.guard._scoped_key(attempt) == earlier.intent.idempotency_key) == (subject == SUBJECT)
 
 
-PATHS = (delegation, guard, policy, retrieval, memory_read, memory_retry, memory_pending,
+PATHS = (delegation, guard, policy, retrieval, memory_read,
          result, lookup, citation, words, repeat, waiting, keyed_run, owner, resume, adapters,
          previous_votes, beyond, speech_key)
 

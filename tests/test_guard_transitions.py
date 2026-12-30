@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from causeway.contracts.action import ResultClass
 from causeway.contracts.human import DecisionOutcome
-from causeway.contracts.store import TRANSITIONS, ActionStatus
+from causeway.contracts.store import ActionStatus
 from causeway.errors import (
     ApprovalRequired,
     CausewayError,
@@ -20,8 +19,8 @@ from causeway.errors import (
     PolicyDenied,
 )
 from causeway.evidence import events, forensic_package, history_for, reconstruct
+from causeway.life.action import TABLE
 from causeway.runtime.workflow import RunState, RunStatus
-from causeway.stores import MemoryStore
 from guard_kit import (
     AUDITOR,
     LEAD,
@@ -31,12 +30,9 @@ from guard_kit import (
     SELL,
     Desk,
     assert_says_little,
-    fields_only,
     nothing_ran,
     raising,
 )
-from store_helpers import asked, begin, move, receipt_for, record, told
-from test_guard_items import ASK, Loans
 
 S = ActionStatus
 Told = type[CausewayError] | None
@@ -155,41 +151,24 @@ def timeout_then_no(desk: Desk) -> Told:
     return times_out(desk)
 
 
-def partial(source: S) -> Callable[[Desk], Told]:
-    def story(desk: Desk) -> Told:
-        loans = desk.library
-        assert isinstance(loans, Loans)
-
-        def stop() -> None:
-            if source is S.STARTED:
-                loans.before = raising(nothing_ran())
-            elif len(loans.calls) == 2:
-                if source is S.UNKNOWN:
-                    raise TimeoutError()
-                loans.confirms = None
-
-        loans.after = stop
-        run = desk.run()
-        if source is S.STARTED:
-            done = run.act("lend_tool", ASK, key="k")
-        else:
-            with pytest.raises(OutcomeUnknown) as lost:
-                run.act("lend_tool", ASK, key="k")
-            if source is S.UNVERIFIED:
-                # The verifier comes back before the third item runs.
-                loans.confirms = True
-            done = desk.guard.reconcile(lost.value.action_id)
-        assert done.result_class is ResultClass.PART_DONE
-        assert done.items_done == len(loans.landed)
-        return None
-
-    return story
+def late_check(desk: Desk, landed: bool = True) -> Told:
+    times_out(desk)
+    row, = desk.store.actions()
+    desk.library.remembers = lambda present: landed
+    if landed:
+        assert desk.guard.reconcile(row.intent.action_id).verified
+    else:
+        with pytest.raises(NotExecuted):
+            desk.guard.reconcile(row.intent.action_id)
+    with pytest.raises(ContractViolation, match="changed during lookup"):
+        desk.store.observe(row, checking=None, verdict=not landed)
+    assert desk.store.action(row.intent.action_id).facts.disputed
+    return ContractViolation
 
 
 MOVES: dict[tuple[S, S], tuple[Callable[[Desk], Told], Told, int]] = {
-    (S.STARTED, S.PART_DONE): (partial(S.STARTED), None, 1),
-    (S.UNKNOWN, S.PART_DONE): (partial(S.UNKNOWN), None, 2),
-    (S.UNVERIFIED, S.PART_DONE): (partial(S.UNVERIFIED), None, 2),
+    (S.SUCCEEDED, S.UNVERIFIED): (late_check, ContractViolation, 1),
+    (S.NOT_EXECUTED, S.UNVERIFIED): (lambda d: late_check(d, False), ContractViolation, 1),
     (S.PROPOSED, S.WAITING): (propose_and_wait, ApprovalRequired, 0),
     (S.PROPOSED, S.STARTED): (run_at_once, None, 1),
     (S.PROPOSED, S.DENIED): (refuse_at_once, PolicyDenied, 0),
@@ -225,51 +204,22 @@ def watch(store: Any) -> list[tuple[S, S]]:
 
 def test_every_legal_move_has_a_story() -> None:
     assert set(MOVES) == {
-        (start, end) for start, ends in TRANSITIONS.items() for end in ends
+        (S(source), S(row.target)) for row in TABLE for source in row.sources.split()
+        if source != "empty" and row.target != "=" and row.event != "conflict"
     }
-    for source, target in MOVES:
-        if target is not S.PART_DONE:
-            continue
-        with MemoryStore() as store:
-            desk = Desk(store)
-            item = record(idempotency_key="k", build=desk.platform.code_digest.all)
-            store.create_action(item, asked(item))
-            begin(store, item)
-            if source is not S.STARTED:
-                reason = "not_checked" if source is S.UNVERIFIED else "handler_error"
-                move(store, item, source, was=S.STARTED, reason_code=reason)
-                for answer in (True, False):
-                    wrong = told(item, source, target, payload={"landed": answer})
-                    with pytest.raises(ContractViolation, match="does not say"):
-                        store.move_action(
-                            item.intent.action_id, expected=source, to=target, events=[wrong]
-                        )
-            receipt = replace(
-                receipt_for(item), result_class=ResultClass.PART_DONE, items=2, items_done=1,
-                output={}, verified=None,
-            )
-            moved = move(store, item, target, was=source, receipt=receipt)
-            assert moved.status is target
-            replay = reconstruct(store, item.intent.run_id)
-            assert replay.actions[item.intent.action_id]["status"] == "part_done"
-            assert replay.possible_side_effects == (item.intent.action_id,)
-            assert replay.to_reconcile == ()
-            assert store.action(item.intent.action_id).receipt == receipt
-            assert desk.guard.resume(item.intent.action_id, run_id=item.intent.run_id) == receipt
-            assert not desk.library.landed
 
 
 @pytest.mark.parametrize("move", MOVES, ids=lambda move: f"{move[0]}-to-{move[1]}")
 def test_the_guard_makes_this_move(store: Any, move: tuple[S, S]) -> None:
-    if move[1] is S.PART_DONE:
-        loans = Loans()
-        desk = Desk(store, loans, change=fields_only("lend_tool", loans.batch))
-    else:
-        desk = Desk(store)
+    desk = Desk(store)
     story, told, effects = MOVES[move]
     moves = watch(desk.store)
     assert story(desk) is told
-    assert move in moves
+    if move == (S.UNKNOWN, S.SUCCEEDED):
+        # A lookup commits delivery before the check. A crash between leaves it unverified.
+        assert (S.UNKNOWN, S.UNVERIFIED) in moves and (S.UNVERIFIED, S.SUCCEEDED) in moves
+    else:
+        assert move in moves
     assert len(desk.library.landed) == effects
     # The chain tells the same story as the table of actions.
     (record,) = desk.store.actions()
@@ -286,7 +236,10 @@ def test_a_settled_action_does_not_run_again(desk: Desk, story: Callable[[Desk],
     story(desk)
     (record,) = desk.store.actions()
     effects, status = len(desk.library.landed), record.status
-    for ask in (desk.guard.resume, lambda action_id, run_id: desk.guard.reconcile(action_id)):
+    def resume(action_id: str, run_id: str) -> Any:
+        return desk.guard.resume(action_id, run_id=run_id, caller=record.delegation)
+
+    for ask in (resume, lambda action_id, run_id: desk.guard.reconcile(action_id)):
         try:
             again = ask(record.intent.action_id, run_id=record.intent.run_id)
         except PolicyDenied as refusal:
@@ -352,7 +305,8 @@ def test_an_action_that_never_ran_says_so_when_asked_again(desk: Desk) -> None:
     handler_promises_nothing_ran(desk)
     (record,) = desk.store.actions()
     with pytest.raises(NotExecuted):
-        desk.guard.resume(record.intent.action_id, run_id=record.intent.run_id)
+        desk.guard.resume(record.intent.action_id, run_id=record.intent.run_id,
+                          caller=record.delegation)
 
 
 def test_events_of_a_whole_life_are_in_order(desk: Desk) -> None:
@@ -366,6 +320,7 @@ def test_events_of_a_whole_life_are_in_order(desk: Desk) -> None:
         events.PACKET_OPENED,
         events.VOTE_CAST,
         events.ACTION_STARTED,
+        events.ACTION_OBSERVED,  # the saved report precedes verification
         events.ACTION_SUCCEEDED,
     ]
     desk.store.verify()
@@ -533,8 +488,9 @@ def test_a_repeat_is_not_one_more_possible_side_effect(desk: Desk) -> None:
 
 def test_a_cancelled_run_is_told_as_cancelled(desk: Desk) -> None:
     run = desk.run()
-    run._record(events.RUN_STARTED, by_principal=True)
     going = RunState(run.run_id, "w", "1", RunStatus.RUNNING, "s", run.identity())
-    desk.store.save_run(run.run_id, going.as_json())
+    facts = going.as_json()
+    del facts["status"]
+    desk.store.swap_run(run.run_id, facts, was=None, event=run._draft(events.RUN_STARTED, {}))
     run.end()
     assert reconstruct(desk.store, run.run_id).status == "cancelled"

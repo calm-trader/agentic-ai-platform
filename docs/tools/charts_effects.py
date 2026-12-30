@@ -1,4 +1,4 @@
-"""Statements, reports, parties and lists."""
+"""Statements, reports, parties and address warnings."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from draw import Chart, Journey
 
 from causeway.contracts.action import ActionIntent, named_ids
 from causeway.contracts.risk import FLOOR, Touches
-from causeway.contracts.store import TRANSITIONS, ActionStatus, Undo
+from causeway.contracts.store import Undo
 from causeway.registry.capability import ArgumentBindings
-from causeway.sdk.report import _WORDS, ReportLine, RunReport
+from causeway.sdk.report import ReportLine, RunReport, report_words
 from causeway.sdk.speech import When
 from causeway.stores._sql import _ADDRESS_WINDOW
 from causeway.templates.general.app import build as shop
@@ -98,13 +98,13 @@ def statement_source() -> Chart:
 def record_report() -> Chart:
     c = Chart(
         "Where does each line of a report come from?",
-        "A run's events supply order, early refusals and progress. Stored actions and receipts "
+        "A run's events supply order and early refusals. Stored actions and receipts "
         "give outcomes. Later actions can add a retry or undo to the historical account.",
     )
-    if set(_WORDS) != set(When):
+    if not all(report_words(outcome, False) for outcome in When):
         raise ValueError("every outcome needs report wording")
     for x, title, body in (
-        (28, "Events in this run", "Order, early denials and item checks"),
+        (28, "Events in this run", "Order and early denials"),
         (257, "Actions in this run", "Saved summary, status and receipt"),
         (486, "Later actions", "Related requests in the same tenant"),
     ):
@@ -190,56 +190,22 @@ def address_window() -> Chart:
     c = Chart(
         "When does a payment need a fresh decision?",
         f"Within {hours:g} hours a matching change or possible restoration needs an independent "
-        "reviewer. A later item start makes an earlier packet stale. The store checks at start.",
+        "reviewer. A new matching change can make an earlier packet stale.",
     )
     flow = Journey(c, (("person", "Reviewer"), ("guard", "Payment guard"),
-                       ("store", "Action store"), ("guard", "List guard")), 68)
-    flow.send(3, 2, "Start a list that could restore an address")
+                       ("store", "Action store"), ("guard", "Change guard")), 68)
+    flow.send(3, 2, "Start a change that could restore an address")
     flow.time(f"Under {hours:g} hours")
     flow.send(1, 2, "Find matching parties")
-    flow.send(2, 1, "Return the warning and latest item start")
+    flow.send(2, 1, "Return the warning and the start time")
     flow.send(1, 0, "Show the warning. Exclude the requester and approvers of the change.")
     flow.send(0, 1, "Independent reviewer approves this packet")
     flow.time("Before payment")
-    flow.send(3, 2, "Start another item. Restart the warning clock.")
+    flow.send(3, 2, "Start a new matching change.")
     flow.send(1, 2, "Try to start the payment")
     flow.send(2, 1, "The packet missed a start. Refuse this start.")
     flow.do(1, "refuse", "Payment blocked", "Seek a new approval.", wide=1.4)
     c.note(flow.end(), f"At exactly {hours:g} hours this start drops out. Other checks remain.")
-    return c
-
-
-def list_stop() -> Chart:
-    c = Chart(
-        "What is known about the first unfinished item?",
-        "After a verified loan, a stop before the next call leaves a partial list. A lost "
-        "reply needs lookup. A failed or missing check leaves the loan unverified.",
-    )
-    state = ActionStatus
-    exits = (
-        (state.PART_DONE, "Stopped before call", "This item was never sent."),
-        (state.UNKNOWN, "Reply lost", "This item may have landed."),
-        (state.UNVERIFIED, "Reply received", "The check failed or did not answer."),
-    )
-    other = {state.NOT_EXECUTED, state.SUCCEEDED}
-    if {s for s, _, _ in exits} | other != TRANSITIONS[state.STARTED]:
-        raise ValueError("check the exits from a started list")
-    c.store(140, 70, 440, 88, "First loan verified", "Its item event is on file. One loan passed.")
-    c.arrow((360, 158), (360, 194))
-    c.guard(28, 196, 664, 76, "Next item in the original order",
-            "Check switches and a fresh grant. Record the item start. Then call and verify.")
-    for x, (status, title, body) in zip((28, 257, 486), exits, strict=True):
-        c.arrow((x + 103, 272), (x + 103, 312))
-        c.paper(x, 314, 206, 130, title, body, mono=status.value)
-        c.arrow((x + 103, 444), (x + 103, 486))
-    c.guard(28, 488, 206, 112, "Keep the count",
-            "A new request can cover the unsent items.")
-    c.guard(257, 488, 206, 112, "Look up this key",
-            "Check the recovered reply. Leave doubt open.")
-    c.guard(486, 488, 206, 112, "Check the verdict",
-            "Retry a missing check. A recorded no stands.")
-    c.note(624, "A person can confirm delivery. Only verification adds to the count. "
-           "Recovery sends no further items.")
     return c
 
 
@@ -249,5 +215,4 @@ CHARTS: tuple[tuple[str, Callable[[], Chart]], ...] = (
     ("record-report", record_report),
     ("party-match", party_match),
     ("address-window", address_window),
-    ("list-stop", list_stop),
 )

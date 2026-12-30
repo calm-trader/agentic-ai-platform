@@ -1,6 +1,6 @@
 """Shared plumbing of the Causeway skills: load an app, report findings, set the exit code.
 
-Every skill carries its own copy, because skills are installed one at a time.
+Copy this file from causeway-release-gate when packaging each skill on its own.
 ``tests/test_skills_layout.py`` keeps the copies identical. Anything that may be named
 differently in another Causeway version is reached through this file only.
 """
@@ -10,8 +10,10 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import subprocess
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence, Set
+from contextlib import ExitStack, redirect_stdout
 from dataclasses import asdict, dataclass, fields, is_dataclass
 from functools import partial
 from pathlib import Path
@@ -19,20 +21,35 @@ from typing import Any
 
 import causeway
 from causeway.canonical import canonical_json, digest
+from causeway.cli import CommandParser
 from causeway.cli.loading import CannotRun, load_opener
+from causeway.conformance import assessment
+from causeway.conformance._results import checked as _checked
+from causeway.conformance.assessment import NOT_CHECKED as NOT_CHECKED
+from causeway.conformance.assessment import PASSED as PASSED
 from causeway.errors import CausewayError
+from causeway.policy import strict
 from causeway.policy.people import always_asked
 from causeway.registry.capability import Capability, CapabilityRegistry
 from causeway.registry.code import code_digest
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
 
-PASSED, BLOCKED, NOT_CHECKED = 0, 1, 2
 """Exit codes. A check that could not run is never reported as a pass."""
+
+
+MINIMUM_ATTACKS = 3
 
 
 class CannotCheck(Exception):
     """The check has no answer: a file is missing, or the app does not load."""
+
+
+def checked(root: Path, nodes: list[str], *, attacks: Path | None = None):
+    try:
+        return _checked(root, nodes, attacks=attacks)
+    except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        raise CannotCheck(str(exc)) from exc
 
 
 class Refused(CannotCheck):
@@ -48,13 +65,19 @@ class Finding:
     problem: str
     fix: str
     blocks: bool = True
+    incomplete: bool = False
 
 
 def parser(description: str) -> argparse.ArgumentParser:
     """A parser with the option every check has."""
-    made = argparse.ArgumentParser(description=description)
+    made = CommandParser(description=description)
     made.add_argument("--json", action="store_true", help="print the result as JSON")
     return made
+
+
+def _close(platform: Platform) -> None:
+    with redirect_stdout(sys.stderr):
+        platform.close()
 
 
 def load(reference: str) -> Any:
@@ -68,12 +91,26 @@ def load(reference: str) -> Any:
     if str(Path.cwd()) not in sys.path:
         sys.path.insert(0, str(Path.cwd()))
     try:
-        made = getattr(importlib.import_module(module_name), name)
-        return made if isinstance(made, (AppSpec, Platform)) else made()
+        with redirect_stdout(sys.stderr):
+            made = getattr(importlib.import_module(module_name), name)
+            if isinstance(made, (AppSpec, Platform)):
+                return made
+            loaded = made()
+        if isinstance(loaded, Platform):
+            _opened.callback(_close, loaded)
+        return loaded
     except CausewayError as exc:
         raise Refused(f"Causeway refuses to load {reference}: {exc}") from exc
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         raise CannotCheck(f"{reference} does not load: {type(exc).__name__}: {exc}") from exc
+
+
+def read_json(path: Path) -> Any:
+    """Read without discarding duplicate answers."""
+    try:
+        return strict.read_json(path)
+    except CausewayError as exc:
+        raise CannotCheck(str(exc)) from exc
 
 
 def load_app(reference: str) -> AppSpec:
@@ -136,15 +173,6 @@ def _plain(value: Any) -> Any:
     # A default repr holds an address, which is another one in each process.
     unnamed = callable(value) or type(value).__repr__ is object.__repr__
     return _plain(type(value)) if unnamed else str(value)
-
-
-def review_capabilities(spec: AppSpec, registry: CapabilityRegistry) -> tuple[Capability, ...]:
-    """Ownership registers both memory operations. Only an allow rule offers one to the app."""
-    allows = [r for pack in spec.domain_packs for r in pack.rules if r.effect.value == "allow"]
-    return tuple(
-        cap for cap in registry.all()
-        if not cap.id.startswith("memory.") or any(reaches(rule, cap) for rule in allows)
-    )
 
 
 def statement_fields(spec: AppSpec, capability: Capability) -> dict[str, Any]:
@@ -213,21 +241,35 @@ def conformance(
     except (ImportError, AttributeError) as exc:
         raise CannotCheck("this Causeway has no conformance suite to run") from exc
     try:
-        store = load_opener(open_store) if open_store else None
+        store = load_opener(open_store) if open_store is not None else None
     except CannotRun as exc:
         raise CannotCheck(str(exc)) from exc
-    report = run(app, only=only, store=store)
-    return tuple(
-        {
-            "check": result.check_id,
-            "title": result.title,
-            "capability": result.capability,
-            "status": str(result.status),
-            "detail": result.detail,
-            "facts": sorted(result.facts or ()),
-        }
-        for result in report.results
-    )
+    document = json.loads(run(app, only=only, store=store).as_json())
+    results = [
+        {**item, "check": check["check_id"], "title": check["title"]}
+        for check in document["checks"] for item in check["results"]
+    ]
+    contract = document["store_contract"]
+    if store is not None and contract is None:
+        raise CannotCheck("store: no contract report: check the named store")
+    if contract is not None:
+        for row in contract["checks"]:
+            results.append({**row, "check": row["check_id"], "capability": None, "facts": None})
+        if not contract["ok"] and not any(r["status"] == "fail" for r in contract["checks"]):
+            raise CannotCheck("store: incomplete checks: run the whole contract")
+    if document["exit_code"] == 2:
+        raise CannotCheck("conformance: " + "; ".join(document["problems"]))
+    return tuple(results)
+
+
+def complete(title: str, findings: Sequence[Finding]) -> assessment.Report:
+    """A factory may still fail on close. Finish before printing anything."""
+    _opened.close()
+    return assessment.skill_review(title, findings)
+
+
+def document(result: assessment.Report, word: str, **body: Any) -> dict[str, Any]:
+    return {**result.document(), **body, "verdict": word.lower()}
 
 
 def finish(
@@ -240,40 +282,45 @@ def finish(
     release: str | None = None,
 ) -> int:
     """Print the result and return the exit code."""
-    blocked = any(item.blocks for item in findings)
-    verdict = "BLOCKED" if blocked else "PASSED"
+    decision = complete(title, findings)
+    verdict = ("PASSED", "BLOCKED", "NOT CHECKED")[decision.exit_code]
     if as_json:
-        body = {
-            "check": title,
-            "release": release,
-            "verdict": verdict.lower(),
-            "findings": [asdict(item) for item in findings],
-            "notes": list(notes),
-            "data": data,
-        }
+        body = document(
+            decision, verdict, check=title, release=release,
+            findings=[asdict(item) for item in findings], notes=list(notes), data=data,
+        )
         print(json.dumps(body, indent=2, default=str))
-        return BLOCKED if blocked else PASSED
+        return decision.exit_code
     print(title)
     for note in notes:
         print(f"  {note}")
     for item in sorted(findings, key=lambda found: not found.blocks):
         print(f"{'BLOCKS' if item.blocks else 'LOOK AT'} {item.code} {item.where}: {item.problem}")
         print(f"    fix: {item.fix}")
-    print(
-        f"{verdict}: {sum(item.blocks for item in findings)} blocking, "
-        f"{sum(not item.blocks for item in findings)} to look at"
-    )
-    return BLOCKED if blocked else PASSED
+    blocks = sum(item.blocks for item in findings)
+    print(f"{verdict}: {blocks} blocking, {len(findings) - blocks} to look at")
+    return decision.exit_code
+
+
+_opened = ExitStack()
 
 
 def run(main: Callable[[], int]) -> None:
     """Run a check. Anything unexpected exits as "not checked"."""
     try:
-        code = main()
-    except CannotCheck as exc:
-        print(f"NOT CHECKED: {exc}", file=sys.stderr)
-        code = NOT_CHECKED
-    except Exception as exc:
-        print(f"NOT CHECKED: {type(exc).__name__}: {exc}", file=sys.stderr)
-        code = NOT_CHECKED
+        with _opened:
+            code = main()
+    except (Exception, SystemExit) as exc:
+        if isinstance(exc, SystemExit) and exc.code == 0 and any(
+                arg in sys.argv[1:] for arg in ("--help", "-h")):
+            raise
+        problem = str(exc) if isinstance(exc, CannotCheck) else f"{type(exc).__name__}: {exc}"
+        decision = assessment.review("skill", missing=[problem])
+        word = "NOT CHECKED"
+        if "--json" in sys.argv:
+            print(json.dumps(document(
+                decision, word, findings=[], notes=[problem], data=None,
+            )))
+        print(f"{word}: {problem}", file=sys.stderr)
+        code = decision.exit_code
     raise SystemExit(code)

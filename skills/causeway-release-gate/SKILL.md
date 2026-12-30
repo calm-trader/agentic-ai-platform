@@ -39,12 +39,10 @@ same version: some controls are proven by its own tests.
 |---|---|---|
 | 0 | GO | everything ran and passed, and every condition is signed |
 | 1 | NO-GO | something failed, or an enforced control has no evidence |
-| 2 | not checked | the gate could not run. Treat it as no-go. |
-| 3 | GO WITH CONDITIONS | the listed items are open. The named people decide. |
+| 2 | NOT CHECKED or GO WITH CONDITIONS | Checks or signatures are missing. Keep production stopped. |
 
-**Not evidenced never counts as passed.** An `applies:` item is a control whose attacks had nothing,
-or not everything, to try on in this app. A person confirms that the rest does not apply. A signature does not replace a check that can run.
-Never describe a missing result as "probably fine", and never round exit 3 up to a go.
+The framework identifies unreachable conditions in enforced controls. A signature cannot replace
+a missing test or sample. Ask the named people to settle the remaining organisational conditions.
 
 Compare the gate's `formerly` and `retired` entries with earlier `platform.started`
 events for this app. Check every old id, including statements. Only retire an id
@@ -52,8 +50,8 @@ if nothing continues its work.
 
 ## Read the signatures
 
-The script checks that a sign-off is there, for this release, dated and not a promise. It cannot
-tell whether it means anything. Open each one: could somebody who was not there find the
+The script checks the release and date. It rejects placeholders such as “To be determined”
+in the name, role or evidence. It cannot verify who signed. Open each record. Could a colleague find the
 evidence and see that `you_must` was done? "We discussed it" is not evidence. If one is hollow,
 say so and treat its item as open. An `exception:` item records a `no_person` waiver and its end date.
 Check that the named owner still accepts the reason. Write "acknowledged by a named owner", because no key signs it.
@@ -64,8 +62,8 @@ People sign, never you. Put the open conditions into a list with the role that h
 hand it over. `release/signoffs.json` looks like this, with the id from `--print-release`:
 
     {"release": "sha256:...", "signoffs": [
-      {"item": "control:ASI01", "by": "name", "role": "Director of Claims",
-       "on": "2026-12-21", "evidence": "where to look it up"}]}
+      {"item": "control:ASI01", "by": "Reviewer 2", "role": "Director of Claims",
+       "on": "2026-12-21", "evidence": "Record 105"}]}
 
 Changes to covered source, policy, bounds, profile or Causeway version require
 a new release id and new signatures. The digest follows local source imports.

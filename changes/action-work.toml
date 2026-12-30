@@ -1,0 +1,61 @@
+never = "Recovery must never select a capability that cannot check the saved action or turn an unchecked reply into success."
+harm = "A lost answer could lead to a second effect or a false receipt."
+strength = 3
+why_not_stronger = "The available version and the recorded answer can change after start."
+attacked = "not yet"
+
+[honest]
+"same words, new version" = "tests/test_speech.py::test_confirmation_across_builds"
+"all action transitions" = "tests/test_guard_transitions.py::test_every_legal_move_has_a_story"
+"one pending verification" = "tests/test_receipt_progress.py::test_pending_yes"
+
+[ways_in]
+act = "tests/test_core2_history.py::test_close_interrupted"
+workflow = "tests/test_recovery_calls.py::test_workflow"
+adapters = "tests/test_delivery.py::test_display"
+other_run = "tests/test_core2_history.py::test_original_words"
+undo = "tests/test_guard_last_moment.py::test_an_undo_declared_later_restores_the_old_address"
+person = "tests/test_core2_history.py::test_start"
+
+[later]
+repeated = "tests/test_core2_history.py::test_original_words"
+restarted = "tests/test_receipt_progress.py::test_pending_yes"
+stopped_half_way = "tests/test_core2_history.py::test_close_interrupted"
+waits_for_a_person = "tests/test_core2_history.py::test_start"
+two_releases = "tests/test_core2_history.py::test_removed_lookup"
+disposed = "tests/test_recovery_calls.py::test_disposed"
+
+[silence]
+missing = "tests/test_core2_history.py::test_late_output"
+unknown = "tests/test_guard_last_moment.py::test_no_disclosure_detail"
+part = "tests/test_core2_history.py::test_close_interrupted"
+
+[same]
+"what ran" = "causeway.life.action:completion"
+"how to check it" = "causeway.life.action:recovery"
+
+[settings]
+left_out = "tests/test_core2_history.py::test_removed_lookup"
+cannot_work = "tests/test_core2_history.py::test_close_interrupted"
+
+[outside]
+real_form = "tests/test_delivery.py::test_lookup"
+odd_text = "tests/test_receipt_progress.py::test_pending_yes"
+fewer_rights = "tests/test_guard_last_moment.py::test_an_answer_settled_later_is_masked_too"
+large = "tests/test_delivery.py::test_long_id"
+unsigned = "tests/test_core2_history.py::test_other_receipt"
+who_pays = "tests/test_core2_history.py::test_concurrent_reports"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = 'if cap.can_reconcile(version) or ('
+without = 'if True or ('
+red = ["tests/test_core2_history.py::test_removed_lookup"]
+green = ["tests/test_guard_results.py::test_verifier_recovery"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = 'kind, confirmed, reason = life.completion(attempt.verdict, attempt.wrong_record)'
+without = 'kind, confirmed, reason = life.completion(attempt.verdict, False)'
+red = ["tests/test_guard_results.py::test_a_wrong_write_is_unverified"]
+green = ["tests/test_people.py::test_spent"]

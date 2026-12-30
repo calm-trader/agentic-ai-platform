@@ -1,0 +1,61 @@
+never = "A framework caller must never interpret the life of an action on its own."
+harm = "A second reading could tell someone that a payment passed while its check is still open."
+strength = 4
+why_not_stronger = "Public properties stay available to applications. The source check detects internal reads."
+attacked = "not yet"
+
+[honest]
+"display through the owner" = "tests/test_action_life.py::test_display"
+"an unrelated status" = "tests/test_action_life.py::test_boundary"
+
+[ways_in]
+act = "tests/test_guard_transitions.py::test_the_guard_makes_this_move"
+workflow = "tests/test_keys.py::test_restart"
+adapters = "tests/test_action_life.py::test_boundary"
+other_run = "tests/test_late_answer.py::test_late_after_retry"
+undo = "tests/test_returns.py::test_redo"
+person = "tests/test_delivery_decision.py::test_orders"
+
+[later]
+repeated = "tests/test_action_life.py::test_start_once"
+restarted = "tests/test_delivery_decision.py::test_reopen"
+stopped_half_way = "tests/test_late_answer.py::test_killed_lookup"
+waits_for_a_person = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+two_releases = "tests/test_keys.py::test_old_tags"
+disposed = "tests/test_settled_disposal.py::test_closed"
+
+[silence]
+missing = "tests/test_action_life.py::test_pending"
+unknown = "tests/test_delivery_decision.py::test_silence"
+part = "tests/test_delivery_decision.py::test_verdict"
+
+[same]
+"what happened" = "causeway.life.action:fold"
+"what to show" = "causeway.life.action:display"
+"what reply to record" = "causeway.life.action:completion"
+
+[settings]
+left_out = "tests/test_action_life.py::test_table"
+cannot_work = "tests/test_action_life.py::test_table"
+
+[outside]
+real_form = "tests/test_late_answer.py::test_late_reply"
+odd_text = "does not apply: facts use a closed alphabet without private reply text"
+fewer_rights = "tests/test_keys.py::test_narrow_status"
+large = "does not apply: one action and a bounded set of facts"
+unsigned = "tests/test_begin_action.py::test_no_vote_and_one_no_start_nothing"
+who_pays = "tests/test_late_answer.py::test_late_after_retry"
+
+[[guard]]
+file = "tools/action_boundary.py"
+line = 'if isinstance(n, ast.Attribute) and bound(n.value, n.attr):'
+without = 'if False:'
+red = ["tests/test_action_life.py::test_reads"]
+green = ["tests/test_action_life.py::test_display"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = 'confirmed = attempt.verified is not False and not attempt.unchecked'
+without = 'confirmed = attempt.verified is not False'
+red = ["tests/test_guard_results.py::test_verifier_can_answer_when_the_reconciler_cannot"]
+green = ["tests/test_guard_results.py::test_a_wrong_write_is_unverified"]

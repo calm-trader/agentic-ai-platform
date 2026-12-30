@@ -1,0 +1,82 @@
+never = "A refund must never spend another payment or block its refund."
+harm = "A customer loses money when a second payment makes both refunds impossible."
+strength = 3
+why_not_stronger = "The declaration requires one action id at startup. Its balance can change until start."
+attacked = "not yet"
+
+[honest]
+"partial and full returns in different orders" = "tests/test_limits.py::test_named_payments"
+"pay again after a refund" = "tests/test_limits.py::test_pay_again"
+"refund the charge in two parts" = "tests/test_limits.py::test_charge_refund"
+
+[ways_in]
+act = "tests/test_limits.py::test_named_payments"
+workflow = "does not apply: a named part goes through the same action start"
+adapters = "tests/test_limits.py::test_split_quantity"
+other_run = "tests/test_limits.py::test_pay_again"
+undo = "tests/test_speech.py::test_five_of_fifty_come_back"
+person = "tests/test_limits.py::test_two_approved_returns_cannot_take_the_same_payment"
+
+[later]
+repeated = "tests/test_limits.py::test_named_payments"
+restarted = "tests/test_package1.py::test_units_after_reopen"
+stopped_half_way = "tests/test_limits.py::test_an_unverified_return_does_not_free_money"
+waits_for_a_person = "tests/test_limits.py::test_two_approved_returns_cannot_take_the_same_payment"
+two_releases = "tests/test_limits.py::test_a_renamed_return_still_frees_the_payment"
+disposed = "tests/test_store_disposal.py::test_disposed_payments"
+
+[silence]
+missing = "tests/test_limits.py::test_return_declaration"
+unknown = ["tests/test_limits.py::test_wrong_payment", "tests/test_limits.py::test_lost_charge"]
+part = "tests/test_limits.py::test_named_payments"
+
+[same]
+"which payment" = "causeway.contracts.store:_Earlier.payment"
+"which reference" = "causeway.contracts.store:_Effect.identifies"
+
+[settings]
+left_out = "tests/test_limits.py::test_return_declaration"
+cannot_work = ["tests/test_limits.py::test_orphan_return", "tests/test_limits.py::test_unmeasurable_return"]
+
+[outside]
+real_form = ["tests/test_limits.py::test_pay_again", "tests/test_limits.py::test_charge_refund"]
+odd_text = "tests/test_party_delivery.py::test_returns"
+fewer_rights = "tests/test_limits.py::test_two_approved_returns_cannot_take_the_same_payment"
+large = "tests/test_limits.py::test_named_payments"
+unsigned = ["tests/test_limits.py::test_wrong_payment", "tests/test_limits.py::test_other_charge"]
+who_pays = "tests/test_old_and_new_release.py::test_a_return_of_units_reads_nobody_else"
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = "if measured and RETURN_OF not in undo.arguments:"
+without = "if False:"
+red = ["tests/test_limits.py::test_return_declaration"]
+green = ["tests/test_limits.py::test_pay_again"]
+
+[[guard]]
+file = "src/causeway/contracts/store.py"
+line = "if payment := source.get(undo.return_of):"
+without = "if payment := next(iter(source.values()), None):"
+red = ["tests/test_undo.py::test_independent_returns"]
+green = ["tests/test_undo.py::test_zero_return"]
+
+[[guard]]
+file = "src/causeway/contracts/store.py"
+line = "payment.identifies(tag, undo.resource_argument)"
+without = "False"
+red = ["tests/test_limits.py::test_charge_refund", "tests/test_limits.py::test_lost_charge"]
+green = ["tests/test_limits.py::test_pay_again"]
+
+[[guard]]
+file = "src/causeway/contracts/store.py"
+line = "payment.identifies(tag, undo.resource_argument)"
+without = "True"
+red = ["tests/test_limits.py::test_other_charge"]
+green = ["tests/test_limits.py::test_charge_refund"]
+
+[[guard]]
+file = "src/causeway/contracts/store.py"
+line = "if check.amount is None or check.amount > left:"
+without = "if check.amount is None:"
+red = ["tests/test_limits.py::test_two_approved_returns_cannot_take_the_same_payment"]
+green = ["tests/test_limits.py::test_pay_again"]

@@ -1,0 +1,34 @@
+never = "Removed list arguments must never become public settings again."
+harm = "A caller could mistake a bulk instruction for an approved change to a single record."
+strength = 2
+why_not_stronger = "Old declarations are Python calls that must be rejected when evaluated."
+attacked = "not yet"
+ways_in = "does not apply: this change concerns single record shapes at a shared boundary before callers differ"
+same = "does not apply: no new identity decision"
+outside = "does not apply: local Python declarations and fixtures only"
+
+[later]
+repeated = "tests/test_interface.py::test_removed_limit"
+restarted = "tests/test_store_codec.py::test_old_intent_is_not_a_single_dispatch"
+stopped_half_way = "does not apply: construction finishes before any dispatch"
+waits_for_a_person = "does not apply: a refused declaration cannot reach human approval"
+two_releases = "tests/test_interface.py::test_removed_app"
+disposed = "does not apply: a refused declaration leaves no personal record"
+[honest]
+"one ordinary request" = "tests/test_interface.py::test_single_binding"
+
+[silence]
+missing = "tests/test_interface.py::test_removed_limit"
+unknown = "does not apply: the constructor runs before any external call"
+part = "does not apply: list outcomes are removed"
+
+[settings]
+left_out = "tests/test_interface.py::test_single_binding"
+cannot_work = "tests/test_interface.py::test_removed_limit"
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = "check_removed(*kwargs, kind=cls.__name__)"
+without = 'kwargs.pop("max_items", None)'
+red = ["tests/test_interface.py::test_removed_limit"]
+green = ["tests/test_interface.py::test_single_binding"]

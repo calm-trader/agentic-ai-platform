@@ -2,9 +2,11 @@ never = "An unaffordable model blocks a fitting choice, or a stand-in escapes th
 harm = "Private data goes to a provider that is not cleared for it, or a run spends more than it was given."
 strength = 3
 why_not_stronger = "Who answers is known only when the first model has failed. The stand-ins themselves are checked at the start."
-attacked = "An independent reviewer who did not write the change checked the daily limit repair. The last look found nothing serious in that repair."
+attacked = "An independent reviewer who did not write the change checked the daily limit repair. The last look found nothing serious in that repair. The independent MODEL reviewer checked the repairs and found no serious issue on the last look."
 
+# The new residency guard is on model-replies.toml with the other card checks.
 [honest]
+"equal named regions" = "tests/test_model_gateway.py::test_an_equal_fallback_is_used_and_named_in_evidence"
 "the next model fits the day exactly" = "tests/test_model_fallback.py::test_the_next_model_fits_the_day"
 "a smaller first choice fits while resting" = "tests/test_model_fallback.py::test_only_the_resting_model_fits_the_day"
 "the provider is down and the stand-in answers" = "tests/test_model_fallback.py::test_a_stand_in_answers"
@@ -35,6 +37,7 @@ missing = [
     "tests/test_model_gateway.py::test_a_stand_in_is_cleared_for_what_the_run_has_read",
 ]
 unknown = [
+    "tests/test_model_gateway.py::test_unknown_residency",
     "tests/test_model_fallback.py::test_a_reply_that_names_no_model_is_our_mistake_and_no_outage",
     "tests/test_model_fallback.py::test_a_refusal_after_a_failure_is_not_called_a_failure",
 ]
@@ -102,10 +105,9 @@ green = ["tests/test_model_fallback.py::test_a_stand_in_answers"]
 
 [[guard]]
 file = "src/causeway/gateway/model_budget.py"
-line = "self._check_day(self._store.load_run(self._day(use.person)), wanted)"
-without = "pass"
+line = "if used + wanted > self._daily.model_tokens:"
+without = "if False:"
 red = [
-    "tests/test_model_fallback.py::test_the_next_model_fits_the_day",
     "tests/test_model_fallback.py::test_the_first_choice_must_fit_too",
     "tests/test_model_fallback.py::test_only_the_resting_model_fits_the_day"]
 green = ["tests/test_model_fallback.py::test_a_stand_in_answers"]

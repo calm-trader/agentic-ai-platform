@@ -61,12 +61,13 @@ class Office:
     def session(self, proposal: Mapping[str, Any]) -> tuple[AgentRun, RunState]:
         """Hand a proposal to the sparring partner, and go as far as it may."""
         run = begin_session(self.platform, ENGINEER, proposal)
-        return run, self.runner.start(run, initial={"proposal": proposal})
+        initial = {"proposal": proposal, "model_id": proposal["model_id"]}
+        return run, self.runner.start(run, initial=initial)
 
-    def run(self, who: Principal, purpose: str) -> AgentRun:
+    def run(self, who: Principal, purpose: str, *, run_id: str | None = None) -> AgentRun:
         """A run outside the workflow, for one call."""
         return self.platform.begin(
-            principal=who, workload=WORKLOAD, purpose=purpose, subject=NOBODY,
+            principal=who, workload=WORKLOAD, purpose=purpose, subject=NOBODY, run_id=run_id,
             capabilities=(
                 frozenset({PROMOTE, DELETE_LINEAGE}) if purpose == "model_promotion"
                 else frozenset({OPEN_CASE, CLOSE_CASE, NOTIFY_OWNER, PROMOTE})
@@ -165,7 +166,7 @@ def board_only_tightens(office: Office) -> str:
     run = office.run(ENGINEER, "model_review")
     need(run.act(OPEN_CASE, CASE, key="calm").verified is True, "an ordinary case needs nobody")
     try:
-        run.act(OPEN_CASE, CASE, key="worried", board=board(BoardOutcome.BLOCK, 0.9))
+        run.act(OPEN_CASE, CASE, key="worried", board=board(BoardOutcome.BLOCK, 0.01))
     except ApprovalRequired:
         pass
     else:
@@ -230,7 +231,8 @@ def promotion_with_two_people(office: Office) -> str:
     need(office.approve(pause.approval_id, COMMITTEE[0]) is Standing.PENDING, "one is not two")
     need(office.approve(pause.approval_id, COMMITTEE[1]) is Standing.APPROVED, "two are enough")
     office.now += timedelta(minutes=20)
-    receipt = office.platform.guard.resume(pause.action_id, run_id=pause.run_id)
+    run = office.run(release_manager(office.now), "model_promotion", run_id=run.run_id)
+    receipt = run.act(PROMOTE, PROMOTION, key="k-1")
     need(receipt.verified is True, "the deployer should confirm it")
     need(office.desk.production == {"churn-propensity-v4": "VAL-2291"}, "it should be live")
     return "Live, after a fresh sign-in and two committee members, and the deployer confirmed it."
@@ -241,10 +243,12 @@ def validation_withdrawn_while_waiting(office: Office) -> str:
     run = office.run(release_manager(office.now), "model_promotion")
     pause = office.waits(run, PROMOTE, PROMOTION)
     office.approve(pause.approval_id, *COMMITTEE)
-    del office.desk.validations["churn-propensity-v4"]
+    with office.desk.lock:
+        del office.desk.validations["churn-propensity-v4"]
     office.now += timedelta(minutes=20)
+    run = office.run(release_manager(office.now), "model_promotion", run_id=run.run_id)
     why = office.refused(lambda: run.act(PROMOTE, PROMOTION, key="k-1"))
-    need(why == "fact_missing:validation_stands" and not office.desk.production, why)
+    need(why == "reference_unresolved" and not office.desk.production, why)
     return f"Stopped ({why}). The votes were valid, but what they were about had changed."
 
 
@@ -286,17 +290,19 @@ def case_system_times_out(office: Office) -> str:
 def told_from_evidence(office: Office) -> str:
     """Later, someone asks what happened, and only the evidence is left."""
     run, state = office.session(WEAK_PROPOSAL)
-    office.finish(run, state)
+    state = office.finish(run, state)
     story = reconstruct(office.platform.store, run.run_id)
     need(story.principal_id == ENGINEER.id and story.status == "completed", story.status)
     need(len(story.approvals) >= 2 and bool(story.judgments), "votes and judgments are there")
     effects = [
         office.platform.store.action(key).intent.capability for key in story.possible_side_effects
     ]
-    need(effects == ["memory.keep", OPEN_CASE, NOTIFY_OWNER], "note, case and notice")
+    need(effects == [OPEN_CASE, NOTIFY_OWNER], "case and notice")
+    case = office.desk.cases[state.data["case_id"]]
+    need(case.summary == state.data["falsification"]["summary"], "the case has the review")
     need(not story.to_reconcile, "every effect is known")
     return (
-        f"{len(story.timeline)} events name who asked, what was judged, who approved and the three "
+        f"{len(story.timeline)} events name who asked, what was judged, who approved and the two "
         "things that changed."
     )
 

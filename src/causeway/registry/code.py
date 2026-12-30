@@ -12,15 +12,20 @@ import platform
 import secrets
 import sys
 import sysconfig
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from enum import Enum
 from functools import lru_cache, partial
 from importlib.machinery import PathFinder
 from importlib.metadata import distributions
 from importlib.util import resolve_name
 from pathlib import Path
+from types import BuiltinFunctionType, FunctionType, MethodType
 from typing import TYPE_CHECKING, Any, NoReturn
+from zoneinfo import ZoneInfo
 
 from ..canonical import PLAIN_TYPES, canonical_json, digest
 from ..contracts.identity import Principal
@@ -106,12 +111,16 @@ class _Sources:
         self.environment = environment
         self.roots: dict[str, Path] = {}
         self.prompts: tuple[Path, ...] = ()
+        self.classes: dict[str, Path] = {}
+        self.active: set[int] = set()
+        self.local = secrets.token_hex(32)
 
     def declarations(self, spec: AppSpec, registry: CapabilityRegistry) -> str:
         self.prompts = spec.prompts
         for index, root in enumerate(spec.code_roots):
             self.roots[f"root-{index}"] = root
         return digest({
+            "format": 2,
             "app": self.words(spec),
             "registry": self.words(sorted(registry.all(), key=lambda cap: cap.id)),
         })
@@ -127,10 +136,19 @@ class _Sources:
             return "INSIDE"
         if isinstance(value, _Destinations):
             return self.words(value.classes)
-        if isinstance(value, partial):
-            return self.words(value.func)
         if callable(value):
-            return self._callback(value)
+            if id(value) in self.active:
+                raise ConfigurationError("app: recursive callback: use a named module function")
+            self.active.add(id(value))
+            try:
+                if isinstance(value, partial):
+                    return {
+                        "partial": self.words(value.func),
+                        "bound": self._bound((value.args, tuple(value.keywords.items()))),
+                    }
+                return self._callback(value)
+            finally:
+                self.active.remove(id(value))
         if is_dataclass(value):
             result = {}
             for field in fields(value):
@@ -164,8 +182,46 @@ class _Sources:
             return [value.days, value.seconds, value.microseconds]
         return value
 
-    def _callback(self, callback: Any) -> str:
-        target = callback if hasattr(callback, "__qualname__") else type(callback).__call__
+    def _bound(self, value: Any) -> Any:
+        """Keep the type even when two values have the same JSON spelling."""
+        kind = type(value)
+        name = f"{kind.__module__}.{kind.__qualname__}"
+        if isinstance(value, datetime):
+            zone = value.tzinfo
+            if isinstance(zone, ZoneInfo):
+                setting: Any = ["zone", zone.key]
+            elif isinstance(zone, timezone):
+                setting = ["fixed", zone.tzname(None)]
+            else:
+                setting = self._bound(zone)
+            return [name, datetime.isoformat(value), value.fold, setting]
+        if kind is int:
+            return [name, hex(value)]
+        if kind in PLAIN_TYPES or kind in (float, Decimal, date, timedelta):
+            return [name, self.words(value)]
+        if isinstance(value, Enum):
+            return [name, value.name]
+        if kind is tuple:
+            return [name, [self._bound(item) for item in value]]
+        if kind is frozenset:
+            return [name, sorted(map(self._bound, value), key=canonical_json)]
+        if inspect.isfunction(value) or inspect.ismethod(value) or isinstance(value, partial):
+            return self.words(value)
+        if inspect.isclass(value):
+            kind = value
+            name = f"{kind.__module__}.{kind.__qualname__}"
+        source = getattr(inspect.getmodule(kind), "__file__", None)
+        if source and source.endswith(".py"):
+            self.classes[kind.__module__.replace(".", "/") + ".py"] = Path(source)
+        return ["object", name]
+
+    def _callback(self, callback: Any) -> Any:
+        target: Any
+        # A client may proxy arbitrary attributes, including Python's method metadata.
+        if isinstance(callback, (FunctionType, MethodType, BuiltinFunctionType, type)):
+            target = callback
+        else:
+            target = type(callback).__call__
         module = inspect.getmodule(target)
         source = getattr(module, "__file__", None)
         module_name = getattr(target, "__module__", None)
@@ -174,10 +230,13 @@ class _Sources:
         code = getattr(target, "__code__", None)
         if (
             not source or not Path(source).is_file() or Path(source).suffix != ".py"
-            or (code is not None and not Path(code.co_filename).is_file())
+            or code is None or not Path(code.co_filename).is_file()
         ):
             if self.environment == "sandbox":
-                return f"{name}@{_PROCESS}"
+                owner = getattr(callback, "__self__", None)
+                builtin = inspect.isbuiltin(callback) and inspect.ismodule(owner)
+                token = _PROCESS if builtin else self.local
+                return f"{name}@{token}"
             raise ConfigurationError(
                 f"callback {name}: its code cannot be read, so no approval can be bound to it: "
                 "define it in a Python source file"
@@ -191,7 +250,35 @@ class _Sources:
         if prefix in self.roots and self.roots[prefix] != folder:
             prefix = target.__module__.replace(".", "/")
         self.roots[prefix] = folder
-        return name
+        # Only lambdas sharing a line need the optional debug columns.
+        line, column = code.co_firstlineno, None
+        if code.co_name == "<lambda>" and line in _shared_lambdas(Path(code.co_filename)):
+            column = next((pos[2] for pos in code.co_positions() if pos[2]), None)
+            if column is None:
+                raise ConfigurationError("callback: no source column: use a named function")
+        definition = (line, column)
+        closure = []
+        for cell in target.__closure__ or ():
+            try:
+                value = cell.cell_contents
+            except ValueError:
+                if self.environment != "sandbox":
+                    raise ConfigurationError(
+                        "callback: unset binding: bind the value before building"
+                    ) from None
+                value = cell
+            closure.append(self._bound(value))
+        owner = None if inspect.isfunction(callback) else callback
+        if inspect.ismethod(callback) or inspect.isbuiltin(callback):
+            owner = callback.__self__
+        return {
+            "callback": name,
+            "receiver": self._bound(owner),
+            "definition": definition,
+            "closure": closure,
+            "defaults": self._bound(target.__defaults__),
+            "keywords": self._bound(tuple((target.__kwdefaults__ or {}).items())),
+        }
 
     def files(self, installed: dict[Path, set[str]] | None = None) -> dict[str, str]:
         if installed is None:
@@ -209,6 +296,7 @@ class _Sources:
                         path = Path(here) / name
                         key = (Path(prefix) / path.relative_to(root)).as_posix()
                         scan.pending[key] = path
+        scan.pending.update(self.classes)
         files = scan.files()
         for index, prompt in enumerate(self.prompts):
             if not prompt.is_file():
@@ -221,6 +309,19 @@ class _Sources:
                 _unreadable(exc)
             files[f"prompt-{index}/{prompt.name}"] = _file_digest(source)
         return files
+
+
+def _shared_lambdas(path: Path) -> frozenset[int]:
+    try:
+        return _ambiguous_lines(path.read_bytes())
+    except (OSError, SyntaxError, ValueError, RecursionError) as exc:
+        raise ConfigurationError("callback: cannot read lambdas: use a named function") from exc
+
+
+@lru_cache(maxsize=128)
+def _ambiguous_lines(source: bytes) -> frozenset[int]:
+    counts = Counter(n.lineno for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Lambda))
+    return frozenset(line for line, count in counts.items() if count > 1)
 
 
 def _file_digest(source: bytes) -> str:

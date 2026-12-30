@@ -13,7 +13,16 @@ from causeway.policy.pack import load_pack
 from causeway.profiles import load_profile
 from causeway.sdk.app import AppSpec, Sample, UseCase
 
-from .capabilities import CREDIT, DISPUTE, MESSAGE, PAYEE, RESEARCH, WIRE, capabilities
+from .capabilities import (
+    CREDIT,
+    DISPUTE,
+    MESSAGE,
+    PAYEE,
+    READ_DISPUTE,
+    RESEARCH,
+    WIRE,
+    capabilities,
+)
 from .facts import Bank, BankRecords, Payee, sample_bank
 from .workflow import DISPUTE_JOURNEY
 
@@ -40,8 +49,9 @@ def person(
 
 def build(bank: Bank | None = None) -> AppSpec:
     """Declare the app. Pass a ``bank`` to look inside it afterwards."""
-    records = bank or sample_bank()
+    records = sample_bank() if bank is None else bank
     if bank is None:
+        records.open_dispute("cust-100", "txn-1002", "unauthorised", "sample-credit")
         # The wire sample pays a different payee, already checked by phone.
         records.payees["pye-yard"] = Payee(
             "pye-yard", "cust-100", records.payee_requests["cust-100", "pye-yard"],
@@ -79,6 +89,10 @@ def build(bank: Bank | None = None) -> AppSpec:
                 dora,
                 "dispute_resolution",
                 "cust-100",
+            ),
+            Sample(
+                READ_DISPUTE, {"customer_id": "cust-100", "transaction_id": "txn-1002"},
+                dora, "dispute_resolution", "cust-100",
             ),
             Sample(
                 CREDIT,
@@ -126,9 +140,9 @@ def build(bank: Bank | None = None) -> AppSpec:
             ),
             Sample(
                 RESEARCH,
-                {"issuer_id": "iss-birch", "fields": ["rating", "summary"]},
-                milo,
-                "investment_research",
+                {"issuer_id": "iss-alder", "fields": ["rating", "summary", "deal_note"]},
+                person("ines", ["deal-analyst"], at=now),
+                "deal_execution",
             ),
         ),
     )

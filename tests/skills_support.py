@@ -11,8 +11,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import causeway
+
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ROOT / "skills"
+# A proof starts the script in another interpreter. Keep its private source tree.
+SOURCE = Path(causeway.__file__).resolve().parents[1]
+SKILLS = Path(os.environ.get("CAUSEWAY_PROOF_SKILLS", ROOT / "skills"))
 KEY: dict[str, dict[str, Any]] = json.loads((SKILLS / "evals" / "answer_key.json").read_text())
 APP = ("--app", "claims_desk.app:build")
 
@@ -45,7 +49,7 @@ def check(skill: str, script: str, folder: Path, *arguments: str) -> Answer:
     ran = subprocess.run(
         [sys.executable, str(SKILLS / skill / "scripts" / script), *arguments],
         cwd=folder,
-        env={**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1"},
+        env={**os.environ, "PYTHONPATH": str(SOURCE), "PYTHONDONTWRITEBYTECODE": "1"},
         capture_output=True,
         text=True,
         check=False,
@@ -57,7 +61,7 @@ def build(skill: str, case: str, out: Path) -> Path:
     """Materialise one eval case, as the runner does."""
     subprocess.run(
         [sys.executable, str(SKILLS / "evals" / "build_case.py"), str(out), skill, case],
-        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        env={**os.environ, "PYTHONPATH": str(SOURCE)},
         capture_output=True,
         check=True,
     )

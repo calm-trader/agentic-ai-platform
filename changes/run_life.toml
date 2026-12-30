@@ -1,0 +1,65 @@
+never = "A second worker must never resume a held run or start work after its end."
+harm = "A repeated step could act for a case after the requester closed it."
+strength = 3
+why_not_stronger = "An end or a competing save can land just before admission."
+attacked = "not yet"
+settings = "does not apply: no new settings or case declarations"
+
+[honest]
+"resume after a vote" = "tests/test_properties_run.py::TestRuns::test_vote"
+"an independent case run" = "tests/test_properties_run.py::TestRuns::test_crashes"
+
+[ways_in]
+act = "tests/test_guard_run.py::test_an_ended_run_starts_nothing_new"
+workflow = "tests/test_properties_run.py::TestRuns::test_vote"
+adapters = "tests/test_properties_run.py::TestRuns::test_step"
+other_run = "tests/test_properties_run.py::TestRuns::test_crashes"
+undo = "does not apply: undo is admitted as an ordinary action"
+person = "tests/test_properties_run.py::TestRuns::test_close"
+
+[later]
+repeated = "tests/test_properties_run.py::TestRuns::test_close"
+restarted = "tests/test_properties_run.py::TestRuns::test_crashes"
+stopped_half_way = "tests/test_properties_run.py::TestRuns::test_crashes"
+waits_for_a_person = "tests/test_properties_run.py::TestRuns::test_vote"
+two_releases = "does not apply: no change to version checks"
+disposed = "tests/test_properties_run.py::TestRuns::test_disposal"
+
+[silence]
+missing = "tests/test_properties_run.py::TestRuns::test_disposal"
+unknown = "tests/test_properties_run.py::TestRuns::test_open"
+part = "tests/test_properties_run.py::TestRuns::test_crashes"
+
+[same]
+"which change can follow" = "causeway.life.run:apply"
+"what the checkpoint means" = "causeway.life.run:derive"
+
+[outside]
+real_form = "tests/test_properties_run.py::TestRuns::test_vote"
+odd_text = "does not apply: no new text input"
+fewer_rights = "tests/test_properties_run.py::TestRuns::test_step"
+large = "does not apply: one checkpoint under the store lock"
+unsigned = "tests/test_properties_run.py::TestRuns::test_digest"
+who_pays = "tests/test_properties_run.py::TestRuns::test_crashes"
+
+[[guard]]
+file = "src/causeway/life/run.py"
+line = 'if phase in _FINAL:'
+without = 'if False:'
+red = ["tests/test_properties_run.py::TestRuns::test_close"]
+green = ["tests/test_properties_run.py::TestRuns::test_vote"]
+
+[[guard]]
+file = "src/causeway/life/run.py"
+line = "if held is not None and capability not in held:"
+without = "if False:"
+red = ["tests/test_properties_run.py::TestRuns::test_step"]
+green = ["tests/test_properties_run.py::TestRuns::test_vote"]
+
+# The first refusal closes the budget. Repeated refusal cannot add checkpoints.
+[[guard]]
+file = "src/causeway/runtime/budgets.py"
+line = 'if count == "tool_calls" and draft.tool_calls > draft.budget.max_tool_calls:'
+without = 'if False:'
+red = ["tests/test_adapters_tools.py::test_a_used_up_budget_is_a_limit"]
+green = ["tests/test_join_account.py::test_honest"]

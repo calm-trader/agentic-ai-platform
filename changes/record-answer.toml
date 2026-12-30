@@ -1,0 +1,153 @@
+never = "A retry cannot lose its known outcome or disclose another conversation's output."
+harm = "A clerk may pay twice, miss a payment or show a customer another app's details."
+strength = 3
+why_not_stronger = "The caller, current rights and stored status meet only when someone asks."
+attacked = "not yet"
+
+[honest]
+"the original run with calls left" = "tests/test_record_answer.py::test_live"
+"other conversation with the same key" = "tests/test_record_answer.py::test_more"
+"same app's open outcome" = "tests/test_record_answer.py::test_here"
+
+[ways_in]
+act = "tests/test_record_answer.py::test_spent"
+workflow = "tests/test_record_answer.py::test_peer"
+adapters = "tests/test_record_answer.py::test_outage"
+other_run = "tests/test_record_answer.py::test_token"
+undo = "tests/test_repeats.py::test_renamed_loan_and_return"
+person = "tests/test_record_answer.py::test_packet"
+
+[later]
+repeated = "tests/test_record_answer.py::test_output"
+restarted = "tests/test_keys.py::test_restart"
+stopped_half_way = "tests/test_keys.py::test_killed"
+waits_for_a_person = "tests/test_record_answer.py::test_wait"
+two_releases = "tests/test_record_answer.py::test_switch"
+disposed = "tests/test_record_answer.py::test_disposed"
+
+[silence]
+missing = "tests/test_guard_round2.py::test_timeout"
+unknown = "tests/test_keys.py::test_uncertain"
+part = "tests/test_record_answer.py::test_here"
+
+[same]
+"what can this caller hear" = "causeway.life.action:record_answer"
+"which record" = "causeway.gateway.transaction_guard:known"
+"which terms" = "causeway.gateway.transaction_guard:_beyond"
+
+[settings]
+left_out = "does not apply: uses existing scope, action and request"
+cannot_work = "tests/test_core_start.py::test_wrong_owner"
+
+[outside]
+real_form = "tests/test_record_answer.py::test_token"
+odd_text = "tests/test_keys.py::test_changed"
+fewer_rights = "tests/test_keys.py::test_waiting"
+large = "tests/test_guard_round2.py::test_frame"
+unsigned = "tests/test_wait.py::test_kept"
+who_pays = "tests/test_record_answer.py::test_foreign_id"
+
+[[guard]]
+file = "src/causeway/adapters/tools.py"
+line = "if request is not None and request[1]:"
+without = "if False:"
+red = ["tests/test_record_answer.py::test_outage", "tests/test_record_answer.py::test_switch"]
+green = ["tests/test_guard_round2.py::test_timeout"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if who.roles != original.roles:"
+without = "if who.entitlements != original.entitlements: return PolicyDenied(\"changed\")\n        if who.roles != original.roles:"
+red = ["tests/test_record_answer.py::test_more"]
+green = ["tests/test_record_answer.py::test_live"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if not self._written_match(prior, body.purpose, written):"
+without = "if True:"
+red = ["tests/test_record_answer.py::test_token", "tests/test_record_answer.py::test_disposed"]
+green = ["tests/test_record_answer.py::test_live"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "if prior is None:"
+without = "if prior is None or prior.delegation.body.owner != body.owner:"
+red = ["tests/test_record_answer.py::test_spent"]
+green = ["tests/test_record_answer.py::test_live"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "raise self.platform.guard._sign_in_for(self.run_id, self.principal, action_id)"
+without = "from ..gateway.transaction_guard import _sign_in\n            raise _sign_in(action_id)"
+red = ["tests/test_record_answer.py::test_peer"]
+green = ["tests/test_record_answer.py::test_wait"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if not room or self._has_ended(run_id):"
+without = "if False:"
+red = ["tests/test_record_answer.py::test_output"]
+green = ["tests/test_record_answer.py::test_live"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if audience is not None and record.delegation.body.audience != audience:"
+without = "if False:"
+red = ["tests/test_record_answer.py::test_packet"]
+green = ["tests/test_record_answer.py::test_here"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "run id: original details differ:"
+without = "run id: another person or subject:"
+red = ["tests/test_core_start.py::test_wrong_owner"]
+green = ["tests/test_core_start.py::test_same_owner"]
+
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "if record_answer(row, audience)"
+without = "if True"
+red = ["tests/test_record_answer.py::test_no"]
+green = ["tests/test_repeats.py::test_renamed_noes"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if resolve and vault and prior.intent.purpose == purpose:"
+without = "if False:"
+red = ["tests/test_record_answer.py::test_new_token"]
+green = ["tests/test_record_answer.py::test_outage"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "receipt, output={}, external_ref=None,"
+without = "receipt, output={},"
+red = ["tests/test_record_answer.py::test_ref"]
+green = ["tests/test_record_answer.py::test_live"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "if key and self.platform.guard._has_ended(self.run_id):"
+without = "if False:"
+red = ["tests/test_record_answer.py::test_ended"]
+green = ["tests/test_record_answer.py::test_live"]
+
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "if record_answer(change, audience):"
+without = "if True:"
+red = ["tests/test_record_answer.py::test_address"]
+green = ["tests/test_record_answer.py::test_here"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "exc.action_id = prior.intent.action_id"
+without = "pass"
+red = ["tests/test_record_answer.py::test_empty"]
+green = ["tests/test_record_answer.py::test_spent"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "exc.action_id = action_id"
+without = "pass"
+red = ["tests/test_record_answer.py::test_empty"]
+green = ["tests/test_record_answer.py::test_live"]

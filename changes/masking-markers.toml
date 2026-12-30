@@ -1,0 +1,35 @@
+never = "A short fragment of a generated id, digest or token must not count as a leaked test value."
+harm = "A false alarm wastes a review and makes real leaks harder to trust."
+strength = 4
+why_not_stronger = "The tests must inspect the whole output after the guard has made it."
+attacked = "not yet"
+
+ways_in = "does not apply: only test inputs change, with the same action and judge calls."
+later = "does not apply: the fixtures have no persistent state to migrate."
+silence = "does not apply: the tests still require the guard objects and the judge answer."
+same = "does not apply: no record lookup or comparison of identities changes."
+settings = "does not apply: the count bound is local to a test capability."
+outside = "does not apply: no external service supplies these synthetic values."
+
+[honest]
+"An unrelated number stays readable beside a hidden count" = "tests/test_masking_attacks.py::test_a_short_value_does_not_hide_what_only_looks_like_it"
+"A judge can still receive ordinary text" = "tests/test_model_gateway.py::test_an_unvalidated_model_may_still_help_with_a_read"
+
+# Print only the count. Printing the name as well would let the other assertion catch it.
+[[guard]]
+file = "src/causeway/contracts/action.py"
+line = "    arguments: Mapping[str, Any] = field(repr=False)"
+without = """    arguments: Mapping[str, Any] = field(repr=False)
+
+    def __repr__(self) -> str:
+        return repr(self.arguments.get("count"))
+"""
+red = ["tests/test_masking_attacks.py::test_no_object_of_the_guard_prints_a_value"]
+green = ["tests/test_masking_attacks.py::test_a_short_value_does_not_hide_what_only_looks_like_it"]
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = "result = self._judge.ask(outbound.data, safe)"
+without = "result = self._judge.ask(state, safe)"
+red = ["tests/test_model_gateway.py::test_an_argument_may_share_a_name_with_part_of_a_question"]
+green = ["tests/test_model_gateway.py::test_an_unvalidated_model_may_still_help_with_a_read"]

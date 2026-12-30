@@ -282,7 +282,13 @@ def test_every_matching_rule_adds_its_demands() -> None:
         obligations=frozenset({Obligation.EMIT_ENHANCED_EVIDENCE}),
     )
     second = allow(id="two", permitted_fields=frozenset({"b", "c"}))
-    decision = Case().decide(engine(guardrail(), domain(first, second)))
+    cap = capability(outputs=tuple(OutputSpec(name, OPEN) for name in "abc"))
+    case = Case(capability=cap)
+    decision = case.decide(engine(guardrail(), domain(first, second)),
+                           case.but(intent={"requested_fields": frozenset({"b"})}).fact(
+                               "record.exists"
+                           ))
+    assert decision.effect is Effect.ALLOW
     assert decision.permitted_fields == frozenset({"b"})
     assert Obligation.EMIT_ENHANCED_EVIDENCE in decision.obligations
     assert decision.matched_rules == ("one", "two")
@@ -290,8 +296,11 @@ def test_every_matching_rule_adds_its_demands() -> None:
 
 def test_a_rule_can_leave_no_field_visible() -> None:
     packs = guardrail(require(permitted_fields=frozenset())), domain(allow())
-    assert Case().decide(engine(*packs)).permitted_fields == frozenset()
-    assert Case().decide(engine()).permitted_fields is None
+    case = Case(capability=capability(outputs=(OutputSpec("plan", OPEN),)))
+    answer = case.decide(engine(*packs), Case().fact("record.exists"))
+    assert answer.effect is Effect.ALLOW
+    assert answer.permitted_fields == frozenset()
+    assert case.decide(engine()).permitted_fields == {"plan"}
 
 
 # -- identity --------------------------------------------------------------------

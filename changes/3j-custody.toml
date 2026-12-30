@@ -1,0 +1,116 @@
+never = "Never lose a hold, shorten a promise, hide remaining text or disclose custody without authority."
+harm = "People lose evidence or have their records exposed."
+strength = 3
+why_not_stronger = "Holds, new detail and interrupted cleaning can all arrive after startup."
+attacked = "not yet"
+
+[honest]
+"one authorised question" = "tests/test_3j_custody.py::test_reader"
+
+[ways_in]
+act = "tests/test_3j_custody.py::test_classes"
+workflow = "tests/test_properties_custody.py::TestHistories::test_custody"
+adapters = "does not apply: tools have no custody operation"
+other_run = "tests/test_3j_custody.py::test_forms"
+undo = "does not apply: reversal is another stored action"
+person = "tests/test_3j_custody.py::test_authority"
+
+[later]
+repeated = "tests/test_3j_custody.py::test_late"
+restarted = "tests/test_properties_custody.py::TestHistories::test_restore"
+stopped_half_way = "tests/test_3j_custody.py::test_cleaning"
+waits_for_a_person = "tests/test_properties_custody.py::TestHistories::test_custody"
+two_releases = "tests/test_properties_custody.py::TestHistories::test_custody"
+disposed = "tests/test_3j_custody.py::test_late"
+
+[silence]
+missing = "tests/test_3i_custody.py::test_promises"
+unknown = "tests/test_3j_custody.py::test_index"
+part = "tests/test_3j_custody.py::test_cleaning"
+
+[same]
+"which spellings belong under one hold" = "causeway.contracts.identity:party_key"
+"when may this record go" = "causeway.life.custody:deadline"
+"what remains" = "causeway.life.custody:standing"
+
+[settings]
+left_out = "tests/test_3j_custody.py::test_authority"
+cannot_work = "tests/test_3j_custody.py::test_authority"
+
+[outside]
+real_form = "tests/test_3j_custody.py::test_party"
+odd_text = "tests/test_3j_custody.py::test_notes"
+fewer_rights = "tests/test_3j_custody.py::test_authority"
+large = "tests/test_3j_custody.py::test_cost"
+unsigned = "tests/test_3j_custody.py::test_index"
+who_pays = "tests/test_3j_custody.py::test_cost"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'and key not in erased_actions'
+without = 'and True'
+red = ['tests/test_3j_custody.py::test_late']
+green = ['tests/test_3i_custody.py::test_access']
+
+[[guard]]
+file = "src/causeway/life/custody.py"
+line = 'return max(ends)'
+without = 'return min(ends)'
+red = ['tests/test_3j_custody.py::test_classes']
+green = ['tests/test_3i_custody.py::test_access']
+
+[[guard]]
+file = "src/causeway/evidence/events.py"
+line = 'party_key(subject)'
+without = 'subject'
+red = ['tests/test_3j_custody.py::test_forms', 'tests/test_3j_custody.py::test_notes']
+green = ['tests/test_3i_custody.py::test_access']
+
+[[guard]]
+file = "src/causeway/evidence/events.py"
+line = 'for value in named_ids(intent, change=True)}'
+without = 'for value in (intent.subject,)}'
+red = ['tests/test_3j_custody.py::test_party']
+green = ['tests/test_3i_custody.py::test_access']
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'self._check_custody(db)  # One indexed read for a question.'
+without = '_Reader(db)._verified()'
+red = ['tests/test_3j_custody.py::test_cost']
+green = ['tests/test_3i_custody.py::test_access']
+
+[[guard]]
+file = "src/causeway/stores/_custody.py"
+line = 'if pending(db) or _stamp(secret, total) != (expected or _stamp(secret, (0, "0"))):'
+without = 'if False:'
+red = ['tests/test_3j_custody.py::test_index']
+green = ['tests/test_3i_custody.py::test_access']
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'cleaning=piece in pending'
+without = 'cleaning=bool(pending)'
+red = ['tests/test_3j_custody.py::test_cleaning']
+green = ['tests/test_3i_custody.py::test_access']
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'allowed = role in reader.roles'
+without = 'allowed = True'
+red = ['tests/test_3j_custody.py::test_authority']
+green = ['tests/test_3i_custody.py::test_access']
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = '"returned": len(answers)'
+without = '"returned": 0'
+red = ['tests/test_3j_custody.py::test_reader']
+green = ['tests/test_3i_custody.py::test_access']
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = 'person, clock(), person.tenant, None, FALLBACK_REQUIREMENT'
+without = 'person, clock(), person.tenant, None, replace(FALLBACK_REQUIREMENT, authority=person.roles)'
+red = ["tests/test_core_start.py::test_withdrawal_needs_an_operator"]
+green = ["tests/test_core_start.py::test_withdrawn_read"]

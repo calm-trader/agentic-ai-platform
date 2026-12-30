@@ -1,0 +1,216 @@
+never = "A repeat, recovery, concurrent worker or direct store write must never rewrite what happened."
+harm = "A reader could quote words never sent, act on stale data or misstate which data left."
+strength = 3
+why_not_stronger = "Only the write lock can decide which observations have already been recorded."
+attacked = "not yet"
+# test_ended: open work ends in cancellation, recovery cannot turn that into completion.
+# test_guard_last_moment: Boolean lookup confirms delivery but cannot attest to the field list.
+
+[honest]
+"same words, new version" = "tests/test_speech.py::test_confirmation_across_builds"
+"all action transitions" = "tests/test_guard_transitions.py::test_every_legal_move_has_a_story"
+"one pending verification" = "tests/test_receipt_progress.py::test_pending_yes"
+
+[ways_in]
+act = "tests/test_core2_history.py::test_close_interrupted"
+workflow = "tests/test_recovery_calls.py::test_workflow"
+adapters = "tests/test_delivery.py::test_display"
+other_run = "tests/test_core2_history.py::test_original_words"
+undo = "tests/test_guard_last_moment.py::test_an_undo_declared_later_restores_the_old_address"
+person = "tests/test_core2_history.py::test_start"
+
+[later]
+repeated = "tests/test_core2_history.py::test_original_words"
+restarted = "tests/test_receipt_progress.py::test_pending_yes"
+stopped_half_way = "tests/test_core2_history.py::test_close_interrupted"
+waits_for_a_person = "tests/test_core2_history.py::test_start"
+two_releases = "tests/test_core2_history.py::test_removed_lookup"
+disposed = "tests/test_recovery_calls.py::test_disposed"
+
+[silence]
+missing = "tests/test_core2_history.py::test_late_output"
+unknown = "tests/test_guard_last_moment.py::test_no_disclosure_detail"
+part = "tests/test_core2_history.py::test_close_interrupted"
+
+[same]
+"what ran" = "causeway.contracts.store:ActionRecord.make_receipt"
+
+[settings]
+left_out = "tests/test_core2_history.py::test_removed_lookup"
+cannot_work = "tests/test_core2_history.py::test_close_interrupted"
+
+[outside]
+real_form = "tests/test_delivery.py::test_lookup"
+odd_text = "tests/test_receipt_progress.py::test_pending_yes"
+fewer_rights = "tests/test_guard_last_moment.py::test_an_answer_settled_later_is_masked_too"
+large = "tests/test_delivery.py::test_long_id"
+unsigned = "tests/test_core2_history.py::test_other_receipt"
+who_pays = "tests/test_core2_history.py::test_concurrent_reports"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "started_at=now, permitted=record.released,"
+without = "started_at=now, permitted=frozenset(),"
+red = ["tests/test_guard_results.py::test_reconcile_respects_the_grant_and_masks_output"]
+green = ["tests/test_guard_results.py::test_a_grant_without_scope_is_refused"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if event.run_id != run_id:'
+without = 'if False:'
+red = ["tests/test_core2.py::test_swap_event"]
+green = ["tests/test_core_start.py::test_one_step_wins"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "output = vault.protect_tree({\"text\": text}, labels)"
+without = "output = vault.protect_tree({\"text\": attempt.statement}, labels)"
+red = ["tests/test_core2_history.py::test_original_words"]
+green = ["tests/test_speech.py::test_confirmation_across_builds"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "executed_at=self.started_at, verified=verified,"
+without = "executed_at=self.updated_at, verified=verified,"
+red = ["tests/test_core2_history.py::test_start"]
+green = ["tests/test_core2_history.py::test_batch"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "gone = frozenset(disclosed)"
+without = "gone = None"
+red = ["tests/test_core2_history.py::test_close_interrupted"]
+green = ["tests/test_core2_history.py::test_late_output"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "type(revision) is not int or revision != record.revision"
+without = "False"
+red = ["tests/test_outcome.py::test_stale_close"]
+green = ["tests/test_core2_history.py::test_late_output"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if self._resolver(record, name, method) is None:"
+without = "if False:"
+red = ["tests/test_core2_history.py::test_removed_lookup"]
+green = ["tests/test_core2_history.py::test_start"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if terms != record.make_receipt(receipt.result_class, receipt.verified):"
+without = "if False:"
+red = ["tests/test_core2_history.py::test_misbound"]
+green = ["tests/test_core2_history.py::test_batch"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "events = tuple(events)\n        life.propose(record, events)"
+without = "life.propose(record, events)"
+red = ["tests/test_core2_history.py::test_batch"]
+green = ["tests/test_core2_history.py::test_close_interrupted"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if choice == \"conflict\":"
+without = "if False:"
+red = ["tests/test_core2_history.py::test_conflicting_delivery"]
+green = ["tests/test_core2_history.py::test_late_output"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "or any(prior[k] != self._output_tag(k, result.output[k])"
+without = "or any(False"
+red = ["tests/test_core2_history.py::test_late_conflicting_lookup", "tests/test_core2_history.py::test_serial_output"]
+green = ["tests/test_delivery.py::test_overlap"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "record.receipt, build=\"\", output={},"
+without = "record.receipt, output={},"
+red = ["tests/test_store_disposal.py::test_former_keys_survive_disposal"]
+green = ["tests/test_store_disposal.py::test_same_words_do_not_share_a_key_between_subjects"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "elif not lookup and not attempt.cap.risk_tier.has_side_effect:"
+without = "elif not lookup:"
+red = ["tests/test_core2_history.py::test_ack_is_not_a_field_report"]
+green = ["tests/test_guard_results.py::test_one_tenant_needs_only_the_subject"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "            payload[\"verified\"] = receipt.verified"
+without = "            pass"
+red = ["tests/test_guard_transitions.py::test_the_guard_makes_this_move[memory-unknown-to-succeeded]"]
+green = ["tests/test_core2_history.py::test_close_interrupted"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "return replace(receipt, output=guard._answer(settled, receipt))"
+without = "return receipt"
+red = ["tests/test_core2_history.py::test_recovered_quote"]
+green = ["tests/test_core2_history.py::test_late_output"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "released=None, rendering=conditions.rendering,"
+without = "released=record.permitted or record.released, rendering=conditions.rendering,"
+red = ["tests/test_core2_history.py::test_close_interrupted"]
+green = ["tests/test_core2_history.py::test_late_output"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if stub := runs.erase(codec.loads(state[0], dict)):"
+without = "if (stub := runs.erase(codec.loads(state[0], dict))) and False:"
+red = ["tests/test_core2.py::test_disposal_key"]
+green = ["tests/test_core2.py::test_cancel_pending"]
+
+[[guard]]
+file = "src/causeway/life/run.py"
+line = '{"pending": None, "allowed": None, "error": "cancelled"}'
+without = '{"allowed": None, "error": "cancelled"}'
+red = ["tests/test_core2.py::test_cancel_pending"]
+green = ["tests/test_guard_run.py::test_operator_end_without_a_checkpoint"]
+
+[[guard]]
+file = "src/causeway/life/run.py"
+line = '"status" in facts or (event and "status" in event.payload)'
+without = "False"
+red = ["tests/test_core2.py::test_wrong_event"]
+green = ["tests/test_core_start.py::test_one_step_wins"]
+
+[[guard]]
+file = "src/causeway/life/run.py"
+line = "if \"status\" in facts or (event and \"status\" in event.payload):"
+without = "if False:"
+red = ["tests/test_core2.py::test_stale_workflow_save"]
+green = ["tests/test_core2.py::test_plain_revision"]
+
+[[guard]]
+file = "src/causeway/life/run.py"
+line = 'if "status" in facts or (event and "status" in event.payload):'
+without = "if False:"
+red = ["tests/test_core2.py::test_lost_checkpoint_event"]
+green = ["tests/test_core_start.py::test_one_step_wins"]
+
+[[guard]]
+file = "src/causeway/life/run.py"
+line = 'blank = {"run_id": run_id,'
+without = 'blank = {"run_id": "",'
+red = ["tests/test_review_people.py::test_a_run_stays_ended_after_its_records_are_disposed_of"]
+green = ["tests/test_guard_run.py::test_operator_end_without_a_checkpoint"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if not self._managed(state):'
+without = 'if False:'
+red = ["tests/test_core2.py::test_checkpoint_shape"]
+green = ["tests/test_core2.py::test_plain_revision"]
+
+[[guard]]
+file = "src/causeway/life/run.py"
+line = 'if raw.get("pending") is not None:'
+without = 'if False:'
+red = ["tests/test_core2.py::test_terminal_seed"]
+green = ["tests/test_core2.py::test_cancel_pending"]

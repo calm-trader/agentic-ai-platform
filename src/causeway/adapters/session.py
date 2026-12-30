@@ -13,26 +13,36 @@ from __future__ import annotations
 
 import os
 import stat
-from contextlib import AbstractContextManager
+from collections.abc import Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import KW_ONLY, dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TypeVar
 
-from ..canonical import canonical_json
-from ..contracts.action import ActionIntent
+from .. import strict
+from ..canonical import canonical_json, utc
 from ..contracts.delegation import Constraints
 from ..contracts.identity import AuthStrength, Principal, PrincipalKind, WorkloadIdentity
-from ..contracts.store import ActionStatus
-from ..errors import ConfigurationError, PolicyDenied
-from ..policy import strict
+from ..errors import (
+    ConfigurationError,
+    KeyConflict,
+    PolicyDenied,
+    PublicCode,
+    StoreUnavailable,
+)
+from ..ids import new_run_id
+from ..life import action as life
+from ..life import run as runs
+from ..life.signin import sign_in_time
 from ..required import UNSET
-from ..runtime.budgets import RunBudget
+from ..runtime.budgets import RunBudget, observe_session
 from ..sdk.app import NOBODY, Nobody, _require_scope
-from .tools import ToolResult, resume
+from .tools import ToolResult, _refused, _safely
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..authority.signer import Signer
+    from ..registry.capability import Capability
     from ..sdk.platform import Platform
     from ..sdk.run import AgentRun
 
@@ -69,25 +79,28 @@ class Session:
 
     def __post_init__(self) -> None:
         _require_scope("session", self.capabilities, self.subject)
-        for name in ("resources", "destinations"):
+        if self.id is not None:
+            strict.text(self.id, "session.id")
+        strict.name(self.purpose, "session.purpose")
+        strict.integer(1)(self.max_tool_calls, "session.max_tool_calls")
+        strict.duration(self.lifetime, "session.lifetime")
+        for name in ("capabilities", "resources", "destinations"):
             bound = getattr(self, name)
-            if bound is not None and not isinstance(bound, frozenset):
-                raise ConfigurationError(
-                    f"session: {name} needs a set of ids: write {name}=frozenset({{...}})"
-                )
+            if bound is not None:
+                ids = strict.members(bound, f"session.{name}", strict.text, kind=frozenset,
+                                     empty=name != "capabilities")
+                object.__setattr__(self, name, ids)
 
-    def run_id(self, signer: Signer) -> str | None:
-        """The run this session continues at every start, or ``None`` without an id.
+    @property
+    def _bounds(self) -> Constraints:
+        return Constraints(resources=self.resources, destinations=self.destinations)
 
-        Idempotency keys belong to the run, so a client that repeats a call after a crash
-        gets the first answer. The run also follows from who, for what and about whom: a
-        file that reuses an id for somebody else is another run, and reads nothing of this
-        one.
-        """
+    def run_id(self, signer: Signer, *, audience: str) -> str | None:
+        """The conversation, including its budget and local call numbers."""
         if self.id is None:
             return None
         subject = None if self.subject is NOBODY else self.subject
-        who = [self.principal.tenant, self.principal.id, self.purpose, subject]
+        who = [audience, self.principal.tenant, self.principal.id, self.purpose, subject]
         return f"run_{signer.tag('idempotency', canonical_json(['session', self.id, *who]))}"
 
 
@@ -117,13 +130,23 @@ def load_session(path: str | Path) -> Session:
                 lambda value, at: NOBODY if value is None else strict.text(value, at),
                 '"subject": "CUS-1001", or "subject": null for nobody',
             ),
-            resources=obj.get("resources", strict.set_of(strict.name), None),
-            destinations=obj.get("destinations", strict.set_of(strict.name), None),
+            resources=obj.get("resources", _bound, None),
+            destinations=obj.get("destinations", _bound, None),
             max_tool_calls=obj.get("max_tool_calls", strict.integer(1), RunBudget().max_tool_calls),
-            lifetime=timedelta(
-                minutes=obj.get("session_minutes", strict.integer(1), DEFAULT_MINUTES)
+            lifetime=strict.read(
+                lambda value, _: timedelta(minutes=value),
+                obj.get("session_minutes", strict.integer(1), DEFAULT_MINUTES),
+                "session.session_minutes",
             ),
         )
+
+
+def _bound(raw: object, path: str) -> frozenset[str]:
+    ids = strict.set_of(strict.text, allow_empty=True)(raw, path)
+    if not ids:
+        strict.fail(path, "empty list: list permitted IDs or remove the capability if none "
+                    "are permitted. Omit this key only to add no restriction")
+    return ids
 
 
 T = TypeVar("T")
@@ -166,14 +189,14 @@ def _principal(raw: Any, path: str) -> Principal:
     names = strict.set_of(strict.name, allow_empty=True)
     with strict.StrictObject(raw, path) as obj:
         return Principal(
-            id=obj.need("id", strict.text),
+            id=obj.need("id", strict.identifier),
             kind=PrincipalKind.HUMAN,
-            tenant=obj.need("tenant", strict.text),
+            tenant=obj.need("tenant", strict.identifier),
             roles=obj.need("roles", names),
             entitlements=obj.get("entitlements", names, frozenset()),
             auth_strength=obj.need("auth_strength", _strength),
             # Left out, anything that needs a fresh sign-in fails, and so does a durable store.
-            authenticated_at=obj.get("authenticated_at", _moment, None),
+            authenticated_at=obj.get("authenticated_at", strict.moment, None),
         )
 
 
@@ -197,16 +220,6 @@ def _strength(raw: Any, path: str) -> AuthStrength:
         strict.fail(path, f"must be one of {known}")
 
 
-def _moment(raw: Any, path: str) -> datetime:
-    try:
-        moment = datetime.fromisoformat(strict.text(raw, path))
-    except ValueError:
-        strict.fail(path, "must be a time such as 2026-01-31T09:00:00+00:00")
-    if moment.tzinfo is None:
-        strict.fail(path, "needs a time zone")
-    return moment
-
-
 class SessionRun:
     """One run that outlives its envelopes, and ends with the session.
 
@@ -218,7 +231,7 @@ class SessionRun:
     def __init__(self, platform: Platform, session: Session) -> None:
         self._platform = platform
         self._session = session
-        now, signed_in = platform.clock().astimezone(UTC), session.principal.authenticated_at
+        now, signed_in = utc(platform.clock()), session.principal.authenticated_at
         if signed_in is not None and signed_in.tzinfo is None:
             raise ConfigurationError("authenticated_at needs a time zone")
         if signed_in is None and platform.store.durable:
@@ -227,83 +240,98 @@ class SessionRun:
                 'signed in, or every restart would give it more time. Add "authenticated_at" '
                 "to the principal in the session file"
             )
-        if signed_in is not None and signed_in.astimezone(UTC) > now + _CLOCK_SKEW:
+        if signed_in is not None and utc(signed_in) - now > _CLOCK_SKEW:
             raise ConfigurationError("authenticated_at is in the future")
         # In UTC. In local time, an hour on the clock is not an hour when the clocks change.
-        self._ends = (signed_in or now).astimezone(UTC) + session.lifetime
-        run_id = session.run_id(platform.signer)
+        self._ends = strict.read(
+            lambda value, _: utc(value) + session.lifetime, signed_in or now, "session.lifetime"
+        )
+        run_id = session.run_id(platform.signer, audience=platform.audience)
         if run_id is None and platform.store.durable:
             raise ConfigurationError(
                 "the store outlives this server, so the session needs an id that does too. "
                 'Add "id" to the session file, and a new one for each new conversation'
             )
-        self._run = self._begin(run_id)
-        # Or every restart would hand the client a full budget again.
-        self._run.keep_budget()
+        self._id = run_id or new_run_id()
+        self._signed_in = sign_in_time(signed_in)
         self._closed = False
+        self._run: AgentRun | None = None
+        if now >= self._ends:
+            platform._people.check(session.principal)
+        else:
+            try:
+                self._run = self._begin(self._id)
+                self._run.keep_budget()
+            except PolicyDenied as exc:
+                if exc.reason_code != "session_over":
+                    raise
+        self._expire(opening=True)
 
     def close(self) -> None:
         """Finish the shared run, even if its last envelope has lapsed."""
-        self._run.end(reason="The session has ended")
+        self._platform._stop(self.run_id, self._session.principal, "The session has ended",
+                             session=self._session)
         self._closed = True
 
     def _working(self) -> AbstractContextManager[None]:
         """Include protocol work in the call, never the wait for input."""
-        return self._run.budget._working()
+        return self._run.budget._working(charged=True) if self._run else nullcontext()
 
-    @property
-    def _over(self) -> bool:
-        return self._platform.clock().astimezone(UTC) >= self._ends
-
-    def _expire(self) -> None:
-        """End the run with its session, unless a person still has a question of it open.
-        An approval may take longer than a sign-in lasts, and must not be wasted by that."""
-        if self._closed or not self._over:
+    def _expire(self, *, opening: bool = False) -> None:
+        """Register a live sign-in or observe its end. Older pipes can only ask for status."""
+        if self._closed:
             return
-        if not self._platform.guard.actions_of(
-            self.run_id, tenant=self._session.principal.tenant, status=ActionStatus.WAITING
-        ):
-            self.close()
+        store = self._platform._store
+        if opening and self._run is None:
+            observe_session(store, self.run_id, self._signed_in, self._platform.clock(),
+                            opening=True, until=self._ends)
+        raw = store.load_run(self.run_id)
+        if not raw or runs.next_work(raw) == "closed":
+            self._closed = True
+            return
+        if observe_session(store, self.run_id, self._signed_in, self._platform.clock()):
+            return
+        self._run = None
+        if not opening:
+            self._platform._stop(self.run_id, self._session.principal, "The session has ended",
+                                 session=self._session, expiry=self._signed_in)
 
     @property
     def run_id(self) -> str:
         """The id of the run every call belongs to."""
-        return self._run.run_id
+        return self._id
 
     def current(self) -> AgentRun:
         """The run with live authority. Refuses once the session is over."""
         self._expire()
-        if self._closed or self._over:
+        if self._closed or self._run is None:
             raise PolicyDenied(
-                "session: ended: sign in again with a new session id", reason_code="session_over"
+                "session: ended: check the original request", reason_code="session_over"
             )
-        now = self._platform.clock().astimezone(UTC)
-        body = self._run.delegation.body
-        issued, expires = body.issued_at.astimezone(UTC), body.expires_at.astimezone(UTC)
-        if now >= issued + (expires - issued) / 2:
-            fresh = self._begin(self._run.run_id)
-            fresh.budget = self._run.budget
-            self._run = fresh
+        self._run._delegation = self._run._renew()
         return self._run
 
-    def answered(self, capability: str, key: str) -> ActionIntent | None:
-        """The action of this very call, if a person was still asked when the session ended.
-
-        Nothing else goes on by then. Without this the yes would be lost, and somebody would
-        be asked the same again.
-        """
-        if self._closed:
-            return None
-        return self._platform.guard.waiting_under(
-            self.run_id, capability, self._session.principal, f"{self.run_id}:{key}"
-        )
-
-    def finish(self, action_id: str) -> ToolResult:
-        """Resume it. The guard reads votes, rules and facts again, as for every action."""
+    def finish(
+        self, capability: Capability, key: str | None, written: Mapping[str, Any]
+    ) -> ToolResult | None:
+        """Report a recorded outcome after expiry. Never start work here."""
+        guard, session = self._platform.guard, self._session
         try:
-            return resume(self._run, action_id)
-        finally:
-            self._expire()
+            original = guard.known(
+                self.run_id, session.principal, (capability, key, written),
+                None if isinstance(session.subject, Nobody) else session.subject, session.purpose,
+            )
+        except KeyConflict:
+            return life.conflict()
+        except (PolicyDenied, StoreUnavailable):
+            return _refused(PublicCode.OUTCOME_UNKNOWN)
+        if original is None or capability.id not in session.capabilities:
+            if self._closed and self._run:
+                self._run._reject("run_ended", capability.id, code=PublicCode.NOT_PERMITTED)
+            return None
+        action_id = original.intent.action_id
+        return _safely(self._run, lambda: guard._status_only(original),
+                       effect=capability.risk_tier.has_side_effect, action_id=action_id)
 
     def _begin(self, run_id: str | None) -> AgentRun:
         session = self._session
@@ -313,11 +341,9 @@ class SessionRun:
             purpose=session.purpose,
             capabilities=session.capabilities,
             subject=session.subject,
-            constraints=Constraints(
-                resources=session.resources, destinations=session.destinations
-            ),
-            budget=replace(
-                self._platform.spec.profile.default_budget, max_tool_calls=session.max_tool_calls
-            ),
+            constraints=session._bounds,
+            budget=replace(self._platform.spec.profile.default_budget,
+                           max_tool_calls=session.max_tool_calls),
+            until=self._ends,
             run_id=run_id,
         )

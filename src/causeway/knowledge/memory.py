@@ -1,16 +1,4 @@
-"""Agent memory that belongs to someone.
-
-Memory is untrusted input the platform wrote to itself. A summary an agent stored
-last week reads exactly like a fact, so an entry carries who wrote it, where it came
-from and which labels it holds, and an agent's entry is never authoritative.
-
-Each scope has one owner, taken from the run's signed envelope and never from the
-caller: working notes belong to the run, preferences to the person, case notes to a
-case the envelope names. In 0.1 the key was tenant, scope and name, so two people who
-both wrote "summary" shared one note.
-
-This is a reference implementation held in process memory. It forgets on restart.
-"""
+"""Untrusted working notes belong to one signed run and vanish on restart."""
 
 from __future__ import annotations
 
@@ -22,63 +10,32 @@ from threading import RLock
 from typing import Any, Final
 
 from ..authority.signer import Signer
-from ..canonical import canonical_json, digest
-from ..contracts.action import ActionIntent, CredentialGrant
+from ..canonical import utc
 from ..contracts.delegation import Delegation, SignedDelegation
-from ..contracts.evidence import EventDomain
+from ..contracts.evidence import EventDomain, EvidenceEvent
 from ..contracts.identity import DataClass, same_subject
 from ..contracts.labels import LabelScheme
 from ..contracts.policy import PublicCode
-from ..contracts.risk import Touches
-from ..contracts.store import ActionStatus, EventDraft, Store
+from ..contracts.store import EventDraft, Store
 from ..errors import ConfigurationError, ContractViolation, NotExecuted, PolicyDenied
 from ..evidence.events import hidden_value_written, page_tag, subject_ref
-from ..ids import new_nonce
+from ..evidence.replay import _came_back_empty
 from ..protect.detect import Detector, detect, detector_labels
 from ..protect.egress import ProtectionRefused, outbound_marks
 from ..protect.vault import _TOKEN, WITHHELD, TokenVault
-from ..registry.capability import (
-    INSIDE,
-    ArgumentBindings,
-    ArgumentSpec,
-    ArgumentType,
-    CapabilityRegistry,
-    CapabilityResult,
-    Text,
-    _FrameworkCapability,
-)
-from .access import EnvelopeCheck, class_within, mark_subject_read, open_envelope, read_subject
+from ..runtime.budgets import BudgetLedger
+from ..runtime.workflow import active_step
+from ..strict import duration
+from .access import EnvelopeCheck, class_within, open_envelope, read_subject
 
 MEMORY_READ: Final = "memory.read"
 MEMORY_WRITTEN: Final = "memory.written"
-_NO_NOTE: Final = (
-    "memory: nothing removed, notes live in the memory of one process: "
-    "ask the process that holds the note and name a note this run can read"
-)
 
 
 class MemoryScope(StrEnum):
-    """Who an entry belongs to, and so how long it lives."""
+    """The public spelling for a working note."""
 
     TASK = "task"
-    """Working notes of one run. No other run can see them."""
-
-    USER_PREFERENCE = "user_preference"
-    """What this person asked for. Theirs alone, and deletable by them."""
-
-    CASE = "case"
-    """Notes about one case, for runs whose envelope names that case."""
-
-    ENTERPRISE = "enterprise"
-    """Reviewed organisational knowledge. Runs read it and can never write it."""
-
-
-DEFAULT_TTL: dict[MemoryScope, timedelta | None] = {
-    MemoryScope.TASK: timedelta(hours=1),
-    MemoryScope.USER_PREFERENCE: timedelta(days=365),
-    MemoryScope.CASE: timedelta(days=90),
-    MemoryScope.ENTERPRISE: None,
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,7 +47,7 @@ class MemoryEntry:
     """In an entry that was read: the text, or a token when ``labels`` is not empty."""
     scope: MemoryScope
     owner: str
-    """The run, person or case it belongs to; the tenant for enterprise entries."""
+    """The run it belongs to."""
     tenant: str
     written_by: str
     written_at: datetime
@@ -107,53 +64,22 @@ class MemoryEntry:
     confidence: float = 1.0
     expires_at: datetime | None = None
     authoritative: bool = False
-    """True only for entries a named curator copied from a system of record."""
+    """Agent notes are never authoritative."""
 
-    action_id: str | None = None
     sources: tuple[str, ...] = ()
     """What the writing run had read by then, from the platform's record. ``provenance`` is
     what the writer said."""
 
     def is_live(self, now: datetime) -> bool:
         """Whether the entry is still within its retention window."""
-        return self.expires_at is None or now < self.expires_at
+        return self.expires_at is None or utc(now) < utc(self.expires_at)
 
 
-_Owner = tuple[str, MemoryScope, str]
-
-
-def _owner_ref(signer: Signer, tenant: str, scope: str, owner: str) -> str:
-    """Keep short owner ids out of the arguments, even against guesses."""
-    return signer.tag("subject", canonical_json(["memory", tenant, scope, owner]))
-
-
-def _memory_arguments(
-    signer: Signer, tenant: str, arguments: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Direct calls and policy cases can name the owner as they did before."""
-    args = dict(arguments)
-    if "owner" in args and "owner_ref" not in args:
-        args["owner_ref"] = _owner_ref(signer, tenant, args.get("scope", ""), args.pop("owner"))
-    return args
-
-
-def _signed_owner(signer: Signer, body: Delegation, arguments: Mapping[str, Any]) -> str:
-    """A reference can select only an id already in the signed envelope."""
-    owners = (
-        (body.principal.id,) if arguments["scope"] == MemoryScope.USER_PREFERENCE
-        else body.constraints.resources or ()
-    )
-    for owner in owners:
-        if _owner_ref(signer, body.tenant, arguments["scope"], owner) == arguments["owner_ref"]:
-            return owner
-    raise PolicyDenied(
-        "memory: unknown owner: use the signed-in person or a case in the run's resources",
-        reason_code="not_held",
-    )
+_Owner = tuple[str, str]
 
 
 class MemoryPlane:
-    """Scoped, time-limited memory with ownership checks on every operation."""
+    """Working notes with ownership checks on every operation."""
 
     def __init__(
         self,
@@ -175,9 +101,7 @@ class MemoryPlane:
         self._label_for = detector_labels(self._labels)
         self._check = check
         self._entries: dict[_Owner, dict[str, MemoryEntry]] = {}
-        # Only this memory plane can answer a repeat from its entries.
-        self._generation = new_nonce()
-        self._removed: dict[str, str] = {}
+        self._release: tuple[str, str] | None = None
         self._lock = RLock()
         """Held for each change together with its event, so that they are in one order."""
 
@@ -188,27 +112,6 @@ class MemoryPlane:
         *,
         delegation: SignedDelegation,
         vault: TokenVault,
-        key: str,
-        value: str,
-        provenance: str,
-        labels: frozenset[str] = frozenset(),
-        case_id: str | None = None,
-        confidence: float = 1.0,
-        ttl: timedelta | None = None,
-        now: datetime | None = None,
-    ) -> MemoryEntry:
-        """Write a working note. Use AgentRun.remember for a lasting note."""
-        return self._write(
-            delegation=delegation, vault=vault, scope=MemoryScope.TASK, key=key, value=value,
-            provenance=provenance, labels=labels, case_id=case_id, confidence=confidence,
-            ttl=ttl, now=now,
-        )
-
-    def _write(
-        self,
-        *,
-        delegation: SignedDelegation,
-        vault: TokenVault | None,
         scope: MemoryScope = MemoryScope.TASK,
         key: str,
         value: str,
@@ -218,87 +121,65 @@ class MemoryPlane:
         confidence: float = 1.0,
         ttl: timedelta | None = None,
         now: datetime | None = None,
-        action_id: str | None = None,
     ) -> MemoryEntry:
-        """Store an entry for its owner.
-
-        The entry's labels are those given, those of any token in the text, and
-        everything the run has read in clear, because the text may restate it. The class of
-        the documents it has read goes along for the same reason. Without
-        that, a note would carry protected data out of one run and into another with
-        nothing to show for it. ``ttl`` can shorten the scope's lifetime, not extend it.
-        """
-        moment = now or datetime.now(UTC)
+        """A note carries what this run saw. A shorter lifetime is allowed."""
+        moment = utc(now) if now is not None else datetime.now(UTC)
         body = open_envelope(delegation, self._check, moment)
         self._check_switches(body)
-        owner = self._owner(body, scope, case_id, writing=True)
-        carried = labels
-        resolved = {"value": value}
-        if vault is not None:
-            self._same_run(body, vault)
-            resolved, found = vault.resolve_tree({"value": value})
-            if matched := vault.take_silent_matches():
-                if self._signer is None:
-                    raise ConfigurationError("memory needs the signer to record what was written")
-                self._evidence().append(hidden_value_written(self._signer, body, matched))
-            carried |= found.get("value", frozenset())
+        if self._check is not None:
+            step = active_step(body.run_id)
+            budget = step.budget if step else BudgetLedger._for_run(self._evidence(), body.run_id)
+            budget.check_time()
+        owner = self._owner(body, scope, case_id)
+        if ttl is not None:
+            duration(ttl, "memory.ttl")
+        self._same_run(body, vault)
+        resolved, found = vault.resolve_tree({"value": value})
+        if matched := vault.take_silent_matches():
+            if self._signer is None:
+                raise ConfigurationError("memory needs the signer to record what was written")
+            self._evidence().append(hidden_value_written(self._signer, body, matched))
         seen, level = outbound_marks(
             self._evidence(), body.run_id, body.tenant, body.principal.id,
             self._subject_ref(body), moment,
         )
-        if vault is not None:
-            # A lasting note has its labels from the guard, taken before the guard's judge
-            # read the text. Adding them again would mask the whole note, not the address.
-            carried |= seen
-        # In the text with its tokens. What a token stands for has its label already, and an
-        # answer that depends on it would tell the agent something about the value.
-        # Lasting notes have already passed the guard's link check.
-        working = scope is MemoryScope.TASK
-        # A verified token contains a colon but is not a link scheme.
-        scanned = _TOKEN.sub("[token]", value) if vault is not None else value
-        shapes = self._shapes(scanned, working=working)
-        named = self._shapes(key, working=working) | self._shapes(provenance, working=working)
+        carried = labels | found.get("value", frozenset()) | seen
+        # Scan the original words. A verified token contains a colon but is not a link.
+        shapes = self._shapes(_TOKEN.sub("[token]", value), working=True)
+        named = self._shapes(key, working=True) | self._shapes(provenance, working=True)
         if None in shapes | named:
-            self._refused(body, MEMORY_WRITTEN, scope, "undeclared_identifier")
+            self._refused(body, "undeclared_identifier")
             raise ProtectionRefused(
                 "memory: undeclared secret: leave out card codes and credentials",
                 reason_code="undeclared_identifier",
             )
         for label in sorted(filter(None, carried | shapes | named)):
             if not self._labels.get(label).storable:
-                self._refused(body, MEMORY_WRITTEN, scope, "label_not_storable")
+                self._refused(body, "label_not_storable")
                 raise ProtectionRefused(
                     f"memory may not hold {label!r}", reason_code="label_not_storable"
                 )
-        limit = DEFAULT_TTL[scope]
-        lifetime = min(ttl, limit) if ttl is not None and limit is not None else ttl or limit
+        limit = timedelta(hours=1)
+        try:
+            expires_at = moment + (limit if ttl is None else min(ttl, limit))
+        except OverflowError as exc:
+            raise ConfigurationError("memory.ttl: date out of range: use a shorter ttl") from exc
         bound = carried or shapes or named or read_subject(self._evidence(), body.run_id)
         entry = MemoryEntry(
-            key=key,
-            value=str(resolved["value"]),
-            scope=scope,
-            owner=owner[2],
-            tenant=body.tenant,
-            written_by=body.principal.id,
-            written_at=moment,
-            provenance=provenance,
-            labels=carried,
-            shapes=frozenset(filter(None, shapes)),
+            key=key, value=str(resolved["value"]), scope=scope, owner=body.run_id,
+            tenant=body.tenant, written_by=body.principal.id, written_at=moment,
+            provenance=provenance, labels=carried, shapes=frozenset(filter(None, shapes)),
             data_class=level,
             subject=body.subject if bound else None,
-            action_id=action_id,
             sources=self._read_before(body.run_id, body.tenant),
             confidence=confidence,
-            # In UTC, or an hour is lost or gained on the night the clocks change.
-            expires_at=moment.astimezone(UTC) + lifetime if lifetime is not None else None,
+            expires_at=expires_at,
         )
         with self._lock:
-            self._record(body, MEMORY_WRITTEN, scope, {"operation": "write"}, {"key": key})
-            self._purge(moment)
-            self._entries.setdefault(owner, {})[key] = entry
-        # The text as it was given, tokens and all. The resolved text would let a run turn
-        # any token into its value by writing it down, and a new token for the text would
-        # let it compare a guess with the token of the real value.
+            self._current(owner, key, body, moment, replacing=True)
+            self._record(body, MEMORY_WRITTEN, {"operation": "write"}, {"key": key})
+            self._change(owner, key, entry)
+        # Returning resolved text would disclose tokens and confirm guesses.
         return replace(entry, value=value)
 
     def read(
@@ -316,67 +197,45 @@ class MemoryPlane:
         An expired entry, a missing one and one this run may not see all give ``None``,
         so the answer does not reveal which it was.
         """
-        moment = now or datetime.now(UTC)
+        moment = utc(now) if now is not None else datetime.now(UTC)
         body = open_envelope(delegation, self._check, moment)
         self._check_switches(body)
-        owner = self._owner(body, scope, case_id, writing=False)
-        if scope in (MemoryScope.USER_PREFERENCE, MemoryScope.CASE):
-            key = key.strip()
+        try:
+            owner = self._owner(body, scope, case_id)
+        except ConfigurationError:
+            self._refused(body, "invalid_scope", event=MEMORY_READ)
+            raise
         self._same_run(body, vault)
         with self._lock:
-            entry = self._entries.get(owner, {}).get(key)
-        if entry is not None and not (entry.is_live(moment) and self._visible(entry, body)):
-            entry = None
-        found: dict[str, Any] = {"returned_count": int(entry is not None)}
-        if entry is not None and self._signer is not None:
-            # A packet names the pages behind a note, also when the note is all a run read.
-            found["pages"] = [
-                page_tag(self._signer.tag, body.tenant, source.removeprefix("page "))
-                for source in entry.sources if source.startswith("page ")
-            ]
-        # No note has such a key, because ``write`` refuses it. The record may not have it either.
-        asked = key if all(self._may_be_kept(label) for label in self._shapes(key)) else WITHHELD
-        self._record(body, MEMORY_READ, scope, found, {"key": asked})
-        if entry is None:
-            return None
-        self._evidence().raise_run_class(body.run_id, entry.data_class)
-        if entry.subject is not None or entry.labels or entry.shapes:
-            mark_subject_read(self._evidence(), body.run_id)
-        return _shown(entry, vault)
+            entry = self._current(owner, key, body, moment)
+            found: dict[str, Any] = {"returned_count": int(entry is not None)}
+            if entry is not None and self._signer is not None:
+                # A packet names the pages behind a note, also when the note is all a run read.
+                found["pages"] = [
+                    page_tag(self._signer.tag, body.tenant, source.removeprefix("page "))
+                    for source in entry.sources if source.startswith("page ")
+                ]
+            # A key that cannot be kept in the note cannot go in the record either.
+            safe = all(self._may_be_kept(label) for label in self._shapes(key))
+            asked = key if safe else WITHHELD
+            self._record(body, MEMORY_READ, found, {"key": asked},
+                         caller=delegation, entry=entry)
+            return None if entry is None else _shown(entry, vault)
 
     def forget(
         self, *, delegation: SignedDelegation, scope: MemoryScope, key: str,
         case_id: str | None = None, now: datetime | None = None,
     ) -> bool:
-        """Remove working notes. A lasting change goes through the guard."""
-        if scope is not MemoryScope.TASK:
-            raise PolicyDenied(
-                "memory: lasting deletion: ask for memory.forget", reason_code="not_held"
-            )
-        return self._forget(
-            delegation=delegation, scope=scope, key=key, case_id=case_id, now=now
-        )
-
-    def _forget(
-        self,
-        *,
-        delegation: SignedDelegation,
-        scope: MemoryScope,
-        key: str,
-        case_id: str | None = None,
-        now: datetime | None = None,
-    ) -> bool:
-        """Delete one of the owner's entries. Returns whether anything was there."""
-        body = open_envelope(delegation, self._check, now or datetime.now(UTC))
-        owner = self._owner(body, scope, case_id, writing=True)
+        """Remove a visible note from this run."""
+        moment = utc(now) if now is not None else datetime.now(UTC)
+        body = open_envelope(delegation, self._check, moment)
+        owner = self._owner(body, scope, case_id)
         with self._lock:
-            entry = self._entries.get(owner, {}).get(key)
-            if entry is None or not self._visible(entry, body):
+            entry = self._current(owner, key, body, moment)
+            if entry is None:
                 return False
-            self._record(body, MEMORY_WRITTEN, scope, {"operation": "forget"}, {"key": key})
-            if entry.action_id:
-                self._removed[digest([owner, key])] = entry.action_id
-            del self._entries[owner][key]
+            self._record(body, MEMORY_WRITTEN, {"operation": "forget"}, {"key": key})
+            self._change(owner, key)
         return True
 
     def forget_run(self, *, delegation: SignedDelegation) -> int:
@@ -388,198 +247,58 @@ class MemoryPlane:
         # Deleted first. If the store is down, a note must not stay because of that.
         gone = self._drop_task(body.tenant, body.run_id)
         if gone:
-            self._record(body, MEMORY_WRITTEN, MemoryScope.TASK, {"operation": "forget"}, {})
+            self._record(body, MEMORY_WRITTEN, {"operation": "forget"}, {})
         return gone
 
     def _drop_task(self, tenant: str, run_id: str) -> int:
         with self._lock:
-            return len(self._entries.pop((tenant, MemoryScope.TASK, run_id), {}))
+            return self._change((tenant, run_id))
 
-    def _keep_key(
-        self, body: Delegation, owner: _Owner, written: Mapping[str, Any], *, now: datetime,
-    ) -> str:
-        """Retry the current write. A replacement or a deletion starts a new one."""
-        key = written["key"]
-        with self._lock:
-            entry = self._entries.get(owner, {}).get(key)
-            previous = self._removed.get(digest([owner, key]))
-        if entry and entry.action_id:
-            previous = entry.action_id
-            if entry.is_live(now) and entry.written_by == body.principal.id:
-                record = self._evidence().action(previous)
-                original = record.delegation.body.idempotency_key
-                if (
-                    original and record.written == written and record.intent.purpose == body.purpose
-                    and same_subject(body.subject, record.intent.subject)
-                ):
-                    return original
-        # A pending approval can move to a new worker before the first write.
-        # Keep its key so the workflow can resume exactly that request.
-        if previous is None:
-            for pending in self._evidence().actions(
-                tenant=body.tenant, resource=owner[2], status=ActionStatus.WAITING,
-                run_id=body.run_id,
-            ):
-                if (
-                    pending.intent.capability == "memory.keep"
-                    and same_subject(body.subject, pending.intent.subject)
-                    and pending.written == written and pending.intent.purpose == body.purpose
-                    and (key_held := pending.delegation.body.idempotency_key)
-                ):
-                    return key_held
-        return digest([self._generation, body.subject, written, previous])
+    def _change(self, owner: _Owner, key: str | None = None,
+                entry: MemoryEntry | None = None) -> int:
+        if key is None:
+            return len(self._entries.pop(owner, {}))
+        if entry is not None:
+            self._entries.setdefault(owner, {})[key] = entry
+        else:
+            del self._entries[owner][key]
+            if not self._entries[owner]:
+                del self._entries[owner]
+        return 1
 
-    def _kept(
-        self, *, delegation: SignedDelegation, scope: MemoryScope, key: str, case_id: str | None,
-        action_id: str, value: str, now: datetime,
-    ) -> MemoryEntry:
-        """A repeated call must never return a newer note or tokens in clear."""
-        owner = self._owner(delegation.body, scope, case_id, writing=False)
-        with self._lock:
-            entry = self._entries.get(owner, {}).get(key)
-        if not entry or entry.action_id != action_id or not entry.is_live(now):
-            raise PolicyDenied(
-                "memory: note no longer available: recall the current note",
-                reason_code="value_missing",
+    @staticmethod
+    def _owner(body: Delegation, scope: MemoryScope, case_id: str | None) -> _Owner:
+        if scope is not MemoryScope.TASK or case_id is not None:
+            raise ConfigurationError(
+                "memory.scope: invalid scope: use MemoryScope.TASK without case_id"
             )
-        return replace(entry, value=value)
+        return body.tenant, body.run_id
 
-    def _register(self, registry: CapabilityRegistry) -> None:
-        """The team must own the memory domain and allow each effect separately."""
-        def handle(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-            record = self._evidence().action(intent.action_id)
-            if record.status is not ActionStatus.STARTED or record.intent.digest != intent.digest:
-                raise NotExecuted("memory: no matching start: use run.remember")
-            args = intent.arguments
-            scope = MemoryScope(args["scope"])
-            case = intent.resource if scope is MemoryScope.CASE else None
-            body = record.delegation.body
-            if scope is MemoryScope.USER_PREFERENCE and intent.resource != body.principal.id:
-                raise NotExecuted("memory: different owner: use the signed-in person's id")
-            if case and case not in (body.constraints.resources or ()):
-                raise NotExecuted("memory: unknown case: name the case in the run's resources")
-            if intent.capability == "memory.forget":
-                if not self._forget(
-                    delegation=record.delegation, scope=scope, key=args["key"],
-                    case_id=case, now=record.updated_at,
-                ):
-                    raise NotExecuted(_NO_NOTE)
-            else:
-                self._write(
-                    delegation=record.delegation, vault=None, scope=scope, key=args["key"],
-                    value=args["value"], provenance=args["provenance"], case_id=case,
-                    ttl=timedelta(microseconds=args["ttl_us"]) if "ttl_us" in args else None,
-                    labels=record.read_labels | intent.labels, now=record.updated_at,
-                    action_id=intent.action_id,
-                )
-            return CapabilityResult(external_ref=intent.action_id)
+    @staticmethod
+    def _read_source(event: EvidenceEvent) -> bool:
+        """A recorded refusal gave nothing. A damaged success is not a refusal."""
+        count = event.payload.get("returned_count")
+        if "public_code" in event.payload:
+            valid = (event.payload["public_code"] == PublicCode.NOT_PERMITTED.value
+                     and "returned_count" not in event.payload)
+        else:
+            valid = type(count) is int and count in (0, 1)
+        if not valid:
+            raise ContractViolation("memory.read: invalid count: check the record")
+        return not _came_back_empty(event)
 
-        common = (
-            ArgumentSpec("scope", ArgumentType.ENUM, "Owner type",
-                         choices=(MemoryScope.USER_PREFERENCE.value, MemoryScope.CASE.value)),
-            ArgumentSpec("owner_ref", ArgumentType.STRING, "Reference to a delegated owner",
-                         pattern=r"[0-9a-f]{64}"),
-            ArgumentSpec("key", ArgumentType.STRING, "Note name",
-                         text=Text.FOR_A_PERSON, max_length=256),
-        )
-        content = (
-            ArgumentSpec("value", ArgumentType.STRING, "Note", text=Text.FOR_A_PERSON,
-                         accepts_labels=self._labels.ids(), max_length=16384),
-            ArgumentSpec("provenance", ArgumentType.STRING, "Where it came from",
-                         text=Text.FOR_A_PERSON, max_length=512),
-            ArgumentSpec("ttl_us", ArgumentType.INTEGER, "TTL in microseconds", required=False,
-                         minimum=1, maximum=timedelta.max // timedelta(microseconds=1)),
-        )
-        for name, undo, summary, args in (
-            ("keep", "forget", "Keep a note", common + content),
-            ("forget", "keep", "Remove a note", common),
-        ):
-            registry.register(_FrameworkCapability(
-                id=f"memory.{name}", version="1", domain="memory", owner="platform",
-                summary=summary, arguments=args, touches=Touches.RECORD, destinations=INSIDE,
-                bindings=ArgumentBindings(resource="owner_ref"), handler=handle,
-                verifier=lambda intent, result: result.external_ref == intent.action_id,
-                compensation_capability=f"memory.{undo}",
-            ))
-
-    # -- for people who curate ------------------------------------------------
-
-    def _curate(
-        self,
-        *,
-        tenant: str,
-        curator: str,
-        key: str,
-        value: str,
-        provenance: str,
-        labels: frozenset[str] = frozenset(),
-        authoritative: bool = False,
-        now: datetime | None = None,
-    ) -> MemoryEntry:
-        """Publish an enterprise entry. For an ingestion job with human review.
-
-        It takes no envelope, so nothing an agent holds can call it with authority.
-        Never export it as a tool.
-        """
-        if not curator.strip():
-            raise ContractViolation("an enterprise entry needs a named curator")
-        for label in labels | self._shapes(value) | self._shapes(key):
-            if not self._may_be_kept(label):
-                raise ContractViolation(f"memory may not hold {label or 'a card code'!r}")
-        moment = now or datetime.now(UTC)
-        entry = MemoryEntry(
-            key=key,
-            value=value,
-            scope=MemoryScope.ENTERPRISE,
-            owner=tenant,
-            tenant=tenant,
-            written_by=curator,
-            written_at=moment,
-            provenance=provenance,
-            labels=labels,
-            authoritative=authoritative,
-        )
-        with self._lock:
-            self._evidence().append(
-                EventDraft(
-                    domain=EventDomain.MEMORY,
-                    event_type=MEMORY_WRITTEN,
-                    run_id="platform",
-                    tenant=tenant,
-                    actor=curator,
-                    payload={"scope": MemoryScope.ENTERPRISE.value, "operation": "curate"},
-                    protected={"key": key, "provenance": provenance},
-                )
-            )
-            self._entries.setdefault((tenant, MemoryScope.ENTERPRISE, tenant), {})[key] = entry
+    def _current(
+        self, owner: _Owner, key: str, body: Delegation, moment: datetime,
+        *, replacing: bool = False,
+    ) -> MemoryEntry | None:
+        """The caller holds the lock until the read or change is recorded."""
+        self._purge(moment)
+        entry = self._entries.get(owner, {}).get(key)
+        if entry and not self._visible(entry, body):
+            if replacing:
+                raise NotExecuted("memory: nothing saved: choose a different note name")
+            return None
         return entry
-
-    # -- internals ------------------------------------------------------------
-
-    def _owner(
-        self, body: Delegation, scope: MemoryScope, case_id: str | None, *, writing: bool
-    ) -> _Owner:
-        """Whose memory this run may touch. The only place ownership is decided."""
-        event = MEMORY_WRITTEN if writing else MEMORY_READ
-        if (scope is MemoryScope.CASE) != (case_id is not None):
-            raise ContractViolation("a case id goes with case memory and nothing else")
-        match scope:
-            case MemoryScope.TASK:
-                return (body.tenant, scope, body.run_id)
-            case MemoryScope.USER_PREFERENCE:
-                return (body.tenant, scope, body.principal.id)
-            case MemoryScope.CASE:
-                named = body.constraints.resources
-                # An envelope that names no resource does not reach every case.
-                if case_id is None or named is None or case_id not in named:
-                    self._refused(body, event, scope, "case_not_in_scope")
-                    raise _denied("case_not_in_scope")
-                return (body.tenant, scope, case_id)
-            case MemoryScope.ENTERPRISE:
-                if writing:
-                    self._refused(body, event, scope, "enterprise_is_read_only")
-                    raise _denied("enterprise_is_read_only")
-                return (body.tenant, scope, body.tenant)
 
     def _visible(self, entry: MemoryEntry, body: Delegation) -> bool:
         """Ownership is settled; this keeps one person's data out of another's run."""
@@ -614,11 +333,7 @@ class MemoryPlane:
         The caller holds the lock."""
         for owner, notes in list(self._entries.items()):
             for key in [key for key, entry in notes.items() if not entry.is_live(now)]:
-                if (action := notes[key].action_id) is not None:
-                    self._removed[digest([owner, key])] = action
-                del notes[key]
-            if not notes:
-                del self._entries[owner]
+                self._change(owner, key)
 
     @staticmethod
     def _same_run(body: Delegation, vault: TokenVault) -> None:
@@ -635,12 +350,11 @@ class MemoryPlane:
         return self._store
 
     def _refused(
-        self, body: Delegation, event: str, scope: MemoryScope, reason_code: str
+        self, body: Delegation, reason_code: str, *, event: str = MEMORY_WRITTEN
     ) -> None:
         self._record(
             body,
             event,
-            scope,
             {"public_code": PublicCode.NOT_PERMITTED.value},
             {"reason_code": reason_code},
         )
@@ -649,27 +363,34 @@ class MemoryPlane:
         self,
         body: Delegation,
         event: str,
-        scope: MemoryScope,
         payload: Mapping[str, Any],
         protected: Mapping[str, Any],
+        *, caller: SignedDelegation | None = None, entry: MemoryEntry | None = None,
     ) -> None:
-        self._evidence().append(
-            EventDraft(
-                domain=EventDomain.MEMORY,
-                event_type=event,
-                run_id=body.run_id,
-                tenant=body.tenant,
-                actor=body.principal.id,
-                payload={
-                    "scope": scope.value,
-                    "purpose": body.purpose,
-                    "delegation_id": body.delegation_id,
-                    **payload,
-                },
-                protected=protected,
-                subject_ref=self._subject_ref(body),
-            )
+        draft = EventDraft(
+            domain=EventDomain.MEMORY,
+            event_type=event,
+            run_id=body.run_id,
+            tenant=body.tenant,
+            actor=body.principal.id,
+            payload={
+                "scope": MemoryScope.TASK.value,
+                "purpose": body.purpose,
+                "delegation_id": body.delegation_id,
+                **payload,
+            },
+            protected=protected,
+            subject_ref=self._subject_ref(body),
         )
+        if caller is None or event != MEMORY_READ:
+            self._evidence().append(draft)
+        else:
+            self._evidence().commit_read(
+                (caller, self._release), draft, labels=frozenset(), reader=None,
+                level=entry.data_class if entry else DataClass.PUBLIC,
+                personal=entry is not None and bool(entry.subject or entry.labels or entry.shapes),
+                expires_at=entry.expires_at if entry else None,
+            )
 
     def _subject_ref(self, body: Delegation) -> str | None:
         if not body.subject:
@@ -684,17 +405,12 @@ class MemoryPlane:
 def _shown(entry: MemoryEntry, vault: TokenVault) -> MemoryEntry:
     """An entry as the agent may read it. A note is an agent's own words, so its token
     matches no other and a guess in it is not marked."""
-    written = entry.scope is not MemoryScope.ENTERPRISE
     if entry.labels:
         return replace(
             entry,
-            value=vault.protect_all(entry.value, entry.labels | entry.shapes, written=written),
+            value=vault.protect_all(entry.value, entry.labels | entry.shapes, written=True),
         )
     view = vault.view(
-        {"value": entry.value}, {}, written=lambda _: written, fields={"value"}
+        {"value": entry.value}, {}, written=lambda _: True, fields={"value"}
     )
     return replace(entry, value=str(view.data["value"]))
-
-
-def _denied(reason_code: str) -> PolicyDenied:
-    return PolicyDenied(PublicCode.NOT_PERMITTED.value, reason_code=reason_code)

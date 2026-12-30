@@ -25,7 +25,7 @@ from causeway.registry.capability import (
     Text,
 )
 
-from .facts import Agency
+from .facts import Agency, Message
 
 CLAIMANT = ArgumentSpec("claimant_id", ArgumentType.STRING, "The claimant", pattern=r"CL-\d{4}")
 RECORD = frozenset({"privacy_act_record"})
@@ -44,24 +44,22 @@ def capabilities(agency: Agency) -> tuple[Capability, ...]:
         )
 
     def send_letter(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        key = intent.idempotency_key
-        if key is None or intent.subject not in agency.claimants:
-            # NotExecuted is a promise that nothing happened. Any other error means
-            # "it may have", and somebody has to look.
-            raise NotExecuted("nothing was sent")
-        agency.sent[key] = str(intent.arguments["body"])
-        return confirmation(key)
+        return confirmation(agency.send(intent, intent.arguments["body"]))
 
     def confirmation(key: str) -> CapabilityResult:
         return CapabilityResult({"status": "sent"}, external_ref=f"letter/{key}")
 
     def letter_landed(intent: ActionIntent, result: CapabilityResult) -> bool:
-        return agency.sent.get(intent.idempotency_key or "") == str(intent.arguments["body"])
+        sent = agency.sent.get(intent.idempotency_key or "")
+        return sent == Message.from_request(intent, intent.arguments["body"])
 
     def did_it_land(intent: ActionIntent, key: str | None) -> CapabilityResult | bool | None:
-        if key is None:
+        if not key or key != intent.idempotency_key:
             return None
-        return confirmation(key) if key in agency.sent else False
+        if key not in agency.sent:
+            return False
+        result = confirmation(key)
+        return result if letter_landed(intent, result) else None
 
     return (
         Capability(

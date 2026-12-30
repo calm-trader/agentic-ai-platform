@@ -76,7 +76,15 @@ DENY = Rule(id="r", effect=RuleEffect.DENY, capabilities=frozenset({"act"}))
 )
 def test_one_edit_to_a_require_rule(field: str, value: Any, kind: ChangeKind) -> None:
     changed = replace(BASE, **{field: value})
-    (change,) = diff(guardrail(BASE), guardrail(changed))
+    changes = diff(guardrail(BASE), guardrail(changed))
+    if (field == "capabilities" and not value <= BASE.capabilities) or (
+        kind is TIGHTER and field in {"capabilities", "risk_tier_at_least", "amount_over"}
+    ):
+        (warning,) = [c for c in changes if c.path.endswith(".retention_class")]
+        assert warning.kind is WIDER and warning.path == "rules[r].retention_class"
+        (change,) = [c for c in changes if c != warning]
+    else:
+        (change,) = changes
     assert change.kind is kind
     assert change.path.startswith(f"rules[r].{field}")
 
@@ -169,7 +177,11 @@ def test_turning_a_rule_into_a_denial_is_tightening_only_with_the_same_reach() -
         amount_over=BASE.amount_over,
         risk_tier_at_least=BASE.risk_tier_at_least,
     )
-    assert not widens(diff(guardrail(BASE), guardrail(denied)))
+    warning, denial = diff(guardrail(BASE), guardrail(denied))
+    assert warning.kind is WIDER and warning.path == "rules[r].retention_class"
+    assert denial.kind is TIGHTER and denial.path == "rules[r].effect"
+    plain = replace(BASE, retention_class=None)
+    assert not widens(diff(guardrail(plain), guardrail(denied)))
     assert widens(diff(guardrail(BASE), guardrail(replace(denied, amount_over=Decimal(500)))))
 
 
@@ -215,7 +227,13 @@ def test_touch_reach(rule: Rule, more: ChangeKind, fewer: ChangeKind) -> None:
         (one, two, more), (two, rule, more), (rule, one, fewer), (two, one, fewer),
         (one, other, WIDER),
     ):
-        (change,) = diff(domain(old), domain(new))
+        changes = diff(domain(old), domain(new))
+        if rule.retention_class and old.touches and (not new.touches or new.touches - old.touches):
+            (warning,) = [c for c in changes if c.path.endswith(".retention_class")]
+            assert warning.kind is WIDER
+            (change,) = [c for c in changes if c != warning]
+        else:
+            (change,) = changes
         assert change.path == f"rules[{rule.id}].touches"
         assert change.kind is kind
 
@@ -311,3 +329,99 @@ def test_unless_widens() -> None:
         (change,) = diff(domain(old), domain(new))
         assert change.kind is WIDER and change.path == "rules[r].unless"
         assert not widens(diff(domain(new), domain(old)))
+
+
+def test_fact_reason_can_become_public() -> None:
+    private = grounded(facts=(FactCondition("consent"),))
+    tells = Rule("tell", RuleEffect.REQUIRE, disclose_reason=True,
+                 facts=(FactCondition("account.frozen"),))
+    old = domain(private)
+    new = domain(private, tells)
+    before, after = (Case().decide(engine(guardrail(), pack)) for pack in (old, new))
+    assert (before.reason_code, before.disclose_reason) == ("fact_missing:consent", False)
+    assert (after.reason_code, after.disclose_reason) == ("fact_missing:account.frozen", True)
+    assert widens(diff(old, new))
+    elsewhere = replace(tells, capabilities=frozenset({"send"}))
+    assert widens(diff(domain(private, elsewhere), new))
+    later = replace(tells, facts=(FactCondition("ward"),))
+    assert widens(diff(domain(private, later), domain(private, replace(
+        later, facts=(*later.facts, *tells.facts)
+    ))))
+    assert widens(diff(old, domain(private, OPEN)))
+
+
+def test_private_fact_stays_private() -> None:
+    private = grounded(facts=(FactCondition("consent"),))
+    check = Rule("check", RuleEffect.REQUIRE, facts=(FactCondition("account.frozen"),))
+    for extra in (
+        check,
+        replace(check, disclose_reason=True, capabilities=frozenset({"send"})),
+        replace(check, disclose_reason=True, facts=private.facts),
+    ):
+        new = domain(private, extra)
+        assert not Case().decide(engine(guardrail(), new)).disclose_reason
+        assert not widens(diff(domain(private), new))
+
+
+def test_unknown_retention() -> None:
+    new = grounded(retention_class="short")
+    assert widens(diff(domain(grounded()), domain(new)))
+    require = Rule("keep", RuleEffect.REQUIRE, retention_class="short")
+    assert widens(diff(guardrail(), guardrail(require)))
+    assert widens(diff(guardrail(replace(require, labels=frozenset({"health"}))),
+                       guardrail(require)))
+
+
+def test_shorter_retention() -> None:
+    from causeway.profiles import load_profile
+
+    profile = load_profile("financial")
+    old = domain(grounded())
+    new = domain(grounded(retention_class="consumer_dispute_2y"))
+    days = profile.retention_days
+    decisions = (Case().decide(engine(guardrail(), pack, retention_days=days))
+                 for pack in (old, new))
+    assert [days[d.retention_class or profile.default_retention] for d in decisions] == [2192, 731]
+    assert widens(diff(old, new, profile=profile))
+    longer = domain(grounded(retention_class="sanctions_10y"))
+    assert widens(diff(longer, new, profile=profile))
+    keep = Rule("keep", RuleEffect.REQUIRE, retention_class="consumer_dispute_2y")
+    assert widens(diff(old, domain(grounded(), keep), profile=profile))
+    held = load_profile("government")
+    indefinite = domain(grounded(retention_class="adjudication_record"))
+    short = domain(grounded(retention_class="transitory"))
+    assert widens(diff(indefinite, short, profile=held))
+
+
+def test_longer_retention() -> None:
+    from causeway.profiles import load_profile
+
+    profile = load_profile("financial")
+    new = domain(grounded(retention_class="sanctions_10y"))
+    for old in (domain(grounded()), domain(grounded(retention_class="consumer_dispute_2y"))):
+        assert not widens(diff(old, new, profile=profile))
+    held = load_profile("government")
+    indefinite = domain(grounded(retention_class="adjudication_record"))
+    short = domain(grounded(retention_class="transitory"))
+    assert not widens(diff(short, indefinite, profile=held))
+
+
+def test_queue_advice_does_not_route_votes() -> None:
+    from guard_kit import Desk, MemoryStore
+
+    with MemoryStore() as store:
+        desk = Desk(store)
+        _, pause = desk.waiting()
+        review = store.approval(pause.approval_id)[0]
+        tier = review.packet.risk_tier
+        pack = desk.profile.guardrails
+        updated = replace(pack.tier_posture[tier], review_queue="finance")
+        edited = replace(pack, tier_posture={**pack.tier_posture, tier: updated})
+        changes = diff(pack, edited)
+        assert changes and all(c.kind is NEUTRAL for c in changes)
+        with MemoryStore() as other:
+            second = Desk(other, profile=replace(desk.profile, guardrails=edited))
+            _, pause = second.waiting()
+            changed = other.approval(pause.approval_id)[0]
+            assert changed.requirement.queue == review.requirement.queue
+        assert changes[0].why == "queue advice only. The capability sets the approval queue"

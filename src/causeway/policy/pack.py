@@ -28,14 +28,14 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from .. import strict
 from ..canonical import digest
 from ..contracts.facts import FactCondition
 from ..contracts.identity import AuthStrength
 from ..contracts.policy import Obligation
 from ..contracts.risk import RiskTier, Touches
-from ..errors import ConfigurationError
+from ..errors import ConfigurationError, check_removed
 from ..required import UNSET
-from . import strict
 
 if TYPE_CHECKING:
     from ..registry.capability import Capability, CapabilityRegistry
@@ -88,6 +88,17 @@ class RuleQuery:
 def _check_type(owner: str, name: str, value: object, kind: type | tuple[type, ...]) -> None:
     if not isinstance(value, kind):
         raise ConfigurationError(f"{owner}: {name} has the wrong type {type(value).__name__}")
+
+
+def _names(owner: str, name: str, values: frozenset[str]) -> None:
+    _check_type(owner, name, values, frozenset)
+    strict.members(values, f"{owner}.{name}", strict.name, kind=frozenset, empty=True)
+
+
+def _obligations(owner: str, duties: frozenset[Obligation]) -> None:
+    _check_type(owner, "obligations", duties, frozenset)
+    for duty in duties:
+        _check_type(owner, "obligations", duty, Obligation)
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,9 +161,34 @@ class Rule:
     def __post_init__(self) -> None:
         owner = f"rule {self.id!r}"
         _check_type(owner, "effect", self.effect, RuleEffect)
+        strict.name(self.id, "rule.id")
+        strict.boolean(self.disclose_reason, f"{owner}.disclose_reason")
+        strict.optional_text(self.description, f"{owner}.description")
+        strict.optional_text(self.source, f"{owner}.source")
+        if self.reason_code != "":
+            strict.name(self.reason_code, f"{owner}.reason_code")
         for name in ("capabilities", "principal_roles", "purposes", "domains", "labels",
-                     "obligations", "waivable_facts"):
-            _check_type(owner, name, getattr(self, name), frozenset)
+                     "waivable_facts"):
+            _names(owner, name, getattr(self, name))
+        check_removed(*self.capabilities)
+        check_removed(*self.domains, kind="domain")
+        if self.permitted_fields is not None:
+            _names(owner, "permitted_fields", self.permitted_fields)
+        if self.retention_class is not None:
+            strict.name(self.retention_class, f"{owner}.retention_class")
+        if self.risk_tier_at_least is not None:
+            _check_type(owner, "risk_tier_at_least", self.risk_tier_at_least, RiskTier)
+        if self.min_auth_strength is not None:
+            _check_type(owner, "min_auth_strength", self.min_auth_strength, AuthStrength)
+        if self.amount_over is not None:
+            _check_type(owner, "amount_over", self.amount_over, Decimal)
+            strict.amount(self.amount_over, f"{owner}.amount_over")
+        _obligations(owner, self.obligations)
+        _check_type(owner, "facts", self.facts, tuple)
+        for fact in self.facts:
+            if type(fact) is not FactCondition:
+                raise ConfigurationError(f"{owner}.facts: invalid condition: use FactCondition")
+            strict.name(fact.name, f"{owner}.facts")
         if not isinstance(self.touches, frozenset) or not all(
             isinstance(item, Touches) for item in self.touches
         ):
@@ -182,7 +218,7 @@ class Rule:
         if self.disclose_reason and self.effect is not RuleEffect.DENY and not self.facts:
             problems.append("disclose_reason needs a rule that can refuse: a deny, or facts")
         if self.unless is not None:
-            if not isinstance(self.unless, FactCondition):
+            if type(self.unless) is not FactCondition:
                 raise ConfigurationError(
                     f"{owner}: invalid unless: write unless=FactCondition('on_file')"
                 )
@@ -200,14 +236,13 @@ class Rule:
             problems.append("waivable_facts names a fact the rule does not demand")
         for condition in self.questions:
             age = condition.max_age
-            if age is not None and (age <= timedelta(0) or age.microseconds):
-                problems.append(f"max_age of {condition.name!r} must be whole seconds above zero")
+            if age is not None and (not isinstance(age, timedelta)
+                                    or age <= timedelta(0) or age.microseconds
+                                    or age > timedelta(days=100000)):
+                problems.append(f"{condition.name}.max_age: invalid duration: "
+                                "use positive whole seconds up to 100000 days")
         if Obligation.RETAIN_AS_RECORD in self.obligations and self.retention_class is None:
             problems.append("retain_as_record needs a retention_class to say how long")
-        if self.amount_over is not None and not (
-            self.amount_over.is_finite() and self.amount_over >= 0
-        ):
-            problems.append("amount_over must be finite and not negative")
         if problems:
             raise ConfigurationError(f"{owner}: " + "; ".join(problems))
 
@@ -267,6 +302,11 @@ class TierPosture:
     review_queue: str | None = None
 
     def __post_init__(self) -> None:
+        _obligations("tier", self.obligations)
+        _check_type("tier", "min_auth_strength", self.min_auth_strength, AuthStrength)
+        strict.boolean(self.requires_attested_workload, "tier.requires_attested_workload")
+        if self.review_queue is not None:
+            strict.name(self.review_queue, "tier.review_queue")
         if Obligation.RETAIN_AS_RECORD in self.obligations:
             raise ConfigurationError("a tier cannot say how long; put retain_as_record in a rule")
 
@@ -310,6 +350,8 @@ class Thresholds:
             value = getattr(self, item.name)
             if item.name == "step_up_max_age_seconds":
                 strict.integer(1)(value, item.name)
+                if value > timedelta.max // timedelta(seconds=1):
+                    strict.fail(item.name, "duration too large: use fewer seconds")
             else:
                 strict.probability(value, item.name)
 
@@ -413,8 +455,27 @@ class PolicyPack:
     def __post_init__(self) -> None:
         owner = f"policy pack {self.name!r}"
         _check_type(owner, "kind", self.kind, PackKind)
+        strict.name(self.name, "pack.name")
+        if self.kind is PackKind.COMPOSED:
+            strict.text(self.version, "pack.version")
+        else:
+            strict.name(self.version, "pack.version")
+        strict.optional_text(self.description, "pack.description")
         for name in ("owns_domains", "hard_deny_capabilities"):
-            _check_type(owner, name, getattr(self, name), frozenset)
+            _names(owner, name, getattr(self, name))
+        check_removed(*self.hard_deny_capabilities)
+        check_removed(*self.owns_domains, kind="domain")
+        for name, kind in (("rules", Rule), ("parts", PolicyPack)):
+            items = getattr(self, name)
+            _check_type(owner, name, items, tuple)
+            for item in items:
+                _check_type(owner, name, item, kind)
+        _check_type(owner, "tier_posture", self.tier_posture, Mapping)
+        for tier, posture in self.tier_posture.items():
+            _check_type(owner, "tier_posture", tier, RiskTier)
+            _check_type(owner, "tier_posture", posture, TierPosture)
+        if self.thresholds is not None:
+            _check_type(owner, "thresholds", self.thresholds, Thresholds)
         problems: list[str] = []
         ids = [rule.id for rule in self.rules]
         repeated = sorted({rule_id for rule_id in ids if ids.count(rule_id) > 1})
@@ -489,11 +550,6 @@ class PolicyPack:
                         f"{part.label}: {item.id} is for another domain: "
                         f"put no_person in the pack that owns {capability.domain}"
                     )
-                if capability.unresolved_items:
-                    raise ConfigurationError(
-                        f"{item.capability}: items have no fact: add resolves= to the list "
-                        f"or remove no_person {item.id!r}"
-                    )
                 if Touches.SYSTEM in capability.touches and any(
                     arg.text is not None for arg in capability.arguments
                 ):
@@ -522,7 +578,7 @@ class PolicyPack:
         return posture
 
     def to_document(self) -> dict[str, Any]:
-        """The pack as JSON data. This is what is digested, signed and stored."""
+        """The pack as JSON data. The framework records its digest."""
         document: dict[str, Any] = {
             "name": self.name,
             "version": self.version,

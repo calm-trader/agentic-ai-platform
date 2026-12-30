@@ -1,0 +1,93 @@
+never = "Advice and approved fields must survive every handoff and repeat."
+harm = "Reviewers could miss a veto or approve a wider disclosure."
+strength = 3
+why_not_stronger = "The caller, configured host and committed state meet at run time."
+attacked = "Independent source review and reread. A changed opinion could release a key or use an old approval. See test_prior_objection and test_superseded_approval."
+
+[honest]
+"board clear" = "tests/test_policy_decision.py::test_board_clear"
+
+[ways_in]
+act = "tests/test_core2.py::test_board"
+workflow = "tests/test_core_start.py::test_small_helper"
+adapters = "tests/test_adapters_mcp.py::test_late_read"
+other_run = "tests/test_core2.py::test_late_objection"
+undo = "does not apply: reversal is a separate proposal through the same guard"
+person = "tests/test_app_benefits_casework.py::test_release_preview"
+
+[later]
+repeated = "tests/test_core2.py::test_prior_objection"
+restarted = "tests/test_app_benefits_casework.py::test_letter_retry"
+stopped_half_way = "tests/test_app_benefits_casework.py::test_a_lost_release_checks_its_own_row"
+waits_for_a_person = "tests/test_core2.py::test_board"
+two_releases = "tests/test_app_benefits_casework.py::test_a_letter_changed_in_place_after_approval_is_not_sent"
+disposed = "tests/test_store_disposal.py::test_nothing_about_the_person_is_left"
+
+[silence]
+missing = "tests/test_policy_decision.py::test_incomplete"
+unknown = "tests/test_core2.py::test_prior_objection"
+part = "tests/test_policy_decision.py::test_incomplete"
+
+[same]
+"where is the shared decision made" = "causeway.policy.engine:PolicyEngine.evaluate"
+
+[settings]
+left_out = "tests/test_supervisors.py::test_explicit_veto"
+cannot_work = ["tests/test_supervisors.py::test_explicit_veto", "tests/test_model_gateway.py::test_ordinary_offline_tier", "tests/test_supervisors.py::test_board_tier"]
+
+[outside]
+real_form = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+odd_text = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+fewer_rights = "tests/test_app_benefits_casework.py::test_consent_fields"
+large = "does not apply: this joins typed internal calls and does not change parsing or capacity"
+unsigned = "tests/test_people.py::test_a_renewal_needs_a_new_look_at_the_same_packet"
+who_pays = "tests/test_core2.py::test_late_objection"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "board=attempt.board,\n            signals=signals,"
+without = "board=None,\n            signals=signals,"
+red = ["tests/test_core2.py::test_board"]
+green = ["tests/test_policy_decision.py::test_board_clear"]
+
+[[guard]]
+file = "src/causeway/verify/roles.py"
+line = "if self.veto_from is not None and self.block_at is None:"
+without = "if False:"
+red = ["tests/test_supervisors.py::test_explicit_veto"]
+green = ["tests/test_supervisors.py::test_domain_advice"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "self.judge(labels, risk_tier=case.risk_tier)"
+without = "self.judge(labels, risk_tier=RiskTier.R1_INTERNAL_READ)"
+red = ["tests/test_supervisors.py::test_board_tier"]
+green = ["tests/test_core_start.py::test_live_model"]
+
+[[guard]]
+file = "src/causeway/judgment/offline.py"
+line = "if not matched and tuple(question.criteria) == RISK_TIER_RUBRIC:"
+without = "if False:"
+red = ["tests/test_model_gateway.py::test_ordinary_offline_tier"]
+green = ["tests/test_model_gateway.py::test_role_matches"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "projected = replace(attempt.act, requested_fields=self._releases(attempt))"
+without = "projected = attempt.act"
+red = ["tests/test_app_benefits_casework.py::test_release_preview"]
+green = ["tests/test_app_benefits_casework.py::test_consent_fields"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "and board != record.board"
+without = "and False"
+red = ["tests/test_core2.py::test_late_objection"]
+green = ["tests/test_core2.py::test_prior_objection"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "refusal.disclosed = True\n            raise self._refuse(attempt, refusal)"
+without = "raise refusal"
+red = ["tests/test_core2.py::test_superseded_approval"]
+green = ["tests/test_core2.py::test_prior_objection"]

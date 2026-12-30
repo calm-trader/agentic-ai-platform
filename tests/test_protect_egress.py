@@ -182,6 +182,9 @@ def test_only_the_named_host_may_receive_a_link() -> None:
 def test_a_host_is_never_a_substring_of_the_allowlist() -> None:
     cap = capability()
     message = replace(cap.arguments[1], links="notclinic.example")
+    with pytest.raises(ConfigurationError, match=r"message.links:.*frozenset"):
+        replace(cap, arguments=(message, cap.arguments[-1]))
+    message = replace(message, links=frozenset({"notclinic.example"}))
     cap = replace(cap, arguments=(message, cap.arguments[-1]))
     refusal = refused(check_arguments, cap, {"message": "https://clinic.example"}, NONE, LABELS)
     assert refusal.reason_code == "link_not_allowed"

@@ -71,6 +71,74 @@ counts as protected and is accepted nowhere.
 
 <!-- /fact -->
 
+### Purposes supplied with each profile
+
+Choose a purpose from the app's profile when starting a run. Use the
+same spelling in the policy. A child purpose narrows a wider one. A
+listed purpose does not by itself give anyone permission to read.
+
+<!-- fact:purposes.table -->
+
+| Profile | Write this purpose | Meaning | Under |
+| --- | --- | --- | --- |
+| financial | `customer_servicing` | Serve an existing customer |  |
+| financial | `dispute_resolution` | Handle a disputed transaction | customer_servicing |
+| financial | `client_communication` | Write to a customer | customer_servicing |
+| financial | `payment_operations` | Run customer payments |  |
+| financial | `payee_maintenance` | Set up or change a payee | payment_operations |
+| financial | `payment_release` | Release a payment | payment_operations |
+| financial | `investment_research` | Use published research |  |
+| financial | `deal_execution` | Work inside one deal team |  |
+| financial | `credit_decision` | Decide on credit |  |
+| financial | `fraud_prevention` | Screen for fraud |  |
+| financial | `financial_crime` | Work of the financial crime team |  |
+| financial | `marketing` | Promote products |  |
+| financial | `audit_and_exam` | Internal audit or a regulator's examination |  |
+| general | `customer_service` | Help a customer who asked |  |
+| general | `internal_operations` | Run the organisation's own processes |  |
+| general | `research` | Find and summarise information |  |
+| general | `software_delivery` | Build and run software |  |
+| general | `model_governance` | Oversee machine learning models |  |
+| general | `model_review` | Review a proposed model change | model_governance |
+| general | `model_promotion` | Put a validated model into production | model_governance |
+| government | `benefits_administration` | Run a benefits program |  |
+| government | `eligibility_determination` | Decide an application or a change to a benefit | benefits_administration |
+| government | `continuing_review` | Check again whether an active case still qualifies | benefits_administration |
+| government | `claimant_service` | Answer a person about their own case | benefits_administration |
+| government | `appeal_review` | A person reviews a decision that was appealed | benefits_administration |
+| government | `computer_matching` | Compare records under a written matching agreement |  |
+| government | `program_integrity` | Look for improper payments and fraud |  |
+| government | `outside_disclosure` | Give a record to a person or body outside the agency |  |
+| government | `disclosure_with_consent` | Outside disclosure the person asked for or agreed to in writing | outside_disclosure |
+| government | `disclosure_routine_use` | Outside disclosure under a published routine use | outside_disclosure |
+| government | `disclosure_law_enforcement` | Outside disclosure on an agency head's written request | outside_disclosure |
+| government | `disclosure_health_or_safety` | Outside disclosure for a compelling danger to health or safety | outside_disclosure |
+| government | `disclosure_court_order` | Outside disclosure under a court order | outside_disclosure |
+| government | `individual_access` | A person asks to see or correct their own record |  |
+| government | `foia_processing` | Answer a Freedom of Information Act request |  |
+| government | `security_monitoring` | Protect the system |  |
+| healthcare | `treatment` | Treating the patient |  |
+| healthcare | `treatment.care_coordination` | Coordinating a patient's care between providers | treatment |
+| healthcare | `treatment.referral` | Referring a patient to another provider | treatment |
+| healthcare | `payment` | Getting paid or paying for care |  |
+| healthcare | `payment.claim` | Preparing or answering a claim | payment |
+| healthcare | `payment.eligibility` | Checking coverage | payment |
+| healthcare | `operations` | Running the organisation |  |
+| healthcare | `operations.scheduling` | Booking and front desk work | operations |
+| healthcare | `operations.quality` | Quality assessment and improvement | operations |
+| healthcare | `individual_request` | Giving patients their own information |  |
+| healthcare | `authorized_disclosure` | What a signed authorization allows, and nothing else |  |
+| healthcare | `public_health` | Public health activity |  |
+| healthcare | `required_by_law` | A disclosure a named law requires |  |
+| healthcare | `health_oversight` | Oversight by a health agency |  |
+| healthcare | `legal_process` | Court orders, subpoenas and law enforcement requests |  |
+| healthcare | `research` | Research |  |
+| healthcare | `marketing` | Marketing. Registered so that it can be refused by name |  |
+| healthcare | `sale_of_phi` | Sale of health information. Registered so that it can be refused by name |  |
+| healthcare | `model_training` | Training a model. Not a HIPAA term: refused until a person has classified it |  |
+
+<!-- /fact -->
+
 ### A retention class
 
 For an action, the period starts when it settles. This includes delivery confirmed

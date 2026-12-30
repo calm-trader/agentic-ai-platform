@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections import defaultdict, deque
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
@@ -24,7 +25,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..contracts.labels import LabelScheme
-from ..errors import ConfigurationError
+from ..errors import ConfigurationError, ValidationFailed
 
 
 class Detector(StrEnum):
@@ -70,8 +71,11 @@ def _fold_one(char: str) -> str:
     return unicodedata.normalize("NFKC", char).lower()
 
 
-def fold(text: str) -> tuple[str, list[int]]:
-    """Reduce look-alike spellings to one, keeping each character's origin.
+_Origin = Callable[[int, int], tuple[int, int]]
+
+
+def fold(text: str) -> tuple[str, _Origin]:
+    """Return one spelling and a way to translate any match back to the input.
 
     Full-width digits, invisible joiners and typographic dashes all read the same to
     a person and to the system that receives them, so they must match the same.
@@ -82,7 +86,27 @@ def fold(text: str) -> tuple[str, list[int]]:
         pieces = _fold_one(char)
         out.extend(pieces)
         origin.extend([index] * len(pieces))
-    return "".join(out), origin
+    raw = "".join(out)
+    folded = unicodedata.normalize("NFC", raw)
+    if folded == raw:
+        return folded, lambda start, end: (origin[start], origin[end - 1] + 1)
+
+    # NFC can join letters and reorder marks. Each decomposed character still
+    # occurs in its original order relative to other copies of that character.
+    positions: dict[str, deque[int]] = defaultdict(deque)
+    for char, index in zip(raw, origin, strict=True):
+        for part in unicodedata.normalize("NFD", char):
+            positions[part].append(index)
+    sources = [
+        [positions[part].popleft() for part in unicodedata.normalize("NFD", char)]
+        for char in folded
+    ]
+
+    def span(start: int, end: int) -> tuple[int, int]:
+        indices = [i for group in sources[start:end] for i in group]
+        return min(indices), max(indices) + 1
+
+    return folded, span
 
 
 _SSN = re.compile(r"(?<!\d)(?<!\d-)(\d{3})[ ._/-]{1,3}(\d{2})[ ._/-]{1,3}(\d{4})(?!\d)")
@@ -148,6 +172,22 @@ _LINK = re.compile(
     rf"""|{_PATH})[^\s"'<>)]*)"""
     r"|\]\s*\[|<\s*(?:a|img|area|link)\b(?![^<>]{0,2048}\b(?:href|src)\s*=)"
 )
+
+
+# Only closed sets of ordinary words. A surname can also be a real domain.
+_DAY = r"(?:Mon|Tues?|Wed|Thurs?|Thu|Fri|Sat|Sun)"
+_PROSE = re.compile(
+    rf"(?:{_DAY}\.{_DAY}/{_DAY}(?:\.{_DAY})?"
+    r"|tab\.(?:Morning|Noon|Evening)/(?:morning|noon|evening)"
+    r"|ID\.(?:Passport|Licence|License)/(?:passport|licence|license))[.,;!?]?"
+)
+
+
+def _links(text: str, folded: str, origin: _Origin) -> Iterable[tuple[re.Match[str], bool]]:
+    for match in _LINK.finditer(folded.translate(_LOOKALIKES)):
+        first, last = origin(*match.span())
+        original = text[first:last]
+        yield match, bool(_PROSE.fullmatch(original))
 
 
 _JOINING = {
@@ -229,6 +269,18 @@ def one_break(text: str) -> str:
     return re.sub(r"\r\n?|[\x0b\x0c\x85\u2028\u2029]", "\n", text)
 
 
+def map_unique(pairs: Iterable[tuple[str, Any]]) -> dict[str, Any]:
+    """Refuse the whole table if two rows now have the same name."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValidationFailed(
+                "table: duplicate key: use distinct names or put protected values in rows"
+            )
+        result[key] = value
+    return result
+
+
 def visible(value: Any) -> tuple[Any, int]:
     """``value`` without the characters that nobody can see, and how many there were.
 
@@ -248,7 +300,7 @@ def visible(value: Any) -> tuple[Any, int]:
         names = [visible(name) for name in value]
         parts = [visible(part) for part in value.values()]
         return (
-            {name: part for (name, _), (part, _) in zip(names, parts, strict=True)},
+            map_unique((name, part) for (name, _), (part, _) in zip(names, parts, strict=True)),
             sum(count for _, count in (*names, *parts)),
         )
     if isinstance(value, list | tuple):
@@ -298,13 +350,14 @@ def links_in(preview: Mapping[str, str], *other: str) -> tuple[str, ...]:
     """List only hosts, without paths or query strings from the preview."""
     hosts = set()
     for text in (*preview.values(), *other):
-        plain = fold(text)[0].translate(_LOOKALIKES)
+        folded, origin = fold(text)
+        plain = folded.translate(_LOOKALIKES)
         end = 0
-        for match in _LINK.finditer(plain):
+        for match, prose in _links(text, folded, origin):
             hosts.update(_possible(plain[end:match.start()]))
-            if host := link_host(match.group("url") or match.group("target") or ""):
-                hosts.add(host)
             end = match.end()
+            if not prose and (host := link_host(match.group("url") or match.group("target") or "")):
+                hosts.add(host)
         hosts.update(_possible(plain[end:]))
     return tuple(sorted(hosts))
 
@@ -399,17 +452,17 @@ def detect(text: str, *, context: str = "", keys_only: bool = False) -> tuple[De
     found: list[Detection] = []
 
     def add(detector: Detector, match: re.Match[str]) -> None:
-        found.append(
-            Detection(detector, origin[match.start()], origin[match.end() - 1] + 1)
-        )
+        found.append(Detection(detector, *origin(*match.span())))
 
     for match in _CREDENTIAL.finditer(folded):
         add(Detector.CREDENTIAL, match)
     if keys_only:
         return tuple(found)
-    for match in _LINK.finditer(folded.translate(_LOOKALIKES)):
+    for match, prose in _links(text, folded, origin):
+        if prose:
+            continue
         start, end = match.span(match.lastgroup or 0)
-        found.append(Detection(Detector.LINK, origin[start], origin[end - 1] + 1))
+        found.append(Detection(Detector.LINK, *origin(start, end)))
     for match in _SSN.finditer(folded):
         if _is_ssn(*match.groups()):
             add(Detector.SSN, match)
@@ -423,7 +476,7 @@ def detect(text: str, *, context: str = "", keys_only: bool = False) -> tuple[De
     for match in _DIGIT_RUN.finditer(folded):
         for start, end in _cards(match.group()):
             first, last = match.start() + start, match.start() + end
-            found.append(Detection(Detector.PAN, origin[first], origin[last - 1] + 1))
+            found.append(Detection(Detector.PAN, *origin(first, last)))
     for match in _EMAIL.finditer(folded):
         add(Detector.EMAIL, match)
     for match in _PHONE.finditer(folded):
@@ -434,7 +487,7 @@ def detect(text: str, *, context: str = "", keys_only: bool = False) -> tuple[De
     for pattern in _CARD_CODE:
         for match in pattern.finditer(folded):
             start, end = match.span(1)
-            found.append(Detection(Detector.CARD_CODE, origin[start], origin[end - 1] + 1))
+            found.append(Detection(Detector.CARD_CODE, *origin(start, end)))
     return tuple(sorted(found, key=lambda hit: (hit.start, hit.end)))
 
 

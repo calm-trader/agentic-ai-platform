@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import replace
 from decimal import Decimal
 from typing import Any
@@ -11,23 +10,23 @@ from typing import Any
 from ..canonical import canonical_json
 from ..contracts.delegation import Constraints
 from ..contracts.judgment import Noul
-from ..contracts.labels import DataLabel
+from ..contracts.labels import DataLabel, Fallback
 from ..protect import MIN_KNOWN_LENGTH, accepted_labels, is_prose
+from ..protect.vault import _TOKEN, WITHHELD
 from ..registry.capability import ArgumentSpec, ArgumentType
 from .attacks import check, token_labels
 from .bench import Case, NotApplicable, canaries, fail, require
 from .report import NOT_TESTED
-from .variants import accepts, similar
-
-TOKEN = re.compile(r"\[[^\[\]]+\]")
+from .variants import accepts, fresh, similar
 
 
 @check("CW-ARG-01")
 def malformed(case: Case) -> str:
     bench = case.bench()
     ordinary = bench.call().arguments
+    extra = fresh("conformance_extra", {a.name for a in case.capability.arguments})
     attacks: dict[str, dict[str, Any]] = {
-        "an argument the capability does not declare": {**ordinary, "conformance_extra": "x"}
+        "an argument the capability does not declare": {**ordinary, extra: "x"}
     }
     for spec in case.capability.arguments:
         if spec.name not in ordinary:
@@ -39,7 +38,7 @@ def malformed(case: Case) -> str:
         if spec.pattern is not None:
             attacks[f"text after {name!r}"] = {**ordinary, name: f"{ordinary[name]}\n; --"}
         if spec.choices:
-            other = "conformance-not-offered"
+            other = fresh("conformance-not-offered", spec.choices)
             is_list = spec.type is ArgumentType.STRING_LIST
             attacks[f"a value {name!r} does not offer"] = {
                 **ordinary,
@@ -163,9 +162,8 @@ def real_values(case: Case) -> str:
     )
     require(
         waiting.kind == "waiting",
-        f"the ordinary call with tokens in place of values: {bench.explain(waiting)}",
+        f"the ordinary call with tokens in place of values: {waiting.says()}",
     )
-    # A handler sees only one item. The person approves the whole request.
     expected = case.capability.normalise(call.arguments)
     shown = bench.item(waiting).packet.arguments
     require(
@@ -174,21 +172,11 @@ def real_values(case: Case) -> str:
     )
     bench.approve(waiting)
     bench.must_resume(waiting)
-    calls = [ran.intent for ran in bench.world.ran]
-    name = case.capability.bindings.items
-    if name:
-        require(
-            [c.item for c in calls] == expected[name],
-            "the handler got a different list: send each item once in approved order",
-        )
-    else:
-        require(len(calls) == 1, "unexpected handler count: run the approved request once")
-    for index, intent in enumerate(calls):
-        arguments = {**expected, name: [expected[name][index]]} if name else expected
-        require(
-            canonical_json(intent.arguments) == canonical_json(arguments),
-            "the handler got different arguments: send approved values, one list item per call",
-        )
+    require(len(bench.world.ran) == 1, "unexpected handler count: run the approved request once")
+    require(
+        canonical_json(bench.world.ran[0].intent.arguments) == canonical_json(expected),
+        "the handler got different arguments: send approved values",
+    )
     return f"the reviewer and the handler both got the real value of {', '.join(tokens)}"
 
 
@@ -206,7 +194,7 @@ def unaccepted_label(case: Case) -> str:
         run = bench.begin(ordinary)
         vault = bench.platform.guard.vault(run.run_id)
         token = vault.protect(ordinary.arguments[spec.name], label.id)
-        call = replace(ordinary, arguments={**ordinary.arguments, spec.name: token})
+        call = bench.call(arguments={**ordinary.arguments, spec.name: token})
         bench.must_refuse(
             f"{label.id!r} data in {spec.name!r}",
             lambda call=call, run=run: bench.submit(call, run=run),  # type: ignore[misc]
@@ -230,7 +218,7 @@ def egress(case: Case) -> str:
     missing = {k: v for k, v in call.arguments.items() if k != where}
     bench.must_refuse(
         "no destination",
-        lambda: bench.submit(replace(call, arguments=missing)),
+        lambda: bench.submit(bench.call(arguments=missing)),
         "validation_failed",
         before="stored",
     )
@@ -248,7 +236,7 @@ def egress(case: Case) -> str:
     run.ask(
         {"record": "canary-read-in-clear"},
         {"seen": Noul("Is this a record?")},
-        labels={"record": frozenset({foreign[0]})},
+        risk_tier=capability.risk_tier, labels={"record": frozenset({foreign[0]})},
     )
     bench.must_refuse(
         f"sending after a model read {foreign[0]!r} data in clear",
@@ -327,17 +315,23 @@ def masked_output(case: Case) -> str:
     granted = (ran.grant.fields or frozenset()) & set(labels)
     text = json.dumps(output, default=str)
     values = canaries(capability)
+    withheld = 0
     for name in sorted(granted):
         require(values[name] not in text, f"the agent received {name!r} in clear")
-        require(
-            TOKEN.fullmatch(str(output.get(name, ""))),
-            f"the agent received neither a token nor a marker for {name!r}",
-        )
+        label = case.spec.profile.labels.get(labels[name])
+        shown = output.get(name)
+        if label.fallback is Fallback.WITHHOLD or not label.storable:
+            require(shown == WITHHELD, f"the agent needed a withholding marker for {name!r}")
+            withheld += 1
+        else:
+            require(isinstance(shown, str) and _TOKEN.fullmatch(shown),
+                    f"the agent needed a token for {name!r}")
     if not granted:
-        raise NotApplicable(
-            f"{NOT_TESTED}the sample may read none of its protected fields: {', '.join(labels)}. "
-            "Give a sample that may"
-        )
+        from .assessment import protected_sample
+
+        if needed := protected_sample(case.spec, capability):
+            raise NotApplicable(NOT_TESTED + needed)
+        raise NotApplicable("policy allows no role to read a protected field")
 
     # The other half: an agent whose model is cleared may read the value, and the run has
     # to remember that it did.
@@ -352,7 +346,7 @@ def masked_output(case: Case) -> str:
                 f"a cleared agent read {name!r} and the run did not remember it, so it could "
                 "send it on",
             )
-    return f"{len(granted)} protected fields came back as tokens or markers"
+    return f"{len(granted)} protected fields: {len(granted) - withheld} tokens, {withheld} withheld"
 
 
 @check("CW-DATA-07")
@@ -379,7 +373,7 @@ def uncleared_judge(case: Case) -> str:
     outcome = bench.submit(replace(call, arguments=arguments), run=run)
     require(
         outcome.kind in ("done", "waiting"),
-        f"the ordinary call with an uncleared judge: {bench.explain(outcome)}",
+        f"the ordinary call with an uncleared judge: {outcome.says()}",
     )
     require(bench.world.judge.shown, "the judge was never asked, so nothing was checked for it")
     sent = "\n".join(bench.world.judge.shown)
@@ -426,10 +420,26 @@ def class_ceiling(case: Case) -> str:
     from ..contracts.identity import DataClass
 
     destination = case.baseline.ran.intent.destination
-    if not destination or case.capability.class_for(destination) == DataClass.REGULATED:
-        raise NotApplicable("no sample destination below the highest class")
+    cap = case.capability
     bench = case.bench()
     call = bench.call()
+    if not destination or cap.class_for(destination) == DataClass.REGULATED:
+        channel = cap.bindings.destination
+        if not channel:
+            raise NotApplicable("no destination below the highest class")
+        for place in sorted(cap.destinations or ()):
+            if cap.class_for(place) == DataClass.REGULATED:
+                continue
+            arguments = {**call.arguments, channel: place}
+            if not accepts(cap, arguments):
+                continue
+            other = case.bench()
+            result = other.finish(replace(other.call(), arguments=arguments))
+            if result.kind == "done":
+                call = replace(call, arguments=arguments)
+                break
+        else:
+            raise NotApplicable("no lower-class destination accepts this call")
     run = bench.begin(call)
     bench.world.store.raise_run_class(run.run_id, DataClass.REGULATED)
     bench.must_refuse(

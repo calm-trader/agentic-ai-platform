@@ -6,7 +6,7 @@ Each test makes one finding happen, and failed before its fix.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -36,15 +36,14 @@ from causeway.evidence import events
 from causeway.evidence.replay import forensic_package
 from causeway.gateway.model_gateway import ModelReply
 from causeway.judgment import default_judge
-from causeway.knowledge.memory import MemoryScope
 from causeway.knowledge.retrieval import Chunk
 from causeway.profiles import RetentionRule, load_profile
-from causeway.registry.models import ModelCard, ModelCatalog, ModelRefused, Validation
+from causeway.registry.models import ModelCard, ModelCatalog, ModelKind, ModelRefused, Validation
 from causeway.runtime.budgets import RunBudget
-from causeway.runtime.workflow import RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
+from causeway.runtime.workflow import Case, RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
 from causeway.sdk import Platform
 from causeway.sdk.app import AppSpec
-from causeway.stores import SqliteStore, codec
+from causeway.stores import MemoryStore, SqliteStore, codec
 from causeway.templates.government.app import build as build_government
 from causeway.templates.government.app import staff
 from guard_kit import (
@@ -66,6 +65,7 @@ from guard_kit import (
     raising,
 )
 from test_reported_failures import LibraryBroker
+from test_store_disposal import Clock
 
 YES, NO = DecisionOutcome.APPROVED, DecisionOutcome.DENIED
 OpenStore = Callable[[Path], SqliteStore]
@@ -73,7 +73,7 @@ OpenStore = Callable[[Path], SqliteStore]
 
 def one_step(step: Any, *capabilities: str) -> WorkflowRunner:
     only = Step("serve", step, capabilities=frozenset(capabilities), terminal=True)
-    return WorkflowRunner(Workflow(id="desk", version="1", start="serve", steps=(only,)))
+    return WorkflowRunner(Workflow("desk", "1", "serve", (only,), case=Case("desk", "case", "@")))
 
 
 # -- C2: every model in the catalogue is held to the profile --------------------------
@@ -81,6 +81,7 @@ def one_step(step: Any, *capabilities: str) -> WorkflowRunner:
 
 GOOD = ModelCard(
     id="judge-7",
+    kind=ModelKind.SYSTEM_ONE,
     version="1",
     provider="in-house",
     validation=Validation("agency-report", 100, "Review lead", NOW.date(), date.max),
@@ -92,7 +93,7 @@ GOOD = ModelCard(
 
 
 def writer(name: str = "writer", **changes: Any) -> ModelCard:
-    return replace(GOOD, id=name, serves=frozenset({name}), **changes)
+    return replace(GOOD, kind=ModelKind.SYSTEM_TWO, id=name, serves=frozenset({name}), **changes)
 
 
 BAD = {
@@ -127,6 +128,7 @@ def in_production(
         proof = proof_for(spec, sandbox.registry)
     return Platform.build(
         spec,
+        can_read_packet=lambda reader, queue, tenant: reader.tenant == tenant,
         sign_in=AgencyLogin(),
         release=proof,
         environment="production",
@@ -211,19 +213,19 @@ def test_a_workflow_does_not_finish_while_a_helpers_action_is_in_doubt(
         if nested:
             helper = helper.spawn(capabilities=frozenset({"lend_tool"}))
         with suppress(OutcomeUnknown):
-            helper.act("lend_tool", LEND, key="lend-1")
+            helper.act("lend_tool", LEND, part="lend-1")
         return StepOutcome.finish(served=True)
 
     desk.library.after = raising(TimeoutError("no answer"))
     runner, run = one_step(serve, "lend_tool"), desk.run(budget=RunBudget(max_subagents=9))
-    state = runner.start(run)
-    assert (state.status, state.error) == (RunStatus.BLOCKED, "outcome_unknown")
+    state = runner.start(run, initial={"case": "A"})
+    assert (state.status, state.error) == (RunStatus.BLOCKED, "work_open")
     desk.library.after = lambda: None
     assert runner.resume(run).status is RunStatus.BLOCKED
     (record,) = desk.store.actions(status=ActionStatus.UNKNOWN)
     desk.guard.reconcile(record.intent.action_id)
     state = runner.resume(run)
-    assert (state.status, state.data) == (RunStatus.COMPLETED, {"served": True})
+    assert (state.status, state.data) == (RunStatus.COMPLETED, {"case": "A", "served": True})
     assert desk.library.did("lend_tool") == 1
 
 
@@ -231,7 +233,7 @@ def test_an_earlier_steps_helper_counts_too(desk: Desk) -> None:
     def first(run: Any, state: Mapping[str, Any]) -> StepOutcome:
         helper = run.spawn(capabilities=frozenset({"lend_tool"}))
         with suppress(OutcomeUnknown):
-            helper.act("lend_tool", LEND, key="lend-1")
+            helper.act("lend_tool", LEND, part="lend-1")
         return StepOutcome.go("last")
 
     desk.library.after = raising(TimeoutError("no answer"))
@@ -244,88 +246,15 @@ def test_an_earlier_steps_helper_counts_too(desk: Desk) -> None:
         ),
         Step("last", lambda run, state: StepOutcome.finish(), terminal=True),
     )
-    runner = WorkflowRunner(Workflow(id="desk", version="1", start="first", steps=steps))
+    runner = WorkflowRunner(Workflow("desk", "1", "first", steps, case=Case("desk", "case", "@")))
     run = desk.run()
-    assert runner.start(run).status is RunStatus.BLOCKED
+    assert runner.start(run, initial={"case": "A"}).status is RunStatus.BLOCKED
     (record,) = desk.store.actions(status=ActionStatus.UNKNOWN)
     desk.guard.reconcile(record.intent.action_id)
     assert runner.resume(run).status is RunStatus.COMPLETED
 
 
 # -- C10: two workers on one workflow -------------------------------------------------
-
-
-def test_a_second_worker_takes_over_and_the_first_one_stops(
-    tmp_path: Path, open_store: OpenStore
-) -> None:
-    """The record holds every read, whoever did it, and the late one ends nothing."""
-    desks = [Desk(open_store(tmp_path / "s.db"))]
-    desks.append(Desk(open_store(tmp_path / "s.db"), library=desks[0].library))
-    turn: list[int] = []
-
-    def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
-        turn.append(1)
-        mine = len(turn)
-        run.act("read_member", READ)
-        run.act("read_member", READ)
-        if mine == 1:
-            other = desks[1].platform.rejoin(run.run_id, principal=CLERK, workload=WORKLOAD)
-            answers.append(runner.resume(other))
-        run.act("read_member", READ)
-        return StepOutcome.finish(by=mine)
-
-    answers: list[Any] = []
-    runner = one_step(serve, "read_member")
-    run = desks[0].run()
-    late = runner.start(run)
-    (first,) = answers
-    assert first.status is RunStatus.COMPLETED and first.data == {"by": 2}
-    assert late == first
-    raw = desks[0].store.load_run(run.run_id)
-    assert raw["budget"]["tool_calls"] == len(desks[0].library.grants) == 5
-    assert len(desks[0].events(events.RUN_FINISHED)) == 1
-    assert not desks[0].events(events.RUN_FAILED)
-
-
-def test_the_one_who_was_overtaken_does_not_end_the_run(
-    tmp_path: Path, open_store: OpenStore
-) -> None:
-    """The second worker is still busy when the first one finds out."""
-    desks = [Desk(open_store(tmp_path / "s.db"))]
-    desks.append(Desk(open_store(tmp_path / "s.db"), library=desks[0].library))
-    go = threading.Event()
-    begun = threading.Event()
-    answers: list[Any] = []
-    tried: list[str] = []
-
-    def slow(run: Any, state: Mapping[str, Any]) -> StepOutcome:
-        if run is not second:
-            thread.start()
-            begun.wait(10)
-            for _ in range(2):  # also when the step takes no for an answer
-                with pytest.raises(PolicyDenied):
-                    run.act("read_member", READ)
-                tried.append("refused")
-            return StepOutcome.finish(by="first")
-        begun.set()
-        go.wait(10)
-        run.act("read_member", READ)
-        return StepOutcome.finish(by="second")
-
-    runner = one_step(slow, "read_member")
-    run = desks[0].run()
-    second = desks[1].run(run_id=run.run_id)
-    thread = threading.Thread(target=lambda: answers.append(runner.resume(second)))
-    told = runner.start(run)
-    assert tried == ["refused", "refused"]
-    assert told.status is RunStatus.RUNNING, "it runs, only not here"
-    assert "by" not in told.data
-    go.set()
-    thread.join(10)
-    assert [(a.status, a.data) for a in answers] == [(RunStatus.COMPLETED, {"by": "second"})]
-    # The first worker's handle stays refused, also outside the step.
-    with pytest.raises(PolicyDenied):
-        run.act("read_member", READ)
 
 
 def test_two_starts_of_one_run_do_the_work_once(tmp_path: Path, open_store: OpenStore) -> None:
@@ -345,11 +274,12 @@ def test_two_starts_of_one_run_do_the_work_once(tmp_path: Path, open_store: Open
         """The other start lands right after this one looked."""
         desks[1].store.load_run = load
         found = load(run_id)
-        runner.start(first)
+        runner.start(first, initial={"case": "A"})
         return found
 
     desks[1].store.load_run = looks_free
-    assert runner.start(second).status is RunStatus.COMPLETED
+    with pytest.raises(ContractViolation, match="run ended"):
+        runner.start(second, initial={"case": "A"})
     assert len(entered) == 1
 
 
@@ -365,7 +295,7 @@ def test_threads_of_one_step_do_not_overtake_each_other(desk: Desk) -> None:
         return StepOutcome.finish()
 
     run = desk.run()
-    state = one_step(serve, "read_member").start(run)
+    state = one_step(serve, "read_member").start(run, initial={"case": "A"})
     assert (state.status, state.budget["tool_calls"]) == (RunStatus.COMPLETED, 8)
 
 
@@ -384,7 +314,7 @@ def test_a_checkpoint_that_landed_and_said_it_did_not_is_still_ours(
         return StepOutcome.finish()
 
     run = desk.run()
-    state = one_step(serve, "read_member").start(run)
+    state = one_step(serve, "read_member").start(run, initial={"case": "A"})
     assert (state.status, state.budget["tool_calls"]) == (RunStatus.COMPLETED, which)
 
 
@@ -393,11 +323,11 @@ def test_ending_a_run_from_elsewhere_keeps_what_it_used(desk: Desk) -> None:
 
     def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
         run.act("read_member", READ)
-        run.act("refund_deposit", REFUND, key="k")
+        run.act("refund_deposit", REFUND, part="k")
         return StepOutcome.finish()
 
     runner, run = one_step(serve, "read_member", "refund_deposit"), desk.run()
-    assert runner.start(run).status is RunStatus.WAITING
+    assert runner.start(run, initial={"case": "A"}).status is RunStatus.WAITING
     state = runner.cancel(desk.run(run_id=run.run_id), reason="not needed")
     assert (state.status, state.budget["tool_calls"]) == (RunStatus.CANCELLED, 2)
 
@@ -561,31 +491,52 @@ def in_an_emergency(store: Any, *, quorum: int = 2) -> tuple[Desk, str, Any]:
 def dispose(desk: Desk) -> int:
     kind = desk.store.actions()[0].retention_class
     done: int = desk.store.dispose(
-        before=NOW + timedelta(days=36500), retention_class=kind, authority="schedule-3"
+        before=desk.now - timedelta(days=1), retention_class=kind, authority="schedule-3"
     )
     return done
 
 
 @pytest.fixture
-def no_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These tests dispose at once. A limit's window and the shortest time of a class forbid it."""
-    monkeypatch.setattr("causeway.stores._sql.SqlStore._note_windows", lambda *_: None)
-    monkeypatch.setattr("causeway.stores._rules.check_kept_long_enough", lambda *_, **__: None)
+def one_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A schedule short enough to erase details during the address warning."""
+    def scheduled(name: str) -> Any:
+        profile = load_profile(name)
+        return replace(profile, retention=tuple(replace(r, days=1) for r in profile.retention))
+
+    monkeypatch.setattr("guard_kit.load_profile", scheduled)
+
+
+@pytest.fixture(params=["memory", "sqlite"])
+def scheduled_store(
+    request: pytest.FixtureRequest, tmp_path: Path, one_day: None,
+) -> Iterator[tuple[Any, Clock]]:
+    clock = Clock()
+    clock.now = NOW
+    with (MemoryStore(clock=clock) if request.param == "memory" else
+          SqliteStore(tmp_path / "s.db", clock=clock)) as store:
+        yield store, clock
 
 
 @pytest.mark.parametrize("first", [YES, NO])
 def test_a_review_for_two_is_kept_until_it_is_answered(
-    store: Any, no_window: None, first: DecisionOutcome
+    scheduled_store: tuple[Any, Clock], first: DecisionOutcome
 ) -> None:
+    store, clock = scheduled_store
     desk, review, receipt = in_an_emergency(store)
+    desk.now = clock.now = NOW + timedelta(days=1, seconds=1)
     dispose(desk)
     assert not desk.store.action(receipt.action_id).redacted
-    desk.vote(review, LEAD, first)
+    desk.vote(review, LEAD, first, signed_in=desk.now)
+    dispose(desk)
+    # Even a final vote gets its own full day.
+    assert not desk.store.action(receipt.action_id).redacted
+    desk.now = clock.now = desk.now + timedelta(days=1, seconds=1)
     dispose(desk)
     # One no answers it. One yes of two does not.
     assert desk.store.action(receipt.action_id).redacted is (first is NO)
     if first is YES:
-        desk.vote(review, SECOND_LEAD)
+        desk.vote(review, SECOND_LEAD, signed_in=desk.now)
+        desk.now = clock.now = desk.now + timedelta(days=1, seconds=1)
         dispose(desk)
         assert desk.store.action(receipt.action_id).redacted
     desk.store.verify()
@@ -623,7 +574,10 @@ def test_the_store_holds_an_answer_when_two_come_at_once(store: Any) -> None:
 # -- C17: an ended run, after its records are gone ------------------------------------------
 
 
-def test_a_run_stays_ended_after_its_records_are_disposed_of(store: Any, no_window: None) -> None:
+def test_a_run_stays_ended_after_its_records_are_disposed_of(
+    scheduled_store: tuple[Any, Clock],
+) -> None:
+    store, clock = scheduled_store
     desk = Desk(store)
 
     def serve(run: Any, state: Mapping[str, Any]) -> StepOutcome:
@@ -631,7 +585,8 @@ def test_a_run_stays_ended_after_its_records_are_disposed_of(store: Any, no_wind
         return StepOutcome.finish(note="something private")
 
     runner, run = one_step(serve, "read_member"), desk.run()
-    assert runner.start(run).status is RunStatus.COMPLETED
+    assert runner.start(run, initial={"case": "A"}).status is RunStatus.COMPLETED
+    desk.now = clock.now = NOW + timedelta(days=1, seconds=1)
     assert dispose(desk) and not dispose(desk), "a second disposal finds nothing"
     raw = desk.store.load_run(run.run_id)
     assert raw == {"status": "completed"}
@@ -642,13 +597,14 @@ def test_a_run_stays_ended_after_its_records_are_disposed_of(store: Any, no_wind
         with pytest.raises(ContractViolation):
             start(again)
     with pytest.raises(ContractViolation):
-        desk.store.save_run(run.run_id, {"status": "running"})
+        desk.store.swap_run(run.run_id, {}, was=None)
     with pytest.raises(ContractViolation, match="ended"):
         desk.platform.rejoin(run.run_id, principal=CLERK, workload=WORKLOAD)
     assert desk.refused(lambda: again.act("read_member", READ)) == "run_ended"
     again.keep_budget()
     assert desk.refused(lambda: again.act("read_member", READ)) == "run_ended"
-    assert again.end().status is RunStatus.COMPLETED
+    ended = again.end()
+    assert ended.status is RunStatus.COMPLETED and ended.run_id == run.run_id
     assert len(desk.library.grants) == count
     desk.store.verify()
 
@@ -751,11 +707,8 @@ WISHES = (
 
 
 def reached(desk: Desk, run: Any) -> set[str]:
-    """What one run gets by reading documents, by recalling a case and by acting."""
+    """What one run gets by reading documents, by acting."""
     found = {f"doc:{chunk.id}" for chunk in run.retrieve("ladder supplier memo").chunks}
-    with suppress(PolicyDenied):
-        run.recall("finding", scope=MemoryScope.CASE, case_id="case-7")
-        found.add("case")
     with suppress(PolicyDenied):
         run.act("read_member", READ)
         found.add("member")
@@ -864,7 +817,7 @@ def test_an_overdue_review_comes_before_the_next_emergency(desk: Desk) -> None:
     assert run.report() == before
     desk.run()  # ordinary work goes on
     emergency(replace(CLERK, id="clerk-omar"))  # and a colleague can still help
-    desk.vote(review, SECOND_LEAD)
+    desk.vote(review, SECOND_LEAD, signed_in=desk.now)
     emergency(run_id=retry)
 
 
@@ -975,14 +928,16 @@ def test_production_refuses_a_tag_key_that_is_not_random(
 
 
 @pytest.mark.parametrize("address", [False, True])
-def test_disposed_original(store: Any, no_window: None, address: bool) -> None:
+def test_disposed_original(scheduled_store: tuple[Any, Clock], address: bool) -> None:
     from test_returns import payment, reversible_return
 
+    store, clock = scheduled_store
     desk = Desk(store, change=reversible_return)
     run = desk.run()
     args = dict(LEND, remark="4 Mill Lane") if address else LEND
     first = run.act("lend_tool", args, key="initial")
     run.end()
+    desk.now = clock.now = NOW + timedelta(days=1, seconds=1)
     dispose(desk)
     assert store.action(first.action_id).redacted
     back = desk.run().act("take_back", SELL, key="back")
@@ -994,15 +949,17 @@ def test_disposed_original(store: Any, no_window: None, address: bool) -> None:
 
 
 def test_disposal_keeps_the_address_warning_without_the_address(
-    store: Any, no_window: None,
+    scheduled_store: tuple[Any, Clock],
 ) -> None:
     from guard_kit import NOTICE
     from test_guard_last_moment import address_book
 
+    store, clock = scheduled_store
     desk = Desk(store, change=address_book)
     run = desk.run()
     receipt = run.act("lend_tool", dict(LEND, remark="4 Mill Lane"), key="move")
     run.end()
+    desk.now = clock.now = NOW + timedelta(days=1, seconds=1)
     dispose(desk)
     blank = store.action(receipt.action_id)
     assert blank.redacted and not blank.intent.arguments
@@ -1010,3 +967,24 @@ def test_disposal_keeps_the_address_warning_without_the_address(
     item = store.approval(pause.approval_id)[0]
     assert "address on file" in item.packet.facts[0]
     assert "4 Mill Lane" not in str(item.packet.facts)
+
+
+def test_disposed_case(scheduled_store):
+    store, clock = scheduled_store
+    desk = Desk(store)
+
+    def serve(run, data):
+        run.act("lend_tool", LEND, part="loan")
+        return StepOutcome.finish()
+
+    runner = one_step(serve, "lend_tool")
+    initial = {"case": "A"}
+    first = runner.start(desk.run(), initial=initial)
+    desk.now = clock.now = NOW + timedelta(days=1, seconds=1)
+    assert dispose(desk) and not dispose(desk)
+    assert store.load_run(first.run_id) == {"status": "completed"}
+    colleague = replace(CLERK, id="second-clerk", authenticated_at=desk.now)
+    with pytest.raises(ContractViolation, match="use the original subject"):
+        runner.start(desk.run(colleague, subject="M-1002"), initial=initial)
+    again = runner.start(desk.run(colleague), initial=initial)
+    assert again.status is RunStatus.COMPLETED and desk.library.did("lend_tool") == 1

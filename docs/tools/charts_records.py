@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
 
 from draw import MUTED, SMALL, Chart, Journey
 
 from causeway.contracts.store import ActionStatus
-from causeway.errors import PublicCode
 from causeway.evidence import events
-from causeway.stores import _rules, _sql
+from causeway.life import release
+from causeway.stores import _sql
 
 
 def evidence() -> Chart:
@@ -77,13 +76,13 @@ def incident() -> Chart:
     c = Chart(
         "What is the first safe move for each symptom?",
         "Stop harmful starts, hold disputed records and check a worker before marking "
-        "its action unknown. A partial list needs an item count before any new proposal.",
+        "its action unknown. Look up a missing reply before any new proposal.",
     )
     for i, (symptom, title, body) in enumerate((
         ("Harmful request", "Stop matching starts", "Choose the narrowest switch that covers it."),
         ("Disputed history", "Preserve the run", "Place a hold and secure the outside records."),
         ("Start without a result", "Find the worker", "Wait if it may still act. Confirm a stop."),
-        ("List stopped", "Find the first unchecked item", "Compare verified loans with delivery."),
+        ("Lost reply", "Look up the action", "Check the original key and reference."),
         ("Vote from an old build", "Check the action", "Resolve any start before a new vote."),
     )):
         y = 72 + i * 106
@@ -120,7 +119,7 @@ def audit_export() -> Chart:
 
 _START = ("nonces", "former_keys", "votes", "actions", "approvals", "action_parties",
           "events", "protected")
-_RETENTION = ("runs", "run_labels", "run_classes", "switches", "holds", "settings")
+_RETENTION = ("run_owners", "runs", "run_labels", "run_classes", "switches", "holds", "settings")
 
 
 def _tables() -> dict[str, str]:
@@ -189,12 +188,13 @@ def store_retention() -> Chart:
     keys = _tables()
     c = Chart(
         "How does the store find a run and its holds?",
-        "Code joins events, actions, checkpoints and read marks by run id. Holds can name "
+        "Code joins owners, events, actions, checkpoints and read marks by run id. Holds can name "
         "a run directly or match a subject through events. Switches and settings are separate.",
     )
-    for x, name in ((28, "run_labels"), (256, "runs"), (484, "run_classes")):
-        c.store(x, 68, 208, 94, name, f"Key {keys[name]}")
-        c.arrow((x + 104, 162), (x + 104, 206))
+    for i, name in enumerate(("run_owners", "run_labels", "runs", "run_classes")):
+        x = 28 + 170 * i
+        c.store(x, 68, 154, 94, name, f"Key {keys[name]}")
+        c.arrow((x + 77, 162), (x + 77, 206))
     c.guard(28, 208, 664, 74, "Match run_id in code",
             "A run may have actions and read marks before its first checkpoint.")
     c.store(28, 340, 288, 98, "actions", f"Key {keys['actions']}. Read run_id.")
@@ -213,47 +213,30 @@ def store_retention() -> Chart:
     return c
 
 
-def release_overlap() -> Chart:
+def release_switch() -> Chart:
     c = Chart(
-        "Which rules may start an effect now?",
-        "For an unchanged name the incoming release sets the deadline. Restarting an old "
-        "worker does not extend it. A start already committed can finish later.",
+        "Who can start work after a switch?",
+        "Only workers of the current version with the current rules can start work. "
+        "A call that started earlier can still finish.",
     )
-    start = datetime(2026, 1, 1, tzinfo=UTC)
-    cutoff = start + timedelta(minutes=30)
-    old = {"release": "old", "agent_version": "a"}
-    new = {"release": "new", "agent_version": "b"}
-    first = _rules.next_release(None, old)
-    current = _rules.next_release(first, new)
-    overlap = _rules.next_release(first, {**new, "old_workers_until": cutoff.isoformat()})
-    restarted = _rules.next_release(overlap, old)
-
-    def permission(release: _rules.Release, at: datetime) -> str:
-        permitted = [name for name in ("old", "new") if release.allows(name, at)]
-        return " and ".join(permitted).capitalize() + " rules may start work."
-
-    c.paper(174, 68, 372, 84, "New release takes over",
-            "Same capability name, different rules")
-    for x in (214, 506):
-        c.arrow((x, 152), (x, 196))
-    c.guard(28, 198, 304, 92, "Default cutoff", permission(current, start))
-    c.guard(388, 198, 304, 92, "Overlap begins", permission(overlap, start))
-    c.arrow((180, 290), (180, 338))
-    c.refuse(28, 340, 304, 98, "Old worker blocked",
-             f"The caller sees {PublicCode.NOT_PERMITTED}. The protected reason is stale_code.")
-    c.arrow((540, 290), (540, 338))
-    c.guard(388, 340, 304, 98, "Old worker restarts",
-            permission(restarted, cutoff - timedelta(seconds=1)))
-    c.arrow((540, 438), (540, 486))
-    c.store(388, 488, 304, 94, "Before the cutoff",
-            "An old worker commits a start.")
-    c.arrow((540, 582), (540, 650))
-    c.rule(616, w=450)
-    c.text(28, 600, "At the cutoff", bold=True)
-    c.guard(28, 652, 304, 94, "New starts", permission(restarted, cutoff))
-    c.record(388, 652, 304, 94, "Earlier start",
-             "The outside call can still finish.")
-    c.note(770, "The store checks renamed and retired capabilities even during overlap.")
+    old = {"release": "first", "agent_version": "1"}
+    new = {"release": "second", "agent_version": "2"}
+    current = release.derive([old, new])[""]
+    restarted = release.apply(current, old)
+    c.store(156, 68, 408, 94, "The switch commits",
+            f"Version {current.known[current.rules]} takes over.")
+    for x in (180, 540):
+        c.arrow((x, 162), (x, 206))
+        c.arrow((x, 306), (x, 350))
+    c.guard(28, 208, 304, 98, "Old worker restarts",
+            f"Version {restarted.known[restarted.rules]} stays in charge.")
+    c.guard(388, 208, 304, 98, "Call already started",
+            "The old worker can finish the call.")
+    c.refuse(28, 352, 304, 106, "No new starts",
+             "The old worker cannot start a run, read, action or model call.")
+    c.record(388, 352, 304, 106, "Check the result",
+             "Record what landed. Settle any doubt before another request.")
+    c.note(490, "To go back, give the earlier rules a fresh app version. Keep all used names.")
     return c
 
 
@@ -317,7 +300,7 @@ CHARTS = (
     ("audit-export", audit_export),
     ("store-start", store_start),
     ("store-retention", store_retention),
-    ("release-overlap", release_overlap),
+    ("release-overlap", release_switch),
     ("backup-restore", backup_restore),
     ("disposal", disposal),
 )

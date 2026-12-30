@@ -1,0 +1,120 @@
+never = "Every charge must survive once with its id even after a restart or interrupted checkpoint."
+harm = "A worker can spend the same budget again or lose a paid answer."
+strength = 3
+why_not_stronger = "Only a write can tell whether another worker has already paid."
+attacked = "Independent review repeated the overlap, restart and time checks after redesign. No serious finding remained."
+# An interrupted charge is visible in its run account. Charge by id under the existing store lock. Keep ceiling checks on a final step and before every operation.
+
+[honest]
+"within budget" = "tests/test_join_account.py::test_honest"
+"wait for approval" = "tests/test_true_numbers.py::test_only_calls_use_time"
+
+[ways_in]
+"act" = "tests/test_join_account.py::test_undeclared"
+"workflow" = "tests/test_join_account.py::test_last_step"
+"adapters" = "tests/test_true_numbers.py::test_only_calls_use_time"
+"other_run" = "tests/test_true_numbers.py::test_parallel_calls_each_pay_for_their_time"
+"undo" = "tests/test_repeats.py::test_renamed_loan_and_return"
+"person" = "tests/test_join_account.py::test_restart"
+
+[later]
+"repeated" = "tests/test_core_start.py::test_settle_once"
+"restarted" = "tests/test_join_account.py::test_restart"
+"stopped_half_way" = "tests/test_core_start.py::test_atomic_bill"
+"waits_for_a_person" = "tests/test_true_numbers.py::test_only_calls_use_time"
+"two_releases" = "tests/test_core_start.py::test_reader_release"
+"disposed" = "tests/test_recovery_calls.py::test_disposed"
+
+[silence]
+"missing" = "tests/test_core_start.py::test_atomic_bill"
+"unknown" = "tests/test_core_start.py::test_settle_once"
+"part" = "tests/test_join_account.py::test_restart"
+
+[same]
+"which time has been paid" = "causeway.runtime.budgets:BudgetLedger._sync"
+"which call is open" = "causeway.stores._sql:SqlStore._account_call"
+
+[settings]
+"left_out" = "tests/test_join_account.py::test_bad_count"
+"cannot_work" = "tests/test_join_account.py::test_bad_count"
+
+[outside]
+"real_form" = "tests/test_core_start.py::test_settle_once"
+"odd_text" = "tests/test_guard_run.py::test_unencodable"
+"fewer_rights" = "tests/test_core_start.py::test_expired_model"
+"large" = "tests/test_join_account.py::test_large_search"
+"unsigned" = "tests/test_core_start.py::test_missing_call"
+"who_pays" = "tests/test_join_account.py::test_undeclared"
+
+[[guard]]
+file = "src/causeway/runtime/budgets.py"
+line = "strict.integer(0)(chunks, \"chunks\")"
+without = "pass"
+red = ["tests/test_join_account.py::test_negative"]
+green = ["tests/test_join_account.py::test_honest"]
+
+[[guard]]
+file = "src/causeway/runtime/budgets.py"
+line = "strict.integer(0)(getattr(self, item.name), item.name)"
+without = "getattr(self, item.name)"
+red = ["tests/test_join_account.py::test_bad_count"]
+green = ["tests/test_join_account.py::test_honest"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "self.budget._check_elapsed()"
+without = "pass"
+red = ["tests/test_join_account.py::test_last_step"]
+green = ["tests/test_join_account.py::test_honest"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "self._charge_tool_call()\n            except (BudgetExhausted, PolicyDenied) as stop:"
+without = "pass\n            except (BudgetExhausted, PolicyDenied) as stop:"
+red = ["tests/test_join_account.py::test_undeclared"]
+green = ["tests/test_join_account.py::test_honest"]
+
+# A second worker may restore before the first one stops. The first still pays
+# for its own time. Nobody closes an interval but its owner.
+[[guard]]
+file = "src/causeway/runtime/budgets.py"
+line = "clocks.keys() & {own, *self._closing}"
+without = "clocks.keys() & self._closing.keys()"
+red = ["tests/test_c1.py::test_last_call", "tests/test_join_account.py::test_restart"]
+green = ["tests/test_join_account.py::test_bad_count"]
+
+# What a dead worker did not write is waiting and not work, so no
+# other handle counts its open interval.
+[[guard]]
+file = "src/causeway/runtime/budgets.py"
+line = "for key in clocks.keys() & {own, *self._closing}:"
+without = "for key in list(clocks):"
+red = ["tests/test_join_account.py::test_unfinished", "tests/test_c1.py::test_dead_worker"]
+green = ["tests/test_join_account.py::test_honest"]
+# A tool adapter must still translate storage and time refusals. Its outer timer
+# joins the first charge inside the adapter's error handling. test_lost_store
+# retains the unknown outcome on both retry and approved continuation.
+# The public interface pin now names opening. KF-30 removes _open_account on
+# the store, which owns both daily admission and the initial run balance.
+
+[[guard]]
+file = "src/causeway/life/model.py"
+line = "phase = derive(last)"
+without = "phase = \"empty\" if model else derive(last)"
+red = ["tests/test_join_account.py::test_reused_id"]
+green = ["tests/test_core_start.py::test_settle_once"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._open_account(db, run_id.removesuffix(\"/models\"), *opening)"
+without = "pass"
+red = ["tests/test_true_numbers.py::test_a_day_is_per_tenant_and_person_and_ends_at_utc_midnight"]
+green = ["tests/test_join_account.py::test_honest"]
+
+# After sign-in the ordinary call accounts for the work.
+[[guard]]
+file = "src/causeway/runtime/budgets.py"
+line = 'state["active_us"] += through - clocks[key]'
+without = 'state["active_us"] += 0'
+red = ["tests/test_join_account.py::test_late_time"]
+green = ["tests/test_adapters_mcp.py::test_late_payment"]

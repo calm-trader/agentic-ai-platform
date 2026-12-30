@@ -1,0 +1,70 @@
+# Copy this file to changes/NAME.toml and fill it in BEFORE the code. AGENTS.md has the rules.
+# An answer is a test ("tests/test_x.py::test_y"), a nonempty list, or "does not apply: REASON".
+# Only that last form can replace a whole table. Always give an honest test and a guard.
+# Use paths relative to this checkout. Quote a unique piece of source and change it in without.
+
+never = "A second spelling must never count as a second voter or sneak a different value past a reader."
+harm = "A requester could decide twice or a reviewer could see different terms."
+strength = 3        # 1 cannot be written, 2 refused at the start, 3 refused when it runs, 4 only detected
+why_not_stronger = "A callback or a human supplies the value only at run time."
+attacked = "not yet"  # or who looked, what they found, and where it is written down
+
+[honest]
+"Directory names and currency scales" = "tests/test_properties_doors.py::test_neighbours"
+
+[ways_in]
+act = "tests/test_properties_doors.py::test_doors"
+workflow = "tests/test_properties_doors.py::test_doors"
+adapters = "tests/test_properties_doors.py::test_doors"
+other_run = "tests/test_properties_doors.py::test_doors"
+undo = "does not apply: undo uses the same argument schema"
+person = "tests/test_properties_doors.py::test_doors"
+
+[later]
+repeated = "tests/test_properties_doors.py::test_doors"
+restarted = "tests/test_properties_doors.py::test_doors"
+stopped_half_way = "tests/test_properties_doors.py::test_doors"
+waits_for_a_person = "tests/test_properties_doors.py::test_doors"
+two_releases = "does not apply: no persisted form change"
+disposed = "does not apply: no new retained field"
+
+[silence]
+missing = "tests/test_properties_doors.py::test_refusals"
+unknown = "tests/test_properties_doors.py::test_doors"
+part = "does not apply: readers build a new value without committing a part"
+
+[settings]
+left_out = "tests/test_properties_doors.py::test_doors"
+cannot_work = "tests/test_properties_doors.py::test_doors"
+
+[outside]
+real_form = "tests/test_properties_doors.py::test_doors"
+odd_text = "tests/test_properties_doors.py::test_doors"
+fewer_rights = "does not apply: authority rules do not change"
+large = "tests/test_properties_doors.py::test_doors"
+unsigned = "does not apply: no change to signatures"
+who_pays = "does not apply: the readers allocate no model budget"
+
+[same]
+"same person" = "causeway.contracts.identity:person_key"
+
+[[guard]]
+file = "src/causeway/strict.py"
+line = 'if canonical != raw or not canonical:'
+without = 'if not canonical:'
+red = ["tests/test_properties_doors.py::test_ids"]
+green = ["tests/test_properties_doors.py::test_neighbours"]
+
+[[guard]]
+file = "src/causeway/strict.py"
+line = 'return int.__int__(value)'
+without = 'return value'
+red = ["tests/test_properties_doors.py::test_doors"]
+green = ["tests/test_properties_doors.py::test_neighbours"]
+
+[[guard]]
+file = "src/causeway/strict.py"
+line = "if scale is not None and int(parsed.as_tuple().exponent) < -scale:"
+without = "if False:"
+red = ["tests/test_properties_doors.py::test_refusals"]
+green = ["tests/test_properties_doors.py::test_neighbours"]

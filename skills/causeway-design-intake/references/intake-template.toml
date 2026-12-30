@@ -30,8 +30,6 @@ undo = "TBD"                  # "changes nothing", "cannot be undone", "never ru
 # about = "refund.issue"
 # when = "done"
 # channels = ["reply:public"]
-# For a lasting note use id = "memory.keep", touches = ["record"], tier = 2,
-# undo = "memory.forget". Name the record check in facts or the approving role.
 
 [[must_never]]
 outcome = "TBD"

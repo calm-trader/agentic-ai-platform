@@ -5,26 +5,32 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from enum import StrEnum
 from string import Formatter
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from ..contracts.action import ActionIntent, CredentialGrant
+from ..contracts.action import When as When
 from ..contracts.human import ApprovalRequirement
 from ..contracts.identity import DataClass, same_subject
 from ..contracts.limits import Limit, LimitScope
+from ..contracts.operations import Premise, Quote, Rendered
 from ..contracts.risk import Touches
-from ..contracts.store import ActionRecord, ActionStatus, Store
+from ..contracts.store import ActionRecord, Store, check_source, statement_tag
+from ..contracts.store import outcome as outcome
 from ..errors import (
     ConfigurationError,
     ContractViolation,
     NotExecuted,
     PolicyDenied,
     ValidationFailed,
+    check_removed,
 )
+from ..evidence import events
+from ..ids import ACTION_PATTERN
 from ..knowledge.retrieval import RetrievalGateway
+from ..life import action as life
 from ..policy.pack import RuleEffect
 from ..protect.detect import Detector, detect, format_problem
 from ..protect.vault import TokenVault
@@ -45,16 +51,6 @@ from ..required import UNSET, missing
 
 if TYPE_CHECKING:
     from .app import AppSpec
-
-
-class When(StrEnum):
-    """Which outcome the words describe."""
-
-    DONE = "done"
-    WAITING = "waiting"
-    NOT_DONE = "not_done"
-    PART_DONE = "part_done"
-    UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +77,7 @@ class Statement:
     """Count messages, for example once a day per resource of the cited action."""
 
     def __post_init__(self) -> None:
+        check_removed(self.when, kind="When")
         for name in ("id", "version", "owner", "summary", "domain", "text"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
@@ -101,30 +98,12 @@ class Said:
 class StatementResolver(Protocol):
     """The guard asks for the words before approval and again after a wait."""
 
-    def resolve(self, intent: ActionIntent, *, now: datetime) -> str:
+    def resolve(self, intent: ActionIntent, *, now: datetime) -> Rendered:
         """Render from the record, or raise PolicyDenied."""
         ...
 
 
-def outcome(record: ActionRecord) -> When:
-    """A successful read needs no verifier. A successful effect always does."""
-    match record.status:
-        case ActionStatus.SUCCEEDED:
-            receipt = record.receipt
-            if receipt and (not receipt.risk_tier.has_side_effect or receipt.verified is True):
-                return When.DONE
-        case ActionStatus.WAITING | ActionStatus.PROPOSED:
-            return When.WAITING
-        case ActionStatus.DENIED | ActionStatus.NOT_EXECUTED | ActionStatus.STALE:
-            return When.NOT_DONE
-        case ActionStatus.PART_DONE:
-            if record.receipt and record.receipt.verified is True:
-                return When.PART_DONE
-    return When.UNKNOWN
-
-
-_ACTION = r"act_[0-9A-HJKMNP-TV-Z]{26}"
-_BUILT_IN = {"resource", "amount", "currency", "items", "items_done"}
+_BUILT_IN = {"resource", "amount", "currency"}
 
 
 def _fields(words: Statement, about: Capability | None) -> dict[str, frozenset[str]]:
@@ -144,16 +123,13 @@ def _fields(words: Statement, about: Capability | None) -> dict[str, frozenset[s
         if form or conversion or not name.isidentifier():
             raise ConfigurationError(f"{words.id}: invalid slot: use plain slot names")
         names.add(name)
+    check_removed(*(names - words.slots.keys()), kind="slot")
     if about is None:
         if names or words.slots or words.when is not When.DONE:
             raise ConfigurationError(
                 f"{words.id}: fixed words have no slots or outcome: name a capability in about"
             )
         return {}
-    if words.when is When.PART_DONE and not about.bindings.items:
-        raise ConfigurationError(
-            f"{words.id}: only a list can be partly done: bind items or choose When.DONE"
-        )
     outputs = {out.name: out.label for out in about.outputs}
     if set(words.slots) != names - _BUILT_IN or not words.slots.keys() <= outputs.keys():
         raise ConfigurationError(
@@ -188,15 +164,6 @@ def _fields(words: Statement, about: Capability | None) -> dict[str, frozenset[s
             label = outputs[name]
             if label:
                 labels = frozenset({label})
-        elif name in {"items", "items_done"}:
-            if not about.bindings.items:
-                raise ConfigurationError(
-                    f"{words.id}.{name}: no list: cite a capability that binds items"
-                )
-            if name == "items_done" and words.when not in (When.DONE, When.PART_DONE):
-                raise ConfigurationError(
-                    f"{words.id}.{name}: no settled count: use When.DONE or When.PART_DONE"
-                )
         elif name == "currency" and not about.bindings.amount:
             raise ConfigurationError(
                 f"{words.id}.currency: no amount: bind an amount and its currency"
@@ -225,9 +192,9 @@ def _source(
         record = store.action(intent.arguments["action"])
     except ContractViolation:
         record = None
-    if record is None or record.redacted or words.about not in registry.family(
-        record.intent.capability
-    ):
+    if (record is None or life.erased(record)
+            or not store.owns_run(intent.run_id, record.delegation.body.audience)
+            or words.about not in registry.family(record.intent.capability)):
         raise PolicyDenied(
             "statement: no matching action: cite an action of the named capability",
             reason_code="no_such_action",
@@ -239,19 +206,7 @@ def _source(
             reason_code="action_of_another",
         )
     store.action_history(record, registry.undo_names).check_statement()
-    if outcome(record) is not words.when:
-        raise PolicyDenied(
-            "statement: wrong outcome: choose words that match the recorded result",
-            reason_code="wrong_outcome",
-        )
-    receipt = record.receipt
-    if receipt and not receipt.risk_tier.has_side_effect and (
-        now - receipt.executed_at > timedelta(minutes=5)
-    ):
-        raise PolicyDenied(
-            "statement: read older than five minutes: read the record again",
-            reason_code="stale_source",
-        )
+    check_source(record, words.when, now)
     return record
 
 
@@ -259,34 +214,25 @@ def _slot(
     name: str, words: Statement, record: ActionRecord, *, allowed: frozenset[str],
     vault: Callable[[str], TokenVault],
 ) -> str:
-    value: Any = None
-    if name in {"resource", "amount", "currency"}:
-        value = getattr(record.intent, name)
-    elif name == "items":
-        binding = record.intent.items_argument
-        if binding and binding in record.intent.arguments:
-            value = len(record.intent.arguments[binding])
-    elif record.receipt:
-        if name == "items_done":
-            value = getattr(record.receipt, name)
-        else:
-            value = record.receipt.output.get(name)
-            if isinstance(value, str) and "[" in value:
-                try:
-                    opened, found = vault(record.intent.run_id).resolve_tree({name: value})
-                    if found.get(name, frozenset()) - allowed:
-                        raise PolicyDenied(
-                            f"slot {name}: unexpected label: declare the protected output label",
-                            reason_code="value_wrong_form",
-                        )
-                    value = opened[name]
-                except ContractViolation:
-                    raise PolicyDenied(
-                        f"slot {name}: the source run has ended: read it again in this run",
-                        reason_code="value_missing",
-                    ) from None
-                except ValidationFailed:
-                    value = None
+    value, protected = life.slot(record, name)
+    if protected and isinstance(value, str) and "[" in value:
+        try:
+            # A render must not consume any pending matches in the source run.
+            trial = vault(record.intent.run_id).snapshot()
+            opened, found = trial.resolve_tree({name: value})
+            if found.get(name, frozenset()) - allowed:
+                raise PolicyDenied(
+                    f"slot {name}: unexpected label: declare the protected output label",
+                    reason_code="value_wrong_form",
+                )
+            value = opened[name]
+        except ContractViolation:
+            raise PolicyDenied(
+                f"slot {name}: the source run has ended: read it again in this run",
+                reason_code="value_missing",
+            ) from None
+        except ValidationFailed:
+            value = None
     if value is None or value == "":
         raise PolicyDenied(
             f"slot {name}: missing value: cite an action with the field available",
@@ -343,12 +289,17 @@ class _Plan:
             for name, labels in self.fields.items()
         }
 
-    def render(self, intent: ActionIntent, now: datetime) -> str:
-        values = {}
-        if self.words.about is not None:
-            record = _source(self.store, intent, self.words, now, self.registry)
-            values = self._values(record)
-        return self.words.text.format_map(values)
+    def render(
+        self, intent: ActionIntent, now: datetime, tag: Callable[[str, str], str],
+    ) -> Rendered:
+        if self.words.about is None:
+            return Rendered(text=self.words.text.format_map({}), premise=None)
+        record = _source(self.store, intent, self.words, now, self.registry)
+        text = self.words.text.format_map(self._values(record))
+        return Rendered(text=text, premise=Premise(
+            source_id=record.intent.action_id, revision=record.revision,
+            required=self.words.when, through=None, rendering_tag=statement_tag(tag, text),
+        ))
 
     def deliver(self, intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
         """Send exactly the preview. The callback cannot supply the agent's answer."""
@@ -367,7 +318,7 @@ class _Plan:
                     values[name] = box.protect_all(values[name], labels)
             shown = self.words.text.format_map(values)
         send = self.words.deliver
-        result = send(intent, grant, text) if send else CapabilityResult()
+        result = send(intent, grant, text) if send is not None else CapabilityResult()
         return replace(result, output={"text": shown})
 
     def verify(self, intent: ActionIntent, result: CapabilityResult) -> bool:
@@ -421,12 +372,28 @@ class Statements:
     def vault(self, run_id: str) -> TokenVault:
         return self._vault(run_id)
 
-    def resolve(self, intent: ActionIntent, *, now: datetime) -> str:
-        if intent.capability == "say.quote":
-            return self._retrieval.reviewed(
-                intent.arguments["citation"], tenant=intent.tenant, purpose=intent.purpose, now=now,
+    def resolve(self, intent: ActionIntent, *, now: datetime) -> Rendered:
+        tag = self._retrieval._tag
+        if tag is None:
+            raise ContractViolation("statement: no tag key: use Platform.build")
+        if intent.capability != "say.quote":
+            return self._plans[intent.capability].render(intent, now, tag)
+        citation = intent.arguments["citation"]
+        page = self._retrieval.reviewed_page(
+            citation, tenant=intent.tenant, purpose=intent.purpose, now=now,
+        )
+        text, until = page.text, page.reviewed_until
+        if until is None:
+            raise PolicyDenied(
+                "quotation: review changed: choose a current page",
+                reason_code="source_not_reviewed",
             )
-        return self._plans[intent.capability].render(intent, now)
+        before = (datetime.max.replace(tzinfo=UTC) if until == date.max else
+                  datetime.combine(until + timedelta(days=1), time.min, UTC))
+        return Rendered(text=text, premise=Quote(
+            page_tag=events.page_tag(tag, intent.tenant, citation),
+            version=page.source_version, text_tag=statement_tag(tag, text), before=before,
+        ))
 
 
 class _StatementCapability(_FrameworkCapability):
@@ -475,7 +442,8 @@ def _compile(plan: _Plan, about: Capability | None) -> Capability:
                     f"{words.id}: subject can hold words: bind a single identifier"
                 )
             args.append(arg)
-        args.append(ArgumentSpec("action", ArgumentType.STRING, "Recorded action", pattern=_ACTION))
+        args.append(ArgumentSpec("action", ArgumentType.STRING, "Recorded action",
+                                 pattern=ACTION_PATTERN))
     args.append(ArgumentSpec("channel", ArgumentType.ENUM, "Channel",
                              choices=tuple(sorted(words.channels))))
     carried = frozenset[str]().union(*plan.fields.values())

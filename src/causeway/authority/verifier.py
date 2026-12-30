@@ -34,6 +34,22 @@ class DelegationVerifier:
         self._signer = signer
         self._leeway = leeway
 
+    def authenticate(
+        self, presented: SignedDelegation, *, audience: str, resume: bool = False,
+    ) -> None:
+        """Verify the signature and audience before trusting any caller field."""
+        body = presented.body
+
+        def valid(value: object) -> bool:
+            return self._signer.verify("delegation", value, presented.signature, presented.key_id)
+
+        if presented.algorithm != self._signer.algorithm or not (
+            valid(body) or (resume and valid(("resume", body)))
+        ):
+            raise SignatureInvalid(f"delegation {body.delegation_id} is not authentic")
+        if body.audience != audience:
+            raise AudienceMismatch(f"delegation {body.delegation_id} is for another service")
+
     def verify(
         self, presented: SignedDelegation, *, audience: str, capability: str, now: datetime
     ) -> None:
@@ -47,17 +63,11 @@ class DelegationVerifier:
         run would hand every right it holds to whoever intercepts one call.
         """
         body = presented.body
-        # First, because no other field means anything until the envelope is authentic.
-        if presented.algorithm != self._signer.algorithm or not self._signer.verify(
-            "delegation", body, presented.signature, presented.key_id
-        ):
-            raise SignatureInvalid(f"delegation {body.delegation_id} is not authentic")
+        self.authenticate(presented, audience=audience)
         if not body.is_live(now=now, leeway=self._leeway):
             raise DelegationExpired(
                 f"delegation {body.delegation_id} is outside its validity window"
             )
-        if body.audience != audience:
-            raise AudienceMismatch(f"delegation {body.delegation_id} is for another service")
         if body.capabilities != frozenset({capability}):
             raise AuthorityError(
                 f"delegation {body.delegation_id} must be narrowed to exactly {capability!r}"

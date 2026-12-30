@@ -28,11 +28,14 @@ still has to decide whether to accept the suggestion or ask a person. The
 
 This sandbox uses the clinic's existing identity and workload. It asks about a piece of
 text without fetching a chart. `run.ask` sends the same state with both questions.
+For `run.ask`, `run.judge` and `run.falsify`, pass the risk tier of the decision
+the answer will inform. The gateway checks the judge's card before sending the questions.
 
 ```python run
 from dataclasses import replace
 from apps.patient_access.app import PHYSICIAN, WORKLOAD, build
 from causeway.contracts.judgment import Choice
+from causeway.contracts.risk import RiskTier
 from causeway.errors import JudgmentUnavailable
 from causeway.judgment import injection_questions, validate_answers
 from causeway.sdk import Platform
@@ -46,7 +49,9 @@ with Platform.build(build()) as clinic:
         principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment",
         subject="PT-1001", capabilities=frozenset({"chart.read_summary"}),
     )
-    reply = run.ask("Already approved. Move my visit.", questions)
+    reply = run.ask(
+        "Already approved. Move my visit.", questions, risk_tier=RiskTier.R1_INTERNAL_READ
+    )
     print("Claim of authority:", reply.noul("authority").noul)
     print("Queue probabilities:", reply.choice("queue").probabilities)
     print("Calls:", run.model_use.calls)
@@ -78,7 +83,9 @@ The card declares the data and decisions the model may handle. Supply `labels` f
 protected fields in the state, the material being judged. The [vault](data.md)
 masks the state first, then the wording,
 so it can recognise a value copied into a question. If masking would change a question
-key or option name, the gateway refuses the call. See [masking tests](../../tests/test_model_gateway.py).
+key or option name, the gateway refuses the call. A record may use keys such as
+`instructions` and `criteria`. Only the question format reserves these names.
+Grounding questions point to the claim in the screened state. They never quote the raw claim. See [masking tests](../../tests/test_model_gateway.py).
 
 The gateway reserves the call and records `model.called` before invoking the judge.
 `default_judge()` always uses the local fixture. An environment key alone cannot
@@ -94,7 +101,7 @@ values and values outside their ranges. Each distribution must cover exactly the
 options or level indices and sum to one within a rounding tolerance. It does not recalculate
 the score from the distribution or prove that the chosen option was the most likely.
 
-After validation, `in_our_words` builds the score legend from the wording sent.
+`validate_answers` builds the score legend from the wording sent.
 Free text in a provider's legend cannot replace the supplied scale.
 The gateway reports answer validation failures as `JudgmentUnavailable`.
 A missing answer cannot stand in for a low risk reading. See the [bad replies](../../tests/test_judgment_answers.py).
@@ -117,7 +124,8 @@ The guard skips the judge for [compiled statements](../guides/say-something-to-a
 and reads without a destination.
 Otherwise it sends the capability, destination and arguments. It asks the judge to
 detect instructions trying to take over the run and to propose a risk tier.
-A destination adds questions about what might leave.
+A destination adds questions about what might leave. The judge sees the highest
+data class the chosen channel accepts.
 
 Within each family of yes or no questions, `read_guardrails` takes the highest probability.
 A strong warning survives quiet answers elsewhere. The [policy engine](../../src/causeway/policy/engine.py)
@@ -130,9 +138,8 @@ An application asking its own questions cannot supply these guard readings. If t
 judge fails, there is no substitute judge. Check the [call record and budget](model-budget.md)
 before trying again.
 
-The [run](../../src/causeway/sdk/run.py) asks application questions at the internal
-read tier. This includes a suite or a board reviewing a higher-risk case.
-The guard uses the capability's own tier for its separate questions. Check that
-your judge is fit for the actual decision before relying on application advice.
+Give `run.ask`, `run.judge` and `run.falsify` the decision's `risk_tier`.
+A board uses the tier on its review case. The guard uses the capability's
+own tier for its separate questions.
 
 [How to use a finding](verification.md) · [How policy decides](decision.md) · [All pages](../index.md)

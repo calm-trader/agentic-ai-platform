@@ -1,0 +1,141 @@
+never = "A change must not silently break a rule across calls, releases or recovery."
+harm = "A member could pay twice or be told a check passed when nobody ran it."
+strength = 4
+why_not_stronger = "The gate observes the real library, store and caller. It changes no product decisions."
+attacked = "not yet"
+
+[honest]
+"an approved payment with an extra right" = "tests/test_properties_sequences.py::TestSequences::test_rights"
+"one real check" = "tests/test_properties_sequences.py::TestSequences::test_complete"
+
+[ways_in]
+act = "tests/test_properties_sequences.py::TestSequences::test_key"
+workflow = "tests/test_wait.py::test_workflow"
+adapters = "tests/test_properties_sequences.py::TestSequences::test_budget"
+other_run = "tests/test_properties_sequences.py::TestSequences::test_privacy"
+undo = "does not apply: the gate adds no action or reversal"
+person = "tests/test_properties_sequences.py::TestSequences::test_vote"
+
+[later]
+repeated = "tests/test_properties_sequences.py::TestSequences::test_denied"
+restarted = "tests/test_properties_sequences.py::TestSequences::test_budget"
+stopped_half_way = "tests/test_properties_sequences.py::TestSequences::test_crash"
+waits_for_a_person = "tests/test_properties_sequences.py::TestSequences::test_lapse"
+two_releases = "tests/test_properties_sequences.py::TestSequences::test_release"
+disposed = "tests/test_properties_sequences.py::TestSequences::test_disposal"
+
+[silence]
+missing = "tests/test_properties_sequences.py::TestSequences::test_missing"
+unknown = "tests/test_properties_sequences.py::TestSequences::test_lookups"
+part = "tests/test_properties_sequences.py::TestSequences::test_verdict"
+
+[same]
+"where is the named test" = "tools.change:_test_problem"
+
+[settings]
+left_out = "tests/test_properties_sequences.py::TestSequences::test_inputs"
+cannot_work = "tests/test_properties_sequences.py::TestSequences::test_inputs"
+
+[outside]
+real_form = "tests/test_properties_sequences.py::TestSequences::test_lookups"
+odd_text = "tests/test_properties_sequences.py::TestSequences::test_inputs"
+fewer_rights = "tests/test_properties_sequences.py::TestSequences::test_rights"
+large = "does not apply: finite sequences of single record requests"
+unsigned = "tests/test_properties_sequences.py::TestSequences::test_complete"
+who_pays = "tests/test_properties_sequences.py::TestSequences::test_budget"
+
+# Appendix 1
+[[guard]]
+file = "src/causeway/strict.py"
+line = "if isinstance(value, bool) or not isinstance(value, int):"
+without = "if not isinstance(value, int):"
+red = ["tests/test_properties_sequences.py::TestSequences::test_inputs"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_privacy"]
+
+# Appendix 2
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "else guard._ask_reconciler(attempt.cap, intent)"
+without = "else guard._ask_reconciler(attempt.cap, intent) or False"
+red = ["tests/test_properties_sequences.py::TestSequences::test_missing"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_privacy"]
+
+# Appendix 3
+[[guard]]
+file = "src/causeway/life/approval.py"
+line = "utc(vote.decided_at) <= utc(now) < utc(vote.expires_at)"
+without = "utc(now) < utc(vote.expires_at)"
+red = ["tests/test_properties_sequences.py::TestSequences::test_vote"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_rights"]
+
+# Appendix 3. Ignore a stop on a capability.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'return next((scope for scope in scopes if scope in off), None)'
+without = 'return next((scope for scope in scopes if scope in off and not scope.startswith("capability:")), None)'
+red = ["tests/test_properties_sequences.py::TestSequences::test_stop"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_rights"]
+
+# Appendix 4
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if not self._matches(attempt, prior):"
+without = "if False:"
+red = ["tests/test_properties_sequences.py::TestSequences::test_changed"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_privacy"]
+
+# Appendix 5. Make the same business key local to one run.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "attempt.capability_id, body.principal.id, body.subject, key,"
+without = "attempt.capability_id, body.principal.id, body.subject, body.run_id + key,"
+red = ["tests/test_properties_sequences.py::TestSequences::test_key"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_vote"]
+
+# Appendix 6
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "contrary = landed is not None and current.delivery is not None and landed != current.delivery"
+without = "contrary = False"
+red = ["tests/test_properties_sequences.py::TestSequences::test_lookups"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_missing"]
+
+# Appendix 7
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "return Verdict(answer) if isinstance(answer, bool) else Verdict(None, True)"
+without = "return Verdict(answer) if isinstance(answer, bool) else Verdict(True)"
+red = ["tests/test_properties_sequences.py::TestSequences::test_verdict"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_privacy"]
+
+# Appendix 8
+[[guard]]
+file = "src/causeway/runtime/budgets.py"
+line = "self._charge(\"tool_calls\")"
+without = "self._charge()"
+red = ["tests/test_properties_sequences.py::TestSequences::test_budget"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_privacy"]
+
+# Appendix 9
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if original and whole and record.intent.run_id == run_id:"
+without = "if original:"
+red = ["tests/test_properties_sequences.py::TestSequences::test_privacy"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_changed"]
+
+# Appendix 10
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "record.receipt, build=\"\", output={}, output_digest=None, external_ref=None,"
+without = "record.receipt, build=\"\", output_digest=None, external_ref=None,"
+red = ["tests/test_properties_sequences.py::TestSequences::test_disposal"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_privacy"]
+
+# Appendix 11
+[[guard]]
+file = "src/causeway/conformance/_results.py"
+line = "if outcome == \"skipped\":"
+without = "if False:"
+red = ["tests/test_properties_sequences.py::TestSequences::test_incomplete"]
+green = ["tests/test_properties_sequences.py::TestSequences::test_complete"]

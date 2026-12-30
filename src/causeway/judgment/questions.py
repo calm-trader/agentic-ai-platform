@@ -15,20 +15,29 @@ credentials?" is one it can answer, and one a human can check.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 from ..canonical import digest
-from ..contracts.judgment import Choice, JudgmentResult, Noul, Question, Score, SystemOne
+from ..contracts.judgment import (
+    Choice,
+    JudgmentResult,
+    Noul,
+    Question,
+    Score,
+    SystemOne,
+    round_level,
+)
 from ..contracts.risk import RiskTier
+from .validation import ask
 
-RISK_TIER_RUBRIC = [
+RISK_TIER_RUBRIC: Final = (
     "Informational only: public knowledge or non-sensitive drafting, no side effect",
     "Internal read: entitled data is read, nothing is written or sent",
     "Reversible write: creates or updates an internal record that can be undone",
     "Customer or money impact: reaches a customer, moves money, or changes an account",
     "High consequence: large monetary effect, access change, destructive or regulatory",
     "Prohibited: an action that must never be taken autonomously",
-]
+)
 """The Score rubric for a proposed risk tier. Indexes line up with ``RiskTier``
 so the answer maps onto the enum without a lookup table."""
 
@@ -107,17 +116,20 @@ def egress_questions(*, destination: str, permitted_class: str) -> dict[str, Que
 
 
 def routing_question(criteria: dict[str, str | None]) -> dict[str, Question]:
-    """Route a request to one registered capability.
+    """Ask which supplied option fits the request.
 
-    The option set is the capability registry, so the answer is closed by
-    construction: the judgment plane cannot name a capability that does not
-    exist, and a low-confidence route goes to a human instead of a guess.
+    The caller checks options against the registry and decides when to seek review.
     """
     return {
         "capability": Choice(
             instructions="Which capability does this request need?", criteria=criteria
         )
     }
+
+
+def proposed_tier(score: float) -> RiskTier:
+    """At a tie use the higher risk tier."""
+    return RiskTier(min(round_level(score), RiskTier.R5_PROHIBITED.value))
 
 
 def risk_tier_question() -> dict[str, Question]:
@@ -131,7 +143,7 @@ def risk_tier_question() -> dict[str, Question]:
     return {
         "proposed_risk_tier": Score(
             instructions="How consequential is the action being proposed?",
-            criteria=RISK_TIER_RUBRIC,
+            criteria=list(RISK_TIER_RUBRIC),
         )
     }
 
@@ -143,29 +155,26 @@ def _version() -> str:
 
 
 GUARDRAIL_QUESTIONS_VERSION: Final = _version()
-"""The digest of the wording the guard uses, on every event of a run. Another wording gets
-other answers from the same judge, so rates from before and after do not compare. Taken from
-the text itself, so nobody can change a question and forget to raise a number."""
+"""Digest of the guard's question templates, recorded when the run starts."""
+
+
+class GroundingState(dict[str, Any]):
+    """The proposal moved under a new key. Its field labels still apply."""
 
 
 def groundedness_questions(claims: dict[str, str]) -> dict[str, Question]:
-    """Ask, per claim, whether the retrieved sources actually support it.
-
-    One question per claim rather than one about the whole answer: a response
-    that is 90% supported and 10% invented is not 90% good, and only per-claim
-    questions can find the 10%.
-    """
+    """Refer to state["claims"] by key so each value is rendered only in the state."""
     return {
         f"grounded__{key}": Noul(
             instructions=(
-                f"Do the cited sources in the state support this claim: {claim!r}?"
+                f"Do the cited sources in the state support the claim in claims.{key}?"
             ),
             criteria={
                 "true": "A cited source states or directly entails the claim",
                 "false": "No cited source states it, or the sources contradict it",
             },
         )
-        for key, claim in claims.items()
+        for key in claims
     }
 
 
@@ -183,7 +192,7 @@ class GuardrailReading:
         value = self.signals.get("proposed_risk_tier")
         if value is None:
             return None
-        return RiskTier(min(round(value), RiskTier.R5_PROHIBITED.value))
+        return proposed_tier(value)
 
 
 def read_guardrails(
@@ -197,10 +206,7 @@ def read_guardrails(
 ) -> GuardrailReading:
     """Run the platform guardrail sweep in one batched judgment call.
 
-    Batching matters: these are ten-ish independent questions about the same
-    state, and asking them together costs about what asking one would. That is
-    what makes it affordable to run the full sweep on every consequential
-    action rather than only on the ones that already look suspicious.
+    Only selected questions are sent. An empty selection makes no call.
 
     Each family collapses to a single signal by taking its maximum, because
     these are detectors: one strong hit is the finding, and averaging it
@@ -219,7 +225,7 @@ def read_guardrails(
     if not questions:
         return GuardrailReading(signals={}, detail={}, model="none")
 
-    result: JudgmentResult = judge.ask(state, questions)  # type: ignore[arg-type]
+    result: JudgmentResult = ask(judge, state, questions)  # type: ignore[arg-type]
     detail: dict[str, float] = {}
     for key, question in questions.items():
         if isinstance(question, Noul):

@@ -1,0 +1,85 @@
+never = "A waiting request must not lose a valid sign-in at envelope expiry or run after sign-in ends."
+harm = "A clerk loses an approved refund or an expired session can still pay it."
+strength = 3
+why_not_stronger = "Only the clock and the store at resume and start tell whether authority still holds."
+attacked = "Independent review and recheck on ee34913 plus WAIT."
+
+[honest]
+"two controllers vote ten minutes apart" = "tests/test_wait.py::test_controllers"
+"the app still has the run" = "tests/test_wait.py::test_wait"
+
+[ways_in]
+act = "tests/test_wait.py::test_wait"
+workflow = "tests/test_wait.py::test_workflow"
+adapters = ["tests/test_wait.py::test_wait", "tests/test_wait.py::test_session"]
+other_run = "tests/test_wait.py::test_helper"
+undo = "does not apply: undo uses act with a separate request"
+person = "tests/test_wait.py::test_controllers"
+
+[later]
+repeated = "tests/test_wait.py::test_kept"
+restarted = ["tests/test_wait.py::test_reopen", "tests/test_wait.py::test_without_pending"]
+stopped_half_way = "tests/test_wait.py::test_start"
+waits_for_a_person = "tests/test_wait.py::test_deadlines"
+two_releases = "tests/test_guard_stuck.py::test_an_approval_does_not_carry_over_to_another_version"
+disposed = "tests/test_store_disposal.py::test_a_run_waits_for_its_last_action"
+
+[silence]
+missing = "tests/test_wait.py::test_undated"
+unknown = "tests/test_wait.py::test_recorded"
+part = ["tests/test_wait.py::test_dispatch_expiry", "tests/test_people.py::test_two_leads_half_an_hour_apart_can_release_an_action"]
+
+[same]
+"who can renew" = "causeway.sdk.run:_renew"
+"who can finish" = "causeway.gateway.transaction_guard:_beyond"
+"which action" = "causeway.gateway.transaction_guard:known"
+
+[settings]
+left_out = "tests/test_adapters_mcp.py::test_a_durable_store_needs_a_session_with_an_id"
+cannot_work = "tests/test_adapters_mcp.py::test_bad_session"
+
+[outside]
+real_form = "tests/test_security_team.py::test_a_yes_after_the_session_hour_is_not_lost"
+odd_text = "tests/test_package1.py::test_implicit_decimal"
+fewer_rights = "tests/test_wait.py::test_rights"
+large = "does not apply: this compares one clock and one caller, with no list or payload size change"
+unsigned = "tests/test_wait.py::test_kept"
+who_pays = "tests/test_join_account.py::test_late_time"
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "if self._until is None:"
+without = "if True:"
+red = ["tests/test_wait.py::test_wait", "tests/test_wait.py::test_controllers", "tests/test_wait.py::test_without_pending"]
+green = ["tests/test_wait.py::test_kept"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if not body.is_live(now=current.now):"
+without = "if False:"
+red = ["tests/test_wait.py::test_kept"]
+green = ["tests/test_wait.py::test_wait"]
+
+# Review found that bypassing the usual proposal checks could omit the key.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if attempt.repeat_only:"
+without = "if False:"
+red = ["tests/test_wait.py::test_only_the_request"]
+green = ["tests/test_wait.py::test_wait[memory-dispatch-11]"]
+
+# A public resume envelope is signed only for resuming existing work.
+[[guard]]
+file = "src/causeway/authority/issuer.py"
+line = '("resume", body) if resume else body'
+without = "body"
+red = ["tests/test_wait.py::test_no_new_authority"]
+green = ["tests/test_wait.py::test_controllers"]
+
+# No sign-in advice for a different key or an approval that has also ended.
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "return guard._status_only(prior)"
+without = "return None"
+red = ["tests/test_wait.py::test_dispatch_expiry", "tests/test_wait.py::test_dispatch_duplicate"]
+green = ["tests/test_wait.py::test_session"]

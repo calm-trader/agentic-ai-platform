@@ -12,6 +12,18 @@ words = "A registered principal reads each secure inbox message, including dispu
 people_affected = "Customers whose disputes, payees, wires and messages go through client service, and the people they pay. Here that is two invented customers. In a bank it is every customer the team serves."
 
 [[capabilities]]
+id = "dispute.read"
+touches = ["nothing"]
+does = "Read the dispute and the bank postings for this transaction"
+tier = 1
+why_this_tier = "Reads one record without changing it."
+subject = "customer_id"
+labels = ["npi"]
+facts = ["transaction_is_customers"]
+approved_by = []
+undo = "changes nothing"
+
+[[capabilities]]
 id = "dispute.open"
 touches = ["record"]
 does = "Record a customer's dispute and work out its legal dates"

@@ -96,8 +96,8 @@ def test_party_neighbours() -> None:
 def test_lookup_present_even_with_an_empty_name() -> None:
     pay = payment_route(False).capabilities[-1]
     route = replace(pay.arguments[-1], resolves="")
-    app = App([READ, replace(pay, arguments=(*PAY.arguments, route))])
-    assert [f.rule for f in lint_app(app.spec(), today=TODAY).findings] == ["CWL221"]
+    with pytest.raises(ConfigurationError, match=r"route\.resolves"):
+        replace(pay, arguments=(*PAY.arguments, route))
 
 
 def test_channel_waiver(tmp_path: Path) -> None:

@@ -24,10 +24,8 @@ rather than a domain team's helper function:
 3. **Nothing is ever proven.** A suite returns SURVIVED, not CORRECT: these
    falsifiers did not refute this claim. That is genuinely weaker than proof,
    and saying so keeps the platform honest about what it checked.
-4. **It is affordable.** Independent questions about the same state batch into
-   one judgment call, so twenty falsifiers cost about what one does. A check
-   that is cheap runs on every action; a check that is expensive runs on the
-   ones that already looked suspicious, which are not the ones that need it.
+4. **Questions batch.** One call carries the questions in a suite.
+   Cost depends on the provider and the size of the batch.
 
 Thresholds are per-falsifier because failure modes are not equally tolerable:
 a 0.3 probability of silent data loss deserves a different response from a 0.3
@@ -36,10 +34,13 @@ probability of an unhelpful phrasing.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
+from types import MappingProxyType
 from typing import Final
 
+from .. import strict
 from ..contracts.judgment import Noul, Question, State, SystemOne
 from ..judgment.counting import CountingJudge
 
@@ -56,6 +57,17 @@ class Severity(IntEnum):
     ADVISORY = 0
     CONCERN = 1
     BLOCKING = 2
+
+    @classmethod
+    def check(cls, value: object) -> None:
+        if not isinstance(value, cls):
+            strict.fail("severity", "invalid: use Severity.BLOCKING, Severity.CONCERN "
+                        "or Severity.ADVISORY")
+
+
+def _set_probability(owner: object, name: str) -> None:
+    """Store the same type of number that the judge returns."""
+    object.__setattr__(owner, name, strict.probability(getattr(owner, name), name))
 
 
 SEVERITY_WEIGHT: Final[dict[Severity, float]] = {
@@ -76,14 +88,13 @@ class Verdict(StrEnum):
     """
 
     SURVIVED = "survived"
-    """No falsifier refuted the claim, and the answers were decisive."""
+    """No decisive refutation. Check undecided answers if the suite allows uncertainty."""
 
     REFUTED = "refuted"
     """At least one falsifier crossed its threshold."""
 
     INCONCLUSIVE = "inconclusive"
-    """The judgment plane was too uncertain to say either way. This routes to a
-    human; it never quietly becomes SURVIVED."""
+    """An answer was uncertain and the suite asks to flag uncertainty."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +106,7 @@ class Falsifier:
     """The claim under attack, stated plainly enough for a reviewer to check."""
     question: str
     """The falsifying question. Its *yes* must mean the claim is in trouble."""
-    criteria: dict[str, str] | None = None
+    criteria: Mapping[str, str] | None = None
     """What "true" and "false" look like. Writing the line down is what makes a
     falsifier reviewable rather than a matter of taste."""
     threshold: float = 0.5
@@ -105,12 +116,20 @@ class Falsifier:
     """Why this failure mode matters. Read by humans, not by the model."""
 
     def __post_init__(self) -> None:
-        if not 0.0 < self.threshold <= 1.0:
-            raise ValueError(f"{self.id}: threshold must be within (0, 1]")
+        _set_probability(self, "threshold")
+        Severity.check(self.severity)
+        if self.criteria is not None:
+            criteria = dict(self.criteria)
+            for key, value in criteria.items():
+                if not isinstance(key, str) or not isinstance(value, str):
+                    strict.fail("criteria", "invalid: use text keys and values")
+            object.__setattr__(self, "criteria", MappingProxyType(criteria))
+        strict.text(self.question, "question")
 
     def to_question(self) -> Question:
         """Render as the Noul the judgment plane will answer."""
-        return Noul(instructions=self.question, criteria=self.criteria)
+        criteria = None if self.criteria is None else dict(self.criteria)
+        return Noul(instructions=self.question, criteria=criteria)
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +144,10 @@ class Finding:
     severity: Severity
     confidence: float
     rationale: str = ""
+
+    def __post_init__(self) -> None:
+        _set_probability(self, "threshold")
+        Severity.check(self.severity)
 
     @property
     def crossed_threshold(self) -> bool:
@@ -148,7 +171,7 @@ class Finding:
 
         Both halves are required. A probability over the threshold that the
         judgment plane is not confident about does not refute anything; it
-        makes the run inconclusive, which routes to a human.
+        leaves an undecided finding. The suite decides how to report it.
         """
         return self.crossed_threshold and self.decisive
 
@@ -235,6 +258,8 @@ class FalsificationSuite:
     than letting a shrug count as a pass."""
 
     def __post_init__(self) -> None:
+        strict.boolean(self.inconclusive_when_uncertain, "inconclusive_when_uncertain")
+        object.__setattr__(self, "falsifiers", tuple(self.falsifiers))
         if not self.falsifiers:
             raise ValueError(f"suite {self.id} has no falsifiers; it would pass everything")
         seen = [f.id for f in self.falsifiers]
@@ -274,9 +299,8 @@ class FalsificationSuite:
     def _verdict(self, findings: tuple[Finding, ...]) -> Verdict:
         """Decide the suite verdict.
 
-        A decisive refutation wins outright. Otherwise any undecisive answer
-        makes the whole run inconclusive: uncertainty never passes, and it
-        never over-claims either.
+        A decisive refutation wins. Otherwise an uncertain answer makes
+        the run inconclusive if inconclusive_when_uncertain is set.
         """
         if any(finding.refuted for finding in findings):
             return Verdict.REFUTED
@@ -303,10 +327,18 @@ class FalsificationSuite:
 class SuiteLibrary:
     """A named collection of suites, so a team can version its verifiers."""
 
-    suites: dict[str, FalsificationSuite] = field(default_factory=dict)
+    suites: Mapping[str, FalsificationSuite] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "suites", MappingProxyType(dict(self.suites)))
+        for key, suite in self.suites.items():
+            if key != suite.id:
+                strict.fail("library", "wrong key: use the suite id")
 
     def add(self, suite: FalsificationSuite) -> SuiteLibrary:
         """Return a library with ``suite`` added."""
+        if suite.id in self.suites:
+            strict.fail(suite.id, "duplicate id: use a different suite id")
         return SuiteLibrary(suites={**self.suites, suite.id: suite})
 
     def get(self, suite_id: str) -> FalsificationSuite:

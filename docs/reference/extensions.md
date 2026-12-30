@@ -67,13 +67,13 @@ may do. A successful return from a handler alone cannot establish what changed.
 
 | Field | Inputs and result | Try this |
 |---|---|---|
-| `arguments` and `bindings` | Bind named arguments to subject, resource, destination, fields, items, amount and currency as needed. Declare what the operation touches and label outputs. | Bind a decimal amount and fixed currency. Remove the currency and expect registration to fail. |
+| `arguments` and `bindings` | Bind named arguments to subject, resource, destination, fields, amount and currency as needed. Declare what the operation touches and label outputs. | Bind a decimal amount and fixed currency. Remove the currency and expect registration to fail. |
 | `semantic_validators` | Each takes the normalised argument mapping. Return normally or raise `ValidationFailed`. | Accept a valid date range. Refuse an end before its start. |
 | `preview` | Given an `ActionIntent`, return a mapping of names to text for the reviewer. Change nothing. | Keep the approved preview stable. Change the preview text before resuming and check for `stale_preview`. |
 | `handler` | Given the intent and a `CredentialGrant`, perform the operation and return `CapabilityResult`. Use the downstream key from the intent. | Repeat a write under the same key. Return the actual record's subject on a bound read. Try another customer's order. |
 | `verifier` | Given the intent and result, check the recorded effect. Return `True` for a match, `False` for a failed check or `None` when unable to tell. | Check the right order and amount. Simulate a missing answer and leave verification pending. |
 | `reconciler` | Given the intent and key, look up the effect. Return the recovered result, confirmed delivery, certain non-delivery or uncertainty. A money transfer needs this callback. | Lose the reply. Recover the record by key. Return `None` while the system cannot tell. |
-| `compensation_capability` | Name a registered write that can undo the change. Bind the affected record and preserve subject binding. Declare `irreversible=True` if there is no undo. | Register a separate return operation. Naming a read as the undo fails when the registry freezes. |
+| `compensation_capability` | Name a registered write that can undo the change. Bind the affected record and preserve subject binding. Declare `irreversible=True` if there is no undo. | For a payment or measured loan, add [`RETURN_OF`](../guides/build-a-capability.md#return-part-of-a-payment) to the return arguments. Naming a read as the undo fails when the registry freezes. |
 
 Raise `NotExecuted` only when certain that nothing happened. On a timeout
 keep the key for [reconciliation](../guides/connect-your-systems.md#reconcilers).
@@ -149,7 +149,10 @@ The [gate](../../src/causeway/cli/check.py) normally uses a
 [test bench](../../src/causeway/conformance/bench.py) with substitute
 handlers. With `--adapters` the [adapter checks](../../src/causeway/conformance/adapters.py)
 can change records. Use a test system. The checks probe your fact providers
-first. For the sample call, the guard uses substitute facts. The handler
+first. They then swap customers on existing records before any ordinary
+refund can use the balance. A broken handler can pay during this probe.
+Use disposable records and restore their balances before a rerun.
+For the sample call, the guard uses substitute facts. The handler
 receives the checked request and a local grant.
 
 | Check | What to look for |

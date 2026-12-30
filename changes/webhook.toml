@@ -59,7 +59,7 @@ green = ["tests/test_webhook.py::test_a_signed_delivery_comes_in"]
 
 [[guard]]
 file = "src/causeway/adapters/webhook.py"
-line = "if abs(self._clock() - signed.sent_at) > self._tolerance:"
+line = "if abs(utc(self._clock()) - utc(signed.sent_at)) > self._tolerance:"
 without = "if False:"
 red = ["tests/test_webhook.py::test_everything_else_is_refused"]
 green = ["tests/test_webhook.py::test_a_signed_delivery_comes_in"]
@@ -83,4 +83,11 @@ file = "src/causeway/authority/signer.py"
 line = "return any([hmac.compare_digest(own, one) for one in given])"
 without = "return True"
 red = ["tests/test_webhook.py::test_everything_else_is_refused"]
+green = ["tests/test_webhook.py::test_a_signed_delivery_comes_in"]
+
+[[guard]]
+file = "src/causeway/adapters/webhook.py"
+line = "if abs(utc(self._clock()) - utc(signed.sent_at)) > self._tolerance:"
+without = "if abs(self._clock() - signed.sent_at) > self._tolerance:"
+red = ["tests/test_webhook.py::test_local_clock"]
 green = ["tests/test_webhook.py::test_a_signed_delivery_comes_in"]

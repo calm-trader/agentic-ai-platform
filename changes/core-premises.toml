@@ -1,0 +1,82 @@
+# CORE R055 R057. Carry one snapshot with the rendered words. A second read to
+# find their source would reopen the race. No extra table or stored clear text.
+# test_the_clock_is_read_inside_the_transaction expected one sample. Require
+# another after the history queries and use that sample for the start.
+never = "A statement cannot start on evidence that expired or changed before its start."
+harm = "A person could hear a false result or receive a loan after a stop."
+strength = 3
+why_not_stronger = "The outcome and time can change while the broker works."
+attacked = "not yet"
+
+[honest]
+"just five minutes" = "tests/test_speech.py::test_five_minutes"
+"same review day" = "tests/test_speech.py::test_quote_is_exact_and_needs_a_current_review"
+"one start for a request" = "tests/test_scalar_controls.py::test_dispatch"
+
+[ways_in]
+act = "tests/test_store_start.py::test_proposal_switch"
+workflow = "does not apply: the workflow has no separate statement sender"
+adapters = "tests/test_speech.py::test_one_confirmation_across_tool_calls"
+other_run = "tests/test_speech.py::test_outcome_at_start"
+undo = "tests/test_speech.py::test_an_undo_just_before_start_stops_the_statement"
+person = "tests/test_speech.py::test_review_at_start"
+
+[later]
+repeated = "tests/test_scalar_controls.py::test_dispatch"
+restarted = "tests/test_speech.py::test_withdrawal_on_another_worker_before_start"
+stopped_half_way = "tests/test_store_switches.py::test_late_stop"
+waits_for_a_person = "tests/test_speech.py::test_outcome_at_start"
+two_releases = "tests/test_speech.py::test_an_undo_added_after_the_loan"
+disposed = "does not apply: the start stores no new copy of a source"
+
+[silence]
+missing = "tests/test_speech.py::test_missing_premise"
+unknown = "tests/test_speech.py::test_done_needs_a_verified_receipt"
+part = "tests/test_speech.py::test_done_needs_a_verified_receipt"
+
+[same]
+"which outcome" = "causeway.life.action:outcome"
+"which start" = "causeway.stores._sql:SqlStore._still_holds"
+
+[settings]
+left_out = "tests/test_speech.py::test_quote_is_exact_and_needs_a_current_review"
+cannot_work = "tests/test_speech.py::test_an_undo_that_forgets_the_record_does_not_register"
+
+[outside]
+real_form = "tests/test_speech.py::test_review_at_start"
+odd_text = "does not apply: the store compares the original record without parsing text"
+fewer_rights = "tests/test_speech.py::test_another_tenants_page_is_absent"
+large = "does not apply: each start checks one source"
+unsigned = "tests/test_speech.py::test_missing_premise"
+who_pays = "tests/test_speech.py::test_review_at_start"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._check_statement(db, intent, conditions, now)"
+without = "pass"
+red = ["tests/test_speech.py::test_outcome_at_start", "tests/test_speech.py::test_read_age_at_start", "tests/test_speech.py::test_review_at_start", "tests/test_speech.py::test_missing_premise"]
+green = ["tests/test_speech.py::test_five_minutes", "tests/test_speech.py::test_quote_is_exact_and_needs_a_current_review"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "now = clock()  # History may have taken the rest of the grant."
+without = "now = observed"
+red = ["tests/test_begin_action.py::test_history_outlasts_the_grant"]
+green = ["tests/test_begin_action.py::test_the_start_is_stamped_with_the_time_it_happened"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "scopes = (*record.switches, *conditions.switches)"
+without = "scopes = conditions.switches"
+red = ["tests/test_store_start.py::test_proposal_switch"]
+green = ["tests/test_scalar_controls.py::test_dispatch"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._check_release(db, conditions.release)"
+without = "pass"
+red = ["tests/test_old_and_new_release.py::test_read_checks_the_installed_release"]
+green = ["tests/test_old_and_new_release.py::test_an_old_worker_cannot_read_after_rename"]
+# test_statement_rechecks_an_open_return now declares the statement as
+# a message. An absent declaration counts as money and would hit a payment
+# refusal before the test could reach its original undo check.

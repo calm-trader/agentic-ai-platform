@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import replace
 from datetime import timedelta
 from typing import Any, Final
 
@@ -31,7 +30,6 @@ from causeway.registry.capability import (
     Text,
 )
 
-from .facts import CaseFacts, PrivacyFacts
 from .records import PROGRAM_CRITERIA, CaseSystem, Notice
 
 DOMAIN: Final = "benefits"
@@ -59,6 +57,9 @@ CLAIMANT_ID: Final = ArgumentSpec(
 
 CASE_FIELDS: Final = (
     "case_status",
+    "letter_id",
+    "notice_id",
+    "mail_ref",
     "missing_evidence",
     "evidence_ids",
     "household_size",
@@ -73,11 +74,13 @@ CHANNEL: Final = ArgumentSpec(
     "channel", ArgumentType.ENUM, "Mail to the claimant on file", choices=("claimant-mail",)
 )
 NOTICE_ID: Final = ArgumentSpec(
-    "notice_id", ArgumentType.STRING, "The exact notice version", pattern=r"NTC-\d{5}-v\d{1,3}"
+    "notice_id", ArgumentType.STRING, "The exact notice version", pattern=r"NTC-\d{5}-v[1-9]\d*"
 )
 
 
-def capabilities(system: CaseSystem, *, banner: str) -> tuple[Capability, ...]:
+def capabilities(
+    system: CaseSystem, *, banner: str,
+) -> tuple[Capability, ...]:
     """The registry of this application, over one set of agency systems.
 
     ``banner`` is the CUI marking the profile gives a Privacy Act record.
@@ -99,12 +102,7 @@ def capabilities(system: CaseSystem, *, banner: str) -> tuple[Capability, ...]:
                 and draft.evidence_ids == tuple(args["evidence_ids"])
             )
         if intent.capability == "evidence.request":
-            # The letter number is the position of its last item.
-            expected = [(args["case_id"], item) for item in args["items"]]
-            return any(
-                ref == f"LTR-{end:05d}" and system.requests[end - len(expected):end] == expected
-                for end in range(len(expected), len(system.requests) + 1)
-            )
+            return system.same_letter(ref, args["case_id"], intent.subject, tuple(args["items"]))
         if intent.capability == "record.release":
             return any(
                 ref == f"REL-{number:05d}" and row.case_id == args["case_id"]
@@ -148,6 +146,14 @@ def capabilities(system: CaseSystem, *, banner: str) -> tuple[Capability, ...]:
         def read(name: str) -> Any:
             if name == "case_status":
                 return case.status
+            if name == "letter_id":
+                letter = system.latest_letter(case)
+                return letter.id if letter else None
+            if name in ("notice_id", "mail_ref"):
+                notice = system.current_notice(case.id)
+                if not notice or name == "notice_id":
+                    return notice.id if notice else None
+                return f"MAIL-{notice.id}" if notice.sent_at else None
             if name == "evidence_ids":
                 return sorted(case.evidence)
             if name == "document_text":
@@ -190,18 +196,10 @@ def capabilities(system: CaseSystem, *, banner: str) -> tuple[Capability, ...]:
         )
 
     def issue(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        facts = CaseFacts(system)
         request = fact_request("notice_is_current", intent, fields=frozenset(), now=system.clock())
-        checks = [facts.notice_is_current, facts.notice_states_reasons,
-                  facts.notice_states_appeal_rights, facts.notice_gives_advance_time]
-        if not ((record := facts.no_match_used(request)) and record[0]):
-            checks.extend((facts.match_independently_verified, facts.match_contest_period_closed))
-        if not all((answer := check(request)) and answer[0] for check in checks):
-            raise NotExecuted("notice: case changed: review the current decision")
         try:
             ref = system.send_notice(
-                intent.arguments["notice_id"],
-                claimant=intent.subject, decided_by=grant.approvers,
+                request, decided_by=grant.approvers,
                 text=(grant.preview or {}).get("notice", ""),
                 key=_key(grant),
             )
@@ -222,45 +220,21 @@ def capabilities(system: CaseSystem, *, banner: str) -> tuple[Capability, ...]:
             raise NotExecuted(str(exc)) from exc
         return CapabilityResult({"withdrawal_ref": ref}, external_ref=ref)
 
-    def releasable(case_id: str) -> dict[str, Any]:
-        case = system.cases[case_id]
-        return {
-            "case_status": case.status,
-            "monthly_benefit": case.monthly_benefit,
-            "household_size": case.household_size,
-        }
-
     def show_release(intent: ActionIntent) -> dict[str, str]:
-        name, address = system.recipients[intent.arguments["recipient"]]
-        record = releasable(intent.arguments["case_id"])
-        asked = {part: str(record[part]) for part in intent.arguments["fields"]}
-        return {"recipient": f"{name}, {address}", "banner": banner, **asked}
+        permitted = intent.requested_fields
+        request = fact_request("privacy_act_condition_met", intent,
+                               fields=intent.requested_fields or frozenset(), now=system.clock())
+        shown, _ = system.projection(request, permitted or frozenset(), banner)
+        return shown
 
     def release(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        case = system.case_for(intent.arguments["case_id"], intent.subject)
         request = fact_request("privacy_act_condition_met", intent,
-                               fields=grant.fields or frozenset(), now=system.clock())
-        facts = PrivacyFacts(system)
-        authority = facts.privacy_act_condition_met(request)
-        if not authority or not authority[0]:
-            raise NotExecuted("release: authority withdrawn: check the privacy register")
-        recipient = facts.recipient_address_on_file(
-            replace(request, name="recipient_address_on_file")
+                               fields=intent.requested_fields or frozenset(), now=system.clock())
+        ref, sent = system.release(
+            request, grant.fields or frozenset(), banner=banner, key=_key(grant),
+            preview=grant.preview,
         )
-        if not recipient or not recipient[0]:
-            raise NotExecuted("release: recipient missing: check the directory")
-        if show_release(intent) != grant.preview:
-            raise NotExecuted("the record or the address changed after the approval")
-        record = releasable(case.id)
-        sent = {name: record[name] for name in sorted(grant.fields or ()) if name in record}
-        if not sent:
-            raise NotExecuted("nothing the policy permits was asked for")
-        key = _key(grant)
-        ref = system.release(
-            case.id, intent.arguments["recipient"], tuple(sent),
-            claimant=intent.subject, banner=banner, key=key,
-        )
-        return CapabilityResult(dict(sent), external_ref=ref, disclosed=tuple(sent))
+        return CapabilityResult(sent, external_ref=ref, disclosed=tuple(sent))
 
     return (
         Capability(
@@ -285,6 +259,9 @@ def capabilities(system: CaseSystem, *, banner: str) -> tuple[Capability, ...]:
             bindings=ArgumentBindings(resource="case_id", subject="claimant_id", fields="fields"),
             outputs=(
                 OutputSpec("case_status", OPEN),
+                OutputSpec("letter_id", OPEN),
+                OutputSpec("notice_id", OPEN),
+                OutputSpec("mail_ref", OPEN),
                 OutputSpec("missing_evidence", OPEN),
                 OutputSpec("evidence_ids", OPEN),
                 OutputSpec("household_size", RECORD),

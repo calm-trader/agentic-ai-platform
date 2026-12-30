@@ -1,0 +1,71 @@
+# Copy this file to changes/NAME.toml and fill it in BEFORE the code. AGENTS.md has the rules.
+# An answer is a test ("tests/test_x.py::test_y"), a nonempty list, or "does not apply: REASON".
+# Only that last form can replace a whole table. Always give an honest test and a guard.
+# Use paths relative to this checkout. Quote a unique piece of source and change it in without.
+
+never = "A page cannot disclose a person outside the governing read, and accounting cannot omit another named party."
+harm = "A patient can lose control of a record and never learn who received it."
+strength = 3        # 1 cannot be written, 2 refused at the start, 3 refused when it runs, 4 only detected
+why_not_stronger = "The reader, current relationship, consent and stops are known only at use."
+attacked = "not yet"  # or who looked, what they found, and where it is written down
+
+
+[honest]
+"treating reader and ordinary reference" = "tests/test_properties_privacy.py::TestPrivacy::test_treating"
+[ways_in]
+act = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+workflow = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+adapters = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+other_run = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+undo = "does not apply: an undo gives no permission to search"
+person = "tests/test_properties_privacy.py::TestPrivacy::test_connections"
+[later]
+repeated = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+restarted = "tests/test_properties_privacy.py::TestPrivacy::test_parties"
+stopped_half_way = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+waits_for_a_person = "tests/test_properties_privacy.py::TestPrivacy::test_connections"
+two_releases = "does not apply: each platform binds its own source to its registered read"
+disposed = "tests/test_properties_privacy.py::TestPrivacy::test_parties"
+[silence]
+missing = "tests/test_properties_privacy.py::TestPrivacy::test_source"
+unknown = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+part = "tests/test_properties_privacy.py::TestPrivacy::test_parties"
+[same]
+"may the caller read" = "causeway.policy.engine:PolicyEngine.evaluate"
+"which parties" = "causeway.contracts.action:named_ids"
+"same party for custody and history" = "causeway.evidence.events:hold_target"
+"same requester" = "causeway.contracts.identity:person_key"
+[settings]
+left_out = "tests/test_properties_privacy.py::TestPrivacy::test_source"
+cannot_work = "tests/test_properties_privacy.py::TestPrivacy::test_source"
+[outside]
+real_form = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+odd_text = "tests/test_properties_privacy.py::TestPrivacy::test_review"
+fewer_rights = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+large = "tests/test_properties_privacy.py::TestPrivacy::test_treating"
+unsigned = "tests/test_properties_privacy.py::TestPrivacy::test_source"
+who_pays = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = "if chunk.subject is not None and chunk.read_via not in permitted:"
+without = "if False:"
+red = ["tests/test_properties_privacy.py::TestPrivacy::test_roads"]
+green = ["tests/test_properties_privacy.py::TestPrivacy::test_treating"]
+[[guard]]
+file = "src/causeway/evidence/replay.py"
+line = 'if target in e.payload.get("parties", ())'
+without = 'if False'
+red = ["tests/test_properties_privacy.py::TestPrivacy::test_parties"]
+green = ["tests/test_properties_privacy.py::TestPrivacy::test_treating"]
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "person_key(item.requester_id) == person_key(person.id)"
+without = "item.requester_id == person.id"
+red = ["tests/test_properties_privacy.py::TestPrivacy::test_review"]
+green = ["tests/test_properties_privacy.py::TestPrivacy::test_treating"]
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "if not item.requirement.named_may_decide:"
+without = "if False:"
+red = ["tests/test_properties_privacy.py::TestPrivacy::test_review", "tests/test_properties_privacy.py::TestPrivacy::test_parties"]
+green = ["tests/test_properties_privacy.py::TestPrivacy::test_treating"]

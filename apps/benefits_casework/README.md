@@ -42,6 +42,12 @@ A sent letter cannot be undone. W-1 waives the usual R3 vote through 30 June 202
 Step-up sign-in and an attested workload still apply. Each item must still be missing
 from the case when the letter goes out. A supervisor decides when the waiver ends.
 
+Each review run has its own letter key. The latest letter for the claimant and case
+starts a 30-day response period. A notice of nonreceipt names that letter and needs
+an item still missing after the period. An income notice must cite the income record
+and the amount must exceed 900 per household member. These are invented rules.
+Only reductions and endings mention how to keep an existing benefit during appeal.
+
 Seven short scenes show what was tried, what happened and why. Three to look at first: a decision with no proper notice, a computer match nobody checked, and an uploaded letter with hidden instructions.
 
 ## Three ideas worth copying
@@ -67,4 +73,11 @@ The linter waiver in `capabilities.py` covers drafts. They touch a file used by 
 
 ## What is invented
 
-The agency, the program, every person, case, notice, recipient and number. Records live in memory. The judgment model is an offline stand-in that knows two phrases.
+The agency, the program, every person, case, notice, recipient and number. A fresh
+sample file has an assessment for 365 days from its clock. W-1 and the use case
+still have their own review dates. The offline judge knows two phrases.
+
+The in-memory bureau uses one lock for its writes. A new platform can use the
+same bureau. A process restart loses it. In a real case system, record the dated
+letter, check current rights and write the outcome in the system's own transaction.
+A lock in this Python process cannot protect a separate service.

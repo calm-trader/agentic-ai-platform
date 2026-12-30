@@ -46,8 +46,8 @@ and amount again. The tool fixes the currency.
 An **idempotency key** is the caller's stable name for one intended
 write. Keep it across retries. The guard makes a keyed tag, a value
 that can be compared without exposing the original key. It covers
-the key, gateway audience (app and environment), tenant, capability
-and requester id. Another
+the key, gateway audience (app and environment), tenant, capability,
+subject and requester id. Another
 clerk can use the same spelling independently. The office still needs
 its own rule against refunding a fee twice.
 
@@ -56,7 +56,7 @@ asks two more questions.
 
 1. Does the **request tag** match? It covers capability name, purpose
    and arguments as submitted through `Capability.as_written`. Equivalent
-   amounts can share a spelling. An ordered list keeps its order.
+   amounts can share a spelling.
    The [vault](../../src/causeway/protect/vault.py) substitutes keyed
    identities for known tokens. Typing a guess for a hidden value
    cannot confirm it by matching the token.
@@ -66,11 +66,12 @@ asks two more questions.
    request.
 
 These comparisons apply to ordinary submissions. An exact repeat with
-[tokens](data.md) can also match the saved form in its own run before
-restoring the values. The run can resume a pending call directly by id.
+[tokens](data.md) can also match the saved form after a fresh sign-in.
+This works only for that action. A new request needs live tokens.
 
 A different request under a held key conflicts. Only the proposing
-run can resume its waiting action. For a successful refund, another
+run can resume by action id alone. With the same key and request a new
+run can finish the wait after the guard checks its rights. For a successful refund, another
 run can learn that it happened without receiving the old output.
 
 A read takes no write key. A matching read waiting under the same
@@ -173,8 +174,6 @@ resource, scoped key, permission to invoke just this capability and
 an expiry within fifteen minutes. The broker can narrow the allowed
 fields. After start the handler receives the intent and grant with the
 deciding people and any approved preview. Pass the key downstream.
-For a [list](lists.md) the grant before start covers the first item.
-Later items get separate grants.
 
 The guard checks subject and tenant when the write returns them.
 A mismatch leaves the result unverified. Otherwise the guard calls

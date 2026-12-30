@@ -1,0 +1,74 @@
+never = "A store must never pass with missing history, stale open reviews or a destructive refusal."
+harm = "An operator would act on incomplete records or lose them early."
+strength = 4
+why_not_stronger = "A contract test can observe a third party store but cannot implement it."
+attacked = "Independent VERDICT reader. Found delayed queue removal and missing protected content. Rechecked both fixes, cutoff, competing SQLite reads and ordered history."
+ways_in = "does not apply: these probes call the store on private records without a live app"
+
+[honest]
+"history, answered votes and scheduled disposal" = "tests/test_conformance_store_witnesses.py::test_real_history"
+
+[later]
+repeated = "tests/test_conformance_store_witnesses.py::test_subject_history"
+restarted = "tests/test_conformance_stores.py::test_the_shipped_stores_keep_every_promise"
+stopped_half_way = "tests/test_conformance_store_witnesses.py::test_damaged_refusal"
+waits_for_a_person = "tests/test_conformance_store_witnesses.py::test_review_history"
+two_releases = "does not apply: uses the installed store interface only"
+disposed = "tests/test_conformance_store_witnesses.py::test_damaged_refusal"
+
+[silence]
+missing = "tests/test_conformance_store_witnesses.py::test_subject_history"
+unknown = "tests/test_conformance_store_witnesses.py::test_review_history"
+part = "tests/test_conformance_store_witnesses.py::test_damaged_refusal"
+
+[same]
+"which subject" = "causeway.evidence.events:subject_ref"
+"what a refusal preserves" = "causeway.conformance._store_bench:state_of"
+
+[settings]
+left_out = "tests/test_conformance_store_witnesses.py::test_damaged_refusal"
+cannot_work = "tests/test_conformance_store_witnesses.py::test_real_history"
+
+[outside]
+real_form = "tests/test_conformance_stores.py::test_the_shipped_stores_keep_every_promise"
+odd_text = "does not apply: fixed opaque subject references"
+fewer_rights = "tests/test_conformance_store_witnesses.py::test_review_history"
+large = "tests/test_conformance_store_witnesses.py::test_normal_pages"
+unsigned = "does not apply: signed votes and records come from the existing fixture"
+who_pays = "tests/test_conformance_store_witnesses.py::test_real_history"
+
+[[guard]]
+file = "src/causeway/conformance/_store_upkeep.py"
+line = "other.events(subject_ref=subject) != (one, two)"
+without = "other.events(subject_ref=subject)[-1:] != (two,)"
+red = ["tests/test_conformance_store_witnesses.py::test_subject_history[last]"]
+green = ["tests/test_conformance_store_witnesses.py::test_real_history[20]"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_upkeep.py"
+line = "other.approvals() != (second,) or other.approvals(include_answered=True) != (second, review)"
+without = "False"
+red = ["tests/test_conformance_store_witnesses.py::test_review_history", "tests/test_conformance_store_witnesses.py::test_vote_before_next_write"]
+green = ["tests/test_conformance_store_witnesses.py::test_real_history[17]"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_upkeep.py"
+line = "if _content(fresh, payment) != saved:"
+without = "if False:"
+red = ["tests/test_conformance_store_witnesses.py::test_damaged_refusal[detail-2]", "tests/test_conformance_store_witnesses.py::test_damaged_refusal[detail-None]"]
+green = ["tests/test_conformance_store_witnesses.py::test_real_history[19]"]
+
+# Same omission through the run filter, and missing contents on both reads.
+[[guard]]
+file = "src/causeway/conformance/_store_upkeep.py"
+line = 'other.events(run_id="run-2") != (one, end)'
+without = 'other.events(run_id="run-2")[:1] != (one,)'
+red = ["tests/test_conformance_store_witnesses.py::test_short_run_history"]
+green = ["tests/test_conformance_store_witnesses.py::test_real_history[20]"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_upkeep.py"
+line = 'if canonical_json(details) != canonical_json([{"arguments": payment.intent.arguments}]):'
+without = "if False:"
+red = ["tests/test_conformance_store_witnesses.py::test_unreadable_payment"]
+green = ["tests/test_conformance_store_witnesses.py::test_real_history[19]"]

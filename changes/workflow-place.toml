@@ -1,0 +1,75 @@
+never = "A second runner must never enter a running workflow or pay again after a crash."
+harm = "The claimant could be paid twice, or the new run could hide an uncertain payment."
+strength = 3
+why_not_stronger = "The saved step, case value and earlier receipts are known only at run time."
+attacked = "not yet"
+
+[honest]
+"separate cases can finish" = "tests/test_workflow_place.py::test_cases"
+"an app and its helpers share the step" = "tests/test_workflow_place.py::test_handles"
+"one resume wins" = "tests/test_workflow_place.py::test_race"
+
+[ways_in]
+act = "tests/test_workflow_place.py::test_raw"
+workflow = "tests/test_workflow_place.py::test_held"
+adapters = "tests/test_workflow_place.py::test_handles"
+other_run = ["tests/test_workflow_place.py::test_cases", "tests/test_workflow_place.py::test_other_running"]
+undo = "does not apply: undo is a separate action, no change to its authority"
+person = "tests/test_workflow_place.py::test_close"
+
+[later]
+repeated = ["tests/test_workflow_place.py::test_race", "tests/test_workflow_place.py::test_busy_rejoin", "tests/test_workflow_place.py::test_old_clock"]
+restarted = "tests/test_workflow_place.py::test_replay"
+stopped_half_way = "tests/test_workflow_place.py::test_payment"
+waits_for_a_person = "tests/test_workflow_place.py::test_watcher"
+two_releases = "tests/test_workflow_place.py::test_replay"
+disposed = "does not apply: the existing key and disposal rules stay in force"
+
+[silence]
+missing = "tests/test_workflow_place.py::test_case_required"
+unknown = "tests/test_workflow_place.py::test_payment"
+part = "tests/test_workflow_place.py::test_raw"
+
+[same]
+"which effect of this case" = "causeway.gateway.transaction_guard:_case_place"
+"may this run start work" = "causeway.stores._rules:check_not_stopped"
+
+[settings]
+left_out = "tests/test_workflow_place.py::test_case_required"
+cannot_work = ["tests/test_workflow_place.py::test_bad_case", "tests/test_workflow_place.py::test_case_field"]
+
+[outside]
+real_form = "tests/test_workflow_place.py::test_payment"
+odd_text = "tests/test_workflow_place.py::test_bad_case"
+fewer_rights = "tests/test_workflow_place.py::test_close"
+large = "does not apply: one case field and one effect at a time"
+unsigned = "tests/test_workflow_place.py::test_raw"
+who_pays = "tests/test_workflow_place.py::test_cases"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = 'key = digest([state["case"], state["current_step"], one_spelling(part)])'
+without = 'key = digest([state["run_id"], state["current_step"], one_spelling(part)])'
+red = ["tests/test_workflow_place.py::test_replay"]
+green = ["tests/test_workflow_place.py::test_cases"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = 'if key is not None or not state.get("case"):'
+without = 'if not state.get("case"):'
+red = ["tests/test_workflow_place.py::test_raw"]
+green = ["tests/test_workflow_place.py::test_handles"]
+
+[[guard]]
+file = "src/causeway/life/run.py"
+line = 'if todo == "held":'
+without = "if False:"
+red = ["tests/test_workflow_place.py::test_held"]
+green = ["tests/test_workflow_place.py::test_race"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'event.event_type == names.MEMORY_WRITTEN and event.protected'
+without = 'False and event.protected'
+red = ["tests/test_workflow_place.py::test_close"]
+green = ["tests/test_memory_plane.py::test_working_notes_belong_to_one_run"]

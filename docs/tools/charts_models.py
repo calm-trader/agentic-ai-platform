@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import get_args
 
 from apps.patient_access.capabilities import PHI
@@ -11,11 +10,10 @@ from draw import Chart, Journey
 
 from causeway.contracts.judgment import Choice, Noul, Question, Score
 from causeway.contracts.risk import RiskTier
-from causeway.gateway.model_gateway import MODEL_ANSWERED, MODEL_CALLED, MODEL_REFUSED
 from causeway.gateway.transaction_guard import COMMIT_STEPS, ENTRY_STEPS, TIGHTENING_ADVICE
 from causeway.judgment import default_judge
-from causeway.knowledge.memory import DEFAULT_TTL, MemoryScope
 from causeway.knowledge.retrieval import SHARED
+from causeway.life import model
 from causeway.protect.vault import WITHHELD
 from causeway.verify.falsify import Falsifier, Verdict
 from causeway.verify.supervisors import BoardOutcome, ReviewCase, SupervisorBoard
@@ -122,7 +120,8 @@ def typed_answers() -> Chart:
 def suite_board() -> Chart:
     case = ReviewCase.build({"proposal": "Change the baseline."},
                             risk_tier=RiskTier.R2_REVERSIBLE_WRITE)
-    signals = SupervisorBoard(sparring_board()).deliberate(case, default_judge()).signals()
+    advice = SupervisorBoard(sparring_board()).deliberate(case, default_judge()).advice()
+    signals = {"board_concern": advice.concern, "board_confidence": advice.confidence}
     if not signals or not signals.keys() <= TIGHTENING_ADVICE:
         raise ValueError("board advice: policy inputs differ: check the signals")
     c = Chart(
@@ -150,8 +149,8 @@ def suite_board() -> Chart:
     c.arrow((542, 648), (542, 680))
     c.guard(392, 682, 300, 92, "Advice if attached", mono="\n".join(signals))
     c.arrow((390, 728), (330, 728))
-    c.guard(28, 682, 300, 92, "Policy decides", "Advice may add human review. It grants nothing.")
-    c.note(798, "A board block alone cannot stop a handler. The application must act on it.")
+    c.guard(28, 682, 300, 92, "Policy decides", "Review and block both require human approval.")
+    c.note(798, "The application can stop on a block. Attaching it requires human review.")
     return c
 
 
@@ -186,48 +185,6 @@ def search_access() -> Chart:
     return c
 
 
-def _lifetime(value: timedelta | None) -> str:
-    if value is None:
-        return "No expiry"
-    for unit, duration in (("day", timedelta(days=1)), ("hour", timedelta(hours=1))):
-        count, rest = divmod(value, duration)
-        if not rest:
-            return f"{count} {unit}" + ("" if count == 1 else "s")
-    return str(value)
-
-
-def note_scopes() -> Chart:
-    routes = {
-        MemoryScope.TASK: ("Task", "Same run"),
-        MemoryScope.USER_PREFERENCE: ("Preference", "Same user"),
-        MemoryScope.CASE: ("Case", "Access to that case"),
-        MemoryScope.ENTERPRISE: ("Enterprise", "Same tenant"),
-    }
-    if set(routes) != set(MemoryScope) or set(DEFAULT_TTL) != set(routes):
-        raise ValueError("note chart: scopes differ: give each scope a route and lifetime")
-    c = Chart(
-        "Which note may outlive its run?",
-        "A task note ends with its run or sooner. Preferences, case notes and curated entries "
-        "can reach later runs on this platform instance. A restart loses the notes.",
-    )
-    c.guard(28, 68, 192, 88, "Local write", "run.remember")
-    c.guard(252, 68, 216, 88, "Guarded write", "memory.keep must run.")
-    c.person(500, 68, 192, 88, "Curator", "Private loader")
-    for x, scope in zip((106, 275, 445, 614), routes, strict=True):
-        title, reader = routes[scope]
-        c.arrow((x, 158), (x, 212))
-        c.store(x - 78, 214, 156, 110, title, f"{reader}\n{_lifetime(DEFAULT_TTL[scope])}")
-        c.arrow((x, 326), (x, 388))
-    c.guard(28, 390, 156, 100, "Run ends", "Drop its task notes here.")
-    c.guard(197, 390, 495, 100, "Another run on this platform instance",
-            "Check owner, expiry, subject and classes before returning a note.")
-    c.arrow((445, 492), (445, 552), label="Restart", at=(491, 527))
-    c.paper(197, 554, 495, 80, "No notes to recall",
-            "Even a durable action record does not reload the note.")
-    c.note(656, "Times are defaults. Task, preference and case notes can expire sooner.")
-    return c
-
-
 def model_attempts() -> Chart:
     c = Chart(
         "Who pays if the first model fails?",
@@ -238,18 +195,18 @@ def model_attempts() -> Chart:
                     ("model", "Model clients")), 66)
     j.do(1, "guard", "Check the first model", "Check clearance and limits. Mask the draft.",
          wide=1.55)
-    j.send(1, 0, f"Reserve for the first call. Record {MODEL_CALLED}.")
+    j.send(1, 0, f"Reserve for the first call. Record {model.CALLED}.")
     j.send(1, 2, "Send the masked request.")
     j.send(2, 1, "Timeout", dashed=True)
-    j.send(1, 0, f"Keep the full charge. Record {MODEL_REFUSED}.")
+    j.send(1, 0, f"Keep the full charge. Record {model.REFUSED}.")
     j.do(0, "paper", "If the client said NotSent", "Release tokens. The call still counts.",
          wide=1.32)
     j.do(1, "guard", "Check the stand-in", "Check terms, marks and remaining limits. Mask again.",
          wide=1.55)
-    j.send(1, 0, f"Reserve again. Record {MODEL_CALLED}.")
+    j.send(1, 0, f"Reserve again. Record {model.CALLED}.")
     j.send(1, 2, "Ask the stand-in.")
     j.send(2, 1, "Reply with name and usage", dashed=True)
-    j.send(1, 0, f"Name fits. Charge measured use. Record {MODEL_ANSWERED}.")
+    j.send(1, 0, f"Name fits. Charge measured use. Record {model.ANSWERED}.")
     c.note(j.end(), "Each attempt needs room in both budgets. The judge has no stand-in.")
     return c
 
@@ -260,6 +217,5 @@ CHARTS = (
     ("typed-answers", typed_answers),
     ("suite-board", suite_board),
     ("search-access", search_access),
-    ("note-scopes", note_scopes),
     ("model-attempts", model_attempts),
 )

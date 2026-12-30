@@ -7,6 +7,8 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 
+from ..conformance.assessment import Report, lint_review, lint_totals
+
 
 class Severity(StrEnum):
     """Whether a finding fails the build."""
@@ -52,13 +54,17 @@ class LintReport:
     @property
     def ok(self) -> bool:
         """True when nothing of error severity is left. Warnings do not fail."""
-        return not any(item.severity is Severity.ERROR for item in self.findings)
+        return self.verdict.ok
+
+    @property
+    def verdict(self) -> Report:
+        return lint_review(self.findings)
 
     def merge(self, other: LintReport) -> LintReport:
         """Combine a source report and a declaration report into one."""
-        waivers: dict[tuple[str, str, int], Waiver] = {}
+        waivers: dict[tuple[str, str, int, str], Waiver] = {}
         for item in (*self.waivers, *other.waivers):
-            key = (item.rule, item.path, item.line)
+            key = (item.rule, item.path, item.line, item.reason)
             if key not in waivers or item.used:
                 waivers[key] = item
         return LintReport(
@@ -78,18 +84,14 @@ class LintReport:
         for waiver in self.waivers:
             state = "" if waiver.used else " (covers nothing here)"
             lines.append(f"  {waiver.path}:{waiver.line}: {waiver.rule} -- {waiver.reason}{state}")
-        errors = sum(item.severity is Severity.ERROR for item in self.findings)
-        lines.append(
-            f"{len(self.files_read)} files read, {errors} errors, "
-            f"{len(self.findings) - errors} warnings, {len(self.waivers)} waivers"
-        )
+        lines.append(lint_totals(self.findings, self.files_read, self.waivers))
         return "\n".join(lines)
 
     def to_json(self) -> str:
         """The report for a pipeline."""
         return json.dumps(
             {
-                "ok": self.ok,
+                **self.verdict.document(),
                 "findings": [asdict(item) for item in self.findings],
                 "waivers": [asdict(item) for item in self.waivers],
                 "files_read": list(self.files_read),

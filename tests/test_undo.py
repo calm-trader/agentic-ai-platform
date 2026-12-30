@@ -8,15 +8,16 @@ import pytest
 from causeway.contracts import store
 from causeway.contracts.store import ActionRecord
 from causeway.contracts.store import ActionStatus as S
+from causeway.life.action import apply
 from causeway.stores import _redact
-from store_helpers import receipt_for, record
+from store_helpers import facts_for, receipt_for, record
 
 
 def action(
     start: int, target: str = "tool", *, name: str = "lend", undo: str = "return",
     status: S = S.SUCCEEDED, subject: str = "member", tenant: str = "desk",
     reference: str = "", amount: int | None = None, currency: str = "EUR",
-    items: str = "", done: int | None = None, landed: bool = False,
+    landed: bool = False,
     verified: bool | None = True, redacted: bool = False, settled: bool = False,
 ) -> ActionRecord:
     item = record(
@@ -25,18 +26,23 @@ def action(
         currency=currency if amount else None,
     )
     receipt = replace(receipt_for(item), verified=verified, notes=("landed",) if landed else (),
-                      items_done=done, external_ref=reference or None)
+                      external_ref=reference or None)
+    facts = facts_for(status)
+    if landed:
+        facts, _ = apply(facts, "delivered_fail" if verified is False else "delivered_pending")
     item = replace(
-        item, status=status, start_sequence=start, subject_tag=subject, compensation=undo,
-        undo_tags=frozenset([target] if target else []), item_tags=tuple(items),
+        item, facts=replace(facts, settled=settled), start_sequence=start,
+        subject_tag=subject, compensation=undo,
+        undo_tags=frozenset([target] if target else []),
         created_tags=frozenset([reference] if reference else []),
-        receipt=receipt, settled_by_person=settled,
+        receipt=receipt,
     )
     return _redact.action(item, action_digest="digest") if redacted else item
 
 
 def back(start: int, target: str = "tool", **values: object) -> ActionRecord:
-    return action(start, target, name="return", undo="lend", **values)
+    row = action(start, target, name="return", undo="lend", **values)
+    return replace(row, return_of="1") if "amount" in values else row
 
 
 @pytest.mark.parametrize(("records", "expected"), [
@@ -48,17 +54,10 @@ def back(start: int, target: str = "tool", **values: object) -> ActionRecord:
       replace(back(2, "b"), resource_argument="visit")], "none none"),
     ([replace(action(1, ""), created_tags=frozenset({"previous:b"})),
       replace(back(2, "b"), resource_argument="visit")], "unclear none"),
-    ([action(1, amount=30, reference="a"), action(2, amount=20, reference="b"),
-      back(3, amount=25), back(4, "a", amount=5)], "part part none none"),
-    ([action(1, amount=30, reference="a"), action(2, amount=20, reference="b"),
-      back(3, amount=20), back(4, "a", amount=30)], "all all none none"),
-    ([action(1, "b"), replace(back(2, "", items="ab", done=1, status=S.PART_DONE),
-                              output_names=None)], "unclear none"),
     ([replace(action(1, "", reference="previous"), output_names=None),
       back(2, "previous")], "unclear none"),
     ([action(1, ""), back(2, "other", status=S.UNKNOWN)], "unclear none"),
     ([action(1, "a"), back(2, "b", status=S.UNKNOWN)], "none none"),
-    ([action(1, "b"), back(2, "", items="ab", status=S.UNKNOWN)], "open none"),
     ([action(1, ""), action(2, ""), back(3, "", status=S.STARTED)], "open open none"),
     ([action(1), back(2), back(3, status=S.STARTED)], "all none none"),
     ([action(1), back(2, tenant="elsewhere")], "none none"),
@@ -86,45 +85,18 @@ def back(start: int, target: str = "tool", **values: object) -> ActionRecord:
     ([action(1, reference="v1"), back(2, "v1"), action(3, "v1"), back(4, "v1")],
      "all all none none"),
     ([action(1, amount=30), back(2, amount=5)], "part none"),
-    ([action(1, amount=30), back(2, amount=31)], "all none"),
     ([action(1, amount=30), back(2, amount=30, currency="USD")], "none none"),
-    ([action(1, amount=30), action(2, amount=20), back(3, amount=5)], "part part none"),
-    ([action(1, amount=30), action(2, amount=20), action(3, amount=10),
-      back(4, amount=5), back(5, amount=55)], "all all all none none"),
-    ([action(1, amount=30), back(2, amount=35), action(3, amount=10), back(4, amount=5)],
-     "all part part none"),
-    ([action(1, "", items="abc"), back(2, "a")], "part none"),
-    ([action(1, "", items="abc"), back(2, "", items="ab"), back(3, "", items="bc")],
-     "all none none"),
-    ([action(1, "", items="abc"), back(2, "", items="abc", status=S.PART_DONE, done=2)],
-     "part none"),
-    ([action(1, "c"), back(2, "", items="abc", status=S.PART_DONE, done=2)], "none none"),
-    # A person said that the last item landed. The check of it had said no, or nothing.
-    ([action(1, "", items="abc"), back(2, "", items="abc", done=3, verified=False, settled=True)],
-     "open none"),
-    ([action(1, "", items="abc"), back(2, "", items="abc", done=3, verified=None, settled=True)],
-     "all none"),
-    ([action(1, "", items="abc", status=S.PART_DONE, done=2), back(2, "a"), back(3, "b")],
-     "all none none"),
     ([action(1, redacted=True), back(2, redacted=True)], "all none"),
     ([action(1), back(2, subject="other", redacted=True)], "none none"),
     ([action(1, amount=30, redacted=True), back(2, amount=5)], "part none"),
     ([action(1, amount=30), back(2, amount=5, redacted=True)], "part none"),
-    ([action(1, "", items="abc", redacted=True), back(2, "c", redacted=True)], "part none"),
     # Older stores could already have disposed of either amount.
-    ([replace(action(1, redacted=True), amount_disposed=True), back(2, amount=5)], "unclear none"),
-    ([action(1, amount=30), replace(back(2, redacted=True), amount_disposed=True)], "unclear none"),
+    ([replace(action(1, amount=30, redacted=True), amount_disposed=True),
+      replace(back(2, amount=5), amount_disposed=True)], "unclear none"),
 ])
 def test_undo(records: list[ActionRecord], expected: str) -> None:
     states = store.undo_states(records)
     assert [states[r.intent.action_id] for r in records] == expected.split()
-
-
-def test_landed_item_does_not_include_an_unsent_tail() -> None:
-    # A reconciler found the second item. The verifier has not answered yet.
-    undo = back(4, "", items="abc", status=S.UNVERIFIED, done=1, verified=None, landed=True)
-    states = store.undo_states([action(1, "a"), action(2, "b"), action(3, "c"), undo])
-    assert [states[key] for key in "123"] == ["all", "all", "none"]
 
 
 def test_a_slot_is_not_a_booking_id() -> None:
@@ -138,13 +110,6 @@ def test_a_slot_is_not_a_booking_id() -> None:
     assert store.undo_states([missing, replace(cancel, undo_tags=frozenset({"c"}))])["2"] == "all"
 
 
-def test_a_refused_return_leaves_only_that_item_open() -> None:
-    undo = back(4, "", items="abc", status=S.PART_DONE, done=1, verified=False,
-                landed=True, settled=True)
-    states = store.undo_states([action(1, "a"), action(2, "b"), action(3, "c"), undo])
-    assert [states[key] for key in "123"] == ["all", "open", "none"]
-
-
 @pytest.mark.parametrize("undo", ["take_back", "return", "previous"])
 def test_either_release_can_name_the_undo(undo: str) -> None:
     from causeway.registry.capability import CapabilityRegistry
@@ -156,32 +121,69 @@ def test_either_release_can_name_the_undo(undo: str) -> None:
     ))
     registry.freeze()
     first = action(1, undo="previous", amount=40, redacted=True)
-    later = action(2, name=undo, amount=25, redacted=True)
+    later = replace(action(2, name=undo, amount=25, redacted=True), return_of="1")
     states = store.undo_states([first, later], registry.undo_names)
     assert states["1"] == "part"
 
 
-def test_shared_returns_fit_the_possible_splits() -> None:
-    """A named return after a shared one can rule out some earlier splits."""
-    from itertools import product
+def outstanding(rows: list[ActionRecord], unit: str | None = None) -> Decimal:
+    from datetime import timedelta
 
-    for a, b, shared, named in product(range(1, 5), repeat=4):
-        splits = [(x + named, shared - x) for x in range(shared + 1)
-                  if x + named <= a and shared - x <= b]
-        if not splits:
-            continue
-        states = store.undo_states([
-            action(1, amount=a, reference="first"), action(2, amount=b, reference="second"),
-            back(3, amount=shared), back(4, "first", amount=named),
-        ])
-        for index, amount in enumerate((a, b)):
-            key = str(index + 1)
-            possible = {pair[index] for pair in splits}
-            if states[key] == "all":
-                assert possible == {amount}
-            elif states[key] == "none":
-                assert possible == {0}
-            else:
-                assert states[key] == "part" and possible != {0}
-                if len(possible) > 1:
-                    assert key in states.shared
+    from causeway.contracts import Limit, LimitCheck, LimitScope
+
+    if unit:
+        limit = Limit(LimitScope.RESOURCE, timedelta(days=1), of=unit, max_total=100)
+    else:
+        limit = Limit(LimitScope.RESOURCE, timedelta(days=1), max_amount=Decimal(150))
+    check = LimitCheck(limit, "desk", None, "tool", None, None if unit else "EUR")
+    return store.net_total(rows, {r.intent.action_id for r in rows}, None, check)
+
+
+def test_independent_returns() -> None:
+    rows = [action(1, amount=30), action(2, amount=20),
+            replace(back(3, amount=20), return_of="2")]
+    assert outstanding(rows) == 30
+    states = store.undo_states(rows)
+    assert [states[k] for k in "12"] == ["none", "all"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"subject": "other"}, {"tenant": "other"}, {"currency": "USD"}, {"target": "other"},
+])
+def test_unrelated_payment(changes: dict[str, str]) -> None:
+    rows = [action(1, amount=10), back(2, amount=5, **changes)]
+    assert store.undo_states(rows)["1"] == "none"
+    assert outstanding(rows) == 10
+
+
+def test_every_dimension_counts() -> None:
+    rows = [replace(action(1), quantities={"large": 5, "small": 5}),
+            replace(back(2), return_of="1", quantities={"large": 1, "small": 1})]
+    assert store.undo_states(rows)["1"] == "part"
+    assert outstanding(rows, "large") == outstanding(rows, "small") == 4
+    rows.append(replace(back(3), return_of="1", quantities={"large": 4, "small": 0}))
+    assert store.undo_states(rows)["1"] == "part"
+    assert outstanding(rows, "large") == 0 and outstanding(rows, "small") == 4
+    rows.append(replace(back(4), return_of="1", quantities={"small": 4}))
+    assert store.undo_states(rows)["1"] == "all"
+
+
+def test_zero_return() -> None:
+    zero = back(2, amount=1)
+    zero = replace(zero, intent=replace(zero.intent, amount=Decimal(0)))
+    rows = [action(1, amount=10), zero]
+    assert outstanding(rows) == 10 and store.undo_states(rows)["1"] == "none"
+
+
+def test_wrong_currency() -> None:
+    from datetime import timedelta
+
+    from causeway.contracts import Limit, LimitCheck, LimitScope
+    from causeway.errors import ValidationFailed
+
+    payment = action(1, amount=10)
+    refund = back(2, amount=5, currency="USD")
+    limit = Limit(LimitScope.RESOURCE, timedelta(days=1), max_amount=Decimal(100))
+    check = LimitCheck(limit, "desk", None, "tool", Decimal(5), "USD")
+    with pytest.raises(ValidationFailed, match="no matching payment"):
+        store.net_total([payment], {"1"}, refund, check)

@@ -202,6 +202,8 @@ def test_denied_actions_never_reach_a_handler() -> None:
 
     capabilities: tuple[Capability, ...] = (
         replace(NOTIFY, handler=handler, compensation_capability=None, irreversible=True),
+        capability(RiskTier.R1_INTERNAL_READ, id="read_model_review_case",
+                   domain="ml-platform", handler=handler),
         capability(id="open_model_review_case", domain="ml-platform", handler=handler,
                    compensation_capability="close_model_review_case"),
         capability(id="close_model_review_case", domain="ml-platform", handler=handler,

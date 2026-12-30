@@ -22,7 +22,7 @@ from causeway.sdk.platform import Platform
 from causeway.sdk.run import AgentRun
 
 from .app import build, staff
-from .records import Case, CaseSystem, sample_system
+from .records import Case, CaseSystem, Letter, sample_system
 from .workflow import CASE_REVIEW
 
 DECIDE: Final = "eligibility_determination"
@@ -62,6 +62,7 @@ class Office:
     clock: Clock = field(default_factory=Clock)
     system: CaseSystem = field(init=False)
     platform: Platform = field(init=False)
+    runs: dict[str, AgentRun] = field(default_factory=dict, init=False)
 
     def __post_init__(self) -> None:
         self.system = sample_system(self.clock)
@@ -82,7 +83,7 @@ class Office:
         capabilities: frozenset[str] | None = None,
     ) -> AgentRun:
         """Start a run about one claimant, for one purpose."""
-        return self.platform.begin(
+        run = self.platform.begin(
             principal=self.person(f"{role}-17", role),
             workload=WORKLOAD,
             purpose=purpose,
@@ -94,6 +95,9 @@ class Office:
                 | {"determination.withdraw_draft", "benefit.terminate"}
             ),
         )
+
+        self.runs[run.run_id] = run
+        return run
 
     def approve(self, action: ApprovalRequired | RunState, name: str, role: str) -> None:
         """A person reads the packet on file and says yes."""
@@ -118,8 +122,10 @@ class Office:
 
     def resume(self, action: ApprovalRequired) -> ExecutionReceipt:
         """Continue one action that waited for a person."""
-        run_id = self.platform.store.action(action.action_id).intent.run_id
-        return self.platform.guard.resume(action.action_id, run_id=run_id)
+        run = self.runs[action.run_id]
+        return self.platform.guard.resume(
+            action.action_id, run_id=run.run_id, caller=run.delegation
+        )
 
     def verify_evidence(self) -> int:
         """Recompute the evidence chain. Returns how many events it holds."""
@@ -191,10 +197,13 @@ def propose_issue(office: Office, number: int, notice_id: str) -> Callable[[], o
     return attempt
 
 
-def start_review(office: Office, number: int) -> tuple[AgentRun, RunState]:
+def start_review(
+    office: Office, number: int, *, letter_request: str = "first-letter",
+) -> tuple[AgentRun, RunState]:
     """Start the whole journey for one case."""
     run = office.run(number)
     initial: Mapping[str, Any] = {
+        "letter_request": letter_request,
         "case_id": f"CASE-{number}",
         "claimant_id": f"CLM-{number}",
         "outcome": "reduce",
@@ -218,13 +227,13 @@ def a_person_decides() -> Scene:
     notice = office.system.current_notice("CASE-90001")
     assert notice is not None and notice.sent_at is not None
     assert notice.decided_by == ("official-3",)
-    assert "3150.00" in notice.reasons and "3150.00" not in str(state.data)
+    assert "3150.00" in notice.text() and "3150.00" not in str(state.data)
     return Scene(
         "A person decides",
         "The agent read a case, drafted a reduction and asked to issue it.",
         f"It waited. After official-3 approved that exact notice, {notice.id} went out.",
         "A decision that takes something away always stops for a named official. "
-        "The agent only ever saw a token where the income was.",
+        "The bureau added the income. The agent never read the amount.",
         office.verify_evidence(),
     )
 
@@ -234,7 +243,9 @@ def evidence_is_missing() -> Scene:
     office = Office()
     _, state = start_review(office, 90002)
     assert state.status is RunStatus.COMPLETED
-    assert office.system.requests == [("CASE-90002", "proof_of_income")]
+    assert office.system.requests == [
+        Letter("LTR-00001", "CASE-90002", "CLM-90002", ("proof_of_income",), office.clock())
+    ]
     assert not office.case(90002).notices
     return Scene(
         "Evidence is missing",

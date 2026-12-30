@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from threading import RLock
 from typing import Final
 
 from causeway.errors import NotExecuted
@@ -72,6 +73,15 @@ class ReviewDesk:
     """The original reply for each key, even if the connection dropped."""
     after_write: Callable[[], None] = lambda: None
     """Runs once a write has landed. A scenario uses it to lose the connection."""
+
+    lock: RLock = field(default_factory=RLock, repr=False)
+
+    def validation_for(self, model: str, reference: str | None = None) -> str | None:
+        """Look up the current validation, or check the one named for promotion."""
+        record = self.validations.get(model)
+        if reference is not None and reference != record:
+            return None
+        return record
 
     def wrote(self, key: str | None, result: CapabilityResult) -> CapabilityResult:
         """Note that a write landed, then hand control to whatever comes next."""

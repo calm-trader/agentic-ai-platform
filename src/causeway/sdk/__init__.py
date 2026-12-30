@@ -1,6 +1,6 @@
 """The developer surface: one handle, only governed operations."""
 
-from ..runtime import RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
+from ..runtime import Case, RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
 from .app import MANY, NOBODY, AppFactory, AppSpec, Daily, Many, Nobody, Sample, UseCase
 from .platform import Platform
 from .release import ReleaseProof
@@ -14,6 +14,7 @@ __all__ = [
     "AgentRun",
     "AppFactory",
     "AppSpec",
+    "Case",
     "Daily",
     "Many",
     "Nobody",

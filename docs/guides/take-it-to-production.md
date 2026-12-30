@@ -6,7 +6,7 @@ Collect the release checks (the gate report), the file that summarises
 them (the proof) and a posting from a test system. A handler is the code
 that makes the change. The gate can pass without calling it.
 
-![A passing gate can write an unsigned proof with open conditions. Startup checks the build and required results. The team must review omissions.](../charts/release-proof.svg)
+![A passing gate can write an unsigned proof. Open conditions block it. Startup checks the build and required results. The team must review omissions.](../charts/release-proof.svg)
 
 Causeway has never run in production. Rehearse one refund with the
 payments team. Check that an approved refund reaches the right order
@@ -80,8 +80,10 @@ at least one ordinary sample passed.
   excessive amount. The test asks before handlers can consume a balance.
   Restore the test balance and rerun an inconclusive check.
 - For ownership, supply different customers with different records in
-  the same tenant. A refusal of an invented customer alone leaves
-  ownership untested. A lookup by customer alone has no separate
+  the same tenant. The check tries the wrong customer before spending
+  the balance. It then checks that the owner can use the same record.
+  If that call fails, or only an invented customer was refused,
+  ownership remains untested. A lookup by customer alone has no separate
   record to swap. Verify the returned customer and test access by a
   person without permission.
 - For fields marked open, inspect the raw output. Detectors run before
@@ -106,27 +108,25 @@ print(proof["adapters"], proof["not_here"])
 ```
 
 ```text output
-{'adapters': 'pass', 'conformance': 'pass', 'controls': 'pass', 'evidence': 'skipped', 'lint': 'pass', 'policy': 'skipped'}
+{'adapters': 'pass', 'conformance': 'pass', 'controls': 'not_applicable', 'evidence': 'not_applicable', 'lint': 'pass', 'policy': 'not_applicable'}
 pass {}
 ```
 
-**A pass can leave a condition open.** The [government starter test](../../tests/test_cli_gate.py)
-gets a passing verdict with controls marked open because GOV-PA-01
-was untested. Production startup refuses that proof. If the control applies,
-exercise the missing path. If it does not, record why with
+**Read the omissions.** The [government starter test](../../tests/test_cli_gate.py)
+records why GOV-PA-01 does not apply. The gate checks this against the app.
+You can explain an accepted exception with
 `--not-here GOV-PA-01="This starter sends no records to third parties"`.
-Only an open control id qualifies. If an untested adapter leaves
-an open condition, supply a working sample and run the check again.
-Other gaps can appear only in the report. For example, missing ownership
-coverage can leave adapters marked as passed. An expired `no_person`
-exception to default review fails the gate.
+An open check stops the gate from writing a proof. For example, if an adapter
+lacks an ownership test, supply a second customer's sample and run the check again.
+An expired `no_person` exception to default review also fails the gate.
 
 Pass the file as `release=` to the
 [production factory](connect-your-systems.md#start-the-production-configuration-in-a-test).
-The [startup reader](../../src/causeway/sdk/release.py) requires passing
-lint, conformance and controls. Policy, evidence and adapters can be
-absent from the parts list or skipped. The separate adapters field
-must say pass or skipped. An open result blocks startup.
+The [startup reader](../../src/causeway/sdk/release.py) requires all six entries
+in `parts`. Lint and conformance must pass. Controls must agree with the
+profile. Policy, evidence and adapters can be `not_applicable` with a recorded
+reason. The separate `adapters` field must match its entry in `parts`.
+Regenerate older proofs that omit entries or use `skipped`.
 
 Read the sample results in the report to see which handlers the gate exercised.
 
@@ -216,16 +216,16 @@ Start with reads and drafts. Give the service owner authority to stop.
 
 ## When you take a newer version
 
-For app changes on the same store, plan [how releases overlap](releases.md).
+For app changes on the same store, plan [the switch between releases](releases.md).
 On a passing gate, `--store` gives a count of waiting actions under other builds.
 A failed gate can report the count as unknown.
 In a shared file the [count](../../src/causeway/stores/_sql.py) can
 include other apps. Review the queue before switching.
 
 **A new store format needs a new, empty file.** This version uses
-[SQLite form 10](../../src/causeway/stores/_sql.py). The
-[evidence reader](../../src/causeway/cli/reading.py) also recognises
-forms 7, 8 and 9. That does not make them writable by this release.
+[SQLite form 11](../../src/causeway/stores/_sql.py). The
+[evidence reader](../../src/causeway/cli/reading.py) requires the same form.
+Use the version that created an older file to inspect it.
 
 1. Stop new work for every app sharing the file. With the old version,
    settle or cancel outstanding work. Confirm uncertain deliveries in

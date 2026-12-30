@@ -1,0 +1,171 @@
+never = "A run cannot spend its time or money twice, publish an unaccepted step or leave a lost call or approval open at its end."
+harm = "Someone could lose an approved loan, get it twice or receive a false report of completion."
+strength = 3
+why_not_stronger = "A competing answer, a delay and a killed worker are visible only at the write."
+attacked = "not yet"
+
+[honest]
+"measured answer" = "tests/test_c1.py::test_measured"
+"ordinary workflow" = "tests/test_c1.py::test_finish"
+"timely broker" = "tests/test_c1.py::test_timely_broker"
+"note of a live run" = "tests/test_c1.py::test_note_beside_end"
+"approved work" = "tests/test_guard_run.py::test_a_run_waits_hours_and_then_finishes"
+
+[ways_in]
+act = "tests/test_c1.py::test_slow_broker"
+workflow = "tests/test_c1.py::test_blocked"
+adapters = "tests/test_join_account.py::test_late_time"
+other_run = "tests/test_true_numbers.py::test_parallel_calls_each_pay_for_their_time"
+undo = "tests/test_repeats.py::test_renamed_loan_and_return"
+person = "tests/test_guard_run.py::test_what_waited_is_closed_with_the_run"
+
+[later]
+repeated = "tests/test_core_start.py::test_settle_once"
+restarted = "tests/test_guard_crash.py::test_a_killed_workflow_continues_where_it_was"
+stopped_half_way = "tests/test_guard_run.py::test_a_run_gets_past_a_proposal_its_store_lost"
+waits_for_a_person = "tests/test_c1.py::test_pause"
+two_releases = "tests/test_core_start.py::test_reader_release"
+disposed = "tests/test_recovery_calls.py::test_disposed"
+
+[silence]
+missing = "tests/test_c1.py::test_late"
+unknown = "tests/test_c1.py::test_outage"
+part = "tests/test_c1.py::test_blocked"
+
+[same]
+"which call" = "causeway.stores._sql:SqlStore._account_call"
+"which instant" = "causeway.canonical:utc"
+"which checkpoint" = "causeway.stores._sql:SqlStore.swap_run"
+
+[settings]
+left_out = "tests/test_c1.py::test_finish"
+cannot_work = "tests/test_c1.py::test_terminal"
+
+[outside]
+real_form = "tests/test_c1.py::test_wrong_model"
+odd_text = "tests/test_c1.py::test_bad_text"
+fewer_rights = "tests/test_core_start.py::test_expired_model"
+large = "tests/test_join_account.py::test_large_search"
+unsigned = "tests/test_core_start.py::test_direct_call"
+who_pays = "tests/test_c1.py::test_daily"
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "for call in billing.lost(account):"
+without = "for call in ():"
+red = ["tests/test_guard_run.py::test_a_run_gets_past_a_proposal_its_store_lost"]
+green = ["tests/test_c1.py::test_measured"]
+
+# A fallback has no right to a refusal until the store accepts its reservation.
+[[guard]]
+file = "src/causeway/gateway/model_budget.py"
+line = 'if tentative or self._say_once(run_id, was, refused):'
+without = 'if self._say_once(run_id, was, refused):'
+red = ["tests/test_c1.py::test_fallback_race"]
+green = ["tests/test_c1.py::test_measured"]
+
+[[guard]]
+file = "src/causeway/gateway/model_budget.py"
+line = 'if not tentative:'
+without = 'if False:'
+red = ["tests/test_c1.py::test_daily"]
+green = ["tests/test_c1.py::test_measured"]
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = 'strict.boolean(self.terminal, "step.terminal")'
+without = "pass"
+red = ["tests/test_c1.py::test_terminal"]
+green = ["tests/test_c1.py::test_finish"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "state.pending, state.data = pending, record.given()"
+without = "state.pending = pending"
+red = ["tests/test_c1.py::test_blocked"]
+green = ["tests/test_c1.py::test_finish"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "if not self.platform.registry.has(name):"
+without = "if False:"
+red = ["tests/test_c1.py::test_statement"]
+green = ["tests/test_c1.py::test_known_statement"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if policy != "free" and db.execute('
+without = "if False and db.execute("
+red = ["tests/test_c1.py::test_false_end"]
+green = ["tests/test_c1.py::test_finish"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._end_questions(db, run_id)"
+without = "pass"
+red = ["tests/test_guard_run.py::test_what_waited_is_closed_with_the_run",
+       "tests/test_guard_run.py::test_an_end_that_broke_off_is_finished_by_the_next"]
+green = ["tests/test_c1.py::test_finish"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "budget.check_time()  # paid up to here, should the handler never come back"
+without = "pass"
+red = ["tests/test_c1.py::test_dead_worker"]
+green = ["tests/test_c1.py::test_timely_broker"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "conditions.check_time(save=False)"
+without = "pass"
+red = ["tests/test_c1.py::test_late_lock"]
+green = ["tests/test_c1.py::test_timely_broker"]
+
+[[guard]]
+file = "src/causeway/runtime/budgets.py"
+line = "self._sync()  # the call may be the last thing this process does"
+without = "pass"
+red = ["tests/test_c1.py::test_last_call"]
+green = ["tests/test_c1.py::test_finish"]
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = "state.budget = run.budget.snapshot()\n        state = runs.change(state, event"
+without = "state = runs.change(state, event"
+red = ["tests/test_c1.py::test_pause"]
+green = ["tests/test_c1.py::test_finish"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "\"detail\": readable(detail), \"budget\""
+without = "\"detail\": detail, \"budget\""
+red = ["tests/test_c1.py::test_unwritable_words"]
+green = ["tests/test_c1.py::test_finish"]
+
+[[guard]]
+file = "src/causeway/gateway/credentials.py"
+line = "expires_at=utc(now) + self._lifetime"
+without = "expires_at=now + self._lifetime"
+red = ["tests/test_c1.py::test_fold"]
+green = ["tests/test_c1.py::test_timely_broker"]
+
+[[guard]]
+file = "src/causeway/canonical.py"
+line = "return utc(self.given())"
+without = "return self.given()"
+red = ["tests/test_c1.py::test_approval_across_fold"]
+green = ["tests/test_c1.py::test_timely_broker"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._clocks[audience] = (*known, clock)"
+without = "self._clocks[audience] = (clock,)"
+red = ["tests/test_c1.py::test_second_clock"]
+green = ["tests/test_c1.py::test_timely_broker"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "_rules.check_no_refund(previous, state)"
+without = "pass"
+red = ["tests/test_c1.py::test_refund"]
+green = ["tests/test_c1.py::test_account_stays_small"]

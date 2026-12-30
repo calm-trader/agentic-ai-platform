@@ -14,7 +14,7 @@ import pytest
 
 from causeway.contracts.delegation import BreakGlass
 from causeway.contracts.human import DecisionOutcome
-from causeway.contracts.identity import DataClass
+from causeway.contracts.identity import DataClass, Principal
 from causeway.contracts.store import ActionStatus
 from causeway.errors import (
     ApprovalRequired,
@@ -22,6 +22,7 @@ from causeway.errors import (
     ContractViolation,
     PolicyDenied,
     ReplayDetected,
+    StoreUnavailable,
 )
 from causeway.evidence import events
 from causeway.knowledge.retrieval import Chunk
@@ -58,26 +59,23 @@ def test_two_leads_half_an_hour_apart_can_release_an_action(store: Any) -> None:
     desk = two_leads(store)
     _, pause = desk.waiting()
     desk.vote(pause.approval_id, LEAD)
-    desk.wait(minutes=31)
-    desk.vote(pause.approval_id, SECOND_LEAD)
-    with pytest.raises(ApprovalRequired):
-        desk.resume(pause)
-    desk.vote(pause.approval_id, LEAD)
+    desk.wait(minutes=40)
+    desk.vote(pause.approval_id, SECOND_LEAD, signed_in=desk.now)
     assert desk.resume(pause).verified is True
     assert desk.library.grants[-1].approvers == ("lead-petra", "lead-yusuf")
     _, votes, _ = desk.store.approval(pause.approval_id)
-    assert [vote.approver_id for vote in votes] == ["lead-petra", "lead-yusuf", "lead-petra"]
-    assert len(desk.events(events.VOTE_CAST)) == 3
+    assert [vote.approver_id for vote in votes] == ["lead-petra", "lead-yusuf"]
+    assert len(desk.events(events.VOTE_CAST)) == 2
     desk.store.verify()
 
 
 def test_one_person_who_renews_is_still_one_person(store: Any) -> None:
     desk = two_leads(store)
     _, pause = desk.waiting()
+    desk.vote(pause.approval_id, LEAD)
     for _ in range(3):
-        desk.vote(pause.approval_id, LEAD)
         with pytest.raises(ReplayDetected):  # the last yes still counts
-            desk.vote(pause.approval_id, LEAD)
+            desk.vote(pause.approval_id, LEAD, signed_in=desk.now)
         with pytest.raises(ApprovalRequired):
             desk.resume(pause)
         desk.wait(minutes=30)
@@ -85,7 +83,7 @@ def test_one_person_who_renews_is_still_one_person(store: Any) -> None:
 
 
 def test_a_renewal_needs_a_new_look_at_the_same_packet(desk: Desk) -> None:
-    _, pause = desk.approved()
+    _, pause = desk.waiting()
     desk.wait(minutes=31)
     service = desk.platform.approvals
     digest = desk.store.approval(pause.approval_id)[0].packet_digest
@@ -107,7 +105,7 @@ def test_a_renewal_needs_a_new_look_at_the_same_packet(desk: Desk) -> None:
     service.look(pause.approval_id, reader=LEAD, reason="to renew it")
     with pytest.raises(ContractViolation, match="different packet"):
         again("sha256:0")
-    assert len(desk.store.approval(pause.approval_id)[1]) == 1
+    assert not desk.store.approval(pause.approval_id)[1]
     again(digest)
     assert desk.resume(pause).verified is True
 
@@ -115,24 +113,24 @@ def test_a_renewal_needs_a_new_look_at_the_same_packet(desk: Desk) -> None:
 def test_a_yes_can_become_a_no_and_a_no_stays(desk: Desk) -> None:
     _, pause = desk.approved()
     desk.wait(minutes=31)
-    desk.vote(pause.approval_id, LEAD, NO)
+    desk.vote(pause.approval_id, LEAD, NO, signed_in=desk.now)
     desk.wait(minutes=31)
     with pytest.raises(ReplayDetected):
-        desk.vote(pause.approval_id, LEAD, YES)
+        desk.vote(pause.approval_id, LEAD, YES, signed_in=desk.now)
     with pytest.raises(ContractViolation, match="closed"):
-        desk.vote(pause.approval_id, SECOND_LEAD, YES)
+        desk.vote(pause.approval_id, SECOND_LEAD, YES, signed_in=desk.now)
     assert desk.refused(lambda: desk.resume(pause)) == "approval_denied"
 
 
 def test_renewing_does_not_keep_an_approval_open(desk: Desk) -> None:
     _, pause = desk.waiting()
     desk.wait(hours=3, minutes=50)
-    desk.vote(pause.approval_id)
+    desk.vote(pause.approval_id, signed_in=desk.now)
     (vote,) = desk.store.approval(pause.approval_id)[1]
     assert vote.expires_at == NOW + timedelta(hours=4)
     desk.wait(minutes=10)
     with pytest.raises(ContractViolation, match="closed"):
-        desk.vote(pause.approval_id)
+        desk.vote(pause.approval_id, signed_in=desk.now)
     assert desk.refused(lambda: desk.resume(pause)) == "approval_expired"
 
 
@@ -173,44 +171,49 @@ def test_an_ordinary_packet_names_no_emergency(desk: Desk) -> None:
 
 
 def test_whoever_approved_an_emergency_does_not_review_it(desk: Desk) -> None:
-    """Also when their yes had lapsed, and somebody else's was the one that counted."""
+    """Both reviewers remain excluded for the whole question."""
     _, pause = flooded(desk)
     desk.vote(pause.approval_id, LEAD)
     desk.wait(minutes=31)
-    desk.vote(pause.approval_id, SECOND_LEAD)
+    desk.vote(pause.approval_id, SECOND_LEAD, signed_in=desk.now)
     desk.resume(pause)
     review = review_of(desk)
     waiting = desk.queue
     assert [entry.approval_id for entry in waiting()] == [review]
     for who in (LEAD, SECOND_LEAD):
         with pytest.raises(ContractViolation, match="cannot review"):
-            desk.vote(review, who)
+            desk.vote(review, who, signed_in=desk.now)
     third = replace(LEAD, id="lead-noor")
-    desk.vote(review, third)
+    desk.vote(review, third, signed_in=desk.now)
     desk.wait(days=2)
     tally = desk.platform.approvals.tally(review, reader=AUDITOR, now=desk.now)
     assert (tally.standing.value, tally.deciders) == ("approved", ("lead-noor",))
     with pytest.raises(ContractViolation, match="answered"):
-        desk.vote(review, third)
+        desk.vote(review, third, signed_in=desk.now)
     assert waiting() == ()  # answered, so it leaves the queue
 
 
-def test_nobody_reviews_first_and_approves_second(desk: Desk) -> None:
+def test_nobody_reviews_first_and_approves_second(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A start that failed leaves the review open while the action still waits."""
     _, pause = flooded(desk)
     desk.vote(pause.approval_id, LEAD)
-    desk.store.fail_before = desk.store.writes + 2
-    with pytest.raises(PolicyDenied):
+
+    def interrupt(*args: Any, **kwargs: Any) -> None:
+        raise StoreUnavailable("disk full before dispatch")
+
+    with monkeypatch.context() as fault, pytest.raises(PolicyDenied):
+        fault.setattr(desk.store, "begin_action", interrupt)
         desk.resume(pause)
-    desk.store.heal()
     assert desk.status(pause.action_id) is ActionStatus.WAITING
     with pytest.raises(ContractViolation, match="has not run"):
         desk.vote(review_of(desk), SECOND_LEAD)
     desk.wait(minutes=31)
-    desk.vote(pause.approval_id, SECOND_LEAD)
+    desk.vote(pause.approval_id, SECOND_LEAD, signed_in=desk.now)
     desk.resume(pause)
     with pytest.raises(ContractViolation, match="cannot review"):
-        desk.vote(review_of(desk), SECOND_LEAD)
+        desk.vote(review_of(desk), SECOND_LEAD, signed_in=desk.now)
 
 
 def test_a_check_skipped_since_the_approval_makes_it_stale(store: Any) -> None:
@@ -271,7 +274,7 @@ def test_the_switches_stop_documents_and_notes(
     with pytest.raises(PolicyDenied) as refusal:
         read(run)
     assert refusal.value.reason_code == "kill_switch"
-    (event,) = desk.store.events()[before:]
+    (event,) = desk.store.events(run_id=run.run_id, after=before)
     assert (event.event_type, event.run_id) == (events.POLICY_DENIED, run.run_id)
     detail = desk.store.protected(event.protected_ref or "", reader=AUDITOR, reason="test")
     assert (detail["reason_code"], detail["asked"]) == ("kill_switch", name)
@@ -330,7 +333,10 @@ def test_people_settle_a_payment(store: Any, happened: bool) -> None:
     desk = two_leads(store)
     run, pause = desk.approved()
     desk.vote(pause.approval_id, SECOND_LEAD)
-    desk.library.before = raising(TimeoutError())
+    if happened:
+        desk.library.after = raising(TimeoutError())
+    else:
+        desk.library.before = raising(TimeoutError())
     with pytest.raises(OutcomeUnknown):
         desk.resume(pause)
     settle = desk.platform.approvals.settle
@@ -351,7 +357,7 @@ def test_people_settle_a_payment(store: Any, happened: bool) -> None:
         assert record.landed_unverified and record.receipt.verified is None
         assert "Landed, unverified, settled by a person" in run.report().text()
         assert desk.guard.reconcile(action).verified is True
-        assert not desk.library.landed
+        assert desk.library.did("refund_deposit") == 1
     else:
         assert desk.status(action) is ActionStatus.UNKNOWN
         with pytest.raises(ContractViolation, match="another person"):
@@ -397,11 +403,13 @@ def test_a_person_leaves_the_verifiers_answer_alone(desk: Desk, answer: Any) -> 
     assert desk.library.did("refund_deposit") == 1
 
 
-def refuse_refund(desk: Desk, run: Any, amount: str, reason: str) -> None:
+def refuse_refund(
+    desk: Desk, run: Any, amount: str, reason: str, reviewer: Principal = LEAD,
+) -> None:
     _, pause = desk.waiting(arguments={**REFUND, "amount": amount}, run=run, key=amount)
     service = desk.platform.approvals
-    item = service.look(pause.approval_id, reader=LEAD, reason="to decide")
-    service.vote(approval_id=item.approval_id, approver=replace(LEAD, authenticated_at=desk.now),
+    item = service.look(pause.approval_id, reader=reviewer, reason="to decide")
+    service.vote(approval_id=item.approval_id, approver=reviewer,
                  outcome=NO, now=desk.now, packet_digest=item.packet_digest, rationale=reason)
 
 
@@ -431,7 +439,9 @@ def test_a_new_run_shows_only_recent_noes_in_its_tenant(desk: Desk) -> None:
     for days in (29, 2):
         desk.wait(days=days)
         run = desk.run(replace(CLERK, authenticated_at=desk.now))
-        _, pause = desk.waiting(run=run, key="40")
+        with pytest.raises(PolicyDenied, match="denied"):
+            run.act("refund_deposit", REFUND, key="40")
+        _, pause = desk.waiting(run=run, key=f"review-{days}")
         item = desk.store.approval(pause.approval_id)[0]
         if days == 29:
             facts = str(item.packet.facts)
@@ -517,7 +527,8 @@ def test_a_lapse_a_rule_and_a_closed_run_do_not_count_as_noes(desk: Desk) -> Non
     desk.guard.sweep()
     for amount in ("40", "30", "20"):
         run = desk.run(replace(CLERK, authenticated_at=desk.now))
-        refuse_refund(desk, run, amount, "Over the agreed amount")
+        refuse_refund(desk, run, amount, "Over the agreed amount",
+                      replace(LEAD, authenticated_at=desk.now))
     assert not desk.queue()
 
 
@@ -534,7 +545,7 @@ def test_noes_follow_the_resource_in_its_other_spelling(store: Any) -> None:
     ))
     run, pause = desk.waiting("lend_tool", LEND, key="loan")
     desk.vote(pause.approval_id, outcome=NO)
-    with pytest.raises(PolicyDenied, match="denied"):
+    with pytest.raises(PolicyDenied, match="request differs"):
         run.act("lend_tool", {**LEND, "tool_id": "T-043"}, key="loan")
     for spelling in ("t-42", "T-043"):
         _, again = desk.waiting("lend_tool", {**LEND, "tool_id": spelling}, key=spelling,
@@ -576,7 +587,7 @@ def test_a_changed_request_needs_a_fresh_key_after_a_no(desk: Desk) -> None:
     run = desk.run()
     refuse_refund(desk, run, "40", "Above the approved amount")
     changed = {**REFUND, "amount": "30"}
-    with pytest.raises(PolicyDenied, match="denied"):
+    with pytest.raises(PolicyDenied, match="request differs"):
         run.act("refund_deposit", changed, key="40")
     assert not desk.queue()
     desk.waiting(arguments=changed, run=run, key="30")
@@ -681,6 +692,39 @@ def test_after_a_no_an_answer_or_expiry_frees_the_requester(desk: Desk) -> None:
     assert "1 earlier no" in facts[0]
 
 
+def test_recorded_expiry(desk: Desk) -> None:
+    _, pause = desk.waiting("send_notice", NOTICE)
+    desk.wait(hours=3, minutes=50)
+    desk.vote(pause.approval_id, signed_in=desk.now)
+    desk.wait(minutes=11)
+    desk.guard.sweep()
+    desk.wait(minutes=-3)
+    assert desk.status(pause.action_id) is ActionStatus.STALE
+    assert not desk.queue()
+    tally = desk.platform.approvals.tally(pause.approval_id, reader=AUDITOR, now=desk.now)
+    assert (tally.standing.value, tally.deciders) == ("expired", (LEAD.id,))
+    assert tally.expired_yes == (LEAD.id,)
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_repeat_after_release(desk: Desk, approved: bool) -> None:
+    _, pause = desk.waiting("send_notice", NOTICE)
+    if approved:
+        desk.vote(pause.approval_id)
+    app = desk.platform
+    desk.platform = type(app).build(replace(app.spec, version="2"), store=desk.store,
+                                     signer=app.signer, clock=app.clock)
+    entry, = desk.queue()
+    assert entry.stale
+    assert "The requester should use" in entry.title and "same key" in entry.title
+    with pytest.raises(PolicyDenied, match="The requester should use"):
+        desk.vote(pause.approval_id, SECOND_LEAD)
+    assert desk.refused(lambda: desk.run().act("send_notice", NOTICE, key="k-1")) == "stale_code"
+    assert desk.status(pause.action_id) is ActionStatus.STALE
+    _, fresh = desk.waiting("send_notice", NOTICE)
+    assert fresh.approval_id != pause.approval_id and not desk.library.landed
+
+
 @pytest.mark.parametrize("policy", [True, False])
 def test_stale_votes(desk: Desk, policy: bool) -> None:
     from causeway.adapters.tools import resume
@@ -699,8 +743,8 @@ def test_stale_votes(desk: Desk, policy: bool) -> None:
         today = Desk(desk.store, change=change)
     again = today.run(run_id=run.run_id)
     entry, = today.queue()
-    assert entry.stale and "ask for a new request" in entry.title
-    message = r"nothing was started.*ask for a new request"
+    assert entry.stale and "use the current form" in entry.title
+    message = r"needs fresh approval.*use the current form"
     for answer in (YES, NO):
         with pytest.raises(PolicyDenied, match=message) as err:
             today.vote(pause.approval_id, outcome=answer)
@@ -708,7 +752,7 @@ def test_stale_votes(desk: Desk, policy: bool) -> None:
     assert not today.events(events.VOTE_CAST)
     for _ in range(2):
         result = resume(again, pause.action_id)
-        assert "ask again under a new key" in result["next"]
+        assert "Repeat the same request" in result["next"] and "same key" in result["next"]
         assert result["status"] == "refused"
     assert today.status(pause.action_id) is ActionStatus.STALE and not today.library.landed
     _, fresh = today.waiting(run=again, key="new")
@@ -726,3 +770,101 @@ def test_emergency_review_after_release(desk: Desk) -> None:
     assert entry.after_the_fact and not entry.stale
     today.vote(entry.approval_id, SECOND_LEAD)
     assert today.queue() == ()
+
+
+def test_spent(desk: Desk) -> None:
+    _, pause = desk.approved()
+    assert desk.resume(pause).verified
+    result = desk.platform.approvals.tally(pause.approval_id, reader=AUDITOR, now=desk.now)
+    assert result.standing.value == "spent" and result.deciders == (LEAD.id,)
+
+
+def test_veto_snapshot(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, pause = desk.waiting()
+    service = desk.platform.approvals
+    read = desk.store.approval_snapshot
+
+    def changed(key):
+        desk.vote(key, outcome=NO)
+        return read(key)
+
+    monkeypatch.setattr(desk.store, "approval_snapshot", changed)
+    result = service.tally(pause.approval_id, reader=AUDITOR, now=desk.now)
+    assert result.standing.value == "denied" and result.deciders == (LEAD.id,)
+
+
+def test_elapsed_votes(desk: Desk) -> None:
+    from datetime import UTC, datetime
+    from unittest.mock import patch
+    from zoneinfo import ZoneInfo
+
+    zone = ZoneInfo("America/Los_Angeles")
+    desk.now = datetime(2026, 11, 1, 1, 55, tzinfo=zone)
+    start = desk.now.astimezone(UTC)
+    service = desk.platform.approvals
+    with patch.object(service, "prepare", wraps=service.prepare) as prepare:
+        _, pause = desk.waiting()
+    local = service.prepare(**dict(prepare.call_args.kwargs, now=desk.now))
+    assert local.expires_at - start == timedelta(hours=4)
+    with pytest.raises(ContractViolation, match="sign in again"):
+        desk.vote(pause.approval_id, signed_in=desk.now.replace(fold=1))
+    desk.vote(pause.approval_id, signed_in=desk.now)
+    item, (vote,), _ = desk.store.approval(pause.approval_id)
+    assert item.expires_at - start == timedelta(hours=4)
+    assert vote.expires_at == item.expires_at
+    later = (start + timedelta(minutes=30)).astimezone(zone)
+    result = desk.platform.approvals.tally(pause.approval_id, reader=AUDITOR, now=later)
+    assert result.standing.value == "approved"
+
+
+def test_unknown_vote(desk: Desk) -> None:
+    _, pause = desk.waiting()
+    with pytest.raises(ContractViolation, match="approves or denies"):
+        desk.vote(pause.approval_id, outcome="maybe")
+    assert not desk.events(events.VOTE_CAST)
+
+
+def test_bad_window(desk: Desk) -> None:
+    from causeway.errors import ConfigurationError
+    from causeway.human import HumanDecisionService
+
+    with pytest.raises(ConfigurationError, match="sign_in_window"):
+        HumanDecisionService(store=desk.store, signer=desk.platform.signer,
+                             build=desk.platform.code_digest.all, sign_in_window=timedelta(0))
+    with pytest.raises(ContractViolation, match=r"approval\.window"):
+        replace(AUTHORITY, window=timedelta(0))
+
+
+def test_packet_reader(desk: Desk) -> None:
+    from causeway.human import HumanDecisionService
+
+    _, pause = desk.waiting()
+    entry, = desk.queue()
+    assert entry.requester_id == CLERK.id and "requester" in type(entry).__doc__
+    service = HumanDecisionService(
+        store=desk.store, signer=desk.platform.signer, build=desk.platform.code_digest.all,
+        can_read_packet=lambda person, queue, tenant: (
+            person == AUDITOR and queue == entry.queue and tenant == AUDITOR.tenant
+        ),
+    )
+    assert service.pending(reader=AUDITOR) == (entry,)
+    assert service.look(pause.approval_id, reader=AUDITOR, reason="audit").packet
+    assert service.pending(reader=CLERK) == ()
+    with pytest.raises(ContractViolation, match="reader"):
+        service.look(pause.approval_id, reader=CLERK, reason="audit")
+    with pytest.raises(ContractViolation, match="reader"):
+        service.tally(pause.approval_id, reader=CLERK, now=desk.now)
+
+
+def test_spent_deciders(store: Any) -> None:
+    desk = two_leads(store)
+    _, pause = desk.waiting()
+    desk.vote(pause.approval_id, LEAD)
+    desk.wait(minutes=31)
+    desk.vote(pause.approval_id, SECOND_LEAD, signed_in=desk.now)
+    desk.vote(pause.approval_id, replace(LEAD, id="lead-third"), signed_in=desk.now)
+    assert desk.resume(pause).verified
+    desk.wait(hours=5)
+    result = desk.platform.approvals.tally(pause.approval_id, reader=AUDITOR, now=desk.now)
+    assert result.standing.value == "spent"
+    assert result.deciders == (LEAD.id, "lead-third", SECOND_LEAD.id)

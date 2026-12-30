@@ -127,14 +127,16 @@ def test_a_person_says_yes_only_so_often(store: Any) -> None:
     desk.vote(pauses[3].approval_id, outcome=DecisionOutcome.DENIED)
     desk.vote(pauses[2].approval_id, person("lead-yusuf", "lead"))
     desk.wait(minutes=61)
-    desk.vote(desk.waiting("refund_deposit", REFUND)[1].approval_id)
+    desk.vote(desk.waiting("refund_deposit", REFUND)[1].approval_id, signed_in=desk.now)
     with pytest.raises(ContractViolation, match="1 or more"):
         replace(few, max_per_hour=0)
 
 
 @pytest.mark.parametrize("effect", [RuleEffect.DENY, RuleEffect.REQUIRE])
 def test_a_stricter_rule_for_an_unknown_role_does_not_start(effect: RuleEffect) -> None:
-    more = {"obligations": frozenset({"require_human_approval"})} if (
+    from causeway.contracts.policy import Obligation
+
+    more = {"obligations": frozenset({Obligation.REQUIRE_HUMAN_APPROVAL})} if (
         effect is RuleEffect.REQUIRE) else {}
     rule = Rule("no-temps", effect, capabilities=frozenset({"lend_tool"}),
                 principal_roles=frozenset({"clrek"}), **more)
@@ -159,18 +161,25 @@ def ask(server: McpServer, arguments: Any, key: str | None = None) -> Any:
 @pytest.mark.parametrize("key", [None, "call-7"])
 def test_a_yes_after_the_session_hour_is_not_lost(key: str | None) -> None:
     desk = Desk(MemoryStore())
-    server = McpServer(desk.platform, Session(
+    session = Session(
         principal=CLERK, workload=WorkloadIdentity("library-agent", "1", "test"),
         purpose="lending", subject="M-1001", capabilities=frozenset({"refund_deposit"}), id="s1",
-    ))
+    )
+    server = McpServer(desk.platform, session)
     desk.wait(minutes=50)
     assert ask(server, REFUND, key)["status"] == "needs_approval"
     desk.wait(minutes=15)
-    assert ask(server, REFUND, key)["status"] == "needs_approval"  # nobody has answered yet
-    desk.vote(desk.queue()[0].approval_id)
+    assert "sign in again" in ask(server, REFUND, key)["next"].lower()
+    desk.vote(desk.queue()[0].approval_id, signed_in=desk.now)
     assert ask(server, dict(REFUND, amount="41.00"), key)["status"] == "refused"
-    assert ask(server, REFUND, key)["status"] == "done"
-    assert ask(server, REFUND, key)["status"] == "refused"
+    assert "action_id" not in ask(server, dict(REFUND, amount="41.00"), key)
+    assert not desk.library.landed
+    fresh = replace(session, principal=replace(CLERK, authenticated_at=desk.now))
+    done = ask(McpServer(desk.platform, fresh), REFUND, key)
+    assert done["status"] == "done"
+    again = ask(server, REFUND, key)
+    assert again["code"] == "duplicate" and again["action_id"] == done["action_id"]
+    assert again["output"] == {}
     assert len(desk.library.landed) == 1
 
 
@@ -241,7 +250,7 @@ def test_a_verifier_that_asks_later_gets_the_real_reference(store: Any) -> None:
 
     def change(cap: Capability) -> Capability:
         return cap if cap.id != "lend_tool" else replace(
-            cap, verifier=there,
+            cap, verifier=there, reconciler=None,
             handler=lambda intent, grant: CapabilityResult(
                 {}, subject=intent.subject, tenant=intent.tenant, external_ref=REFERENCE),
         )

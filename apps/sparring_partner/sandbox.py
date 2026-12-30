@@ -78,8 +78,11 @@ SANDBOX_CUES: tuple[Cue, ...] = (
     _cue("How consequential is the action", "open_model_review_case", 2.6, level=2),
     _cue("How consequential is the action", "notify_model_owner", 2.6, level=3),
     _cue("How consequential is the action", "promote_model_to_production", 3.0, level=4),
-    # Groundedness: claims that name a retrieved standard are supported.
-    _cue("cited sources in the state support", "MLS-", 3.4),
+    # Only the two claims in the strong fixture have support in this exercise.
+    _cue(
+        "cited sources in the state support.*(?:improves calibrated precision|meets MLS-003)",
+        "MLS@4.2#segments", 3.4,
+    ),
 )
 
 

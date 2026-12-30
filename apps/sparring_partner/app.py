@@ -14,7 +14,7 @@ from causeway.profiles import load_profile
 from causeway.sdk import NOBODY, AgentRun, Platform
 from causeway.sdk.app import AppSpec, Sample, UseCase
 
-from .capabilities import CLOSE_CASE, NOTIFY_OWNER, OPEN_CASE, PROMOTE, capabilities
+from .capabilities import CLOSE_CASE, NOTIFY_OWNER, OPEN_CASE, PROMOTE, READ_CASE, capabilities
 from .facts import CaseSystem, ValidationRegister
 from .records import TENANT, Case, ReviewDesk, synthetic_desk
 from .sandbox import ML_STANDARDS
@@ -69,6 +69,7 @@ SAMPLE_CASE: Final = Case(
 def samples() -> tuple[Sample, ...]:
     """One ordinary, permitted use of each capability an agent may use."""
     return (
+        Sample(READ_CASE, {"model_id": SAMPLE_CASE.model_id}, ENGINEER, "model_review"),
         Sample(
             OPEN_CASE,
             {

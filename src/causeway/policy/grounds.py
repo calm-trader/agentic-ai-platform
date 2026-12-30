@@ -10,11 +10,10 @@ from ..contracts.facts import FactCondition
 from ..contracts.labels import LabelScheme
 from ..contracts.purpose import PurposeRegistry
 from ..contracts.risk import RiskTier, Touches
-from ..protect import accepted_labels
 from ..registry.capability import Capability
 from .pack import ASKS, PolicyPack, Rule, RuleEffect, RuleQuery
-from .people import any_amount, built_in_reasons, minimum_amount, reaches
-from .reviews import _labels
+from .people import built_in_reasons, minimum_amount, reaches
+from .reads import _labels, fixed_labels, protected_public_read, reachable
 
 
 def _needs_ground(cap: Capability) -> bool:
@@ -70,43 +69,6 @@ def purpose_lines(purposes: PurposeRegistry) -> dict[str, frozenset[str]]:
     }
 
 
-def _reachable(
-    cap: Capability, rules: list[Rule], labels: LabelScheme, lines: dict[str, frozenset[str]],
-    about: Capability | None,
-) -> Iterator[Rule]:
-    """A demand needs a possible grant for the same call. Roles may be held together."""
-    possible = _labels(cap, labels)
-    outputs = frozenset(out.label for out in cap.outputs if out.label)
-    if cap.destinations is not None and not cap.compiled:
-        # Egress refuses a run carrying any other label before policy asks for facts.
-        possible = accepted_labels(cap) | outputs
-    fixed = cap.labels if cap.bindings.fields else cap.labels | outputs
-    for allow in rules:
-        if allow.effect is not RuleEffect.ALLOW:
-            continue
-        if allow.labels and (not fixed <= allow.labels or not possible & allow.labels):
-            continue
-        seen = possible & allow.labels if allow.labels else possible
-        for purpose in allow.purposes or lines:
-            line = lines.get(purpose, frozenset({purpose}))
-            if any(
-                r.effect is RuleEffect.DENY and not r.principal_roles
-                and any_amount(r, about or cap)
-                and (not r.purposes or r.purposes & line) and (not r.labels or r.labels & fixed)
-                for r in rules
-            ):
-                continue
-            yield allow
-            for rule in rules:
-                if rule.effect is not RuleEffect.REQUIRE or not rule.facts:
-                    continue
-                if rule.purposes and not rule.purposes & line:
-                    continue
-                if rule.labels and not rule.labels & seen:
-                    continue
-                yield rule
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Conditional(FactCondition):
     """Keep each rule's exception with its demand until the record answers."""
@@ -116,24 +78,26 @@ class Conditional(FactCondition):
 
 def demands(
     rules: Iterable[Rule], *, emergency: bool = False,
-) -> tuple[tuple[FactCondition, ...], frozenset[str]]:
+) -> tuple[tuple[FactCondition, ...], tuple[FactCondition, ...]]:
     """Combine unconditional demands at the tightest age. Waive only a rule's own facts."""
     ages: dict[str, list[timedelta]] = {}
     pending: list[Conditional] = []
-    skipped: set[str] = set()
+    skipped: list[FactCondition] = []
     for rule in rules:
         for fact in rule.facts:
+            if rule.unless:
+                fact = Conditional(fact.name, fact.max_age, unless=rule.unless)
             if emergency and fact.name in rule.waivable_facts:
-                skipped.add(fact.name)
-            elif rule.unless:
-                pending.append(Conditional(fact.name, fact.max_age, unless=rule.unless))
+                skipped.append(fact)
+            elif isinstance(fact, Conditional):
+                pending.append(fact)
             else:
                 known = ages.setdefault(fact.name, [])
                 if fact.max_age is not None:
                     known.append(fact.max_age)
     fixed = tuple(FactCondition(name, min(ages[name], default=None)) for name in sorted(ages))
     needed = (*fixed, *pending)
-    return needed, frozenset(skipped - {f.name for f in needed})
+    return needed, tuple(skipped)
 
 
 def exceptions(conditions: Iterable[FactCondition]) -> tuple[FactCondition, ...]:
@@ -151,13 +115,17 @@ def reachable_facts(
     wanted: set[str] = set()
     missing: dict[str, str] = {}
     for cap in capabilities:
+        if protected_public_read(cap, labels):
+            missing[f"read:{cap.id}"] = (
+                f"{cap.id}: R0 can read protected data: use R1_INTERNAL_READ"
+            )
         if cap.risk_tier is RiskTier.R5_PROHIBITED or any(
             cap.id in pack.hard_deny_capabilities for pack in sources
         ):
             continue
         about = (cited or {}).get(cap.id)
         rules = [r for p in sources for r in p.rules if reaches(r, cap, about=about)]
-        for rule in _reachable(cap, rules, labels, lines, about):
+        for rule, _ in reachable(cap, rules, labels, lines, about):
             wanted.update(f.name for f in rule.questions)
             if rule.unless and rule.unless.name in supplied:
                 continue
@@ -180,9 +148,7 @@ def _queries(
     with a label limit can also fall away, so only rely on it when its limit
     covers every label the first one permits.
     """
-    fixed = cap.labels
-    if cap.bindings.fields is None:
-        fixed |= frozenset(out.label for out in cap.outputs if out.label)
+    fixed = fixed_labels(cap)
     if allow.labels and not fixed <= allow.labels:
         return
     labels = [fixed] if fixed or not allow.labels else [frozenset({i}) for i in allow.labels]
@@ -223,12 +189,17 @@ def _gap(
     cap: Capability, allow: Rule, rules: list[Rule], labels: LabelScheme,
     general: frozenset[str], covers_amount: frozenset[str], lines: dict[str, frozenset[str]],
 ) -> str | None:
+    # Prior reads cannot remove duties. Only labels the action itself
+    # can add could make an overlapping grant stop applying.
+    possible = _labels(cap)
+    if allow.labels:
+        possible &= allow.labels
     for query in _queries(cap, allow, lines):
         matched = [
             rule for rule in rules
             if rule.matches(query) and (
                 rule.effect is not RuleEffect.ALLOW or not rule.labels
-                or (allow.labels and allow.labels <= rule.labels)
+                or possible <= rule.labels
             )
         ]
         if any(r.effect is RuleEffect.DENY or r.obligations & ASKS for r in matched):

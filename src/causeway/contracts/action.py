@@ -18,11 +18,12 @@ from dataclasses import InitVar, dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any
+from typing import Any, NewType
 
+from .. import strict
 from ..canonical import digest
 from ..errors import ContractViolation
-from .identity import party_key, subject_key
+from .identity import Identity, party_key, subject_key
 from .risk import RiskTier
 
 
@@ -33,24 +34,36 @@ def id_text(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+PartyText = NewType("PartyText", str)
+"""Text supplied by the caller, including names and addresses on several lines."""
+
+
+def record_parties(subject: str | None, resource: str | None, arguments: Mapping[str, Any],
+                   names: frozenset[str]) -> frozenset[PartyText]:
+    """The same people for custody, history and the reader of a packet."""
+    values: list[Any] = [subject, resource]
+    for name in names:
+        value = arguments.get(name)
+        values.extend(value if isinstance(value, list | tuple) else (value,))
+    return frozenset(PartyText(text) for value in values if (text := id_text(value)))
+
+
 def named_ids(
     intent: ActionIntent, *, change: bool = False, vote: bool = False,
     besides: frozenset[str] = frozenset(),
-) -> frozenset[str]:
+) -> frozenset[PartyText]:
     """A change adds only declared parties. For a decision pass the decider names in besides."""
-    given: list[Any] = [intent.subject, intent.resource]
-    if vote and intent.destination_argument is None:
-        # A bound destination already counts through its argument unless excluded.
-        given.append(intent.destination)
-    for name, value in intent.arguments.items():
-        if change and name not in intent.party_arguments:
-            continue
+    names = set()
+    for name in intent.party_arguments if change else intent.arguments:
         if name in intent.non_party_arguments:
             continue
-        if name in besides:
-            continue
-        given.extend(value if isinstance(value, list | tuple) else (value,))
-    return frozenset(text for value in given if (text := id_text(value)))
+        if name not in besides:
+            names.add(name)
+    found = record_parties(intent.subject, intent.resource, intent.arguments, frozenset(names))
+    if vote and intent.destination_argument is None:
+        # A bound destination already counts through its argument unless excluded.
+        return found | {PartyText(intent.destination)} if intent.destination else found
+    return found
 
 
 def resource_key(value: str) -> str:
@@ -92,10 +105,6 @@ class ActionIntent:
     """Labels of the data in the arguments, plus those the capability always touches."""
     idempotency_key: str | None = None
     build: str = ""
-    item: str | None = field(default=None, repr=False)
-    item_index: int | None = None
-    items_argument: str | None = None
-    """The list binding of this build. None means a single call."""
 
     destination_argument: str | None = None
     party_arguments: frozenset[str] = frozenset()
@@ -108,6 +117,10 @@ class ActionIntent:
     _stored_party: InitVar[str | None] = None
 
     def __post_init__(self, _stored_party: str | None) -> None:
+        if self.build:
+            object.__setattr__(self, "build", strict.identifier(self.build, "build"))
+        for key in ("tenant", "principal_id"):
+            object.__setattr__(self, key, strict.identifier(getattr(self, key), key))
         # Only the decoder passes a saved key. A copy can have a new subject.
         party = subject_key(self.subject) if _stored_party is None else _stored_party
         object.__setattr__(self, "party", party)
@@ -115,6 +128,8 @@ class ActionIntent:
             raise ContractViolation("an intent must name a capability")
         if not self.purpose:
             raise ContractViolation("purpose-of-use is mandatory on every intent")
+        if self.currency is not None:
+            object.__setattr__(self, "currency", Identity.currency(self.currency))
         if self.amount is not None and self.currency is None:
             raise ContractViolation("an amount without a currency cannot be bounded by policy")
 
@@ -163,7 +178,6 @@ class ResultClass(StrEnum):
     """
 
     SUCCESS = "success"
-    PART_DONE = "part_done"
     DUPLICATE = "duplicate"  # idempotent replay; the prior receipt was returned
     FAILED = "failed"
     COMPENSATED = "compensated"
@@ -204,10 +218,10 @@ class CredentialGrant:
 
 @dataclass(frozen=True, slots=True)
 class ExecutionReceipt:
-    """Proof of what actually happened, emitted as part of the transaction.
+    """The recorded result of an attempt.
 
-    A receipt is the *only* success value the transaction guard returns. If a
-    caller does not hold a receipt, no side effect was authorised to occur.
+    A missing reply leaves authority and delivery unknown. Recover the
+    original action and reconcile it before deciding whether to retry.
     """
 
     action_id: str
@@ -216,7 +230,8 @@ class ExecutionReceipt:
     capability: str
     risk_tier: RiskTier
     result_class: ResultClass
-    executed_at: datetime
+    executed_at: datetime | None
+    """Withheld on a status-only reply to another worker."""
     policy_version: str
     decision_id: str
     evidence_ref: str
@@ -224,17 +239,24 @@ class ExecutionReceipt:
     approval_id: str | None = None
     output_digest: str | None = None
     verified: bool | None = None
-    """``True`` confirmed, ``False`` checked and not confirmed, ``None`` nobody checked."""
+    """``True`` confirmed, ``False`` checked and not confirmed, ``None`` no verdict recorded."""
     compensation_capability: str | None = None
     notes: tuple[str, ...] = field(default_factory=tuple)
     output: Mapping[str, Any] = field(default_factory=dict, repr=False)
-    """What the caller may see: declared fields only, protected values tokenised."""
+    """Declared fields only. Protected values may be clear, tokenised or withheld."""
     external_ref: str | None = None
     build: str = ""
-    items: int | None = None
-    items_done: int | None = None
 
     @property
     def is_reversible(self) -> bool:
         """Whether a compensating action was declared for this receipt."""
         return self.compensation_capability is not None
+
+
+class When(StrEnum):
+    """Which recorded outcome the words describe."""
+
+    DONE = "done"
+    WAITING = "waiting"
+    NOT_DONE = "not_done"
+    UNKNOWN = "unknown"

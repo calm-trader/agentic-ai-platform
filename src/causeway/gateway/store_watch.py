@@ -24,7 +24,7 @@ from collections.abc import Callable, Iterator
 from contextlib import suppress
 from typing import Any, Final, cast
 
-from ..contracts.store import EventDraft, Store
+from ..contracts.store import ActionRecord, EventDraft, Store
 from ..errors import (
     ApprovalRequired,
     CausewayError,
@@ -36,8 +36,11 @@ from ..errors import (
     PolicyDenied,
     ReplayDetected,
     StoreUnavailable,
+    ValidationFailed,
 )
-from ..evidence.events import ACTION_STALE, OPEN_FIELDS, POLICY_DENIED
+from ..evidence.events import OPEN_FIELDS
+from ..ids import ACTION_PATTERN
+from ..life import action as life
 
 LOGGER_NAME: Final = "causeway.store"
 SLOW_SECONDS: Final = 1.0
@@ -47,12 +50,12 @@ _WRITES: Final = frozenset(
     {
         "create_action",
         "move_action",
-        "verify_settled",
+        "observe",
         "begin_action",
-        "start_item",
         "save_review",
         "append",
         "add_run_labels",
+        "swap_run",
     }
 )
 """Every write the guard makes. A test holds this against the guard's own code."""
@@ -66,12 +69,11 @@ _ANSWERS: Final = (
     LimitReached,
     PolicyDenied,
     ReplayDetected,
+    ValidationFailed,
 )
 """What a store that works says when something may not start. The guard writes these down."""
 
-_NOTHING_RAN: Final = frozenset({POLICY_DENIED, ACTION_STALE})
-
-_ACTION_ID: Final = re.compile(r"act_[0-9A-HJKMNP-TV-Z]{26}")
+_ACTION_ID: Final = re.compile(ACTION_PATTERN)
 _log: Final = logging.getLogger(LOGGER_NAME)
 
 
@@ -107,10 +109,9 @@ def _reported(write: Callable[..., Any]) -> Callable[..., Any]:
         except BaseException as exc:
             given = (*args, *how.values())
             refused = isinstance(exc, CausewayError) and not isinstance(exc, StoreUnavailable)
-            told = {draft.event_type for draft in _drafts(given)}
-            level = logging.WARNING if refused else logging.ERROR
-            if refused and told and told <= _NOTHING_RAN:
-                level = logging.INFO
+            level = logging.ERROR
+            if refused:
+                level = logging.INFO if life.routine_refusal(_drafts(given)) else logging.WARNING
             _say(
                 level,
                 "store write %s" % ("refused" if refused else "failed"),
@@ -128,7 +129,9 @@ def _reported(write: Callable[..., Any]) -> Callable[..., Any]:
 def _say(level: int, what: str, given: tuple[Any, ...], why: str) -> None:
     drafts = list(_drafts(given))
     action = next((draft.action_id for draft in drafts if draft.action_id), None)
-    known = action if action is not None and _ACTION_ID.fullmatch(action) else "?"
+    if action is None:
+        action = next((r.intent.action_id for r in given if isinstance(r, ActionRecord)), None)
+    known = action if type(action) is str and _ACTION_ID.fullmatch(action) else "?"
     types = ",".join(d.event_type if d.event_type in OPEN_FIELDS else "?" for d in drafts) or "-"
     # A log handler that fails must not turn an effect that happened into an error.
     with suppress(Exception):

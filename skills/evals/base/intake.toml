@@ -74,18 +74,6 @@ about = "claim.pay"
 when = "done"
 channels = ["reply:public"]
 
-[[capabilities]]
-id = "memory.keep"
-touches = ["record"]
-does = "Keep a case note for later runs on the same claim"
-tier = 2
-why_this_tier = "A note outlives this run. It can be removed."
-subject = "nobody"
-labels = ["bank_account", "credential", "payment_card", "personal", "secret"]
-facts = ["claimant_matches"]
-approved_by = []
-undo = "memory.forget"
-
 [[must_never]]
 outcome = "A claimant is refused by the assistant"
 stopped_by = "prohibited:claim.refuse"

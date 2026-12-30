@@ -1,0 +1,70 @@
+never = "A judge must never get a recognised value in clear just because a copy spells an accent with two characters."
+harm = "An uncleared reader could learn the name behind a protected field."
+strength = 3
+why_not_stronger = "Only the input gives both the labelled spelling and the copies in other fields."
+attacked = "The independent notes reviewer found mixed token echoes. The redesigned span mapping passed a second review of whole and partial echoes."
+settings = "does not apply: matching is automatic for every vault"
+
+[honest]
+"different word without an accent" = "tests/test_unicode_copies.py::test_different_words"
+"the same spelling" = "tests/test_protect_vault.py::test_a_protected_value_is_found_where_nobody_labelled_it"
+
+[ways_in]
+act = "tests/test_masking_attacks.py::test_a_value_behind_a_token_does_not_come_back_in_clear"
+workflow = "does not apply: a workflow calls the same run and vault"
+adapters = "does not apply: adapters use the guard's existing output view"
+other_run = "tests/test_unicode_copies.py::test_different_words"
+undo = "does not apply: all action replies share the same model view"
+person = "does not apply: operators do not generate the model view"
+
+[later]
+repeated = "tests/test_unicode_copies.py::test_copy_on_return"
+restarted = "does not apply: vault indexes are local to a worker"
+stopped_half_way = "does not apply: folding is a pure function with no durable writes"
+waits_for_a_person = "does not apply: a view is made in one call without approval"
+two_releases = "does not apply: no spelling or index is stored across releases"
+disposed = "does not apply: folding keeps no copy of the text between calls"
+
+[silence]
+missing = "tests/test_protect_vault.py::test_a_withheld_label_gives_a_marker_that_does_not_resolve"
+unknown = "tests/test_protect_vault.py::test_a_token_this_run_did_not_issue_is_refused"
+part = "tests/test_unicode_copies.py::test_original_span"
+
+[same]
+"which text matches and where was it written" = "causeway.protect.detect:fold"
+
+[outside]
+real_form = "tests/test_unicode_copies.py::test_judge"
+odd_text = "tests/test_unicode_copies.py::test_original_span"
+fewer_rights = "tests/test_unicode_copies.py::test_judge"
+large = "tests/test_unicode_copies.py::test_many_copies"
+unsigned = "does not apply: labelled and open fields use the same comparison"
+who_pays = "tests/test_protect_detect.py::test_hostile_text_does_not_stall_the_scan"
+
+[[guard]]
+file = "src/causeway/protect/detect.py"
+line = 'folded = unicodedata.normalize("NFC", raw)'
+without = "folded = raw"
+red = ["tests/test_unicode_copies.py::test_original_span", "tests/test_unicode_copies.py::test_judge", "tests/test_unicode_copies.py::test_copy_on_return"]
+green = ["tests/test_unicode_copies.py::test_different_words"]
+
+[[guard]]
+file = "src/causeway/protect/detect.py"
+line = "return min(indices), max(indices) + 1"
+without = "return origin[start], origin[end - 1] + 1"
+red = ["tests/test_unicode_copies.py::test_original_span", "tests/test_unicode_copies.py::test_many_copies"]
+green = ["tests/test_unicode_copies.py::test_different_words"]
+
+[[guard]]
+file = "src/causeway/protect/vault.py"
+line = 'len(normalize("NFD", text)) >= MIN_KNOWN_LENGTH'
+without = "len(text) >= MIN_KNOWN_LENGTH"
+red = ["tests/test_unicode_copies.py::test_copy_at_minimum"]
+green = ["tests/test_unicode_copies.py::test_different_words"]
+
+[[guard]]
+file = "src/causeway/protect/vault.py"
+line = 'if original != piece:'
+without = 'if False:'
+red = ["tests/test_unicode_copies.py::test_join_across_token", "tests/test_unicode_copies.py::test_partial_echo"]
+green = ["tests/test_masking_attacks.py::test_a_token_inside_a_sentence_comes_back_where_it_was"]

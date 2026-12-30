@@ -4,6 +4,10 @@ For operators. How do I put a copy back without repeating later work?
 
 ![The backup tool gives the copy a global stop. Operators compare later work with outside records before explicitly enabling the restored store.](../charts/backup-restore.svg)
 
+**Use only `causeway backup` to make a copy safe to start.** A plain
+copy can start with work missing. No check can reliably recognise such
+a copy. Keep one live store and stop the old workers before switching.
+
 **Keep traffic away until the comparison is complete.** Suppose a loan went
 out after the copy. The restored store has neither that key nor that use of
 the limit. It can accept the same loan again. In the [restore test](../../tests/test_backup.py),
@@ -44,6 +48,7 @@ with Platform.build(spec, store=SqliteStore("shop.db"), signer=signer) as shop:
 $ causeway backup shop.db night.db --by records-job
 copied shop.db to night.db: intact, 1 events
 Everything is switched off in the copy, so nothing acts on it before a person has settled what happened since.
+Close all waiting workers before activating the restored copy.
 ```
 
 The command also works with live workers. A plain file copy can miss
@@ -54,7 +59,10 @@ the chain there. Save the job result,
 time and source position. The `--json` result also carries the source hash.
 
 Use a unique destination in a directory controlled by the job. Never reuse
-a name while another job can create it.
+a name while another job can create it. On drives without hard links, a
+stopped copy can leave an empty or incomplete file under the requested
+name. Never open it as a live store. An empty file can start a fresh
+store. Keep the interrupted files apart and run the job with a new name.
 
 | What you find | What to do |
 |---|---|
@@ -78,11 +86,19 @@ name. If it finds one, preserve it with its original store and choose a clean na
 $ causeway backup night.db restored.db --by duty-operator
 copied night.db to restored.db: intact, 2 events
 Everything is switched off in the copy, so nothing acts on it before a person has settled what happened since.
+Close all waiting workers before activating the restored copy.
 ```
 
 A waiting copy refuses a stray write-ahead log or shared memory file. A rollback
 journal can belong to that copy after a crash. Opening the file later cannot
 replace the command's initial journal check.
+
+Before lifting the global stop, the store checks the copy again in the
+same write. It compares holds, stops, ended platform runs, action keys,
+approval packets and votes with the history and the records that remain.
+A waiting copy also runs this check before disposal. If the check fails,
+keep the damaged file for investigation and restore a complete copy.
+A coordinated change to both records and evidence can escape the check.
 
 ## Account for the gap
 
@@ -96,8 +112,9 @@ copy during the investigation.
    hash at the same position. Preserve that evidence. An older match cannot
    rule out later work.
 2. Have each service owner compare original keys, target references, amounts,
-   recipients and list items since the snapshot, including calls open at that
-   time. Check later votes, holds, cancellations and switches too.
+   recipients and actions since the snapshot, including calls open at that
+   time. Look up every open key at the service that handled it. A missing
+   local entry cannot tell you that a payment failed. Check later votes, holds, cancellations and switches too.
 3. Record differences outside the restored file. Block affected requests and
    callers whose limits may be understated. Restore missing holds. Resolve
    uncertainties with the owners of the outside records. There is no automatic
@@ -105,6 +122,10 @@ copy during the investigation.
    checks cannot be established.
 
 ## Enable work explicitly
+
+Close all waiting workers before activating the restored copy. Include idle
+readers and workers in other processes. SQLite can miss an idle connection
+until it reads again, so `alone()` cannot confirm that they have all closed.
 
 In this drill the original closed immediately after anchoring. No outside
 actions were submitted. The designated operator starts a single isolated process. Check the

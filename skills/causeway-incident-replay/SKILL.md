@@ -5,10 +5,8 @@ description: Rebuilds what an agent did from Causeway's evidence, starting from 
 
 # Incident replay
 
-Answers three questions: **what happened, who saw what, and what do we not know?**
-
-Use it from the first sign of trouble. Do not use it for ordinary debugging in a sandbox, or to
-judge a person: evidence shows what an account did, not why.
+At the first sign of trouble, ask **what happened, who saw what, and what is unknown?**
+Do not use it for routine sandbox debugging or to judge a person. Evidence shows only what an account did.
 
 ## If it may still be going on
 
@@ -47,6 +45,12 @@ permitted and still be the wrong one, so "policy allowed it" does not end the se
 
 ## Settle what is unknown
 
+Only a saved pause can resume. For a crashed workflow, ask the requester to cancel or an
+operator to close the run. Check the earlier action ids before starting a new run for the
+same case. Keep the tenant, audience, kind, exact number and subject. Plain Python and
+reads run again. Keep the original step and part for each effect. If the part is taken,
+ask the case owner. Check the earlier vote before asking about a changed request.
+
 Use `--reconcile` with `--platform` only when the person in charge agrees.
 It asks the other system whether the call landed. If the answer is uncertain,
 leave the action open. Never retry under a fresh key to find out.
@@ -58,11 +62,8 @@ With `verified=False`, a failed check stands. Investigate the actual record.
 A landed payment counts until it ages out or a verified return reduces the total.
 A return never frees a call. Before saying nothing was paid, check for later attempts.
 
-For a list, report `items_done` of `items` from the last reconciliation or receipt.
-A person settles only the item in doubt. Read `items_done` as the
-verified count. The person may have confirmed one more delivery. Check
-`verified` before reporting partial success. Never resend that item on a no
-or a missing answer. Later items were never sent.
+Treat each action separately. Match each receipt to its request and original key.
+Never resend a confirmed delivery because a check failed or has yet to answer.
 
 The tool code `denied` means a person said no. Do not ask again under another key.
 Check the votes before reporting a refusal. A waiting or lapsed request is not a no.

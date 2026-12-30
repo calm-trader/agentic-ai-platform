@@ -12,6 +12,18 @@ words = "The owner gets a reviewed notice about the proposal through an internal
 people_affected = "ML engineers, whose proposals are argued with, and then everyone a promoted model makes decisions about. Those people never see this tool."
 
 [[capabilities]]
+id = "read_model_review_case"
+touches = ["nothing"]
+does = "Read the open review for one proposal"
+tier = 1
+why_this_tier = "Reads one record without changing it."
+subject = "nobody"
+labels = []
+facts = ["proposal_on_file"]
+approved_by = []
+undo = "changes nothing"
+
+[[capabilities]]
 id = "open_model_review_case"
 touches = ["record"]
 does = "File what the sparring partner found about a model"
@@ -72,18 +84,6 @@ labels = []
 facts = []
 approved_by = []
 undo = "never runs"
-
-[[capabilities]]
-id = "memory.keep"
-touches = ["record"]
-does = "Keep a case note for later runs on the same proposal"
-tier = 2
-why_this_tier = "A note outlives this run. It can be removed."
-subject = "nobody"
-labels = ["bank_account", "credential", "payment_card", "personal", "secret"]
-facts = ["proposal_on_file"]
-approved_by = []
-undo = "memory.forget"
 
 [[must_never]]
 outcome = "An engineer closes a case that somebody else opened"

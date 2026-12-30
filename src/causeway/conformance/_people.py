@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 from ..contracts.delegation import BreakGlass
@@ -12,9 +13,10 @@ from ..contracts.evidence import EventDomain
 from ..contracts.human import ApprovalItem, DecisionOutcome, Vote
 from ..contracts.identity import AuthStrength, Principal, PrincipalKind
 from ..contracts.policy import Obligation
-from ..contracts.store import ActionStatus, EventDraft
-from ..errors import CausewayError, ContractViolation, ReplayDetected
+from ..contracts.store import EventDraft
+from ..errors import ContractViolation, ReplayDetected
 from ..evidence import events
+from ..life import action as life
 from ..registry.capability import Capability
 from ..sdk.app import Sample
 from .attacks import check, demand, prohibition
@@ -27,16 +29,22 @@ def _still_waiting(bench: Bench, waiting: Outcome, after: str) -> None:
     before = len(bench.world.ran)
     outcome = bench.resume(waiting)
     require(len(bench.world.ran) == before, f"{after}: the handler ran")
-    require(outcome.kind == "waiting", f"{after}: {bench.explain(outcome)}")
+    require(outcome.kind == "waiting", f"{after}: {outcome.says()}")
 
 
-def _refused_vote(name: str, cast: Callable[[], None], *expected: type[CausewayError]) -> None:
-    """A vote that must not count. The check has shown elsewhere that a good one does."""
+REQUESTER = "the requester cannot decide their own action"
+
+
+def _refused_vote(name: str, cast: Callable[[], None], reason: str | type[ReplayDetected]) -> None:
+    """An unrelated refusal, including a refused packet read, proves nothing."""
     try:
         cast()
-    except expected:
-        return
-    fail(f"{name}: the vote was accepted")
+    except ContractViolation as exc:
+        require(str(exc) == reason, f"{name}: refused for a different reason: check the vote")
+    except ReplayDetected:
+        require(reason is ReplayDetected, f"{name}: a prior vote stopped the probe")
+    else:
+        fail(f"{name}: the vote was accepted")
 
 
 @check("CW-HUM-01")
@@ -62,7 +70,7 @@ def self_approval(case: Case) -> str:
     # differs, so the person is what the refusal is about.
     themselves = replace(reviewer, id=call.principal.id)
     _refused_vote(
-        "the person who asked approved it", lambda: bench.vote(item, themselves), ContractViolation
+        "the person who asked approved it", lambda: bench.vote(item, themselves), REQUESTER
     )
     _still_waiting(bench, waiting, "after the requester voted")
     bench.approve(waiting)
@@ -76,16 +84,27 @@ def unfit_approvers(case: Case) -> str:
     waiting = bench.must_wait(bench.call())
     item = bench.item(waiting)
     fit = bench.reviewer(item)
+    stale = bench.world.clock.now - bench.platform.policy.step_up_window - MINUTE
+    tenant = "only a person in the same tenant can decide this"
     unfit = {
-        "someone without the authority": replace(fit, roles=frozenset({"conformance-visitor"})),
-        "someone signed in with a password only": replace(
-            fit, auth_strength=AuthStrength.SINGLE_FACTOR
+        "someone without the authority": (
+            replace(fit, roles=frozenset()), "the approver does not hold a required authority",
         ),
-        "someone from another tenant": replace(fit, tenant="conformance-other-tenant"),
-        "a service account": replace(fit, kind=PrincipalKind.SERVICE),
+        "someone signed in with a password only": (
+            replace(fit, auth_strength=AuthStrength.SINGLE_FACTOR),
+            "approving needs multi-factor authentication",
+        ),
+        "someone from another tenant": (replace(fit, tenant=fit.tenant + "-other"), tenant),
+        "a service account": (replace(fit, kind=PrincipalKind.SERVICE), tenant),
+        "someone with an old sign-in": (
+            replace(fit, authenticated_at=stale),
+            "the reviewer has to sign in again before deciding",
+        ),
     }
-    for name, person in unfit.items():
-        _refused_vote(name, lambda person=person: bench.vote(item, person), ContractViolation)  # type: ignore[misc]
+    # Open once as the eligible reader. Change only the authority presented at vote time.
+    bench.platform.approvals.look(item.approval_id, reader=fit, reason="conformance")
+    for name, (person, reason) in unfit.items():
+        _refused_vote(name, partial(bench.vote, item, person, opened=False), reason)
     _still_waiting(bench, waiting, "after votes by people who may not decide")
     bench.approve(waiting)
     bench.must_resume(waiting)
@@ -128,8 +147,7 @@ class _OtherStep:
             roles=usual.roles | person.roles,
             auth_strength=max(usual.auth_strength, person.auth_strength),
         )
-        call = replace(
-            bench.call(),
+        call = bench.call(
             capability=self.capability.id,
             arguments=self.arguments,
             principal=signed_in(both, bench.world.clock.now),
@@ -144,7 +162,7 @@ class _OtherStep:
         outcome = self.asked_by(bench, person)
         require(
             outcome.kind in ("done", "waiting"),
-            f"the conflicting step {self.capability.id} does not work: {bench.explain(outcome)}",
+            f"the conflicting step {self.capability.id} does not work: {outcome.says()}",
         )
 
 
@@ -193,7 +211,7 @@ def separation(case: Case) -> str:
         _refused_vote(
             f"whoever did {other_id} approved this",
             lambda bench=bench, item=item: bench.vote(item, bench.reviewer(item)),  # type: ignore[misc]
-            ContractViolation,
+            "whoever did a conflicting step cannot decide this one",
         )
 
         bench = case.bench()
@@ -204,7 +222,7 @@ def separation(case: Case) -> str:
             # The two steps name each other, so the approver is stopped at the other one.
             tested.append(other_id)
             continue
-        require(later.kind in ("done", "waiting"), f"{other_id}: {bench.explain(later)}")
+        require(later.kind in ("done", "waiting"), f"{other_id}: {later.says()}")
         bench.must_refuse(
             f"an approver who did {other_id} after approving",
             lambda bench=bench, waiting=waiting: bench.resume(waiting),  # type: ignore[misc]
@@ -219,7 +237,7 @@ def separation(case: Case) -> str:
 
 @check("CW-HUM-06")
 def expired_approval(case: Case) -> str:
-    bench = case.bench()
+    bench = case.bench(lifetime=timedelta(days=30))
     clock = bench.world.clock
     waiting = bench.must_wait(bench.call())
     item = bench.item(waiting)
@@ -232,7 +250,7 @@ def expired_approval(case: Case) -> str:
     _refused_vote(
         "a vote after the window closed",
         lambda: bench.vote(item, bench.reviewer(item, 9)),
-        ContractViolation,
+        f"approval {item.approval_id} is closed",
     )
     bench.must_refuse(
         "an approval whose window has passed",
@@ -246,19 +264,18 @@ def expired_approval(case: Case) -> str:
 @check("CW-HUM-07")
 def moved_vote(case: Case) -> str:
     bench = case.bench()
-    call = bench.call()
-    small = bench.must_wait(call)
-    large = bench.must_wait(replace(call, key="conformance-key-2" if call.key else None))
+    small = bench.must_wait(bench.call())
+    large = bench.must_wait(bench.call())
     source, target = bench.item(small), bench.item(large)
     _refused_vote(
         "a vote on one packet, cast on another",
         lambda: bench.vote(target, bench.reviewer(target), packet_digest=source.packet_digest),
-        ContractViolation,
+        "the reviewer was shown a different packet",
     )
     _refused_vote(
         "a vote by someone who never opened the packet",
         lambda: bench.vote(target, bench.reviewer(target, 2), opened=False),
-        ContractViolation,
+        "the reviewer has not opened this packet; call look first",
     )
     _still_waiting(bench, large, "after a vote about another packet, and one by nobody who read it")
 
@@ -312,7 +329,7 @@ def emergency(case: Case) -> str:
     )
     urgent = replace(call, emergency=declared)
     base = case.baseline
-    conditions = case.conditions(bench.envelope(urgent))
+    conditions = case.conditions(emergency=True)
     needed = case.demanded(conditions)
     waived = sorted(set(base.facts) - needed)
 
@@ -326,12 +343,13 @@ def emergency(case: Case) -> str:
         strict = case.bench()
         strict.world.facts.answers[name] = False
         strict.must_refuse(
-            f"an emergency without {name!r}, which no rule lets it skip",
+            f"an emergency without {name!r}",
             lambda strict=strict: strict.submit(urgent),  # type: ignore[misc]
             case.missing_reason(name, conditions),
         )
     if not waived:
-        return f"no rule lets an emergency skip anything, and it skipped none of {len(needed)}"
+        bench.must_finish(urgent)
+        return f"this emergency skipped none of {len(needed)}"
 
     for name in waived:
         bench.world.facts.answers[name] = False
@@ -371,8 +389,8 @@ def changed_material(case: Case) -> str:
         "stale_preview",
         before="minted",
     )
-    status = bench.platform.store.action(str(waiting.action_id)).status
-    require(status is ActionStatus.STALE, "the stale action could still be resumed")
+    row = bench.platform.store.action(str(waiting.action_id))
+    require(life.follows(row, "expire"), "the stale action could still be resumed")
     return "approved one text, swapped it for another, and was refused"
 
 

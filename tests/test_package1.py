@@ -27,9 +27,8 @@ def test_overlap_bounds() -> None:
     spec = desk.platform.spec
     assert spec.overlap == timedelta(0)
     week = timedelta(days=7)
-    assert replace(spec, overlap=week).overlap == week
-    for invalid in (-timedelta.resolution, week + timedelta.resolution):
-        with pytest.raises(ConfigurationError, match="overlap is zero to 7 days"):
+    for invalid in (-timedelta.resolution, timedelta.resolution, week, week + timedelta.resolution):
+        with pytest.raises(ConfigurationError, match=r"remove overlap.*finish waiting work"):
             replace(spec, overlap=invalid)
     desk.platform.close()
 
@@ -37,11 +36,12 @@ def test_overlap_bounds() -> None:
 def test_units_after_reopen(tmp_path: Path) -> None:
     path = tmp_path / "loans.db"
     desk = Desk(SqliteStore(path), change=quantity)
-    desk.run().act("lend_tool", dict(SELL, quantity=7), key="out")
-    desk.run().act("take_back", dict(SELL, quantity=2), key="first")
+    loan = desk.run().act("lend_tool", dict(SELL, quantity=7), key="out")
+    desk.run().act("take_back", dict(SELL, quantity=2, return_of=loan.action_id), key="first")
     desk.platform.close()
     again = Desk(SqliteStore(path), desk.library, change=quantity)
-    assert again.run().act("take_back", dict(SELL, quantity=5), key="rest").verified
+    args = dict(SELL, quantity=5, return_of=loan.action_id)
+    assert again.run().act("take_back", args, key="rest").verified
     again.platform.close()
 
 
@@ -68,9 +68,13 @@ def test_late_decimal_after_restart(tmp_path: Path, restart: bool) -> None:
         server = McpServer(desk.platform, session)
     desk.wait(minutes=15)
     for item in desk.queue():
-        desk.vote(item.approval_id)
+        desk.vote(item.approval_id, signed_in=desk.now)
+    fresh = replace(session, principal=replace(CLERK, authenticated_at=desk.now))
+    renewed = McpServer(desk.platform, fresh)
     for amount in ("30", "10"):
-        assert ask(server, dict(REFUND, amount=amount + ".00"), amount)["status"] == "done"
+        args = dict(REFUND, amount=amount + ".00")
+        assert "sign in again" in ask(server, args, amount)["next"].lower()
+        assert ask(renewed, args, amount)["status"] == "done"
     assert desk.library.did("refund_deposit") == 2
     desk.platform.close()
 
@@ -88,7 +92,7 @@ def test_hour_boundary_after_restart(tmp_path: Path) -> None:
     desk.platform.close()
     again = Desk(SqliteStore(path), desk.library, change=one)
     again.wait(hours=1)
-    _, second = again.approved("send_notice", NOTICE, key="second")
+    _, second = again.approved("send_notice", NOTICE, key="second", signed_in=again.now)
     assert again.resume(second).verified
     again.platform.close()
 
@@ -140,9 +144,12 @@ def check_reference(
     def change(cap: Capability) -> Capability:
         if cap.id != "lend_tool":
             return cap
-        return replace(cap, verifier=verify, handler=lambda intent, grant: CapabilityResult(
-            subject=intent.subject, tenant=intent.tenant, external_ref=given
-        ))
+        return replace(
+            cap, verifier=verify, reconciler=None,
+            handler=lambda intent, grant: CapabilityResult(
+                subject=intent.subject, tenant=intent.tenant, external_ref=given,
+            ),
+        )
 
     path = tmp_path / "receipts.db"
     desk = Desk(SqliteStore(path), change=change)
@@ -198,7 +205,7 @@ def check_disposal(ref: str | int) -> None:
         assert kind is not None
         store.dispose(before=NOW + timedelta(days=1), retention_class=kind, authority="schedule")
     blank = store.action(read.action_id)
-    assert blank.redacted and blank.given_ref is None and blank.given_item is None
+    assert blank.redacted and blank.given_ref is None
     assert blank.receipt is not None and blank.receipt.external_ref is None
     assert not store.approval(pause.approval_id)[0].packet.read_before
     desk.platform.close()
@@ -228,4 +235,24 @@ def test_missing_note() -> None:
     ) is None
     _, pause = desk.waiting(run=run)
     assert not desk.store.approval(pause.approval_id)[0].packet.read_before
+    desk.platform.close()
+
+
+@pytest.mark.parametrize("when", ["live", "late"])
+def test_implicit_decimal(when: str) -> None:
+    desk = Desk(MemoryStore())
+    session = Session(principal=CLERK, workload=WORKLOAD, purpose="lending",
+                      subject="M-1001", capabilities=frozenset({"refund_deposit"}), id="desk")
+    server = McpServer(desk.platform, session)
+    desk.wait(minutes=50)
+    assert ask(server, dict(REFUND, amount="30"))["status"] == "needs_approval"
+    desk.vote(desk.queue()[0].approval_id, signed_in=desk.now)
+    if when == "late":
+        desk.wait(minutes=15)
+        late = ask(server, dict(REFUND, amount="30.00"))
+        assert "sign in again" in late["next"].lower()
+        fresh = replace(session, principal=replace(CLERK, authenticated_at=desk.now))
+        server = McpServer(desk.platform, fresh)
+    assert ask(server, dict(REFUND, amount="30.00"))["status"] == "done"
+    assert desk.library.did("refund_deposit") == 1
     desk.platform.close()

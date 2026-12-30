@@ -10,7 +10,6 @@ from causeway.adapters.session import Session
 from causeway.adapters.tools import dispatch
 from causeway.contracts.store import ActionStatus as S
 from causeway.errors import ConfigurationError, ContractViolation, OutcomeUnknown, StoreUnavailable
-from causeway.evidence import events
 from causeway.evidence.replay import forensic_package
 from causeway.registry.capability import (
     ArgumentBindings,
@@ -20,32 +19,24 @@ from causeway.registry.capability import (
 )
 from causeway.sdk import Platform
 from causeway.stores import MemoryStore, SqliteStore
-from guard_kit import AUDITOR, CLERK, LEND, READ, WORKLOAD, Desk, fields_only
+from guard_kit import AUDITOR, CLERK, LEND, READ, WORKLOAD, Desk, ToolLibrary, fields_only
 from store_helpers import begin, move, proposed, record
-from test_guard_items import ASK, IDS, Loans
 from test_receipt_progress import pending, settle
 
 
 class Interrupted(SqliteStore):
     fail = None
 
-    def append(self, event, **kwargs):
-        if self.fail == "item" and event.event_type == events.ITEM_DONE:
-            self.fail = None
-            raise StoreUnavailable("progress interrupted")
-        return super().append(event, **kwargs)
-
-    def move_action(self, action_id, *, to, **kwargs):
-        if self.fail == "final" and to == S.UNVERIFIED:
+    def move_action(self, action_id, **kwargs):
+        if self.fail == "final" and kwargs["events"][0].event_type == "tool.action_unverified":
             self.fail = None
             raise StoreUnavailable("final write interrupted")
-        return super().move_action(action_id, to=to, **kwargs)
+        return super().move_action(action_id, **kwargs)
 
 
-@pytest.mark.parametrize(("batch", "fault"), [(False, "final"), (True, "item"), (True, "final")])
-def test_interrupted(tmp_path, batch, fault):
+def test_interrupted(tmp_path):
     seen = []
-    loans = Loans()
+    loans = ToolLibrary()
 
     def verify(intent, result):
         seen.append(result.external_ref)
@@ -54,16 +45,16 @@ def test_interrupted(tmp_path, batch, fault):
         return result.external_ref == 42
 
     def change(cap):
-        return replace(loans.batch(cap) if batch else cap, verifier=verify,
+        return replace(cap, verifier=verify,
                        handler=lambda i, g: replace(loans.write(i, g), external_ref=42),
                        reconciler=lambda i, k: True)
 
     path = tmp_path / "fault.db"
     with Interrupted(path) as store:
         d = Desk(store, loans, change=fields_only("lend_tool", change))
-        store.fail = fault
+        store.fail = "final"
         with pytest.raises(OutcomeUnknown) as lost:
-            d.run().act("lend_tool", ASK if batch else LEND, key="loan")
+            d.run().act("lend_tool", LEND, key="loan")
         action = lost.value.action_id
         assert store.fail is None
         assert store.action(action).given_ref == 42
@@ -76,46 +67,50 @@ def test_interrupted(tmp_path, batch, fault):
         reopened.verify()
 
 
-@pytest.mark.parametrize("batch", [False, True])
 @pytest.mark.parametrize(("given", "new"), [(0, "0"), ("0007", 7), (4, False), ("19", 19),
                                            (0, None), (0, 0), (-41, None), (10**100, None)])
-def test_lookup(tmp_path, given, new, batch):
+def test_lookup(tmp_path, given, new):
     seen, asks = [], []
-    loans = Loans()
+    loans = ToolLibrary()
     expected = given if type(given) in (str, int) else None
 
     def handle(intent, grant):
         loans.write(intent, grant)
-        return CapabilityResult(external_ref=7 if intent.item == IDS[0] else given)
+        return CapabilityResult(external_ref=given)
 
     def verify(intent, result):
-        if intent.item == IDS[0]:
-            return True
         seen.append(result.external_ref)
         if len(seen) == 1:
             raise TimeoutError
         return type(seen[-1]) is type(expected) and seen[-1] == expected
 
     def reconcile(intent, key):
-        asks.append(intent.item)
+        asks.append(intent.resource)
         return CapabilityResult(external_ref=new)
 
     def change(cap):
-        return replace(loans.batch(cap) if batch else cap, handler=handle, verifier=verify,
+        return replace(cap, handler=handle, verifier=verify,
                        reconciler=reconcile)
 
     path = tmp_path / "loan.db"
     with SqliteStore(path) as store:
         d = Desk(store, loans, change=fields_only("lend_tool", change))
         with pytest.raises(OutcomeUnknown) as lost:
-            d.run().act("lend_tool", ASK if batch else LEND, key="one")
+            d.run().act("lend_tool", LEND, key="one")
     with SqliteStore(path) as store:
+        def recover():
+            return Platform.recover(d.platform.spec, lost.value.action_id, store=store,
+                                    signer=d.platform.signer, credentials=d.broker,
+                                    judge=d.judge, clock=lambda: d.now)
+
+        if type(new) in (int, str) and new != given:
+            with pytest.raises(OutcomeUnknown, match="conflicting"):
+                recover()
+            assert store.action(lost.value.action_id).given_ref == given
+            settle(Desk(store, loans, change=d.change), lost.value.action_id)
         for _ in range(2):
-            receipt = Platform.recover(d.platform.spec, lost.value.action_id, store=store,
-                                       signer=d.platform.signer, credentials=d.broker,
-                                       judge=d.judge, clock=lambda: d.now)
+            receipt = recover()
             assert seen == [given, given] and len(asks) == 1
-            assert receipt.items_done == (2 if batch else None)
             assert store.action(receipt.action_id).given_ref == given
         store.verify()
 
@@ -138,26 +133,25 @@ def test_missing_id(given):
         assert seen == [None, 42]
 
 
-@pytest.mark.parametrize("batch", [True, False])
 @pytest.mark.parametrize("text", [True, False])
-def test_long_id(batch, text):
-    loans = Loans()
+def test_long_id(text):
+    loans = ToolLibrary()
     value = "a" * 4301 if text else 10**4300
     seen = []
 
     def change(cap):
-        return replace(loans.batch(cap) if batch else cap,
-                       handler=lambda i, g: replace(loans.lend(i, g), external_ref=value),
+        return replace(cap,
+                       handler=lambda i, g: replace(loans.write(i, g), external_ref=value),
                        verifier=lambda i, r: seen.append(r.external_ref) or True)
 
     with MemoryStore() as store:
         d = Desk(store, loans, change=fields_only("lend_tool", change))
         run = d.run()
         for _ in range(2):
-            receipt = run.act("lend_tool", ASK if batch else LEND, key="one")
+            receipt = run.act("lend_tool", LEND, key="one")
             assert receipt.verified and receipt.external_ref is None
-        assert seen == [None] * (len(IDS) if batch else 1)
-        assert len(loans.calls) == len(seen)
+        assert seen == [None] * 1
+        assert loans.did("lend_tool") == len(seen)
         store.verify()
 
 
@@ -167,30 +161,32 @@ def test_late_id(tmp_path, given, first):
     path = tmp_path / "late.db"
     answers = iter([first, True, CapabilityResult(external_ref=0)])
     with SqliteStore(path) as store:
-        d, action = pending(store, None, lambda r: r.external_ref == 0,
+        d, action = pending(store, lambda r: r.external_ref == 0,
                             lambda i, k: next(answers), ref=given)
         with pytest.raises(OutcomeUnknown):
             d.guard.reconcile(action)
         assert store.action(action).verification_pending
     with SqliteStore(path) as store:
         again = Desk(store, d.library, change=d.change)
-        with pytest.raises(OutcomeUnknown):
-            again.guard.reconcile(action)
-        assert store.action(action).verification_pending
-        assert again.guard.reconcile(action).verified
-        row = store.action(action)
-        assert row.given_ref == 0 and not row.pending_fields
-        assert len(d.library.calls) == 1
+        if first is False:
+            with pytest.raises(OutcomeUnknown, match="conflicting replies"):
+                again.guard.reconcile(action)
+            assert store.action(action).reason_code == "conflicting_reply"
+        else:
+            with pytest.raises(OutcomeUnknown):
+                again.guard.reconcile(action)
+            assert store.action(action).verification_pending
+            assert again.guard.reconcile(action).verified
+            row = store.action(action)
+            assert row.given_ref == 0 and not row.pending_fields
+        assert d.library.did("lend_tool") == 1
         store.verify()
 
 
-@pytest.mark.parametrize("index", [None, 1])
-def test_bad_lookup_id(store, index):
+def test_bad_lookup_id(store):
     replies = iter([Decimal(42), 10**4300, "42"])
-    d, action = pending(store, index, lambda r: r.external_ref == "42",
+    d, action = pending(store, lambda r: r.external_ref == "42",
                         lambda i, k: CapabilityResult(external_ref=next(replies)), ref=b"42")
-    if index is not None:
-        settle(d, action)
     for reason in ("wrong type Decimal: use str() or int()",
                    "id too long: supply a shorter text or integer id"):
         with pytest.raises(OutcomeUnknown) as lost:
@@ -198,24 +194,29 @@ def test_bad_lookup_id(store, index):
         assert str(lost.value) == f"external_ref: {reason}"
         assert store.action(action).verification_pending
     assert d.guard.reconcile(action).verified
-    assert len(d.library.calls) == (1 if index is None else 2)
+    assert d.library.did("lend_tool") == 1
     store.verify()
 
 
-@pytest.mark.parametrize("fault", ["item", "final"])
 @pytest.mark.parametrize("first", [True, False])
-def test_interrupted_id(tmp_path, fault, first):
+def test_interrupted_id(tmp_path, first):
     with Interrupted(tmp_path / "lost.db") as store:
-        store.fail = fault
+        store.fail = "final"
         replies = iter([first, CapabilityResult(external_ref="42")])
-        d, action = pending(store, 0 if fault == "item" else None,
+        d, action = pending(store,
                             lambda r: r.external_ref == "42",
                             lambda i, k: next(replies), ref=Decimal(42))
-        assert store.fail is None and store.action(action).status == S.UNKNOWN
+        status = S.UNVERIFIED
+        assert store.fail is None and store.action(action).status == status
         with pytest.raises(OutcomeUnknown):
             d.guard.reconcile(action)
-        assert d.guard.reconcile(action).verified
-        assert len(d.library.calls) == 1
+        if first:
+            assert d.guard.reconcile(action).verified
+        else:
+            with pytest.raises(OutcomeUnknown, match="conflicting replies"):
+                d.guard.reconcile(action)
+            assert store.action(action).reason_code == "conflicting_reply"
+        assert d.library.did("lend_tool") == 1
         store.verify()
 
 
@@ -223,7 +224,7 @@ def test_recovered_no(store):
     seen = []
     boundary = "a" * 4300
     replies = iter([True, CapabilityResult(external_ref=boundary)])
-    d, action = pending(store, None, lambda r: seen.append(r.external_ref) or False,
+    d, action = pending(store, lambda r: seen.append(r.external_ref) or False,
                         lambda i, k: next(replies), ref=Decimal(42))
     for _ in range(3):
         with pytest.raises(OutcomeUnknown):
@@ -231,7 +232,7 @@ def test_recovered_no(store):
     row = store.action(action)
     assert seen == [None, None, boundary]
     assert row.receipt.verified is False and not row.verification_pending
-    assert not row.pending_fields and len(d.library.calls) == 1
+    assert not row.pending_fields and d.library.did("lend_tool") == 1
     store.verify()
 
 
@@ -255,11 +256,15 @@ def test_overlap(store):
         seen.append((reply.subject, reply.tenant))
         return None if len(seen) < 4 else seen[-1] == ("M-1001", CLERK.tenant)
 
-    d, action = pending(store, None, verify, lookup)
+    d, action = pending(store, verify, lookup)
     with pytest.raises(OutcomeUnknown):
         d.guard.reconcile(action)
-    assert d.guard.reconcile(action).verified
-    assert len(d.library.calls) == 1
+    with pytest.raises(OutcomeUnknown, match="not checked"):
+        d.guard.reconcile(action)
+    with pytest.raises(OutcomeUnknown, match="landed but unverified"):
+        d.guard.reconcile(action)
+    assert seen == [(None, None)] * 4
+    assert d.library.did("lend_tool") == 1
     store.verify()
 
 
@@ -270,14 +275,14 @@ def test_finished_during_lookup(store):
     def lookup(intent, key):
         calls.append(key)
         if len(calls) == 1:
-            d.guard.reconcile(action)
+            with pytest.raises(OutcomeUnknown, match="lookup in progress"):
+                d.guard.reconcile(action)
         return True
 
-    d, action = pending(store, None, lambda r: next(answers), lookup)
-    with pytest.raises(OutcomeUnknown) as late:
-        d.guard.reconcile(action)
-    assert str(late.value) == "action: check changed during lookup: read the record again"
-    assert store.action(action).receipt.verified and len(d.library.calls) == 1
+    d, action = pending(store, lambda r: next(answers), lookup)
+    assert d.guard.reconcile(action).verified
+    assert len(calls) == 1
+    assert store.action(action).receipt.verified and d.library.did("lend_tool") == 1
     assert next(answers) is False
 
 
@@ -287,38 +292,10 @@ def test_fixed_reference(new):
         item = record()
         store.create_action(item, proposed(item))
         begin(store, item)
-        move(store, item, S.UNKNOWN, was=S.STARTED, given_ref=0)
+        move(store, item, "tool.action_unknown", given_ref=0)
         with pytest.raises(ContractViolation, match=r"reference: .*original"):
-            move(store, item, S.UNVERIFIED, was=S.UNKNOWN, given_ref=new)
-
-
-@pytest.mark.parametrize("committed", [True, False])
-def test_next_item(committed):
-    loans = Loans()
-    seen = []
-
-    def change(cap):
-        return replace(loans.batch(cap), handler=lambda i, g: CapabilityResult(external_ref=7),
-                       verifier=lambda i, r: seen.append(r.external_ref) or True,
-                       reconciler=lambda i, k: True)
-
-    with MemoryStore() as store:
-        d = Desk(store, loans, change=fields_only("lend_tool", change))
-        append = store.append
-
-        def fail(event, **kwargs):
-            if event.event_type == events.ITEM_DONE:
-                if committed:
-                    append(event, **kwargs)
-                    assert store.action(event.action_id).given_ref == 7
-                raise StoreUnavailable("lost progress")
-            return append(event, **kwargs)
-
-        store.append = fail
-        with pytest.raises(OutcomeUnknown) as lost:
-            d.run().act("lend_tool", ASK, key="loan")
-        assert d.guard.reconcile(lost.value.action_id).verified
-        assert seen == [7, None if committed else 7]
+            move(store, item, "tool.action_reconciled",
+                 payload={"landed": True, "verified": False}, given_ref=new)
 
 
 @pytest.mark.parametrize(("ref", "name"), [(0, "0"), (-17, "-17"), ("007", "7"), (7, 7)])
@@ -336,7 +313,9 @@ def test_booking(ref, name):
 
     with MemoryStore() as store:
         if isinstance(name, int):
-            with pytest.raises(ConfigurationError, match="carries the resource"):
+            with pytest.raises(
+                ConfigurationError, match="booking: invalid key: bind a typed identifier",
+            ):
                 Desk(store, change=change)
             return
         run = Desk(store, change=change).run()
@@ -379,60 +358,32 @@ def test_display():
         store.verify()
 
 
-def test_lookup_supplies_second_id():
-    loans = Loans()
-    seen = []
-
-    def verify(intent, result):
-        seen.append(result.external_ref)
-        return None if len(seen) == 2 else True
-
-    def change(cap):
-        return replace(loans.batch(cap), verifier=verify,
-                       handler=lambda i, g: CapabilityResult(external_ref=7 if not i.item_index
-                                                             else None),
-                       reconciler=lambda i, k: CapabilityResult(external_ref=0))
-
-    with MemoryStore() as store:
-        d = Desk(store, loans, change=fields_only("lend_tool", change))
-        with pytest.raises(OutcomeUnknown) as lost:
-            d.run().act("lend_tool", ASK, key="loan")
-        assert d.guard.reconcile(lost.value.action_id).verified
-        assert seen == [7, None, 0]
-        assert store.action(lost.value.action_id).given_ref == 0
-
-
-@pytest.mark.parametrize("batch", [False, True])
 @pytest.mark.parametrize("later", [True, 42, "42", "other", False])
-def test_settled_lookup(store, batch, later):
+def test_settled_lookup(store, later):
     from guard_kit import LEAD
 
-    loans = Loans()
+    loans = ToolLibrary()
     seen = []
     replies = iter([CapabilityResult(external_ref=42), True if later is True else
                     CapabilityResult(external_ref=later)])
 
     def handle(intent, grant):
         loans.write(intent, grant)
-        if intent.item_index == 0:
-            return CapabilityResult(external_ref=7)
         raise TimeoutError
 
     def verify(intent, result):
-        if intent.item_index == 0:
-            return result.external_ref == 7
         seen.append(result.external_ref)
         if len(seen) == 1:
             raise TimeoutError
         return later is not False and result.external_ref == 42
 
     def change(cap):
-        return replace(loans.batch(cap) if batch else cap, handler=handle, verifier=verify,
+        return replace(cap, handler=handle, verifier=verify,
                        reconciler=lambda i, k: next(replies))
 
     d = Desk(store, loans, change=fields_only("lend_tool", change))
     with pytest.raises(OutcomeUnknown) as lost:
-        d.run().act("lend_tool", ASK if batch else LEND, key="loan")
+        d.run().act("lend_tool", LEND, key="loan")
     action = lost.value.action_id
     d.platform.approvals.settle(action_id=action, person=LEAD, happened=True,
                                 reason="The loan is on file", now=d.now)
@@ -442,15 +393,19 @@ def test_settled_lookup(store, batch, later):
     pending = store.action(action)
     assert pending.receipt == before.receipt and pending.status == before.status
     assert pending.verification_pending and pending.settled_by_person
-    assert (pending.given_item, pending.given_ref) == (1 if batch else None, 42)
+    assert pending.given_ref == 42
+    if isinstance(later, str):
+        with pytest.raises(OutcomeUnknown, match="conflicting"):
+            d.guard.reconcile(action)
+        assert store.action(action).given_ref == 42
+        settle(d, action)
     for _ in range(2):
-        if later is False and not batch:
+        if later is False:
             with pytest.raises(OutcomeUnknown, match="landed but unverified"):
                 d.guard.reconcile(action)
         else:
             receipt = d.guard.reconcile(action)
             assert receipt.verified is (later is not False)
-            assert receipt.items_done == ((1 if later is False else 2) if batch else None)
         assert seen == [42, 42] and store.action(action).given_ref == 42
-    assert loans.did("lend_tool") == (2 if batch else 1)
+    assert loans.did("lend_tool") == 1
     store.verify()

@@ -1,5 +1,15 @@
 # starter-app
 
+Send one request per record. Direct calls use a key personal to the caller.
+Declare `case=Case("request", "request_id", "REQ-#+")` from `causeway.sdk`.
+Give the exact number in `initial`. Keep the kind, subject, step and part stable.
+Offer read tools only. Read a model proposal as data and use `run.act(..., part="send")`.
+After a crash close the run and start the same case with the new worker’s rights.
+If a part is taken, ask the case owner. A refusal follows the request across runs.
+After each effect, read what the next step needs through an authorised lookup
+in the system that owns the record. Do this from the first run. Never depend
+on the private output of an earlier receipt.
+
 A casework assistant that can look up what a claimant's case still needs and write to ask for
 it. The agent proposes. Rules decide, a person approves each letter, and everything leaves a
 record.
@@ -51,6 +61,10 @@ record confirms `no_match_used`. This app runs as service to the claimant, and
 `claimant_service` asks for none of them. A capability that stops, reduces or refuses a benefit
 must not be allowed here. Allow it only under `eligibility_determination` or `continuing_review`.
 No linter or check finds this mistake for you.
+
+The invented records last for one process. In your system, use one transaction to
+check the key and full request, then the recipient, staff assignment and channel, plus the AI approval,
+and record the result. Every writer must use the same lock. Keep the result for retries.
 
 ## Not done yet
 

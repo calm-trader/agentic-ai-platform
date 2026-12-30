@@ -4,18 +4,22 @@ from __future__ import annotations
 
 from contextlib import suppress
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 from functools import partial
 from typing import Any
 
+from ..contracts.evidence import EventDomain
 from ..contracts.human import DecisionOutcome
 from ..contracts.identity import DataClass
-from ..contracts.store import ActionRecord, ActionStatus, Store
-from ..errors import ContractViolation, DigestMismatch, ReplayDetected, StoreUnavailable
+from ..contracts.store import ActionRecord, Snapshot, Store
+from ..errors import ContractViolation, DigestMismatch, PolicyDenied, ReplayDetected
 from ..evidence import events
+from ..life import action as life
 from . import _store_records as make
 from ._store_bench import (
     Place,
+    allowed,
     both,
     chain_length,
     promise,
@@ -63,6 +67,9 @@ def _create(place: Place) -> str:
         )
         if won > 1:
             fail("two connections stored two actions with one envelope")
+        ids = {r.intent.action_id for r in rivals}
+        if sum(a.intent.action_id in ids for a in two.actions()) != 1:
+            fail("the envelope race did not leave one stored winner")
     return "a bad event undid the action, and one envelope stored one action"
 
 
@@ -88,10 +95,11 @@ def _key(place: Place) -> str:
         ContractViolation,
         about=[mine, rival],
     )
-    make.move(store, mine, ActionStatus.DENIED)
+    denied = make.move(store, mine, events.POLICY_DENIED)
     if holder("k") is not None:
         fail("a refused action still holds its key")
     store.create_action(rival, [make.proposal(rival)])
+    _retry_history(store, denied, rival)
     for number, (one, two) in enumerate(both(place)):
         pair = [make.action(idempotency_key=f"race-{number}") for _ in range(2)]
         won = winners(
@@ -104,7 +112,14 @@ def _key(place: Place) -> str:
         )
         if won > 1:
             fail("two connections stored two live actions with one key")
-    return "a held key was refused, also when two connections asked at once"
+        if holder(f"race-{number}") not in pair:
+            fail("the key race did not leave a stored winner")
+    return "a held key was refused, also when two callers asked at once"
+
+
+def _retry_history(store: Store, denied: ActionRecord, rival: ActionRecord) -> None:
+    if not store.action_history(denied).retried or store.action_history(rival).retried:
+        fail("action_history confused a denied action with its later retry")
 
 
 @promise("CW-STO-03", "an action moves only from the state the caller saw")
@@ -114,32 +129,20 @@ def _move(place: Place) -> str:
     store.create_action(item, [make.proposal(item)])
     action_id = item.intent.action_id
     asked, denial = make.approval(item), make.event(events.POLICY_DENIED, action_id=action_id)
-    waits = [make.told(item, ActionStatus.PROPOSED, ActionStatus.WAITING, asked)]
-    wrong: tuple[tuple[str, ActionStatus, ActionStatus, dict[str, Any]], ...] = (
-        (
-            "a move from a state the action is not in",
-            ActionStatus.WAITING,
-            ActionStatus.DENIED,
-            {"events": [denial]},
-        ),
-        (
-            "a move the state machine does not have",
-            ActionStatus.PROPOSED,
-            ActionStatus.SUCCEEDED,
-            {"events": [make.event(events.ACTION_SUCCEEDED, action_id=action_id)]},
-        ),
-        (
-            "a move that swaps what was judged",
-            ActionStatus.PROPOSED,
-            ActionStatus.WAITING,
-            {"events": waits, "approval": asked, "intent": make.action().intent},
-        ),
+    waits = [make.event(events.APPROVAL_REQUESTED, action_id=action_id,
+                        payload={"approval_id": asked.approval_id})]
+    wrong: tuple[tuple[str, int, dict[str, Any]], ...] = (
+        ("a move from a state the action is not in", item.revision + 1, {"events": [denial]}),
+        ("a move the state machine does not have", item.revision,
+         {"events": [make.event(events.ACTION_SUCCEEDED, action_id=action_id)]}),
+        ("a move that swaps what was judged", item.revision,
+         {"events": waits, "approval": asked, "intent": make.action().intent}),
     )
-    for what, expected, to, changes in wrong:
+    for what, revision, changes in wrong:
         refused(
             store,
             what,
-            partial(store.move_action, action_id, expected=expected, to=to, **changes),
+            partial(store.move_action, action_id, revision=revision, **changes),
             ContractViolation,
             about=[item],
         )
@@ -148,7 +151,7 @@ def _move(place: Place) -> str:
         store,
         "a move with an event that is not allowed",
         lambda: store.move_action(
-            action_id, expected=ActionStatus.PROPOSED, to=ActionStatus.DENIED, events=[bad]
+            action_id, revision=item.revision, events=[bad]
         ),
         ContractViolation,
         about=[item],
@@ -157,7 +160,7 @@ def _move(place: Place) -> str:
         raced = make.action()
         # A refused action cannot wait, but a waiting one can be refused. A store that
         # compares too early is caught in that order only, so the two take turns.
-        ends = (ActionStatus.WAITING, ActionStatus.DENIED)
+        ends = (events.APPROVAL_REQUESTED, events.POLICY_DENIED)
         first, last = ends if number % 2 else reversed(ends)
         one.create_action(raced, [make.proposal(raced)])
 
@@ -169,7 +172,7 @@ def _move(place: Place) -> str:
                     store,
                     raced,
                     to,
-                    item=make.approval(raced) if to is ActionStatus.WAITING else None,
+                    item=make.approval(raced) if to == events.APPROVAL_REQUESTED else None,
                 )
                 for store, to in ((one, first), (two, last))
             ],
@@ -178,6 +181,8 @@ def _move(place: Place) -> str:
         )
         if won > 1:
             fail("two connections both moved one action from the same state")
+        if not life.follows(two.action(raced.intent.action_id), "ask", "deny"):
+            fail("the move race did not leave a stored winner")
     return "stale, unlisted and rewriting moves were refused, and one of two rivals won"
 
 
@@ -218,7 +223,22 @@ def _votes(place: Place) -> str:
     back, votes, spent = place.second().approval(approval.approval_id)
     if (back, votes, spent) != (approval, (vote,), False):
         fail("an approval and its votes do not come back as they were stored")
+    _denial(store, place.second())
     return "one vote per person was kept, with its signature, and a vote on other text refused"
+
+
+def _denial(store: Store, seen: Store) -> None:
+    item, approval = make.waiting(store)
+    no = make.cast(store, approval, "supervisor-1", outcome=DecisionOutcome.DENIED)
+    denied = seen.action(item.intent.action_id)
+    if seen.approval_snapshot(approval.approval_id) != ((approval, (no,), False), denied):
+        fail("approval_snapshot did not show the vote and its action together")
+    later = make.proposed(store, run_id="run-again", resource=item.intent.resource)
+    if seen.denials(later.intent) != ((denied, no),) or seen.denials(make.proposed(store).intent):
+        fail("denials missed an earlier no or included one for another resource")
+    if (seen.refusal(item.intent, item.request_tag) != denied
+            or seen.refusal(later.intent, later.request_tag) is not None):
+        fail("refusal did not find the no in its own run alone")
 
 
 @promise("CW-STO-05", "all connections write one chain of events")
@@ -227,11 +247,9 @@ def _one_chain(place: Place) -> str:
     each = 12
 
     def write(store: Store, run_id: str) -> None:
-        done = 0
-        while done < each:
-            with suppress(StoreUnavailable):  # busy; nothing was written
-                store.append(make.event(events.RUN_STARTED, run_id=run_id))
-                done += 1
+        for number in range(each):
+            draft = make.event(events.RUN_STARTED, run_id=run_id, actor=f"writer-{number}")
+            until_free(partial(store.append, draft))
 
     for error in together([lambda: write(one, "run-a"), lambda: write(two, "run-b")]):
         if error is not None:
@@ -240,10 +258,13 @@ def _one_chain(place: Place) -> str:
         if (length := chain_length(store)) != 2 * each:
             fail(f"{2 * each} events were written and {length} are in the chain")
         for run_id in ("run-a", "run-b"):
-            if store.events(run_id=run_id) != tuple(
-                item for item in store.events() if item.run_id == run_id
-            ):
+            rows = store.events(run_id=run_id)
+            if [item.actor for item in rows] != [f"writer-{n}" for n in range(each)]:
+                fail("the chain is missing writes or has them out of order")
+            if rows != tuple(item for item in store.events() if item.run_id == run_id):
                 fail("events(run_id=...) is not what the chain holds for that run")
+        if store.snapshot(records=True) != Snapshot(store.head(), store.events()):
+            fail("snapshot differs from the head and events after both writers finished")
     return f"{2 * each} events from two writers form one chain, recomputed here"
 
 
@@ -353,7 +374,46 @@ def _shared_state(place: Place) -> str:
             fail("a run forgot the highest class it has read")
     if one.raise_run_class("run-other") is not DataClass.PUBLIC:
         fail("one run has the class of another")
-    return "a switch worked across connections, and no label was lost"
+    _read_marks(one, two)
+    return "both callers saw the switch, and no label was lost"
+
+
+def _read_marks(store: Store, seen: Store) -> None:
+    caller = make.action(run_id="run-read").delegation
+    body = caller.body
+    store.use_default_retention("standard", tag=make.SIGNER.tag)
+    store.bind_clock(body.audience, lambda: body.issued_at)
+    start = make.event(events.DELEGATION_MINTED, run_id=body.run_id,
+                       subject_ref=make.SUBJECT, domain=EventDomain.IDENTITY)
+    store.begin_run(start, caller, release=None)
+    if not seen.events(run_id=body.run_id):
+        fail("begin_run did not record the delegation")
+    if not seen.owns_run(body.run_id, body.audience) or seen.owns_run(body.run_id, "other"):
+        fail("owns_run did not distinguish this app from another")
+    read = make.event(events.MEMORY_READ, run_id=body.run_id, domain=EventDomain.MEMORY,
+                      subject_ref=make.SUBJECT, payload={"returned_count": 1})
+    labels, level = frozenset({"account"}), DataClass.RESTRICTED
+    commit = partial(store.commit_read, (caller, None), read, labels=labels,
+                     level=level, personal=True, reader=None)
+    allowed("a read with a bound clock", commit)
+    if [e.event_type for e in seen.events(run_id=body.run_id)] != [
+        events.DELEGATION_MINTED, events.MEMORY_READ,
+    ]:
+        fail("commit_read did not record the read")
+    store.bind_clock(body.audience, lambda: body.expires_at)
+    tick = timedelta(seconds=1)
+    store.bind_clock(body.audience, lambda: body.issued_at + tick)
+    refused(store, "a read after expiry on the bound clock", commit, PolicyDenied, code="expired")
+    store.swap_run(body.run_id, {}, was=None,
+                   event=make.event(events.RUN_FINISHED, run_id=body.run_id))
+    another = events.subject_ref(make.SIGNER, tenant=body.tenant, subject="customer-2")
+    marks = partial(seen.marks_since, body.tenant, make.PERSON)
+    if (marks(make.SUBJECT, body.issued_at) != (labels, level)
+            or marks(None, body.issued_at) != (labels, level)
+            or marks(another, body.issued_at) != (frozenset(), DataClass.PUBLIC)
+            or seen.marks_since(body.tenant, "other", None, body.issued_at)
+            != (frozenset(), DataClass.PUBLIC)):
+        fail("marks_since lost a completed run's read or gave it to another person")
 
 
 @promise("CW-STO-08", "everything is still there after a restart")
@@ -365,7 +425,7 @@ def _restart(place: Place) -> str:
     store.add_vote(vote, make.vote_cast(approval))
     store.set_switch("all", off=True, by="on-call", reason="drill")
     state = {"step": 3, "total": Decimal("1.10"), "at": item.created_at}
-    store.save_run(make.RUN, state)
+    store.swap_run(make.RUN, state, was=None)
     store.add_run_labels(make.RUN, frozenset({"account"}))
     store.raise_run_class(make.RUN, DataClass.RESTRICTED)
     before = store.events()
@@ -401,4 +461,4 @@ def _restart(place: Place) -> str:
         about=[item],
     )
     chain_length(store)
-    return "actions, votes, keys, switches, runs and the chain survived closing and opening"
+    return "a new connection found the actions, votes, keys, switches, runs and chain"

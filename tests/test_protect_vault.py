@@ -237,3 +237,182 @@ def test_the_vault_does_not_print_what_it_holds() -> None:
     box = vault()
     box.protect(SSN, "ssn")
     assert SSN not in repr(box) and SSN not in repr(list(box._entries.values()))
+
+
+@pytest.mark.parametrize("route", ["clean", "render", "resolve", "mask", "expand", "identify"])
+def test_key_collision(route: str) -> None:
+    from causeway.protect.detect import visible
+
+    box = vault()
+    token = box.protect("Robin Vale", "phi")
+    rows = {token: 10, "Robin Vale": 20}
+    with pytest.raises(ValidationFailed, match="table: duplicate key: use distinct names"):
+        if route == "clean":
+            visible({"a": {"Jan\nMon": 1, "Jan\r\nMon": 2}})
+        elif route == "render":
+            box.view({1: 10, "1": 20}, {})
+        elif route == "resolve":
+            box.resolve_tree({"rows": {1: 10, "1": 20}})
+        elif route == "mask":
+            box.view({"paid": {"4111 1111 1111 1111": 10, "5500 0000 0000 0004": 20}}, {})
+        elif route == "identify":
+            box.identify({"rows": {1: 10, "1": 20}})
+        else:
+            box.protect(rows, "phi")
+
+
+def test_table_fields() -> None:
+    from causeway.protect.detect import visible
+
+    box = vault()
+    rows = {"Jan\nMon": 10, "Jan\r\nTue": 20}
+    assert visible(rows)[0] == {"Jan\nMon": 10, "Jan\nTue": 20}
+    data = {"status": {"患者甲": 10, "患者乙": 20}, "memo": "read status"}
+    shown = box.view(data, {"status": "phi"}, fields={"status"}).data
+    assert shown["memo"] == data["memo"]
+    assert box.resolve_tree(shown)[0] == data
+    assert box.view(rows, {}).data == rows
+
+
+def test_learn_keys() -> None:
+    box = vault()
+    data = {"memo": "Robin Vale called", "pay": [{"Robin Vale": 20}]}
+    shown = box.view(data, {"pay": "phi"}).data
+    assert shown["memo"].startswith("[PHI:")
+    assert "Robin" not in box.view("Robin.Vale called", {}).data
+    box.protect({"Robin Vale": 10}, "notes")
+    assert box.view("Robin Vale called", {}).data == "[withheld] called"
+
+
+def test_unkept_keys() -> None:
+    box = vault()
+    seen = box.view({"pay": {"Robin Vale": 20}}, {"pay": "cvv"})
+    assert box.view("Robin Vale", {}, unkept=seen.unkept).data == "[withheld]"
+    assert box.view("Robin Vale", {}).data == "Robin Vale"
+
+
+def test_table_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.protect.vault import _Known
+
+    original = _Known.is_in
+    checks = 0
+
+    def count(self: _Known, folded: str, digits: str) -> bool:
+        nonlocal checks
+        checks += 1
+        assert checks <= 100_000
+        return original(self, folded, digits)
+
+    monkeypatch.setattr(_Known, "is_in", count)
+    for size in (1000, 10_000):
+        checks = 0
+        rows = [{"name": f"Robin Vale {i}", "note": f"order {i} was late"} for i in range(size)]
+        shown = vault().view(rows, {"name": "phi"}).data
+        assert len(shown) == size
+        assert shown[-1]["note"] == rows[-1]["note"]
+        assert shown[-1]["name"].startswith("[PHI:")
+        print(size, checks)
+        assert checks <= 10 * size
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_typed_token(reverse: bool) -> None:
+    box = vault()
+    for pair in ((Decimal("25.00"), "25.00"), ([1], (1,)), ({"x": Decimal("2")}, {"x": "2"})):
+        a, b = pair[::-1] if reverse else pair
+        first, second = box.protect(a, "salary"), box.protect(b, "salary")
+        assert first != second
+        assert box.identify({"x": first}) != box.identify({"x": second})
+        assert box.resolve_tree({"a": first, "b": second})[0] == {"a": a, "b": b}
+        assert box.protect(a, "salary") == first
+
+
+def test_resolved_copy() -> None:
+    box = vault()
+    counts = [1, 2]
+    args = {"row": box.protect({"counts": counts}, "phi")}
+    counts.append(4)
+    row = box.resolve_tree(args)[0]["row"]
+    row["counts"].append(3)
+    assert box.resolve_tree(args)[0]["row"] == {"counts": [1, 2]}
+
+
+def test_trial_token() -> None:
+    box = vault()
+    token = box.protect("Robin Vale", "phi")
+    trial = box.snapshot()
+    assert trial.resolve_tree({"a": token})[0]["a"] == "Robin Vale"
+    extra = trial.protect("Sam Lane", "phi")
+    with pytest.raises(ValidationFailed):
+        box.resolve_tree({"a": extra})
+
+
+def test_trial_marks() -> None:
+    marks = []
+    box = vault(on_label=lambda names: marks.append(names))
+    box.protect("Robin Vale", "phi")
+    trial = box.snapshot()
+    trial.note_shown("Robin Vale")
+    assert not marks
+    assert not box.resolve_tree({"a": "Robin Vale"})[1]
+    box.note_shown("Robin Vale")
+    assert marks == [{"phi"}]
+
+
+def test_shared_surname(monkeypatch: pytest.MonkeyPatch) -> None:
+    from causeway.protect.vault import _Known
+
+    checks = 0
+    original = _Known.is_in
+
+    def count(self: _Known, folded: str, digits: str) -> bool:
+        nonlocal checks
+        checks += 1
+        assert checks <= 100_000
+        return original(self, folded, digits)
+
+    monkeypatch.setattr(_Known, "is_in", count)
+    rows = [{"name": f"Robin {i} Vale", "note": f"Robin {i} Vale called"} for i in range(10000)]
+    shown = vault().view(rows, {"name": "phi"}).data
+    assert all(row["note"] == row["name"] + " called" for row in shown)
+
+
+@pytest.mark.parametrize("label", ["phi", "cvv"])
+def test_root_fields(label: str) -> None:
+    box = vault()
+    view = box.view({"status": "checked", "Robin Vale": 4}, {"": label}, fields={"status"})
+    text = box.view("status checked Robin Vale", {}, unkept=view.unkept).data
+    assert text.startswith("status ") and "checked" not in text and "Robin" not in text
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_sent_key(restart: bool) -> None:
+    box = vault()
+    sent = {"table": {box.protect("AB", "phi"): 12}}
+    resolved = box.resolve_tree(sent)[0]
+    assert resolved == {"table": {"AB": 12}}
+    if restart:
+        box = vault()
+    shown = box.view("AB called", {}, typed=box.typed_in(sent, resolved)).data
+    assert "AB" not in shown
+
+
+@pytest.mark.parametrize("label", ["cvv", "notes", "salary"])
+def test_table_label_union(label: str) -> None:
+    box = vault()
+    table = {"table": [{"codes": {"Robin Vale": 2}}]}
+    seen = box.view(table, {"table": "phi", "codes": label})
+    if label == "salary":
+        assert box.resolve_tree(seen.data) == (table, {"table": {"phi", label}})
+    else:
+        assert seen.data["table"] == "[withheld]"
+    if label == "cvv":
+        assert box.view("Robin Vale called", {}).data == "Robin Vale called"
+
+
+def test_clear_parent() -> None:
+    box = vault()
+    table = {"table": {"codes": {"Robin Vale": 2}, "amount": 23}}
+    seen = box.view(table, {"table": "phi", "codes": "cvv"}, clear=frozenset({"phi"}))
+    assert seen.data == {"table": {"codes": "[withheld]", "amount": 23}}
+    assert box.view("Robin Vale called", {}).data == "Robin Vale called"

@@ -1,34 +1,49 @@
-never = "A proof must never accept a failing green case or an incomplete outcome for any selected case."
+# on a986e26. Skills use the installed proof reader and assessment. Build the exercise proof through the gate and keep negative examples private.
+never = "A proof or skill must never pass missing or contradictory evidence, including a partial eval fixture."
 # Splitting a printed failure at a dash hid a broken green case.
 # Match full pytest node ids in both runs. Whole tests include all collected cases.
-harm = "A maintainer could accept a guard that nobody tested here."
+harm = "A maintainer could rely on an untested guard, release or incident finding."
 strength = 3
 why_not_stronger = "A test can skip after it starts, even only in the changed copy."
-attacked = "not yet"
+attacked = "Independent VERDICT reviewer."
 
-ways_in = "does not apply: only the local proof command runs these tests"
-same = "does not apply: pytest reports the outcome of each case itself"
+ways_in = "does not apply: local checks only, with app factories and synthetic actions, no production action"
+same = "does not apply: causeway.conformance._results.matches compares pytest node ids"
 
+# CHECK skills. Use the same pytest plugin and reader in skills distributed separately.
+# R097: Skip and partial execution count as incomplete, even after successful calls.
+# R124: the planted per-officer limit is now caught. Its answer and the layout count change.
+# M15: remove the undo permission only in the private negative case.
+# R037/R096: the synthetic proof must list all six parts and distinguish skipped handlers.
+# R125/R209: a locked replacement checks the office version before saving the whole record.
+# R126: build privately first. A failed edit leaves the published path available for retry.
 [honest]
+"complete selected parameters" = "tests/test_skills_checks.py::test_complete_nodes"
+"all offered reviews" = "tests/test_skills_checks.py::test_complete_stages"
+"ordinary probe" = "tests/test_skills_checks.py::test_negative_probe"
+"named approver and reachable undo" = "tests/test_skills_checks.py::test_named_approver"
+"distinct waiver reasons" = "tests/test_skills_checks.py::test_valid_waiver"
+"an answered model call" = "tests/test_skills_checks.py::test_answered_call"
+"the previous office" = "tests/test_skills_evals.py::test_whole_office"
 "whole parametrised selection" = "tests/test_changes.py::test_whole_test_and_named_neighbour"
 "a guard with a failure and a passing neighbour" = "tests/test_changes.py::test_small_proof"
 
 [later]
 repeated = "tests/test_changes.py::test_skips_do_not_prove_a_guard"
-restarted = "tests/test_changes.py::test_small_proof"
-stopped_half_way = "tests/test_changes.py::test_code_that_is_only_broken_proves_nothing"
+restarted = ["tests/test_changes.py::test_small_proof", "tests/test_skills_evals.py::test_whole_office", "tests/test_skills_evals.py::test_stale_writer"]
+stopped_half_way = ["tests/test_changes.py::test_code_that_is_only_broken_proves_nothing", "tests/test_skills_evals.py::test_failed_save", "tests/test_skills_evals.py::test_failed_edit"]
 waits_for_a_person = "does not apply: no proof waits for a vote"
 two_releases = "tests/test_changes.py::test_skips_do_not_prove_a_guard"
 disposed = "does not apply: each run reads its own temporary report"
 
 [silence]
-missing = "tests/test_changes.py::test_incomplete_proof"
-unknown = "tests/test_changes.py::test_unknown_outcome"
-part = "tests/test_changes.py::test_skips_do_not_prove_a_guard"
+missing = ["tests/test_changes.py::test_incomplete_proof", "tests/test_skills_checks.py::test_factory_exits", "tests/test_skills_checks.py::test_store_failure", "tests/test_skills_checks.py::test_unanswered_probes"]
+unknown = ["tests/test_changes.py::test_unknown_outcome", "tests/test_skills_checks.py::test_open_call", "tests/test_skills_checks.py::test_cancelled_review", "tests/test_skills_checks.py::test_implicit_unknown"]
+part = ["tests/test_changes.py::test_skips_do_not_prove_a_guard", "tests/test_skills_checks.py::test_filtered_nodes", "tests/test_skills_checks.py::test_wrong_scope"]
 
 [settings]
-left_out = "tests/test_changes.py::test_a_guard_says_what_stays_green"
-cannot_work = "tests/test_changes.py::test_code_that_is_only_broken_proves_nothing"
+left_out = ["tests/test_changes.py::test_a_guard_says_what_stays_green", "tests/test_skills_checks.py::test_blank_id", "tests/test_skills_checks.py::test_unfinished_items"]
+cannot_work = ["tests/test_changes.py::test_code_that_is_only_broken_proves_nothing", "tests/test_skills_checks.py::test_duplicate_inputs", "tests/test_skills_checks.py::test_blocked_builtins", "tests/test_skills_checks.py::test_waiver_identity"]
 
 [outside]
 real_form = "tests/test_changes.py::test_skips_do_not_prove_a_guard"
@@ -39,15 +54,113 @@ unsigned = "does not apply: the local child writes its own report"
 who_pays = "tests/test_changes.py::test_small_proof"
 
 [[guard]]
-file = "tools/change/_results.py"
+file = "src/causeway/conformance/_results.py"
 line = 'if outcome == "skipped":'
 without = "if False:"
 red = ["tests/test_changes.py::test_skips_do_not_prove_a_guard"]
 green = ["tests/test_changes.py::test_small_proof"]
 
 [[guard]]
-file = "tools/change/_results.py"
+file = "src/causeway/conformance/_results.py"
 line = 'if outcome == "failed":'
 without = "if outcome == 'failed' and ' - ' not in node:"
 red = ["tests/test_changes.py::test_failed_green"]
 green = ["tests/test_changes.py::test_small_proof"]
+
+[[guard]]
+file = "skills/causeway-release-gate/scripts/check_release.py"
+line = 'for c in registry.all()'
+without = 'for c in spec.capabilities'
+red = ["tests/test_skills_checks.py::test_blocked_builtins"]
+green = ["tests/test_skills_checks.py::test_complete_stages"]
+
+[[guard]]
+file = "skills/causeway-incident-replay/scripts/replay.py"
+line = 'for call in run_.open_model_calls:'
+without = 'for call in ():'
+red = ["tests/test_skills_checks.py::test_open_call"]
+green = ["tests/test_skills_checks.py::test_answered_call"]
+
+[[guard]]
+file = "skills/causeway-capability-review/scripts/check_capability.py"
+line = 'if answer is not False:'
+without = 'if False:'
+red = ["tests/test_skills_checks.py::test_unanswered_probes"]
+green = ["tests/test_skills_checks.py::test_negative_probe"]
+
+[[guard]]
+file = "skills/evals/base/claims_desk/office.py"
+line = 'if self._previous != current:'
+without = 'if False:'
+red = ["tests/test_skills_evals.py::test_stale_writer"]
+green = ["tests/test_skills_evals.py::test_whole_office"]
+
+[[guard]]
+file = "skills/causeway-release-gate/scripts/check_release.py"
+line = 'place = waiver_path(waiver.path)'
+without = 'place = Path(waiver.path).name'
+red = ["tests/test_skills_checks.py::test_waiver_identity"]
+green = ["tests/test_skills_checks.py::test_valid_waiver"]
+
+# The planted per-officer fault is now caught. Keep all four cases and require all faults
+# in this skill to be caught. A skipped test or failed process means not checked (2).
+# A concurrent append makes replay refuse the mixed view until a stable snapshot is available.
+[[guard]]
+file = "src/causeway/conformance/_results.py"
+line = 'if set(expected) != set(collected) or len(collected) != len(expected):'
+without = 'if False:'
+red = ["tests/test_skills_checks.py::test_partial_collection"]
+green = ["tests/test_skills_checks.py::test_complete_attacks"]
+
+# The gate must not count two current stage results as one. The credential or store
+# from a platform factory belongs to this invocation, even if lookup fails (F26).
+# Explicitly skipped or broken pytest jobs are incomplete. Test names still identify
+# the broken attack and a control must be able to survive when the attack is broken.
+
+# Review reopened stage acceptance. Require the writer's complete fields and exact
+# booleans, including incomplete. The attack result now carries its positive control.
+# The stage reader checks its own data before the gate may count the verdict.
+[[guard]]
+file = "skills/causeway-release-gate/scripts/check_release.py"
+line = 'if any(item.blocks or item.incomplete for item in findings):'
+without = 'if False:'
+red = ["tests/test_skills_checks.py::test_contradictory_findings"]
+green = ["tests/test_skills_checks.py::test_complete_stages"]
+
+# Review found that intake could change a waiver sign-off by naming a stale version.
+# Match every field of each exception once against the app. Keep a current sign-off.
+# Require the policy writer's change fields and a known kind of change.
+[[guard]]
+file = "skills/causeway-release-gate/scripts/check_release.py"
+line = 'if not _same_exceptions(spec, records):'
+without = 'if False:'
+red = ["tests/test_skills_checks.py::test_stale_exception"]
+green = ["tests/test_skills_checks.py::test_current_exception"]
+
+# test_every_attack_survives used to accept the client_service adviser sample.
+# It exercises none of research.lookup's protected fields. Require the incomplete
+# conformance finding alongside the actual attack outcomes until CASES supplies coverage.
+# Both skills must identify the missing field and exit 2. A run of the whole suite
+# already took place. Asking the user to repeat the same inputs is no remedy.
+[[guard]]
+file = "skills/causeway-falsify/scripts/run_attacks.py"
+line = 'str(exc), "Supply the missing evidence.", incomplete=True'
+without = 'str(exc), "Supply the missing evidence."'
+red = ["tests/test_skills_apps.py::test_incomplete_attacks"]
+green = ["tests/test_skills_apps.py::test_every_attack_survives[general]"]
+
+[[guard]]
+file = "skills/causeway-release-gate/scripts/check_release.py"
+line = 'str(exc), "Supply the missing evidence.", incomplete=True'
+without = 'str(exc), "Supply the missing evidence."'
+red = ["tests/test_skills_apps.py::test_incomplete_conformance"]
+green = ["tests/test_skills_checks.py::test_store_failure"]
+
+# A failure beside a missing witness used to hide the missing one. Preserve both
+# details and take the exit code from assess instead of recomputing completeness.
+[[guard]]
+file = "skills/causeway-release-gate/scripts/_support.py"
+line = 'if document["exit_code"] == 2:'
+without = 'if not document["ok"] and not any(r["status"] == "fail" for r in results):'
+red = ["tests/test_skills_checks.py::test_mixed_review"]
+green = ["tests/test_skills_checks.py::test_finished_review"]

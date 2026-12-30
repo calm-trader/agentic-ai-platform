@@ -18,11 +18,13 @@ For evaluators, builders, operators and auditors. Which page helps me make my ne
 
 | Question | Detail |
 |---|---|
+| Where can I look up a record? | [Records, owners and readers](how-it-works/records.md) |
+| What have others tried? | [Checks and limits](how-it-works/checks-and-limits.md) |
 | Whose request is this? | [Delegation](how-it-works/delegation.md), [contracts and keys](how-it-works/contracts.md) |
 | May it start? | [Decision](how-it-works/decision.md), [approvals and builds](how-it-works/approvals.md), [parties and address changes](how-it-works/parties.md) |
 | What can a model see? | [Data](how-it-works/data.md), [knowledge and memory](how-it-works/knowledge.md) |
 | How does advice count? | [Judgment](how-it-works/judgment.md), [verification](how-it-works/verification.md), [model budget](how-it-works/model-budget.md) |
-| Can work continue? | [Workflow runtime](how-it-works/runtime.md), [unfinished lists](how-it-works/lists.md) |
+| Can work continue? | [Workflow runtime](how-it-works/runtime.md) |
 
 ## By task
 
@@ -31,7 +33,7 @@ For evaluators, builders, operators and auditors. Which page helps me make my ne
 | Set limits | [A threshold, an undo and a never](guides/a-threshold-an-undo-and-a-never.md) |
 | Check a claim | [Write falsifiers](guides/write-falsifiers.md), [say something to a customer](guides/say-something-to-a-customer.md) |
 | Connect services | [Site wiring](guides/connect-your-systems.md), [signed webhook](guides/signed-webhook.md), [MCP over a pipe](guides/mcp-over-a-pipe.md) |
-| Change a deployment | [Prepare for production](guides/take-it-to-production.md), [overlap releases](guides/releases.md) |
+| Change a deployment | [Prepare for production](guides/take-it-to-production.md), [switch releases](guides/releases.md) |
 | Keep or erase records | [Backup and restore](guides/backup.md), [disposal](guides/disposal.md) |
 | Explain controls | [Map to your regulator](guides/map-to-your-regulator.md) |
 

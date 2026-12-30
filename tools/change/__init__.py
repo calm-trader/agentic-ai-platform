@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -14,12 +13,12 @@ import tomllib
 from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from ._results import PROBLEM, check_report, matches
+from causeway.conformance._results import PROBLEM, matches, run_tests
 
 ROOT = Path(__file__).resolve().parents[2]
-SELF = {"tools/change/__init__.py", "tools/change/_results.py", "tools/change/_pytest_proof.py"}
+SELF = {"tools/change/__init__.py"}
 CARDS = ROOT / "changes"
 TEMPLATE = CARDS / "TEMPLATE.toml"
 NOT_HERE = "does not apply: "
@@ -102,8 +101,24 @@ def _same_problem(answer: Any) -> str | None:
     source = next((p for p in (file.with_suffix(".py"), file / "__init__.py") if p.is_file()), None)
     if source is None or not name or not _inside(source, root):
         return f'{answer!r} is no function: write "causeway.module:function"'
-    if not re.search(rf"^\s*(async )?(def|class) {re.escape(name.split('.')[-1])}\b",
-                     source.read_text(encoding="utf-8"), re.MULTILINE):
+    properties: set[str] = set()
+
+    def definitions(body: list[ast.stmt], prefix: str = "") -> Iterator[str]:
+        for node in body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                if "." not in name and any(
+                    isinstance(d, ast.Name) and d.id == "property" for d in node.decorator_list
+                ):
+                    properties.add(prefix + node.name)
+                yield prefix + node.name
+                yield from definitions(node.body, prefix + node.name + ".")
+
+    paths = list(definitions(ast.parse(source.read_text(encoding="utf-8")).body))
+    if "." not in name and name not in paths:
+        matches = [path for path in paths if path.endswith("." + name)]
+        if len(matches) == 1 or len(set(matches) - properties) == 1:
+            return None
+    if not any(path == name for path in paths):
         return f"there is no {name} in {module}"
     return None
 
@@ -190,8 +205,13 @@ def _guard_problems(guard: dict[str, Any]) -> Iterator[str]:
     if guard["line"] == guard["without"]:
         yield "without: unchanged: change the quoted text"
     file = ROOT / guard["file"]
-    apps = guard["file"].startswith("apps/")
-    root = ROOT / ("tools/change" if guard["file"] in SELF else "apps" if apps else "src")
+    root = ROOT / "src"
+    if guard["file"] in SELF:
+        root = ROOT / "tools/change"
+    elif guard["file"] in ("tools/holes/v02.py", "tools/action_boundary.py"):
+        root = ROOT / "tools"
+    elif guard["file"].startswith(("apps/", "skills/")):
+        root = ROOT / guard["file"].split("/")[0]
     if Path(guard["file"]).is_absolute() or not _inside(file, root):
         yield f"{guard['file']}: outside the allowed files: use a relative path under src/ or apps/"
         return
@@ -208,26 +228,18 @@ def _guard_problems(guard: dict[str, Any]) -> Iterator[str]:
 
 def _run(src: Path, tests: list[str]) -> tuple[dict[str, bool], str]:
     with tempfile.TemporaryDirectory() as folder:
-        report = Path(folder, "results.json")
-        paths = os.pathsep.join(map(str, (src, ROOT / "tests", ROOT, Path(__file__).parent)))
-        done = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-rfE", "--tb=line", "-p", "no:cacheprovider",
-             f"--rootdir={ROOT}", "-p", "_pytest_proof", f"--proof-report={report}",
-             # Runs that share a folder clear each other's leftovers, and one of them fails.
-             f"--basetemp={Path(folder, 'tmp')}",
-             # Closing what a failed test left open must not break the next test.
-             "-W", "ignore::pytest.PytestUnraisableExceptionWarning",
-             "-W", "ignore::ResourceWarning",
-             "-o", "pythonpath=" + shlex.join([str(src), str(ROOT / "tests"), str(ROOT)]), *tests],
-            cwd=ROOT, env={**os.environ, "PYTHONPATH": paths, "PYTHONDONTWRITEBYTECODE": "1"},
-            capture_output=True, text=True, timeout=600, check=False,
-        )
-        if done.returncode not in (0, 1):
-            raise RuntimeError(f"{PROBLEM}: pytest stopped: {(done.stdout + done.stderr)[-1500:]}")
-        cases = check_report(report, tests)
-        if bool(done.returncode) != any(cases.values()):
-            raise RuntimeError(f"{PROBLEM}: pytest exit and case outcomes disagree")
-        return cases, done.stdout
+        scripts = {}
+        if (src / "skills").is_dir():
+            scripts["CAUSEWAY_PROOF_SKILLS"] = str(src / "skills")
+        paths = [str(src), str(ROOT / "tests"), str(ROOT)]
+        options = ("-rfE", "--tb=line", f"--basetemp={Path(folder, 'tmp')}",
+                   "-W", "ignore::pytest.PytestUnraisableExceptionWarning",
+                   "-W", "ignore::ResourceWarning", "-o", "pythonpath=" + shlex.join(paths))
+        cases, output = run_tests(ROOT, tests, options=options, environment={
+            **os.environ, **scripts, "PYTHONPATH": os.pathsep.join(paths),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        })
+        return cast(dict[str, bool], cases), output
 
 
 def prove(guard: dict[str, Any]) -> str | None:
@@ -247,8 +259,10 @@ def prove(guard: dict[str, Any]) -> str | None:
             shutil.copy(ROOT / "tools/__init__.py", src / "tools")
             shutil.copytree(CARDS, src / "changes", symlinks=True)
             file = src / guard["file"]
-        elif guard["file"].startswith("apps/"):
-            shutil.copytree(ROOT / "apps", src / "apps", ignore=ignore)
+        elif (guard["file"] == "tools/action_boundary.py"
+              or guard["file"].startswith(("apps/", "skills/", "tools/holes/"))):
+            top = guard["file"].split("/")[0]
+            shutil.copytree(ROOT / top, src / top, ignore=ignore)
             file = src / guard["file"]
         else:
             file = src / Path(guard["file"]).relative_to("src")
@@ -281,10 +295,10 @@ def prove(guard: dict[str, Any]) -> str | None:
             return str(exc)
     if cases.keys() != baseline.keys():
         return f"{PROBLEM}: the selected cases changed"
-    failed = {test for test in red + green
+    refuted = {test for test in red + green
               if any(bad and matches(test, node) for node, bad in cases.items())}
-    if asleep := [test for test in red if test not in failed]:
+    if asleep := [test for test in red if test not in refuted]:
         return f"still pass without the guard: {', '.join(asleep)}"
-    if broken := [test for test in green if test in failed]:
+    if broken := [test for test in green if test in refuted]:
         return f"without: it breaks more than the guard. These fail too: {', '.join(broken)}"
     return None

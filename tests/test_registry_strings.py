@@ -288,3 +288,102 @@ def test_digits_need_a_binding_or_lookup(pattern: str) -> None:
     with pytest.raises(ConfigurationError, match=r"bind.*resolves=") as error:
         write(arguments=(number,))
     assert r"PT-\d{1,12}" in str(error.value) and "[a-z]{1,32}" in str(error.value)
+
+
+@pytest.mark.parametrize("role", ["subject", "resource"])
+def test_bound_id(role: str) -> None:
+    prose = replace(ID, text=Text.FOR_A_PERSON, max_length=80, pattern=".{1,80}")
+    number = replace(ID, type=ArgumentType.INTEGER, minimum=1, maximum=2)
+    for arg in (prose, number):
+        with pytest.raises(ConfigurationError, match="bind a typed identifier"):
+            write(arguments=(arg,), bindings=ArgumentBindings(**{role: ID.name}),
+                  destinations=INSIDE)
+
+
+@pytest.mark.parametrize("kind", [ArgumentType.STRING, ArgumentType.STRING_LIST])
+def test_lookup_id(kind: ArgumentType) -> None:
+    prose = replace(ID, text=Text.FOR_A_PERSON, max_length=80, pattern=".{1,80}",
+                    resolves="address.confirmed", type=kind)
+    with pytest.raises(ConfigurationError, match="bind a typed identifier"):
+        write(arguments=(prose,), destinations=INSIDE)
+
+
+def test_empty_id() -> None:
+    arg = replace(ID, pattern=r"(?:O-\d{3})?")
+    with pytest.raises(ConfigurationError, match="empty id: require at least one character"):
+        write(arguments=(arg,), bindings=ArgumentBindings(resource=ID.name))
+
+
+def test_optional_lookup() -> None:
+    arg = replace(ID, required=False, pattern=r"作業-\d{3}", any_script=True,
+                  resolves="order.exists")
+    cap = write(arguments=(arg,))
+    assert cap.normalise({}) == {}
+    assert cap.normalise({"order_id": "作業-123"}) == {"order_id": "作業-123"}
+
+
+def _channel(destinations):
+    channel = ArgumentSpec("where", ArgumentType.ENUM, "Where", choices=("a", "b", "ab"))
+    return write(arguments=(channel,), bindings=ArgumentBindings(destination="where"),
+                 destinations=destinations)
+
+
+def test_single_destination() -> None:
+    with pytest.raises(ConfigurationError, match=r"destinations:.*use a collection"):
+        _channel("ab")
+
+
+def test_real_destinations() -> None:
+    from causeway.contracts.identity import DataClass
+
+    cap = _channel({"a": DataClass.PUBLIC})
+    assert cap.destinations == {"a"}
+    assert cap.normalise({"where": "a"}) == {"where": "a"}
+
+
+def test_duplicate_outputs() -> None:
+    for labels in (("personal", "secret"), ("secret", "personal"), ("secret", "secret")):
+        with pytest.raises(ConfigurationError, match="duplicate output: name each field once"):
+            write(outputs=tuple(OutputSpec("email", label) for label in labels))
+
+
+def test_shared_label() -> None:
+    assert write(outputs=(OutputSpec("email", "personal"), OutputSpec("name", "personal")))
+
+
+@pytest.mark.parametrize("menu", ["red", (), ("a", "a"), ("",), (True,)])
+def test_bad_menu(menu) -> None:
+    arg = replace(ID, type=ArgumentType.ENUM, pattern=None, choices=menu)
+    with pytest.raises(ConfigurationError, match=r"order_id.*choices"):
+        write(arguments=(arg,))
+
+
+@pytest.mark.parametrize("length", [0, 1, True, -1])
+def test_bad_length(length) -> None:
+    with pytest.raises(ConfigurationError, match=r"order_id.*max_length"):
+        write(arguments=(replace(ID, max_length=length),))
+
+
+def test_bad_note_pattern() -> None:
+    arg = replace(NOTE, text=Text.FOR_A_PERSON, max_length=20, pattern="[")
+    with pytest.raises(ConfigurationError, match=r"note.*invalid pattern"):
+        write(arguments=(arg,), destinations=INSIDE)
+
+
+@pytest.mark.parametrize("name", ["labels", "currencies", "conflicts_with", "writes_facts"])
+def test_scalar_settings(name) -> None:
+    with pytest.raises(ConfigurationError, match=f"{name}.*frozenset"):
+        write(**{name: "ab"}, bindings=ArgumentBindings(resource=ID.name))
+
+
+@pytest.mark.parametrize("pattern", [b"O-[0-9]", "[", 123])
+def test_bad_key_pattern(pattern) -> None:
+    with pytest.raises(ConfigurationError, match=r"order_id.*invalid pattern"):
+        write(arguments=(replace(ID, pattern=pattern),),
+              bindings=ArgumentBindings(resource="order_id"))
+
+
+def test_unusable_choices() -> None:
+    arg = replace(ID, type=ArgumentType.STRING_LIST, choices=("O-1", "missing"))
+    with pytest.raises(ConfigurationError, match=r"order_id.*unusable choices"):
+        write(arguments=(arg,))

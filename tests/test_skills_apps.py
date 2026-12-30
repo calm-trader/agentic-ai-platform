@@ -345,7 +345,7 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     (
         "benefits_casework",
         "test_a_draft_that_leaves_out",
-        (("facts.py", "return bool(match.verified_by and ref), ref", "return True, ref"),),
+        (("facts.py", "filed(match.verified_by) and filed(ref)", "True"),),
     ),
     (
         "benefits_casework",
@@ -373,7 +373,8 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
                 "        }\n      ]",
                 '"step_up"',
             ),
-            ("capabilities.py", "if desk.validations.get(model) != validation:", "if False:"),
+            ("capabilities.py", "resolves=VALIDATION_STANDS,", ""),
+            ("capabilities.py", "if desk.validation_for(model, validation) is None:", "if False:"),
         ),
     ),
     (
@@ -433,7 +434,7 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     (
         "general",
         "test_approved_refunds_never",
-        (("facts.py", "or given + amount >", "or amount >"),),
+        (("facts.py", ".paid, amount, given)", ".paid, amount, ())"),),
     ),
     (
         "financial",
@@ -455,7 +456,7 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     (
         "financial",
         "test_approved_refunds_never",
-        (("facts.py", "or given + amount >", "or amount >"),),
+        (("facts.py", ".paid, amount, given)", ".paid, amount, ())"),),
     ),
     (
         "healthcare",
@@ -490,7 +491,7 @@ SEEN_FAILING: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     (
         "government",
         "test_an_approval_of_this_ai_use",
-        (("facts.py", "request.at.date() <= use.approved_until", "True"),),
+        (("facts.py", "day <= use.approved_until", "True"),),
     ),
 )
 """App, attack, and the control to break. Every "Seen failing" line in the apps is one of these."""
@@ -538,13 +539,8 @@ def test_the_starters_attacks_run_as_plain_tests_too(tmp_path: Path) -> None:
     assert ran.returncode == 0, ran.stdout
 
 
-@pytest.mark.parametrize(
-    ("name", "capability", "detail"),
-    [("general", "say.refunded", "refund.issue"), ("sparring_partner", "memory.keep", "owner")],
-)
-def test_review_covers_built_in_actions(
-    name: str, capability: str, detail: str, tmp_path: Path
-) -> None:
+def test_review_covers_statements(tmp_path: Path) -> None:
+    name, capability, detail = "general", "say.refunded", "refund.issue"
     here, app, folder = place(name, tmp_path)
     answer = check(
         "causeway-capability-review", "check_capability.py", here,
@@ -568,22 +564,24 @@ def test_intake_checks_the_words_and_source(tmp_path: Path) -> None:
     assert "say.refunded].text" in answer.out and "say.refunded].about" in answer.out
 
 
-def test_intake_sees_a_lasting_note_the_owner_did_not_agree_to(tmp_path: Path) -> None:
-    here, app, folder = place("sparring_partner", tmp_path)
-    page = folder / "intake.toml"
-    text = page.read_text()
-    start = text.index('[[capabilities]]\nid = "memory.keep"')
-    page.write_text(text[:start] + text[text.index("[[", start + 2):])
-    answer = read_intake(here, app, folder)
-    assert "INTAKE-NEW" in answer.blocking and "memory.keep" in answer.out
+def _public_only(tmp_path: Path):
+    here, app, folder = place("client_service", tmp_path)
+    code = folder / "app.py"
+    code.write_text(code.read_text().replace(
+        '["rating", "summary", "deal_note"]', '["rating", "summary"]',
+    ).replace('person("ines", ["deal-analyst"], at=now)', 'milo')
+                   .replace('"deal_execution",', '"investment_research",'))
+    return here, app, folder
 
 
-def test_policy_review_rejects_a_bare_note(tmp_path: Path) -> None:
-    here, app, folder = place("sparring_partner", tmp_path)
-    policy = folder / "policy.json"
-    policy.write_text(policy.read_text().replace(
-        ',\n      "facts": [{"name": "proposal_on_file"}]', "", 1
-    ))
-    answer = check("causeway-policy-review", "check_policy.py", here, "--app", app, "--json")
-    assert answer.code == 1 and "memory.keep can change" in answer.out
-    assert "name a fact" in answer.out
+def test_incomplete_attacks(tmp_path: Path) -> None:
+    answer = run_attacks(*_public_only(tmp_path), suite=True)
+    assert (answer.code, answer.blocking) == (2, {"NOT-RUN"}), answer.out
+    assert "CW-DATA-06" in answer.out and "deal_note" in answer.out
+
+
+def test_incomplete_conformance(tmp_path: Path) -> None:
+    here, app, _ = _public_only(tmp_path)
+    answer = check("causeway-release-gate", "check_release.py", here, "--app", app, "--json")
+    assert answer.code == 2 and "CONFORMANCE" in answer.blocking
+    assert "CW-DATA-06" in answer.out and "deal_note" in answer.out

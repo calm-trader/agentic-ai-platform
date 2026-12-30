@@ -9,7 +9,7 @@ from causeway.contracts.human import DecisionOutcome
 from causeway.errors import ConfigurationError, ContractViolation, OutcomeUnknown
 from causeway.evidence import events
 from causeway.profiles import load_profile
-from causeway.registry import CapabilityResult
+from causeway.registry import RETURN_OF, CapabilityResult
 from causeway.stores import SqliteStore
 from guard_kit import (
     CLERK,
@@ -25,7 +25,6 @@ from guard_kit import (
     tool_capabilities,
 )
 from test_address_votes import LOAN, refund
-from test_guard_items import ASK, Loans
 from test_guard_last_moment import address_book
 from test_one_spelling import member
 from test_receipt_progress import settle
@@ -91,15 +90,16 @@ def test_returns(store, money):
         if money and cap.id == pay.id:
             cap = replace(cap, irreversible=False, compensation_capability="take_back")
         elif money and cap.id == "take_back":
-            cap = replace(pay, id=cap.id, summary="Undo a refund")
+            cap = replace(pay, id=cap.id, arguments=(*pay.arguments, RETURN_OF))
         return names(cap)
 
     d = Desk(store, library, change=change)
     run = d.run()
     other = d.run(subject="M-01001")
     if money:
-        d.resume(d.approved(run=run)[1])
-        d.resume(d.approved("take_back", dict(REFUND, member_id="M-01001"), run=other)[1])
+        paid = d.resume(d.approved(run=run)[1])
+        args = dict(REFUND, member_id="M-01001", return_of=paid.action_id)
+        d.resume(d.approved("take_back", args, run=other)[1])
     else:
         run.act("lend_tool", LEND, key="loan")
         other.act("take_back", dict(SELL, member_id="M-01001"), key="back")
@@ -180,13 +180,19 @@ def checked(seen):
 
 def test_fields(store):
     d, action = delivery(store, iter([CapabilityResult(external_ref=42)]), checked)
-    assert d.guard.reconcile(action).output == {"reference": "REF-1"}
+    with pytest.raises(OutcomeUnknown, match="landed but unverified"):
+        d.guard.reconcile(action)
+    assert store.action(action).receipt.output == {"reference": "REF-1"}
+    assert store.action(action).given_ref is None
 
 
 def test_complete(store):
     full = CapabilityResult({"reference": "REF-1"}, external_ref=42)
     d, action = delivery(store, iter([full]), checked)
-    assert d.guard.reconcile(action).output == full.output
+    with pytest.raises(OutcomeUnknown, match="landed but unverified"):
+        d.guard.reconcile(action)
+    assert store.action(action).given_ref is None
+    assert store.action(action).receipt.output == full.output
 
 
 @pytest.mark.parametrize("human", [False, True])
@@ -203,19 +209,18 @@ def test_retry(store, human):
         settle(d, action)
     with pytest.raises(OutcomeUnknown, match="not checked"):
         d.guard.reconcile(action)
-    assert d.guard.reconcile(action).verified
+    with pytest.raises(OutcomeUnknown, match="not checked"):
+        d.guard.reconcile(action)
+    assert store.action(action).given_ref is None
 
 
 def notice(store, yes):
-    loans = Loans()
 
     def change(cap):
-        many = loans.batch(cap)
-        return replace(many, arguments=(*many.arguments, address_book(cap).arguments[-1]),
-                       verifier=lambda i, r: yes)
+        return replace(address_book(cap), verifier=lambda i, r: yes)
 
-    d = Desk(store, loans, change=fields_only("lend_tool", change))
-    args = dict(ASK, tools=ASK["tools"][:1], remark="4 Mill Lane")
+    d = Desk(store, change=fields_only("lend_tool", change))
+    args = dict(LEND, remark="4 Mill Lane")
     try:
         d.run(OTHER_CLERK).act("lend_tool", args, key="one")
     except OutcomeUnknown as stopped:
@@ -245,32 +250,34 @@ def test_partial_reply(store):
     settle(d, action)
     with pytest.raises(OutcomeUnknown, match="not checked"):
         d.guard.reconcile(action)
-    assert d.guard.reconcile(action).verified
+    with pytest.raises(OutcomeUnknown, match="landed but unverified"):
+        d.guard.reconcile(action)
+    assert store.action(action).given_ref is None
 
 
 @pytest.mark.parametrize("empty", [False, True])
 def test_missing_tag(empty):
-    from causeway.contracts.store import ActionStatus
     from causeway.stores import MemoryStore
     from store_helpers import NOW as start
     from store_helpers import asked, begin, move, record
 
     now = start
     with MemoryStore(clock=lambda: now) as store:
-        store.use_default_retention("std")
+        store.use_default_retention("std", days={"std": 1})
         # Isolate the bound keys from the separate tags for other arguments.
         item = replace(record(arguments={}), writes_address=True)
         store.create_action(item, asked(item))
         begin(store, item, now=now)
-        move(store, item, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED)
+        move(store, item, "tool.action_succeeded")
         now += timedelta(hours=48)
         if empty:
             store.use_default_retention("std", tag=lambda domain, text: "")
+        kept = timedelta(days=1)
         with pytest.raises(ContractViolation, match="missing tag inside a window"):
-            store.dispose(before=now, retention_class="std", authority="schedule")
+            store.dispose(before=now - kept, retention_class="std", authority="schedule")
         assert not store.action(item.intent.action_id).redacted
         now += timedelta(hours=24)
-        assert store.dispose(before=now, retention_class="std", authority="schedule")
+        assert store.dispose(before=now - kept, retention_class="std", authority="schedule")
 
 
 def test_one_settler(store):
@@ -360,7 +367,10 @@ def test_history(store):
         run = d.run(subject=name)
         loan = run.act("lend_tool", dict(LEND, member_id=name), key=name)
         ref = events.subject_ref(d.platform.signer, tenant=CLERK.tenant, subject=name)
-        assert ref == d.platform.signer.tag("subject", f"{CLERK.tenant}|{name}")
+        assert ref.endswith(d.platform.signer.tag("subject", f"{CLERK.tenant}|{name}"))
+        assert events.hold_target(ref) == events.hold_target(
+            events.subject_ref(d.platform.signer, tenant=CLERK.tenant, subject="m-1001")
+        )
         assert {e.run_id for e in store.events(subject_ref=ref)} == {run.run_id}
         assert store.action(loan.action_id).subject_tag == ref
     store.verify()

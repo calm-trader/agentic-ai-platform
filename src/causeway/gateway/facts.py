@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import datetime
 
+from .. import strict
 from ..contracts.action import ActionIntent
 from ..contracts.facts import Fact, FactCondition, FactProvider, FactRequest
 from ..errors import ConfigurationError, FactUnavailable
@@ -20,6 +22,7 @@ class FactDirectory:
         self._general: set[str] = set()
         self._covers_amount: set[str] = set()
         for provider in providers:
+            strict.sync(getattr(provider, "fetch", None), "provider.fetch")
             names = provider.names
             for field, known in (
                 ("general", self._general), ("covers_amount", self._covers_amount)
@@ -89,15 +92,17 @@ class FactDirectory:
         fact, fault = None, ""
         try:
             fact = provider.fetch(request)
+            if fact is not None:
+                strict.record(fact, Fact, "provider")
+                found[name] = replace(
+                    fact, observed_at=strict.moment(fact.observed_at, "fact.observed_at"),
+                    expires_at=strict.optional(strict.moment)(fact.expires_at, "fact.expires_at"),
+                )
         except Exception as exc:
             fault = type(exc).__name__
         if fault:
             # Not chained: a system of record often quotes the record in its error.
-            raise FactUnavailable(f"fact {name!r} could not be read ({fault})")
-        if fact is not None:
-            if not isinstance(fact, Fact):
-                raise FactUnavailable(f"fact {name!r}: unchecked answer: return a Fact or None")
-            found[name] = fact
+            raise FactUnavailable(f"fact {name!r}: could not be read ({fault}): return a Fact")
 
 
 def answer(request: FactRequest, *, holds: bool, source: str, ref: str) -> Fact:

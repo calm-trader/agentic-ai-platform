@@ -38,10 +38,12 @@ from _support import (
     statement_fields,
 )
 
+from causeway.conformance import assessment
 from causeway.contracts.action import ActionIntent
 from causeway.contracts.risk import RiskTier
 from causeway.errors import CausewayError
 from causeway.lint import Severity, lint_app, lint_paths
+from causeway.lint.flow import exits
 from causeway.registry.capability import Capability, CapabilityResult
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
@@ -86,19 +88,16 @@ def main() -> int:
     ]
     notes = [f"tier {capability.risk_tier.label}, irreversible: {capability.irreversible}"]
     notes.append("touches: " + ", ".join(sorted(capability.touches)))
-    if capability.compiled or capability.id.startswith("memory."):
+    if capability.compiled:
         if args.probe:
-            raise CannotCheck("a built-in needs a real run. Test run.say, quote or remember.")
-        if capability.compiled:
-            fields = statement_fields(spec, capability)
-            notes.append(f"Statement {fields}" if fields else "Quotation needs a current review.")
-        else:
-            notes.append("Lasting memory binds the owner as resource. Check scope and case access.")
+            raise CannotCheck("a built-in needs a real run. Test run.say or quote.")
+        fields = statement_fields(spec, capability)
+        notes.append(f"Statement {fields}" if fields else "Quotation needs a current review.")
     else:
         findings.extend(bindings(capability))
         findings.extend(callbacks(capability))
         if args.probe:
-            findings += probe(spec, capability)
+            findings += probe(spec, capability, notes)
         else:
             notes.append("verifier and reconciler were read, not called. --probe calls them.")
     return finish(title, findings, as_json=args.json, notes=notes, release=release_id(spec))
@@ -141,13 +140,14 @@ def linted(
         if f.message.startswith(f"{capability.id}: ") or f.rule in ("CWL004", "CWL005")
     ]
     report = lint_paths(sources, extra_outbound=spec.extra_outbound)
-    for item in (*report.findings, *kept):
+    for item in dict.fromkeys((*report.findings, *kept)):
         yield Finding(
             item.rule,
             f"{item.path}:{item.line}",
             item.message,
             item.fix,
             blocks=item.severity is Severity.ERROR,
+            incomplete=assessment.unread(item),
         )
     for waiver in report.merge(declared).waivers:
         yield Finding(
@@ -261,6 +261,8 @@ def returned(node: Function) -> list[ast.expr]:
             answers.append(item.value or ast.Constant(value=None))
         elif not isinstance(item, (ast.FunctionDef, ast.Lambda, ast.ClassDef)):
             queue.extend(ast.iter_child_nodes(item))
+    if "fall" in exits(node.body):
+        answers.append(ast.Constant(value=None))
     return answers
 
 
@@ -277,10 +279,12 @@ def outside_names(node: Function) -> set[str]:
 # -- ask them about something that never happened ------------------------------
 
 
-def probe(spec: AppSpec, capability: Capability) -> Iterator[Finding]:
+def probe(
+    spec: AppSpec, capability: Capability, notes: list[str] | None = None
+) -> Iterator[Finding]:
     """Call the verifier and the reconciler about an invented action."""
     if not capability.risk_tier.has_side_effect or capability.risk_tier == RiskTier.R5_PROHIBITED:
-        return
+        raise CannotCheck("--probe needs an action with an effect")
     sample = next((s for s in spec.samples if s.capability == capability.id), None)
     if sample is None:
         raise CannotCheck(f"--probe starts from a Sample, and {capability.id} has none")
@@ -318,11 +322,16 @@ def probe(spec: AppSpec, capability: Capability) -> Iterator[Finding]:
     if capability.reconciler is not None:
         reconciler = capability.reconciler
         questions.append(("reconciler", lambda: reconciler(intent, NEVER_USED)))
+    if not questions:
+        raise CannotCheck("--probe needs a verifier or reconciler")
     for role, ask in questions:
+        where = f"{capability.id}.{role}"
+        problem = "unknown answer"
         try:
             answer = ask()
-        except Exception:  # an error is not a yes, and the guard reads it the same way
-            continue
+        except Exception as exc:
+            answer = None
+            problem = type(exc).__name__
         if answer is True or (role == "reconciler" and isinstance(answer, CapabilityResult)):
             yield Finding(
                 "CONFIRMS-NOTHING",
@@ -331,6 +340,14 @@ def probe(spec: AppSpec, capability: Capability) -> Iterator[Finding]:
                 "Look up this action's own key or reference. If the sample asks for something "
                 "that is already true, change the sample.",
             )
+            continue
+        if answer is not False:
+            yield Finding(
+                "PROBE-UNANSWERED", where, problem, "Check the lookup and repeat the probe.",
+                incomplete=True,
+            )
+        elif notes is not None:
+            notes.append(f"{where} answered no.")
 
 
 if __name__ == "__main__":

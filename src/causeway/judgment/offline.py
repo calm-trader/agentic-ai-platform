@@ -47,6 +47,7 @@ from ..contracts.judgment import (
     State,
     Usage,
 )
+from .questions import RISK_TIER_RUBRIC, groundedness_questions
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,9 +135,20 @@ class OfflineSystemOne:
     def ask(self, state: State, questions: dict[str, Question]) -> JudgmentResult:
         """Answer every question against ``state``."""
         state_text = render_state(state)
-        answers: dict[str, Answer] = {
-            key: self._answer(question, state_text) for key, question in questions.items()
-        }
+        claims = state.get("claims") if isinstance(state, dict) else None
+        answers: dict[str, Answer] = {}
+        for key, question in questions.items():
+            words = question.instructions
+            # A cue can name a claim. Follow only the library's references,
+            # using the field as this judge received it, including any mask.
+            if key.startswith("grounded__") and isinstance(claims, dict):
+                claim = key.removeprefix("grounded__")
+                if claim in claims and question == groundedness_questions(
+                    {claim: claims[claim]}
+                )[key]:
+                    words += f" {claims[claim]!r}"
+            matches = [cue for cue in self.cues if cue.applies(words, state_text)]
+            answers[key] = self._answer(question, matches)
         return JudgmentResult(
             model=self.model_id,
             answers=answers,
@@ -144,19 +156,14 @@ class OfflineSystemOne:
             usage=Usage(input_tokens=1 + len(state_text) // 4, output_tokens=len(questions) * 4),
         )
 
-    def _matching(self, instructions: str, state_text: str) -> list[Cue]:
-        return [cue for cue in self.cues if cue.applies(instructions, state_text)]
-
-    def _answer(self, question: Question, state_text: str) -> Answer:
+    def _answer(self, question: Question, matched: list[Cue]) -> Answer:
         match question:
             case Noul():
-                matched = self._matching(question.instructions, state_text)
                 log_odds = self.noul_bias + sum(cue.weight for cue in matched)
                 return NoulAnswer(noul=round(_logistic(log_odds), 6))
 
             case Choice():
                 options = list(question.criteria)
-                matched = self._matching(question.instructions, state_text)
                 logits = [
                     sum(cue.weight for cue in matched if cue.option == option)
                     for option in options
@@ -174,10 +181,12 @@ class OfflineSystemOne:
 
             case Score():
                 levels = list(range(len(question.criteria)))
-                matched = self._matching(question.instructions, state_text)
                 logits = [
                     sum(cue.weight for cue in matched if cue.level == level) for level in levels
                 ]
+                if not matched and tuple(question.criteria) == RISK_TIER_RUBRIC:
+                    # The ordinary sandbox write is R2. A uniform prior ties R2 with R3.
+                    logits[2] = 2.5
                 probabilities = _softmax(logits, self.choice_temperature)
                 return ScoreAnswer(
                     score=round(

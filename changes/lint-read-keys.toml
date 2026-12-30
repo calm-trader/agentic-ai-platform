@@ -1,0 +1,24 @@
+never = "The linter must not pass a read that the start refuses for the same rule."
+harm = "A developer sees a clean lint run and learns only at the start that the app cannot run."
+strength = 4
+why_not_stronger = "The start already refuses it. The linter only says so earlier."
+attacked = "The planted fault went unseen before the change. The clean app and a key for writes stay silent."
+ways_in = "does not apply: a check of declarations, no action"
+later = "does not apply: the linter reads one declaration and keeps nothing"
+silence = "does not apply: startup already refuses an unregistered purpose"
+settings = "does not apply: the purposes are the ones an app already declares"
+outside = "does not apply: the linter reads declarations from the app itself"
+
+[honest]
+"a key for writes only" = "tests/test_lint_declarations.py::test_a_key_for_writes_only_is_fine"
+"the clean app" = "tests/test_lint_declarations.py::test_the_clean_app_is_silent"
+
+[same]
+"which purposes lie above this one" = "causeway.policy.grounds:purpose_lines"
+
+[[guard]]
+file = "src/causeway/lint/declarations.py"
+line = "purpose_lines(spec.profile.purposes.extended(spec.purposes)),"
+without = "{},"
+red = ["tests/test_lint_declarations.py::test_each_fault_is_found_and_nothing_else"]
+green = ["tests/test_lint_declarations.py::test_a_key_for_writes_only_is_fine"]

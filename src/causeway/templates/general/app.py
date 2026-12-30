@@ -29,9 +29,10 @@ def staff(person: str, role: str) -> Principal:
 
 def build(shop: Shop | None = None) -> AppSpec:
     """Declare the app over ``shop``, or over invented records."""
-    shop = shop or Shop()
+    shop = Shop() if shop is None else shop
     agent = staff("agent-1", "care_agent")
     order = {"order_id": "ORD-1001", "customer_id": "CUS-1001"}
+    second = {"order_id": "ORD-1003", "customer_id": "CUS-1002"}
     return AppSpec(
         tenants=frozenset({"example-shop"}),
         name="starter-app",
@@ -64,5 +65,8 @@ def build(shop: Shop | None = None) -> AppSpec:
         samples=(
             Sample("order.read", order, agent, "customer_service"),
             Sample("refund.issue", order | {"amount": "25"}, agent, "customer_service"),
+            Sample("order.read", second, agent, "customer_service", "CUS-1002"),
+            Sample("refund.issue", second | {"amount": "25"}, agent,
+                   "customer_service", "CUS-1002"),
         ),
     )

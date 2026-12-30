@@ -13,17 +13,20 @@
 <text x="174" y="120.9" font-size="15" fill="#1f2328" data-in="28,68,292,92" text-anchor="middle">Start · read_case</text>
 <text x="174" y="138.44" font-size="13" fill="#4b535d" data-in="28,68,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">case.read</text>
 <g data-shape="400,68,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="400" y="68" width="292" height="92" rx="4"/><rect x="400" y="68" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="546" y="101.08" font-size="16" fill="#1f2328" data-in="400,68,292,92" font-weight="650" text-anchor="middle">Request evidence</text>
-<text x="546" y="120.9" font-size="15" fill="#1f2328" data-in="400,68,292,92" text-anchor="middle">End · ask_for_evidence</text>
-<text x="546" y="138.44" font-size="13" fill="#4b535d" data-in="400,68,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">evidence.request</text>
+<text x="546" y="92.63" font-size="16" fill="#1f2328" data-in="400,68,292,92" font-weight="650" text-anchor="middle">Request evidence</text>
+<text x="546" y="112.45" font-size="15" fill="#1f2328" data-in="400,68,292,92" text-anchor="middle">End · ask_for_evidence</text>
+<text x="546" y="129.99" font-size="13" fill="#4b535d" data-in="400,68,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">case.read</text>
+<text x="546" y="146.89" font-size="13" fill="#4b535d" data-in="400,68,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">evidence.request</text>
 <g data-shape="28,222,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="222" width="292" height="92" rx="4"/><rect x="28" y="222" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="174" y="255.08" font-size="16" fill="#1f2328" data-in="28,222,292,92" font-weight="650" text-anchor="middle">File the draft</text>
-<text x="174" y="274.9" font-size="15" fill="#1f2328" data-in="28,222,292,92" text-anchor="middle">Step · draft</text>
-<text x="174" y="292.44" font-size="13" fill="#4b535d" data-in="28,222,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">determination.draft</text>
+<text x="174" y="246.63" font-size="16" fill="#1f2328" data-in="28,222,292,92" font-weight="650" text-anchor="middle">File the draft</text>
+<text x="174" y="266.45" font-size="15" fill="#1f2328" data-in="28,222,292,92" text-anchor="middle">Step · draft</text>
+<text x="174" y="283.99" font-size="13" fill="#4b535d" data-in="28,222,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">case.read</text>
+<text x="174" y="300.89" font-size="13" fill="#4b535d" data-in="28,222,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">determination.draft</text>
 <g data-shape="28,376,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="376" width="292" height="92" rx="4"/><rect x="28" y="376" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
-<text x="174" y="409.08" font-size="16" fill="#1f2328" data-in="28,376,292,92" font-weight="650" text-anchor="middle">Seek a decision and issue</text>
-<text x="174" y="428.9" font-size="15" fill="#1f2328" data-in="28,376,292,92" text-anchor="middle">End · issue</text>
-<text x="174" y="446.44" font-size="13" fill="#4b535d" data-in="28,376,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">determination.issue_adverse</text>
+<text x="174" y="400.63" font-size="16" fill="#1f2328" data-in="28,376,292,92" font-weight="650" text-anchor="middle">Seek a decision and issue</text>
+<text x="174" y="420.45" font-size="15" fill="#1f2328" data-in="28,376,292,92" text-anchor="middle">End · issue</text>
+<text x="174" y="437.99" font-size="13" fill="#4b535d" data-in="28,376,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">case.read</text>
+<text x="174" y="454.89" font-size="13" fill="#4b535d" data-in="28,376,292,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">determination.issue_adverse</text>
 <g data-shape="400,222,292,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="400" y="222" width="292" height="92" rx="4"/><rect x="400" y="222" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="546" y="263.53" font-size="16" fill="#1f2328" data-in="400,222,292,92" font-weight="650" text-anchor="middle">Return to the caseworker</text>
 <text x="546" y="283.35" font-size="15" fill="#1f2328" data-in="400,222,292,92" text-anchor="middle">End · hand_over</text>

@@ -1,0 +1,108 @@
+never = "No worker may mistake creation for damage or start over a backup claim or a surviving log."
+harm = "A worker may fail at startup or lose the only copy of an earlier payment."
+strength = 2
+why_not_stronger = "Only SQLite can say when the other writer has committed or died."
+attacked = "The independent OPEN reader found foreign journal recovery and reader races. Rechecks found nothing serious."
+ways_in = "does not apply: all work starts after the store opens, including commands and helpers"
+settings = "does not apply: the existing SQLite lock timeout is unchanged"
+
+[honest]
+"two ordinary writers" = "tests/test_store_forms.py::test_current"
+"reopen a payment" = "tests/test_store_processes.py::test_state_survives_reopening_and_the_chain_goes_on"
+
+[later]
+repeated = "tests/test_store_open.py::test_peer"
+restarted = "tests/test_store_open.py::test_restart"
+stopped_half_way = "tests/test_store_restore.py::test_interrupted_copy"
+waits_for_a_person = "tests/test_backup.py::test_a_restored_copy_waits_for_a_person"
+two_releases = "tests/test_store_forms.py::test_old_log"
+disposed = "does not apply: the schema has no records to dispose of"
+
+[silence]
+missing = "tests/test_store_restore.py::test_orphan"
+unknown = "tests/test_store_restore.py::test_foreign"
+part = "tests/test_store_open.py::test_claim"
+
+[same]
+"which file" = "causeway.stores.sqlite:_identity"
+"which side files" = "causeway.stores.sqlite:_side_file"
+
+[outside]
+real_form = "tests/test_store_open.py::test_restart"
+odd_text = "tests/test_store_open.py::test_peer"
+fewer_rights = "tests/test_backup.py::test_no_writable_directory"
+large = "does not apply: creation precedes the first row"
+unsigned = "tests/test_store_restore.py::test_empty_main"
+who_pays = "tests/test_store_open.py::test_first_creator_is_last"
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = 'if not in_use and _starting(path):'
+without = "if not in_use and not path.stat().st_size:"
+red = ["tests/test_store_open.py::test_peer"]
+green = ["tests/test_store_forms.py::test_current"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if self._create and self._starting and not current.st_size:"
+without = "if self._create and not before.st_size:"
+red = ["tests/test_store_open.py::test_first_creator_is_last"]
+green = ["tests/test_store_forms.py::test_current"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if not os.path.lexists(self._path):"
+without = "if True:"
+red = ["tests/test_store_open.py::test_late_peer"]
+green = ["tests/test_store_forms.py::test_current"]
+
+# Independent review. A rollback journal may belong to somebody else's database.
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if info.st_mode & 0o077:"
+without = "if False:"
+red = ["tests/test_store_open.py::test_public_empty_file"]
+green = ["tests/test_store_open.py::test_restart[empty]"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "header[16:20] == bytes(4)"
+without = "True"
+red = ["tests/test_store_open.py::test_foreign_journal"]
+green = ["tests/test_store_open.py::test_restart[spill]"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = 'db.execute("BEGIN EXCLUSIVE" if self._starting else "BEGIN IMMEDIATE")'
+without = 'db.execute("BEGIN IMMEDIATE")'
+red = ["tests/test_store_open.py::test_recovery_locks_out_readers"]
+green = ["tests/test_store_forms.py::test_current"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "and any(header[20:28])"
+without = "and True"
+red = ["tests/test_store_open.py::test_old_journal"]
+green = ["tests/test_store_open.py::test_restart[schema]"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "        _check_claim(path)\n        raise ConfigurationError(f\"there is no store at {path}\")"
+without = "        raise ConfigurationError(f\"there is no store at {path}\")"
+red = ["tests/test_store_open.py::test_claim"]
+green = ["tests/test_store_forms.py::test_current"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if check_log(path, header) is not False or log.exists():"
+without = "if check_log(path, header) or log.exists():"
+red = ["tests/test_store_open.py::test_peer[reader-locked]"]
+green = ["tests/test_backup.py::test_no_writable_directory"]
+
+# Recheck after rollback with a missing or newly empty journal.
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "return not info.st_size or not path.stat().st_size"
+without = "return not info.st_size"
+red = ["tests/test_store_open.py::test_rollback_before_journal_check"]
+green = ["tests/test_store_forms.py::test_current"]

@@ -1,0 +1,128 @@
+
+"never" = "An ended session or unavailable store must never deny a past effect. Only the same waiting request can resume. Every frame must fit."
+"harm" = "People may repeat a payment or lose a valid vote or reply."
+"strength" = 3
+"why_not_stronger" = "Only the running service sees these records and requests."
+"attacked" = "An independent EDGE reviewer checked the changes and reviewed the repairs again. No serious finding remained in the repaired paths."
+
+[honest]
+"explicit refusal" = "tests/test_adapters_tools.py::test_a_handler_that_did_nothing_says_so_without_its_message"
+"ordinary list" = "tests/test_adapters_mcp.py::test_current_list"
+"approved read" = "tests/test_adapters_mcp.py::test_late_read"
+
+[ways_in]
+"act" = "tests/test_adapters_mcp.py::test_public_refusals"
+"workflow" = "does not apply: no workflow reads the pipe"
+"adapters" = ["tests/test_adapters_mcp.py::test_late_payment","tests/test_adapters_tools.py::test_lost_store"]
+"other_run" = "tests/test_adapters_mcp.py::test_another_session_shares_nothing_with_this_one"
+"undo" = "does not apply: no special undo route"
+"person" = "tests/test_adapters_mcp.py::test_late_token"
+
+[later]
+"repeated" = "tests/test_adapters_mcp.py::test_late_payment"
+"restarted" = "tests/test_adapters_mcp.py::test_a_restarted_server_knows_what_it_already_did"
+"stopped_half_way" = "tests/test_adapters_mcp.py::test_interrupted_delivery"
+"waits_for_a_person" = ["tests/test_adapters_mcp.py::test_late_read","tests/test_adapters_mcp.py::test_late_token"]
+"two_releases" = "tests/test_people.py::test_stale_votes"
+"disposed" = "does not apply: no stream history is saved"
+
+[silence]
+"missing" = "tests/test_adapters_mcp.py::test_null_key"
+"unknown" = "tests/test_adapters_tools.py::test_lost_store"
+"part" = "tests/test_adapters_mcp.py::test_long_advice"
+
+[same]
+"which approved request" = "causeway.adapters.session:SessionRun.finish"
+"which call key" = "causeway.adapters.mcp:McpServer._key"
+
+[settings]
+"left_out" = "tests/test_adapters_mcp.py::test_a_durable_store_needs_a_session_with_an_id"
+"cannot_work" = "tests/test_adapters_mcp.py::test_catalogue_limit"
+
+[outside]
+"real_form" = "tests/test_adapters_mcp.py::test_split_and_joined"
+"odd_text" = "tests/test_adapters_mcp.py::test_bounded_id"
+"fewer_rights" = "tests/test_adapters_mcp.py::test_public_refusals"
+"large" = ["tests/test_adapters_mcp.py::test_catalogue_limit","tests/test_adapters_mcp.py::test_frame_limit"]
+"unsigned" = "tests/test_adapters_mcp.py::test_the_principal_cannot_be_named_in_a_call"
+"who_pays" = "tests/test_adapters_mcp.py::test_bad_exponent"
+
+[[guard]]
+"file" = "src/causeway/life/action.py"
+"line" = "Check the original record before any retry."
+"without" = "Make a fresh request"
+"red" = ["tests/test_adapters_mcp.py::test_late_payment"]
+"green" = ["tests/test_adapters_mcp.py::test_late_read"]
+
+[[guard]]
+"file" = "src/causeway/life/action.py"
+"line" = "if code in (PublicCode.OUTCOME_UNKNOWN, PublicCode.UNAVAILABLE):"
+"without" = "if False:"
+"red" = ["tests/test_adapters_tools.py::test_lost_store"]
+"green" = ["tests/test_adapters_tools.py::test_a_handler_that_did_nothing_says_so_without_its_message"]
+
+[[guard]]
+"file" = "src/causeway/gateway/transaction_guard.py"
+"line" = "if self._written_match(prior, purpose, written):"
+"without" = "if prior.request_tag == self._written_tag(name, purpose, written):"
+"red" = ["tests/test_adapters_mcp.py::test_late_token"]
+"green" = ["tests/test_adapters_mcp.py::test_late_read"]
+
+[[guard]]
+"file" = "src/causeway/gateway/transaction_guard.py"
+"line" = "all_actions=bool(cap.compiled)"
+"without" = "all_actions=True"
+"red" = ["tests/test_adapters_mcp.py::test_late_read"]
+"green" = ["tests/test_adapters_mcp.py::test_late_payment"]
+
+[[guard]]
+"file" = "src/causeway/adapters/mcp.py"
+"line" = "return size > MAX_MESSAGE"
+"without" = "return size > MAX_MESSAGE + 1"
+"red" = ["tests/test_adapters_mcp.py::test_frame_limit"]
+"green" = ["tests/test_adapters_mcp.py::test_current_list"]
+
+[[guard]]
+"file" = "src/causeway/adapters/mcp.py"
+"line" = "if len(frame(reply)) <= MAX_MESSAGE:\n        return reply"
+"without" = "if True:\n        return reply"
+"red" = ["tests/test_adapters_mcp.py::test_bounded_id"]
+"green" = ["tests/test_adapters_mcp.py::test_current_list"]
+
+[[guard]]
+"file" = "src/causeway/adapters/mcp.py"
+"line" = "if len(frame(catalogue)) > MAX_MESSAGE:"
+"without" = "if False:"
+"red" = ["tests/test_adapters_mcp.py::test_catalogue_limit"]
+"green" = ["tests/test_adapters_mcp.py::test_current_list"]
+
+# The final frame also has to hold the caller's id and both copies of the answer.
+[[guard]]
+file = "src/causeway/adapters/mcp.py"
+line = 'if "structuredContent" in body:'
+without = 'if False:'
+red = ["tests/test_adapters_mcp.py::test_compact_call"]
+green = ["tests/test_adapters_mcp.py::test_current_list"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = 'if code in (PublicCode.OUTCOME_UNKNOWN, PublicCode.UNAVAILABLE):'
+without = 'if False:'
+red = ["tests/test_adapters_tools.py::test_outage_during_repeat"]
+green = ["tests/test_adapters_tools.py::test_a_handler_that_did_nothing_says_so_without_its_message"]
+
+# Reviewed deliveries have a guard key, never a client key.
+[[guard]]
+file = "src/causeway/adapters/mcp.py"
+line = 'if needs_client_key(capability) else None'
+without = 'if capability.risk_tier.has_side_effect else None'
+red = ["tests/test_adapters_mcp.py::test_late_statement"]
+green = ["tests/test_adapters_mcp.py::test_late_payment"]
+
+# A disclosed policy reason alone cannot establish that an action never started.
+[[guard]]
+file = "src/causeway/life/action.py"
+line = 'if changed or stopped:'
+without = 'if True:'
+red = ["tests/test_adapters_tools.py::test_stale_reason"]
+green = ["tests/test_people.py::test_stale_votes"]

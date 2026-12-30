@@ -12,6 +12,10 @@ request. A **receipt** records a result. In the [shop example](../src/causeway/t
 a refund in time waits for approval and can then succeed. An order
 outside the return window is refused before anyone votes.
 
+A **reason** explains a decision. The vote field `rationale` holds the
+voter’s own words about why they agreed or refused. Keep private details
+out of it unless the reviewer needs them.
+
 ### People and scope
 
 [Follow a delegation](how-it-works/delegation.md) from sign-in to a handler.
@@ -42,11 +46,11 @@ from the intent a reviewer sees.
 | **Capability** | A registered operation with typed inputs, declared effects and rules for results |
 | **Binding** | Which argument supplies a value such as the amount, resource or destination |
 | **Touches** | The kinds of change declared by a capability. A read uses `NOTHING` alone |
-| **Effect** | A change such as a payment, message or lasting note |
+| **Effect** | A change such as a payment, message or case update |
 | **Risk tier** | A classification of potential harm. Declared changes set a [minimum tier](../src/causeway/contracts/risk.py) |
 | **Intent** | The guard’s typed account of the proposed operation and its context |
 | **Guard** | Code that checks a proposal, controls the start and records what follows |
-| **Action** | A stored request with a state. A list can be one action with several calls |
+| **Action** | A stored request about one record, with a state |
 | **Digest** | A fingerprint of specified inputs. The [action digest](../src/causeway/contracts/action.py) includes the build and run. A separate tag compares repeat requests |
 | **Idempotency key** | A name for recognising a repeat within a [defined scope](how-it-works/states.md#the-key) |
 | **Grant** | Short-lived rights issued by a broker for an invocation |
@@ -101,12 +105,11 @@ Check the [action state](how-it-works/states.md) before choosing a
 
 | Word | Meaning |
 |---|---|
-| **Receipt** | Recorded result with verification status and any list counts |
+| **Receipt** | Recorded result and verification status |
 | **Verifier** | A capability check on whether a result confirms the intended effect |
 | **Unknown** | An action may have happened. Its key stays held |
 | **Unverified** | Delivery may be known even though the check failed or has yet to answer |
 | **Stale** | A waiting request that can no longer start |
-| **Part done** | Delivery stopped before the end of a [list](how-it-works/lists.md) |
 | **Reconciler** | A lookup of the original request in the outside system without repeating the effect |
 | **Settlement** | A [person records a finding](../src/causeway/human/decisions.py) about delivery. The system cannot establish how they checked |
 | **Compensation** | A separately checked action intended to undo an earlier change |

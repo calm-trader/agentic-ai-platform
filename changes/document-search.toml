@@ -2,7 +2,7 @@ never = "A search must never return a document without accounting for the read o
 harm = "The operator could not trace the pages that informed the work."
 strength = 3
 why_not_stronger = "Only the live search knows which documents matched and were returned."
-attacked = "not yet"
+attacked = "The independent MODEL reviewer checked the repairs and found no serious issue on the last look."
 
 [honest]
 "a normal search records each citation" = "tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"
@@ -51,3 +51,55 @@ line = "for citation in result.citations"
 without = "for citation in ()"
 red = ["tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_read"]
 green = ["tests/test_security_team.py::test_a_page_with_a_hidden_instruction_is_refused"]
+
+# Punctuation must not hide a word. No words is different from no result.
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = 'terms = set(re.findall(r"[^\W_]+", _search_text(text)))'
+without = "terms = set(text.lower().split())"
+red = ["tests/test_retrieval_gateway.py::test_search_words"]
+green = ["tests/test_retrieval_gateway.py::test_plain_material_is_found"]
+
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = "if not terms:"
+without = "if False:"
+red = ["tests/test_retrieval_gateway.py::test_no_search_words"]
+green = ["tests/test_retrieval_gateway.py::test_search_words"]
+
+# Check page restrictions before they can affect other readers.
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = 'strict.members(values, f"chunk.{field_name}", strict.text, kind=frozenset, empty=True)'
+without = 'pass'
+red = ["tests/test_retrieval_gateway.py::test_page_sets"]
+green = ["tests/test_retrieval_gateway.py::test_each_condition_alone_hides_a_chunk"]
+
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = 'strict.boolean(report_withheld, "report_withheld")'
+without = "report_withheld"
+red = ["tests/test_retrieval_gateway.py::test_report_switch"]
+green = ["tests/test_retrieval_gateway.py::test_the_count_can_be_turned_off"]
+
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = 'if "@" in part or "#" in part:'
+without = "if False:"
+red = ["tests/test_retrieval_gateway.py::test_citation_parts"]
+green = ["tests/test_retrieval_gateway.py::test_editions"]
+
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = 'limit = strict.integer(1)(limit, "limit")'
+without = 'pass'
+red = ["tests/test_retrieval_gateway.py::test_page_limit[True]"]
+green = ["tests/test_retrieval_gateway.py::test_editions"]
+
+# One store admission charges the search and marks a personal read.
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "c.subject is not None or c.resource is not None for c in result.chunks"
+without = "False for c in result.chunks"
+red = ["tests/test_retrieval_gateway.py::test_preparation_is_not_a_read"]
+green = ["tests/test_core_start.py::test_live_reader"]

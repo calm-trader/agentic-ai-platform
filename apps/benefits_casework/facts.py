@@ -8,15 +8,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Final
 
+from causeway.canonical import utc
 from causeway.contracts.facts import Fact, FactProvider, FactRequest
 from causeway.gateway.facts import answer
+from causeway.strict import amount
 
 from .records import (
     ADVANCE_NOTICE_DAYS,
     ADVERSE_OUTCOMES,
+    EVIDENCE_DAYS,
+    INCOME_PER_MEMBER,
     MATCH_RESPONSE_DAYS,
     PROGRAM_CRITERIA,
     Case,
@@ -47,6 +51,8 @@ class OfficeFacts:
 
     def fetch(self, request: FactRequest) -> Fact | None:
         """Look the answer up now."""
+        if request.name not in self.answers:
+            return None
         found = self.answers[request.name](request)
         if found is None:
             return None
@@ -86,6 +92,7 @@ class CaseFacts:
             and notice.sent_at is None
             and not notice.withdrawn
             and notice.outcome in ADVERSE_OUTCOMES
+            and case.can_change(notice.outcome)
         )
         return holds, notice.id
 
@@ -104,10 +111,30 @@ class CaseFacts:
             bool(notice.reasons.strip())
             and bool(notice.reason_codes)
             and set(notice.reason_codes) <= set(PROGRAM_CRITERIA)
-            and bool(notice.evidence_ids)
-            and set(notice.evidence_ids) <= set(case.evidence)
+            and all(filed(case.evidence.get(ref)) for ref in notice.evidence_ids)
+            and self._supported(notice, case, request.at)
         )
         return holds, notice.id
+
+    def _supported(self, notice: Notice, case: Case, at: datetime) -> bool:
+        if "income_over_limit" in notice.reason_codes and not (
+            case.income_evidence in notice.evidence_ids
+            and type(case.household_size) is int and case.household_size > 0
+            and notice.income is not None
+            and notice.income == amount(case.stated_income, "income")
+            and notice.income > INCOME_PER_MEMBER * case.household_size
+        ):
+            return False
+        if "evidence_not_provided" not in notice.reason_codes:
+            return True
+        # A second letter gives the claimant a new response period.
+        letter = self._system.latest_letter(case)
+        return (
+            letter is not None
+            and letter == notice.letter
+            and bool(set(letter.items).intersection(case.missing_evidence))
+            and at >= letter.sent_at + timedelta(days=EVIDENCE_DAYS)
+        )
 
     def notice_states_appeal_rights(self, request: FactRequest) -> Answer:
         """How to appeal, by when, with whom, and how to keep the benefit meanwhile."""
@@ -123,7 +150,7 @@ class CaseFacts:
         if found is None:
             return None
         notice, _ = found
-        earliest = request.at.date() + timedelta(days=ADVANCE_NOTICE_DAYS)
+        earliest = utc(request.at).date() + timedelta(days=ADVANCE_NOTICE_DAYS)
         return notice.outcome == "deny" or notice.effective_on >= earliest, notice.id
 
     def no_match_used(self, request: FactRequest) -> Answer:
@@ -144,7 +171,7 @@ class CaseFacts:
         if match is None:
             return None
         ref = match.verification_ref
-        return bool(match.verified_by and ref), ref or match.id
+        return filed(match.verified_by) and filed(ref), ref if ref and filed(ref) else match.id
 
     def match_contest_period_closed(self, request: FactRequest) -> Answer:
         """The person was told of the finding and the time to contest it is over."""
@@ -155,7 +182,9 @@ class CaseFacts:
         if match is None:
             return None
         told = match.contest_notice_at
-        closed = told is not None and request.at >= told + timedelta(days=MATCH_RESPONSE_DAYS)
+        closed = (
+            told is not None and utc(request.at) >= utc(told) + timedelta(days=MATCH_RESPONSE_DAYS)
+        )
         return closed, match.id
 
 
@@ -182,7 +211,9 @@ class PrivacyFacts:
         if not self._system.find_case(request.resource, request.subject):
             return None
         name, address = self._system.recipients.get(request.counterparty or "", ("", ""))
-        return (True, f"directory: {request.counterparty}") if name and address else None
+        return (
+            (True, f"directory: {request.counterparty}") if filed(name) and filed(address) else None
+        )
 
     def privacy_act_statement_current(self, request: FactRequest) -> Answer:
         """An approved statement is in use for letters that ask for information."""
@@ -202,7 +233,9 @@ class GovernanceFacts:
 
     def ai_use_authorized(self, request: FactRequest) -> Answer:
         """The impact assessment and the other minimum practices are on file and in date."""
-        return request.at < self._system.ai_file_until, self._system.ai_file_ref
+        if not filed(self._system.ai_file_ref):
+            return None
+        return self._system.authorized(request.at), self._system.ai_file_ref
 
 
 OFFICES: Final = {

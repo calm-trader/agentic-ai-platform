@@ -44,7 +44,7 @@
 <text x="36" y="451" font-size="15" fill="#1f2328" data-in="28,428,208,36">Knowledge and advice</text>
 <text x="244" y="451" font-size="15" fill="#1f2328" data-in="236,428,456,36">knowledge judgment verify</text>
 <text x="36" y="487" font-size="15" fill="#1f2328" data-in="28,464,208,36">History</text>
-<text x="244" y="487" font-size="15" fill="#1f2328" data-in="236,464,456,36">stores evidence</text>
+<text x="244" y="487" font-size="15" fill="#1f2328" data-in="236,464,456,36">life stores evidence</text>
 <text x="36" y="523" font-size="15" fill="#1f2328" data-in="28,500,208,36">Inspection and release</text>
 <text x="244" y="523" font-size="15" fill="#1f2328" data-in="236,500,456,36">cli lint conformance failures</text>
 <text x="28" y="574" font-size="16" fill="#1f2328" font-weight="650">These are Python packages. Your deployment chooses where they run.</text>

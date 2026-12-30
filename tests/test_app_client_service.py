@@ -33,7 +33,7 @@ from causeway.errors import (
     ValidationFailed,
 )
 from causeway.lint import lint_app, lint_paths
-from causeway.registry.models import ModelCard, Validation
+from causeway.registry.models import ModelCard, ModelKind, Validation
 from causeway.runtime.workflow import RunStatus, WorkflowRunner
 from causeway.sdk import NOBODY
 from causeway.sdk.platform import Platform, offline_catalog
@@ -512,6 +512,7 @@ def test_an_agent_that_read_the_deal_note_cannot_write_to_a_customer(another_run
     catalog.register(
         ModelCard(
             id="deal-reader",
+            kind=ModelKind.SYSTEM_TWO,
             version="1",
             provider="in-house",
             serves=frozenset({"deal-reader"}),
@@ -708,7 +709,8 @@ def test_wire_after_change(change: str) -> None:
         if change == "hold":
             desk.bank.payment_holds.add(CUSTOMER)
         else:
-            desk.bank.record_callback("pye-mill", "")
+            payees = desk.bank.payees
+            payees["pye-mill"] = replace(payees["pye-mill"], callback_ref=None)
 
     after_the_start(desk, changed)
     with pytest.raises(NotExecuted):
@@ -729,3 +731,195 @@ def test_dispute_reason() -> None:
     desk = Desk()
     dispute = open_dispute(desk, "txn-1001")
     assert desk.bank.disputes[dispute["dispute_id"]].reason == notice()["reason"]
+
+
+def test_first_payee() -> None:
+    desk = Desk()
+    ready_payee(desk)
+    assert desk.bank.payees["pye-mill"].version == 1
+
+
+def test_payee_retry() -> None:
+    from apps.client_service.facts import sample_bank
+
+    bank = sample_bank()
+    who = CUSTOMER, "pye-mill"
+    details = bank.payee_requests[who]
+    first = bank.set_payee(*who, details, "one")
+    changed = replace(details, account_number="99990000555")
+    bank.payee_requests[who] = changed
+    assert bank.set_payee(*who, changed, "two")[1] == 2
+    assert bank.set_payee(*who, details, "one") == first
+    with pytest.raises(NotExecuted, match="payee: key already used: repeat the same request"):
+        bank.set_payee(*who, changed, "one")
+    assert bank.payees[who[1]].details == changed
+    assert bank.payees[who[1]].version == 2
+
+
+def test_payee_recovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    from apps.client_service.facts import Bank
+
+    from causeway.errors import OutcomeUnknown
+
+    desk = Desk()
+    post = Bank.set_payee
+
+    def lost(bank: Bank, *args: Any) -> None:
+        post(bank, *args)
+        raise TimeoutError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Bank, "set_payee", lost)
+        with pytest.raises(OutcomeUnknown) as caught:
+            ready_payee(desk)
+    who = CUSTOMER, "pye-mill"
+    bank = desk.bank
+    changed = replace(bank.payee_requests[who], account_number="99990000555")
+    bank.payee_requests[who] = changed
+    bank.set_payee(*who, changed, "two")
+    receipt = desk.platform.guard.reconcile(caught.value.action_id)
+    assert receipt.verified and receipt.output == {"payee_version": 1}
+    assert bank.payees["pye-mill"].version == 2
+
+
+def test_deal_sample() -> None:
+    from causeway.conformance import run_conformance
+
+    spec = build()
+    report = run_conformance(spec)
+    assert report.status_of("CW-DATA-06") == "pass"
+    assert report.ok, report.as_text()
+    sample, = [s for s in spec.samples if s.capability == RESEARCH]
+    desk = Desk()
+    run = desk.run(sample.principal, sample.purpose)
+    seen = run.act(RESEARCH, dict(sample.arguments))
+    assert "deal_note" in seen.output and "Lantern" not in str(seen.output)
+
+
+def test_foreign_bank_fact() -> None:
+    from causeway.contracts.facts import FactRequest
+
+    desk = Desk()
+    provider, = build(desk.bank).fact_providers
+    name = "foreign.question"
+    try:
+        request = FactRequest(name, "bank", "agent", PAYEE, "test", desk.clock())
+        assert provider.fetch(request) is None
+    except KeyError:
+        pytest.fail("a foreign name has no answer")
+
+
+def test_empty_bank() -> None:
+    from apps.client_service.facts import Bank
+
+    class Branch(Bank):
+        def __len__(self) -> int:
+            return len(self.transactions)
+
+    branch = Branch()
+    provider, = build(branch).fact_providers
+    assert provider._bank is branch and Desk(existing=branch).bank is branch
+
+
+def test_payee_story(capsys: pytest.CaptureFixture[str]) -> None:
+    from apps.client_service.scenarios import payee_changed_after_approval
+
+    desk = payee_changed_after_approval()
+    payee = desk.bank.payees["pye-mill"]
+    story = capsys.readouterr().out
+    assert f"version {payee.version}" in story and not payee.callback_ref
+    assert "call-back cleared" in story and "bank details" not in story
+
+
+@pytest.mark.parametrize("key", [None, "", " "])
+def test_no_payee_key(key: str | None) -> None:
+    bank = Desk().bank
+    who = CUSTOMER, "pye-mill"
+    with pytest.raises(NotExecuted, match="payee: missing key: supply a request key"):
+        bank.set_payee(*who, bank.payee_requests[who], key)
+    assert not bank.payees
+
+
+@pytest.mark.parametrize("payment", ["wire", "credit"])
+def test_payment_keys(payment: str) -> None:
+    desk = Desk()
+    bank = desk.bank
+    if payment == "wire":
+        ready_payee(desk)
+        post = bank.wire
+        args = CUSTOMER, "pye-mill", 1
+    else:
+        ref = open_dispute(desk, "txn-1001")["dispute_id"]
+        post = bank.credit
+        args = ref, CUSTOMER
+    done = post(*args, Decimal(5), "same")
+    bank.payment_holds.add(CUSTOMER)
+    assert post(*args, Decimal(5), "same") == done
+    with pytest.raises(NotExecuted, match=f"{payment}: key already used: repeat the same request"):
+        post(*args, Decimal(6), "same")
+
+
+def test_payee_preview() -> None:
+    from test_app_benefits_casework import after_the_start
+
+    desk = Desk()
+    staff = desk.staff("pavel", "payee-operator")
+    run = desk.run(staff, "payee_maintenance", CUSTOMER)
+    waiting = desk.propose(run, PAYEE, desk.payee_arguments("pye-mill"), "new")
+    desk.approve(waiting.approval_id, desk.staff("petra", "payee-approver"))
+    who = CUSTOMER, "pye-mill"
+    details = desk.bank.payee_requests[who]
+    after_the_start(desk, lambda: desk.bank.set_payee(*who, details, "other"))
+    with pytest.raises(NotExecuted):
+        desk.go(waiting)
+    assert desk.bank.payees["pye-mill"].version == 1
+
+
+@pytest.mark.parametrize("operation", ["wire", "credit", "message"])
+def test_changed_posting(operation: str) -> None:
+    desk = Desk()
+    if operation == "wire":
+        ready_payee(desk)
+        receipt = desk.send_wire(desk.staff("wanda", "wire-operator"), "pye-mill", "25", "w")
+    elif operation == "credit":
+        receipt = credit(desk, open_dispute(desk, "txn-1001")["dispute_id"], "20")
+    else:
+        waiting = desk.propose(adviser_run(desk), MESSAGE, message(), "m")
+        desk.approve(waiting.approval_id, desk.staff("rhea", "registered-principal"))
+        receipt = desk.go(waiting)
+    intent = desk.platform.store.action(receipt.action_id).intent
+    key = intent.idempotency_key
+    check = desk.platform.registry.get(intent.capability).reconciler
+    assert check(intent, key).external_ref == receipt.external_ref
+    if operation == "wire":
+        other = replace(intent, arguments={**intent.arguments, "payee_version": 2})
+    elif operation == "credit":
+        other = replace(intent, subject="cust-200")
+    else:
+        other = replace(intent, principal_id="emp-dora")
+    assert check(other, key) is None
+
+
+def test_case_crash(monkeypatch, store):
+    from case_crash import crash_after
+
+    desk = Desk(store=store, signer=SIGNER)
+    runner = WorkflowRunner(DISPUTE_JOURNEY)
+    for worker in range(1, 4):
+        desk.bank.advisers[f"colleague-{worker}"] = frozenset({CUSTOMER})
+
+    def journey():
+        run = dispute_run(desk)
+        state = start_dispute(run, customer_id=CUSTOMER, transaction_id="txn-1001",
+                              reason="unauthorised")
+        while state.status is RunStatus.WAITING:
+            role = "dispute-manager" if state.current_step == "credit" else "registered-principal"
+            desk.approve(state.pending_approval_id, desk.staff("review-" + role, role))
+            state = runner.resume(run)
+        return state
+
+    state = crash_after(monkeypatch, runner, journey, (DISPUTE, CREDIT, MESSAGE))
+    assert len(desk.bank.disputes) == len(desk.bank.credits) == len(desk.bank.messages) == 1
+    assert state.data["credit_id"] in desk.bank.credits
+    assert state.data["message_id"] in desk.bank.messages
+    assert "180" not in str(state.data)

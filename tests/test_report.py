@@ -16,7 +16,7 @@ def test_report_equals_record() -> None:
     assert run.report().all_done
     desk.waiting(run=run)
     report = run.report()
-    assert not inspect.signature(run.report).parameters
+    assert list(inspect.signature(run.report).parameters) == ["reader"]
     assert not inspect.signature(report.text).parameters
     assert not report.all_done
     assert report.run_id == run.run_id
@@ -72,12 +72,9 @@ def test_report_flags_follow_the_record() -> None:
     from dataclasses import replace
 
     from causeway.contracts.store import Undo
-    from causeway.sdk import ReportLine
 
     desk = Desk(MemoryStore())
     run = desk.run()
     run.act("lend_tool", LEND, key="loan")
     line, = run.report().lines
     assert replace(line, undo=Undo.ALL).undone
-    assert replace(line, outcome=When.PART_DONE).part
-    assert isinstance(ReportLine.undone, property) and isinstance(ReportLine.part, property)

@@ -66,6 +66,7 @@ changes made, or possibly made: 0
   tool.action_proposed
   policy.evaluated
   tool.action_started
+  tool.action_observed
   tool.action_succeeded
   policy.denied
   hold.set
@@ -81,11 +82,11 @@ tell if a capability exists.
 | Scope | What it stops |
 |---|---|
 | `all` or `tenant:x` | Matching action starts, governed reads, model calls and the run's search and note operations |
-| `domain:x` or `capability:x` | Matching actions, including governed reads and applicable lasting memory writes |
+| `domain:x` or `capability:x` | Matching actions, including governed reads |
 | `model:x` | Selection of that model. An eligible [stand-in](../how-it-works/model-budget.md) may still answer a completion. |
 
 The [start transaction](../reference/store.md) checks switches again, even after
-a vote. Lists check between items. A switch cannot recall a call or take back
+a vote. A switch cannot recall a call or take back
 a document already read. It does not stop arbitrary code, the evidence tools or
 a direct connection to the other service.
 [Run checks](../../src/causeway/sdk/run.py) · [Model selection](../../src/causeway/gateway/model_gateway.py)
@@ -114,7 +115,7 @@ success
 
 ## End an abandoned run
 
-First confirm the caller stopped. `platform.end_run` takes the run id, a person
+`platform.end_run` takes the run id, a person
 and a reason. Use a different person in the same tenant with a recent multi-factor
 sign-in. They need authority for every proposed or waiting action. With none pending,
 the last action's terms apply. With no actions, use the `platform-approver` role.
@@ -123,7 +124,7 @@ Write a specific reason, such as “The member withdrew this request”. In Engl
 use at least four words containing letters. The [reason check](../../src/causeway/policy/pack.py)
 also recognises scripts commonly written without spaces.
 
-An active start or unresolved outcome blocks cancellation. [Investigate it](#unknown-outcomes).
+An unresolved action stays open after cancellation. [Investigate it](#unknown-outcomes).
 A person can settle delivery even if verification failed. Cancellation of an active
 run records `run.failed` with status `cancelled` and a protected reason. The guard
 closes outstanding proposals and requests waiting for approval. Check the queue again if interrupted. The ended run
@@ -138,27 +139,20 @@ An old stop can still apply. [Plan the change](releases.md#keep-name-history).
 
 ## Old and new workers at the same time
 
-An old worker can stay up after it loses permission to start new effects.
-The caller sees `not_permitted`. If the [protected reason](../../src/causeway/stores/_sql.py)
-is `stale_code`, check the incoming release's overlap and any changed names.
-[Compare releases](releases.md) before restarting an old worker.
+Several workers can share the same release. If the
+[protected reason](../../src/causeway/stores/_sql.py) is `stale_code`,
+[compare versions and rules](releases.md). Send requests to the current
+workers. Use an old worker only to settle work it started.
 
 ## Approvals from an old build
 
 Read `waiting_under_other_build` on the start event. Inspect the
 [approval queue](../how-it-works/approvals.md) and compare the stored build
 with `platform.code_digest.all`. Do not transfer votes. For obsolete work,
-check that nothing started, close the wait and seek a fresh decision.
+check that nothing started and end the old run. If the same work is
+still needed, repeat the original request with the same transaction
+key on the current build and seek fresh approval.
 An emergency review of work already done still needs an answer.
-
-## A list stopped part way
-
-Read the item events and receipt in order. Compare `items_done` with `items`
-on a reconciliation event if there is one. A stop between calls
-can leave just a partial receipt and a `tool.action_part_done` event. A person can confirm delivery while verification
-is pending. Never infer the unsent items by subtracting the verified count alone.
-Once the remaining items are known, propose only those under a new key and
-obtain any required votes. [Resolve a partial list](../how-it-works/lists.md)
 
 ## Questions, and where the answer is
 
@@ -192,10 +186,14 @@ usage: causeway reconcile [-h] [--json] --app MODULE:FACTORY [--store FILE] [--k
   abandoned proposals and starts across the store and sweeps expired waits
   before it checks any action ids you supplied.
 - If other workers must stay up, check `platform.guard.stuck()` and the last
-  item event. Confirm the worker really stopped. Use `--mark-unknown` with
+  action event. Confirm the worker really stopped. Use `--mark-unknown` with
   one id, `--by` and `--reason`. The command records doubt and then attempts lookup.
-- Ordinary lookup selects `unknown` and `unverified`. A list with a pending
-  check in a final state needs `platform.guard.reconcile` by id. If the target
+- A lookup that never answers holds the key. After 15 minutes `--mark-unknown`
+  ends its claim too, and the command asks again. If no lookup answers, look in the
+  other system yourself before anyone settles. A "no" lets the same request run
+  again, so a mistaken "no" can pay twice. If the old lookup still says yes later,
+  the key is held again and the record shows both answers.
+- Ordinary lookup includes open `unknown` and `unverified` actions. If the target
   cannot tell, keep the incident open. Ask an independent authorised reviewer
   to [settle](../how-it-works/states.md#getting-out-of-unknown) only with evidence.
 
@@ -207,7 +205,8 @@ without failing. Alert separately if the command cannot run.
 ### Payment still open
 
 A payment in doubt can block another on the same resource in that tenant and
-currency, even across keys and requesters. If either resource is missing the
+currency, even across keys and requesters. Separate customers may share
+a payee when both subjects are known. If either resource is missing the
 [store compares](../../src/causeway/stores/_rules.py) the subject and amount.
 That block can outlast the limit window.
 
@@ -252,7 +251,7 @@ until the service owners reconcile later effects and limits. Follow the
 
 ## Deleting on time
 
-A run hold keeps the whole run, including every item in a list. To estimate its
+A run hold keeps the whole run. To estimate its
 scope, use the earlier clinic session. With live work, preserve first if deletion
 is imminent. Repeat the count if more actions can arrive.
 
@@ -267,20 +266,13 @@ actions = [
     if event.event_type == "tool.action_proposed" and event.action_id
 ]
 print(len(actions), "actions")
-for action in actions:
-    intent = action.intent
-    if intent.items_argument:
-        items = intent.arguments.get(intent.items_argument)
-        print(intent.action_id, len(items) if items is not None else "unknown", "items")
 ```
 
 ```text output
 2 actions
 ```
 
-This counts proposals. After disposal, check the receipt, any counts
-on the closing event and the individual item events. A normal success
-event alone does not give a total. [Check retention and holds](disposal.md) before lifting anything.
+This counts proposals. [Check retention and holds](disposal.md) before lifting anything.
 
 ## After an incident
 

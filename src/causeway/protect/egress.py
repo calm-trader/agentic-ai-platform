@@ -21,6 +21,7 @@ from .detect import Detector, detect, detector_labels, format_problem, link_host
 
 if TYPE_CHECKING:
     from ..registry.capability import ArgumentSpec, Capability
+    from .vault import TokenVault
 
 
 def outbound_marks(
@@ -60,6 +61,7 @@ def check_arguments(
     labels: LabelScheme,
     *,
     detectors: Mapping[str, str] | None = None,
+    vault: TokenVault | None = None,
 ) -> frozenset[str]:
     """Refuse an argument that carries a label its specification does not accept.
 
@@ -79,7 +81,16 @@ def check_arguments(
                 reason_code="unknown_labelled_argument",
             )
         for label_id in sorted(found):
-            _accept(spec, label_id, labels)
+            try:
+                _accept(spec, label_id, labels)
+            except ProtectionRefused as exc:
+                if vault and name in arguments:
+                    for output in vault.key_outputs(arguments[name]):
+                        exc.detail += (
+                            f". output {output!r}: nested keys are protected: "
+                            "declare those values as separate fields"
+                        )
+                raise
 
     detected: set[str] = set()
     label_for = detector_labels(labels, detectors)

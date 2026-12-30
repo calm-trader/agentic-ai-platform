@@ -8,12 +8,19 @@ capability itself accepts.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from ..errors import CausewayError
 from ..registry.capability import ArgumentSpec, ArgumentType, Capability
+
+
+def fresh(name: str, taken: Collection[str]) -> str:
+    """Pick an alternative the sample does not already contain."""
+    while name in taken:
+        name += "x"
+    return name
 
 
 def accepts(capability: Capability, arguments: Mapping[str, Any]) -> bool:

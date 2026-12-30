@@ -1,8 +1,9 @@
+# on a986e26. Collect unfiltered nodes before execution, retain the pre-filter inventory and compare every case, phase and exit for all callers.
 never = "A broken test, a different source path or an empty answer must never count as proof."
 harm = "A maintainer could accept a rule without evidence that it works."
 strength = 3
 why_not_stronger = "Only pytest can say what ran and why it failed."
-attacked = "An independent reviewer who did not write the change found that a fixture error could count as proof and a linked card could escape the tree. Both were repaired. The last look found nothing serious in the check for repeated calls."
+attacked = "Independent VERDICT reviewer."
 # Several calls under one test id do not tell us which case proved the rule.
 # Tell the author how to give each case its own id. Keep rejecting missing calls.
 
@@ -46,7 +47,7 @@ unsigned = "tests/test_changes.py::test_late_card"
 who_pays = "tests/test_changes.py::test_private_copy"
 
 [[guard]]
-file = "tools/change/_pytest_proof.py"
+file = "src/causeway/conformance/_pytest_proof.py"
 line = "elif not isinstance(error, (AssertionError, pytest.fail.Exception, refusal)):"
 without = "elif False:"
 red = ["tests/test_changes.py::test_broken_call"]
@@ -88,15 +89,33 @@ red = ["tests/test_changes.py::test_deleted_card"]
 green = ["tests/test_changes.py::test_late_card"]
 
 [[guard]]
-file = "tools/change/_pytest_proof.py"
+file = "src/causeway/conformance/_pytest_proof.py"
 line = 'if any(error is fault for fault in _fixture_errors):'
 without = 'if False:'
 red = ["tests/test_changes.py::test_lazy_fixture[True]"]
 green = ["tests/test_changes.py::test_lazy_fixture[False]"]
 
 [[guard]]
-file = "tools/change/_results.py"
+file = "src/causeway/conformance/_results.py"
 line = 'if steps.count("call") > 1:'
 without = "if False:"
 red = ["tests/test_changes.py::test_subtest_advice"]
 green = ["tests/test_changes.py::test_whole_test_and_named_neighbour"]
+
+# Walk the named owners. A short method name must be unique.
+# Copy the packaged scripts and comparison into proof jobs too. Never edit live scripts.
+[[guard]]
+file = "tools/change/__init__.py"
+line = "if not any(path == name for path in paths):"
+without = "if not any(path.split('.')[-1] == name.split('.')[-1] for path in paths):"
+red = ["tests/test_changes.py::test_wrong_owner"]
+green = ["tests/test_changes.py::test_right_owner"]
+
+# Bound the proof command to the requested three workers, including for a large card.
+
+[[guard]]
+file = "src/causeway/conformance/_pytest_proof.py"
+line = "return _inventory"
+without = "return [item.nodeid for item in session.items]"
+red = ["tests/test_verdict.py::test_silent_filter"]
+green = ["tests/test_cli_controls_edge.py::test_all_parameters"]

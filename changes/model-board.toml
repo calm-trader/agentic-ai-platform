@@ -1,0 +1,172 @@
+# MODEL R070 R071 R072 R089 then R069 R073 R074 R206 R090 R094 R199 R211 R197.
+# Strengthen test_the_board_only_exports_two_signals. The two numbers still serve the
+# current SDK but cannot stand for an outcome. CORE and RULES must consume advice().
+# The current example specifies veto_from only. Use its concern threshold until CASES
+# gives it an explicit block_at and the constructor can require one.
+never = "The board must never clear a non-clear vote or let a draft replace evidence or seat authority."
+harm = "A reviewer may rely on the wrong claim or miss a veto."
+strength = 3
+why_not_stronger = "Configuration is checked at construction but replies arrive at review time."
+attacked = "The independent MODEL reviewer checked the repairs and found no serious issue on the last look."
+ways_in = "does not apply: this is the board and question library only, before action submission"
+
+[honest]
+"calm board" = "tests/test_supervisors.py::test_a_clear_board_is_possible"
+"ordinary draft" = "tests/test_supervisors.py::test_ordinary_draft"
+"authorised veto" = "tests/test_supervisors.py::test_a_veto_holder_blocking_is_decisive"
+"surviving suite" = "tests/test_falsify.py::test_surviving_is_not_the_same_as_being_correct"
+
+[later]
+repeated = "tests/test_supervisors.py::test_one_rubric_per_question"
+restarted = "does not apply: no persisted board or question state"
+stopped_half_way = "tests/test_supervisors.py::test_wrong_seat"
+waits_for_a_person = "does not apply: the board has no human wait"
+two_releases = "does not apply: no stored board declaration"
+disposed = "does not apply: no data kept by the board after the call"
+
+[silence]
+missing = "tests/test_supervisors.py::test_invalid_role_settings"
+unknown = "tests/test_supervisors.py::test_invalid_verdict"
+part = "tests/test_supervisors.py::test_wrong_seat"
+
+[same]
+"which seat answered" = "causeway.verify.supervisors:SupervisorBoard.deliberate"
+"which tier" = "causeway.judgment.questions:proposed_tier"
+"which suite" = "causeway.verify.falsify:SuiteLibrary.add"
+
+[settings]
+left_out = "tests/test_supervisors.py::test_invalid_role_settings"
+cannot_work = "tests/test_supervisors.py::test_invalid_board_settings"
+
+[outside]
+real_form = "tests/test_supervisors.py::test_low_blocking_refutation"
+odd_text = "tests/test_supervisors.py::test_draft_cannot_supply_evidence"
+fewer_rights = "tests/test_supervisors.py::test_veto_only_applies_at_or_above_its_tier"
+large = "tests/test_supervisors.py::test_large_weights"
+unsigned = "tests/test_supervisors.py::test_separate_review_copies"
+who_pays = "does not apply: aggregation does not reserve or charge for model calls"
+
+[[guard]]
+file = "src/causeway/verify/roles.py"
+line = '"proposal": case.subject'
+without = '**case.subject'
+red = ["tests/test_supervisors.py::test_draft_cannot_supply_evidence"]
+green = ["tests/test_supervisors.py::test_ordinary_draft"]
+
+[[guard]]
+file = "src/causeway/verify/supervisors.py"
+line = 'if any(v.position is not Position.CLEAR for v in verdicts):'
+without = 'if False:'
+red = ["tests/test_supervisors.py::test_low_blocking_refutation", "tests/test_supervisors.py::test_one_concern"]
+green = ["tests/test_supervisors.py::test_a_clear_board_is_possible"]
+
+[[guard]]
+file = "src/causeway/verify/supervisors.py"
+line = 'outcome=self.outcome,'
+without = 'outcome=BoardOutcome.CLEAR,'
+red = ["tests/test_supervisors.py::test_board_advice"]
+green = ["tests/test_supervisors.py::test_the_board_only_exports_two_signals"]
+
+[[guard]]
+file = "src/causeway/judgment/questions.py"
+line = 'round_level(score)'
+without = 'round(score)'
+red = ["tests/test_supervisors.py::test_risk_ties"]
+green = ["tests/test_supervisors.py::test_risk_below_half"]
+
+[[guard]]
+file = "src/causeway/verify/supervisors.py"
+line = 'if seat_id in seen:'
+without = 'if False:'
+red = ["tests/test_supervisors.py::test_duplicate_seats"]
+green = ["tests/test_supervisors.py::test_a_clear_board_is_possible"]
+
+[[guard]]
+file = "src/causeway/verify/supervisors.py"
+line = 'if verdict.supervisor_id != seat_id:'
+without = 'if False:'
+red = ["tests/test_supervisors.py::test_wrong_seat"]
+green = ["tests/test_supervisors.py::test_a_veto_holder_blocking_is_decisive"]
+
+[[guard]]
+file = "src/causeway/verify/supervisors.py"
+line = 'if not isinstance(self.position, Position):'
+without = 'if False:'
+red = ["tests/test_supervisors.py::test_invalid_verdict"]
+green = ["tests/test_supervisors.py::test_a_clear_board_is_possible"]
+
+[[guard]]
+file = "src/causeway/verify/supervisors.py"
+line = 'strict.probability(review_threshold, "review_threshold")'
+without = 'review_threshold'
+red = ["tests/test_supervisors.py::test_invalid_board_settings"]
+green = ["tests/test_supervisors.py::test_large_weights"]
+
+[[guard]]
+file = "src/causeway/verify/roles.py"
+line = 'if not self.questions:'
+without = 'if False:'
+red = ["tests/test_supervisors.py::test_invalid_role_settings"]
+green = ["tests/test_supervisors.py::test_domain_advice"]
+
+[[guard]]
+file = "src/causeway/verify/roles.py"
+line = 'if self.veto_from is not None and worst >= bound:'
+without = 'if False:'
+red = ["tests/test_supervisors.py::test_domain_veto"]
+green = ["tests/test_supervisors.py::test_domain_advice"]
+
+[[guard]]
+file = "src/causeway/verify/supervisors.py"
+line = 'supervisor.review(deepcopy(case), counted)'
+without = 'supervisor.review(case, counted)'
+red = ["tests/test_supervisors.py::test_separate_review_copies"]
+green = ["tests/test_supervisors.py::test_a_clear_board_is_possible"]
+
+[[guard]]
+file = "src/causeway/verify/falsify.py"
+line = 'if suite.id in self.suites:'
+without = 'if False:'
+red = ["tests/test_falsify.py::test_duplicate_suite"]
+green = ["tests/test_falsify.py::test_distinct_suites"]
+
+[[guard]]
+file = "src/causeway/judgment/questions.py"
+line = 'criteria=list(RISK_TIER_RUBRIC),'
+without = 'criteria=RISK_TIER_RUBRIC,'
+red = ["tests/test_supervisors.py::test_one_rubric_per_question"]
+green = ["tests/test_supervisors.py::test_risk_below_half"]
+
+# GroundingState marks the one place we wrap the subject. A user can
+# supply keys called proposal and claims anywhere, so names cannot identify
+# that boundary. Apply the original and nested labels together there only.
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = "if isinstance(state, GroundingState):"
+without = "if False:"
+red = ["tests/test_supervisors.py::test_groundedness_keeps_dotted_labels"]
+green = ["tests/test_supervisors.py::test_other_questions_keep_their_own_paths"]
+
+# Passing a dict directly to the constructor cannot let a stale reference
+# replace an entry checked by add.
+[[guard]]
+file = "src/causeway/verify/falsify.py"
+line = 'MappingProxyType(dict(self.suites))'
+without = 'self.suites'
+red = ["tests/test_falsify.py::test_library_holds_its_own_copy"]
+green = ["tests/test_falsify.py::test_distinct_suites"]
+
+# Threshold checks now live in model-review-settings.toml.
+[[guard]]
+file = "src/causeway/verify/falsify.py"
+line = 'strict.boolean(self.inconclusive_when_uncertain, "inconclusive_when_uncertain")'
+without = 'pass'
+red = ["tests/test_falsify.py::test_uncertainty_switch"]
+green = ["tests/test_falsify.py::test_distinct_suites"]
+
+[[guard]]
+file = "src/causeway/verify/falsify.py"
+line = 'strict.text(self.question, "question")'
+without = 'pass'
+red = ["tests/test_falsify.py::test_falsifier_question"]
+green = ["tests/test_falsify.py::test_falsifier_settings"]

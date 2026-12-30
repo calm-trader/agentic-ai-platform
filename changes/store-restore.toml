@@ -1,0 +1,169 @@
+never = "Never start on an incomplete copy, change a foreign file, or trust a broken event to say who may read it."
+harm = "A payment could repeat, an investigator could lose evidence or another tenant could see it."
+strength = 2
+why_not_stronger = "A file can change outside the store. Check again when turning on a restore."
+attacked = "Independent STORE reader checked file swaps, broken text, missing rows and killed copies again after repairs. V094 remains open."
+# Opening the raw copy like a live store let a killed backup start. Only _Building
+# can finish that file while its claim is present. Both public opens share one check.
+ways_in = "does not apply: these are operator checks on the shared file, backup, evidence export and switch"
+
+[honest]
+"verified restore" = "tests/test_backup.py::test_a_restored_copy_waits_for_a_person"
+"file owned by the desk" = "tests/test_store_processes.py::test_only_the_owner_can_read_the_files"
+"incident package" = "tests/test_evidence_chain.py::test_making_a_package_is_recorded"
+
+[later]
+repeated = "tests/test_backup.py::test_a_backup_never_writes_over_a_file"
+restarted = "tests/test_store_restore.py::test_restore_gap"
+stopped_half_way = "tests/test_store_restore.py::test_interrupted_copy"
+waits_for_a_person = "tests/test_store_restore.py::test_activation"
+two_releases = "tests/test_store_forms.py::test_restore"
+disposed = "tests/test_store_disposal.py::test_blanking_an_action_by_hand_is_detected"
+
+[silence]
+missing = "tests/test_store_restore.py::test_orphan"
+unknown = "tests/test_store_restore.py::test_bad_text"
+part = "tests/test_store_restore.py::test_interrupted_copy"
+
+[same]
+"whose file" = "causeway.stores.sqlite:_identity"
+"what state the event reports" = "causeway.life.action:replay"
+"which file is left" = "causeway.stores.sqlite:_side_file"
+
+[settings]
+left_out = "tests/test_backup.py::test_a_backup_never_writes_over_a_file"
+cannot_work = "tests/test_store_restore.py::test_foreign"
+
+[outside]
+real_form = "tests/test_store_restore.py::test_orphan"
+odd_text = "tests/test_store_restore.py::test_bad_text"
+fewer_rights = "tests/test_backup.py::test_no_writable_directory"
+large = "tests/test_evidence_chain.py::test_long"
+unsigned = "tests/test_store_restore.py::test_changed_tenant"
+who_pays = "tests/test_store_restore.py::test_foreign"
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if application not in (APPLICATION_ID, BACKUP_ID):"
+without = "if False:"
+red = ["tests/test_store_restore.py::test_foreign"]
+green = ["tests/test_store_processes.py::test_only_the_owner_can_read_the_files"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "                    _check_destination(self._path)"
+without = "                    pass"
+red = ["tests/test_store_restore.py::test_orphan"]
+green = ["tests/test_store_forms.py::test_current"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = 'if claim := _side_file(path, (".part",)):'
+without = "if claim := None:"
+red = ["tests/test_store_restore.py::test_interrupted_copy"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "claim.write(bytes(private))"
+without = "pass"
+red = ["tests/test_store_restore.py::test_claim"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "restore.verify()"
+without = "pass"
+red = ["tests/test_store_restore.py::test_activation"]
+green = ["tests/test_backup.py::test_a_restored_copy_waits_for_a_person"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if event.event_hash != row[-1]:"
+without = "if False:"
+red = ["tests/test_store_restore.py::test_changed_tenant"]
+green = ["tests/test_evidence_chain.py::test_making_a_package_is_recorded"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "db.text_factory = _text"
+without = "pass"
+red = ["tests/test_store_restore.py::test_bad_text"]
+green = ["tests/test_evidence_chain.py::test_making_a_package_is_recorded"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "source = _checked_event(row)"
+without = "source = _event(row[:-1])"
+red = ["tests/test_store_restore.py::test_changed_owner"]
+green = ["tests/test_evidence_chain.py::test_a_package_with_protected_detail_records_every_read"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if waits and not db.execute("
+without = "if False and not db.execute("
+red = ["tests/test_store_restore.py::test_missing_stop"]
+green = ["tests/test_backup.py::test_a_waiting_copy_recovers_its_own_journal"]
+
+# Reader first.py. Create the schema only under the SQLite lock. Never reopen a claim
+# for writing. Match identity after taking the database lock. Compare the start and
+# payment fields used by the store as well as the source record.
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if not os.path.samestat(before, current):"
+without = "if False:"
+red = ["tests/test_store_restore.py::test_rotation_under_lock"]
+green = ["tests/test_store_forms.py::test_current"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if not os.path.samestat(owned, part.lstat()):"
+without = "if False:"
+red = ["tests/test_store_restore.py::test_claim_replaced"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if stored["digest"] != _row_digest(db, key):'
+without = 'if False:'
+red = ["tests/test_store_restore.py::test_lost_start"]
+green = ["tests/test_backup.py::test_a_restored_copy_waits_for_a_person"]
+
+# publish.py cut immediately after SQLite copied the live source.
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = 'Path(f"{private}.part").touch(mode=0o600)'
+without = "pass"
+red = ["tests/test_store_restore.py::test_raw_copy"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+# creation.py: a log can arrive after the first destination check.
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if not path.stat().st_size:"
+without = "if False:"
+red = ["tests/test_store_restore.py::test_late_log"]
+green = ["tests/test_store_forms.py::test_current"]
+
+# A brand new file also needs the identity check before any table is created.
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = "if not os.path.samestat(before, current):"
+without = "if False:"
+red = ["tests/test_store_restore.py::test_new_file_rotated"]
+green = ["tests/test_store_forms.py::test_current"]
+
+# After the join: a changed action row must not keep an investigator from the events.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "reader.verify(records=forensic or records)"
+without = "reader.verify()"
+red = ["tests/test_data_promises.py::test_an_edited_table_of_actions_does_not_change_who_acted"]
+green = ["tests/test_store_restore.py::test_restore_gap"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = "verified_head(store, held, signer, records=True)"
+without = "verified_head(store, held, signer)"
+red = ["tests/test_data_promises.py::test_an_edited_table_of_actions_does_not_change_who_acted"]
+green = ["tests/test_store_restore.py::test_restore_gap"]

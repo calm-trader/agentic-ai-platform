@@ -1,0 +1,76 @@
+# MODEL W88. Replaces the R073 check that only inspected the falsifier threshold.
+never = "A configured block must never disappear because its settings changed or comparisons used another numeric type."
+harm = "An operator can see a pass or review after a judge answered a blocking question decisively."
+strength = 2
+why_not_stronger = "Python callers supply the settings at construction and can retain their own containers."
+attacked = "Unicode reviewer found direct Finding thresholds and nested criterion values. After the change, checked those again, another enum, Unicode keys and reloaded lists."
+ways_in = "does not apply: settings are checked at construction before any action or model call"
+
+[honest]
+"usual thresholds" = "tests/test_review_inputs.py::test_float_controls"
+"distinct checks and weights" = "tests/test_falsify.py::test_a_refutation_is_reported_with_its_severity"
+
+[later]
+repeated = "tests/test_review_inputs.py::test_criteria_are_owned"
+restarted = "does not apply: no settings are read back from the store"
+stopped_half_way = "tests/test_review_inputs.py::test_reload_during_judgment"
+waits_for_a_person = "does not apply: these checks have no human votes"
+two_releases = "tests/test_review_inputs.py::test_reload_during_judgment"
+disposed = "does not apply: settings are declarations independent of user records"
+
+[silence]
+missing = "tests/test_falsify.py::test_an_empty_suite_is_refused"
+unknown = "tests/test_falsify.py::test_an_undecisive_answer_does_not_count_as_a_pass"
+part = "tests/test_review_inputs.py::test_reload_during_judgment"
+
+[same]
+"which number" = "causeway.strict:probability"
+"which suite" = "causeway.verify.falsify:FalsificationSuite.__post_init__"
+"which severity" = "causeway.verify.falsify:Severity.check"
+
+[settings]
+left_out = "tests/test_supervisors.py::test_invalid_role_settings"
+cannot_work = "tests/test_review_inputs.py::test_real_severity_only"
+
+[outside]
+real_form = "tests/test_review_inputs.py::test_decimal_votes"
+odd_text = "tests/test_review_inputs.py::test_criteria_are_owned"
+fewer_rights = "tests/test_supervisors.py::test_veto_only_applies_at_or_above_its_tier"
+large = "tests/test_supervisors.py::test_large_weights"
+unsigned = "tests/test_review_inputs.py::test_reload_during_judgment"
+who_pays = "does not apply: invalid declarations stop before incurring a cost"
+
+[[guard]]
+file = "src/causeway/verify/falsify.py"
+line = 'strict.probability(getattr(owner, name), name)'
+without = 'getattr(owner, name)'
+red = ["tests/test_falsify.py::test_falsifier_threshold", "tests/test_review_inputs.py::test_decimal_votes", "tests/test_review_inputs.py::test_finding_boundary"]
+green = ["tests/test_review_inputs.py::test_float_controls"]
+
+[[guard]]
+file = "src/causeway/verify/falsify.py"
+line = 'if not isinstance(value, cls):'
+without = 'if False:'
+red = ["tests/test_review_inputs.py::test_real_severity_only", "tests/test_review_inputs.py::test_severity_of_findings"]
+green = ["tests/test_review_inputs.py::test_float_controls"]
+
+[[guard]]
+file = "src/causeway/verify/falsify.py"
+line = 'tuple(self.falsifiers)'
+without = 'self.falsifiers'
+red = ["tests/test_review_inputs.py::test_reload_during_judgment"]
+green = ["tests/test_review_inputs.py::test_float_controls"]
+
+[[guard]]
+file = "src/causeway/verify/falsify.py"
+line = 'MappingProxyType(criteria)'
+without = 'self.criteria'
+red = ["tests/test_review_inputs.py::test_criteria_are_owned"]
+green = ["tests/test_review_inputs.py::test_float_controls"]
+
+[[guard]]
+file = "src/causeway/verify/falsify.py"
+line = 'if not isinstance(key, str) or not isinstance(value, str):'
+without = 'if False:'
+red = ["tests/test_review_inputs.py::test_criteria_only_hold_text"]
+green = ["tests/test_review_inputs.py::test_criteria_are_owned"]

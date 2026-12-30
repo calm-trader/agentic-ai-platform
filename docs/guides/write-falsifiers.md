@@ -59,13 +59,18 @@ The cue matches a phrase even if the status changes. For this draft it will miss
 ## What a result does
 
 The [suite](../../src/causeway/verify/falsify.py) sends the question and its criteria under
-the falsifier id. Keep the claim and rationale short for the reviewer. The judge does not
+the falsifier id. Keep the claim and the reason (`rationale`) short for the reviewer. The judge does not
 receive them as part of the question.
 
 The threshold sets the lowest probability of yes that can refute the claim. The answer
 must also have [enough confidence](../how-it-works/verification.md#from-an-answer-to-a-finding). Choose the threshold using examples the desk has already judged.
 Count both missed promises and harmless updates flagged. Severity tells the reader how much a failure
-matters. `BLOCKING` alone cannot stop a message.
+matters. Use `Severity.BLOCKING`, `Severity.CONCERN` or `Severity.ADVISORY`.
+A bare number such as `2` stops setup. A blocking finding alone cannot stop a message.
+
+A falsifier keeps its own copy of the criteria. Use text for both keys and values.
+A suite also copies the list of checks. To change the questions, build a new suite.
+A review in progress will finish with the original questions.
 
 | Result | What the desk should do |
 |---|---|
@@ -73,7 +78,8 @@ matters. `BLOCKING` alone cannot stop a message.
 | `inconclusive` | Ask a person to read the uncertain wording. |
 | `survived` | Continue checking other risks, including the recipient. |
 
-Inside an application use `run.falsify(suite, state)`. The [run](../../src/causeway/sdk/run.py) sends the
+Inside an application pass the tier of the decision the answer informs. For a customer message
+use `run.falsify(suite, state, risk_tier=RiskTier.R3_CUSTOMER_IMPACT)`. The [run](../../src/causeway/sdk/run.py) sends the
 questions through the model gateway, charges the run and records the verdict. Calling `suite.run` directly in the
 exercise skips those controls and the gateway's answer checks. A missing judge reply is an error, outside the table.
 

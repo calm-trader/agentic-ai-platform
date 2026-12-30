@@ -47,7 +47,7 @@
 <text x="410" y="751.14" font-size="13" fill="#4b535d" data-in="392,682,300,92" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">board_confidence</text>
 <g data-shape="28,682,300,92" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="28" y="682" width="300" height="92" rx="4"/><rect x="28" y="682" width="7" height="92" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="46" y="713.78" font-size="16" fill="#1f2328" data-in="28,682,300,92" font-weight="650">Policy decides</text>
-<text x="46" y="733.6" font-size="15" fill="#1f2328" data-in="28,682,300,92">Advice may add human</text>
-<text x="46" y="753.1" font-size="15" fill="#1f2328" data-in="28,682,300,92">review. It grants nothing.</text>
-<text x="28" y="826" font-size="16" fill="#1f2328" font-weight="650">A board block alone cannot stop a handler. The application must act on it.</text>
+<text x="46" y="733.6" font-size="15" fill="#1f2328" data-in="28,682,300,92">Review and block both</text>
+<text x="46" y="753.1" font-size="15" fill="#1f2328" data-in="28,682,300,92">require human approval.</text>
+<text x="28" y="826" font-size="16" fill="#1f2328" font-weight="650">The application can stop on a block. Attaching it requires human review.</text>
 </svg>

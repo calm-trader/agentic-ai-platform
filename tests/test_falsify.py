@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
+from causeway.errors import ConfigurationError
 from causeway.judgment.offline import Cue, OfflineSystemOne
 from causeway.verify.falsify import (
     FalsificationSuite,
     Falsifier,
     Severity,
+    SuiteLibrary,
     Verdict,
 )
 
@@ -116,3 +120,55 @@ def test_suites_grow_without_mutating() -> None:
     )
     assert len(extended.falsifiers) == len(SUITE.falsifiers) + 1
     assert len(SUITE.falsifiers) == 2
+
+
+def test_duplicate_suite() -> None:
+    library = SuiteLibrary().add(SUITE)
+    with pytest.raises(ConfigurationError, match="duplicate id: use a different suite id"):
+        library.add(replace(SUITE, description="other"))
+    assert library.get(SUITE.id) is SUITE
+
+
+def test_distinct_suites() -> None:
+    other = replace(SUITE, id="other", inconclusive_when_uncertain=False)
+    library = SuiteLibrary().add(SUITE).add(other)
+    judge = OfflineSystemOne(noul_bias=0)
+    assert library.get(SUITE.id).run(judge, {}).verdict is Verdict.INCONCLUSIVE
+    assert library.get(other.id).run(judge, {}).verdict is Verdict.SURVIVED
+
+
+def test_library_holds_its_own_copy() -> None:
+    source = {SUITE.id: SUITE}
+    library = SuiteLibrary(source)
+    source[SUITE.id] = replace(SUITE, description="new")
+    assert library.get(SUITE.id) is SUITE
+    with pytest.raises(TypeError):
+        library.suites[SUITE.id] = source[SUITE.id]
+
+
+def test_library_requires_the_suite_id() -> None:
+    with pytest.raises(ConfigurationError, match="wrong key: use the suite id"):
+        SuiteLibrary({"other": SUITE})
+
+
+@pytest.mark.parametrize("value", [True, 0, 2, float("nan"), "0.5"])
+def test_falsifier_threshold(value: object) -> None:
+    with pytest.raises(ConfigurationError, match="threshold: out of range"):
+        replace(SUITE.falsifiers[0], threshold=value)
+
+
+@pytest.mark.parametrize("value", ["false", 0, None])
+def test_uncertainty_switch(value: object) -> None:
+    with pytest.raises(ConfigurationError, match="inconclusive_when_uncertain: invalid switch"):
+        replace(SUITE, inconclusive_when_uncertain=value)
+
+
+def test_falsifier_question() -> None:
+    with pytest.raises(ConfigurationError, match="question: expected non-empty text"):
+        Falsifier("loss", "No loss", " \n")
+
+
+def test_falsifier_settings() -> None:
+    question = Falsifier("loss", "No loss", "Data lost?", threshold=1)
+    suite = SUITE.extend(question)
+    assert suite.questions()["loss"].instructions == "Data lost?"

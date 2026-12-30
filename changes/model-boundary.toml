@@ -1,0 +1,107 @@
+never = "A page or question must not lose the distinction between a declared field or label and independent data, and a reply fault must not erase measured usage."
+harm = "The caller can lose legitimate work, send a page or retry to the wrong provider, or run past a daily limit."
+strength = 3
+why_not_stronger = "The pages, keys and reply fields are known only at the call."
+attacked = "The Unicode reviewer tested both stores and found a judge Usage subclass still rejected. The second look confirmed that the new copy costs the same as in 0.3."
+
+[honest]
+"extra trace field" = "tests/test_model_boundary.py::test_trace"
+"ordinary record" = "tests/test_model_boundary.py::test_ordinary"
+"minimum label class" = "tests/test_model_boundary.py::test_minimum"
+"explicit clearance" = "tests/test_guard_round2.py::test_strong_memo"
+
+[ways_in]
+act = "tests/test_core_start.py::test_live_model"
+workflow = "tests/test_c1.py::test_client_step"
+adapters = "does not apply: adapters cannot supply independent cards or questions"
+other_run = "tests/test_model_boundary.py::test_mixed"
+undo = "does not apply: undo asks through the same judge"
+person = "tests/test_model_boundary.py::test_bad_reply"
+
+[later]
+repeated = "tests/test_model_boundary.py::test_structural"
+restarted = "tests/test_model_boundary.py::test_restart"
+stopped_half_way = "tests/test_c1.py::test_dead_worker"
+waits_for_a_person = "does not apply: a model reservation needs no approval"
+two_releases = "tests/test_core_start.py::test_reader_release"
+disposed = "does not apply: no new stored content outside existing protected event detail"
+
+[silence]
+missing = "tests/test_model_boundary.py::test_unnamed"
+unknown = "tests/test_model_gateway.py::test_valid_counts"
+part = "tests/test_model_boundary.py::test_bad_reply"
+
+[same]
+"does the page need independent clearance" = "causeway.knowledge.retrieval:RetrievalGateway._independent"
+"are the question fields declared" = "causeway.protect.vault:_Reading.declared"
+"which counts are credible" = "causeway.judgment.validation:known_usage"
+"which measurements go with the outcome" = "causeway.gateway.model_gateway:ModelGateway._end_call"
+
+[settings]
+left_out = "tests/test_model_boundary.py::test_unnamed"
+cannot_work = "tests/test_model_gateway.py::test_bad_card_terms"
+
+[outside]
+real_form = "tests/test_model_boundary.py::test_hosted"
+odd_text = "tests/test_model_boundary.py::test_trace"
+fewer_rights = "tests/test_model_boundary.py::test_stronger"
+large = "tests/test_model_gateway.py::test_partial_charge"
+unsigned = "tests/test_c1.py::test_wrong_model"
+who_pays = "tests/test_model_boundary.py::test_unnamed"
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = "fields={(key, name) for key in unlabelled or {} for name in unlabelled[key]},"
+without = "fields=frozenset(),"
+red = ["tests/test_model_boundary.py::test_structural"]
+green = ["tests/test_model_boundary.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/knowledge/retrieval.py"
+line = "or chunk.classification != self._labels.get(chunk.label).min_class)"
+without = ")"
+red = ["tests/test_model_boundary.py::test_stronger", "tests/test_guard_round2.py::test_strong_memo"]
+green = ["tests/test_model_boundary.py::test_minimum"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "level=self.platform.retrieval._read_class(result.chunks),"
+without = "level=max((c.classification for c in result.chunks), key=lambda c: c.rank),"
+red = ["tests/test_model_boundary.py::test_minimum"]
+green = ["tests/test_model_boundary.py::test_mixed"]
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = 'reply = strict.record(raw, ModelReply, "model")'
+without = 'reply = raw if type(raw) is ModelReply else None'
+red = ["tests/test_model_boundary.py::test_trace"]
+green = ["tests/test_model_gateway.py::test_valid_counts"]
+
+[[guard]]
+file = "src/causeway/gateway/model_gateway.py"
+line = "self.usage = known_usage(usage)"
+without = "self.usage = Usage()"
+red = ["tests/test_model_boundary.py::test_unnamed"]
+green = ["tests/test_model_boundary.py::test_trace"]
+
+[[guard]]
+file = "src/causeway/life/model.py"
+line = "return replace(event, protected={**(event.protected or {}), **counts})"
+without = "return event"
+red = ["tests/test_model_boundary.py::test_bad_reply", "tests/test_model_boundary.py::test_hosted", "tests/test_c1.py::test_wrong_model"]
+green = ["tests/test_c1.py::test_measured"]
+
+# also covers the counts in a custom judge's result.
+[[guard]]
+file = "src/causeway/judgment/validation.py"
+line = "if isinstance(usage, Usage):"
+without = "if False:"
+red = ["tests/test_model_boundary.py::test_judge_trace"]
+green = ["tests/test_model_boundary.py::test_ordinary"]
+
+[[guard]]
+file = "src/causeway/judgment/validation.py"
+line = "raise ReplyFault(parsed)"
+without = "return parsed"
+red = ["tests/test_model_gateway.py::test_judge_usage_fault"]
+green = ["tests/test_model_boundary.py::test_judge_trace"]

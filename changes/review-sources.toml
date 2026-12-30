@@ -75,7 +75,7 @@ green = ["tests/test_security_team.py::test_the_reviewer_sees_what_the_run_had_r
 
 [[guard]]
 file = "src/causeway/sdk/platform.py"
-line = "elif event.event_type == events.MEMORY_READ and event.payload[\"returned_count\"]:"
+line = "elif event.event_type == events.MEMORY_READ and self.memory._read_source(event):"
 without = "elif event.event_type == events.MEMORY_READ:"
 red = ["tests/test_package1.py::test_missing_note"]
 green = ["tests/test_security_team.py::test_a_note_brings_the_pages_behind_it"]

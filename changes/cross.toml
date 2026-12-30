@@ -1,0 +1,160 @@
+never = "A handoff must not drop app ownership, the decision tier, a waiting vote, a review hold or the instructions needed to work safely."
+harm = "Staff could settle another app's payment, trust an unsuitable judge, lose review evidence or act on a copy still open elsewhere."
+strength = 3
+why_not_stronger = "The tier can be required at the call. Competing payments, matching words and available verifiers can change later. SQLite cannot see every idle worker."
+attacked = "Independent review found a displaced verifier and wrong retry advice. Both fixed and checked again, including shared stores."
+
+[honest]
+"separate fields leave ordinary words alone" = "tests/test_cross.py::test_fields"
+"two approved refunds in turn" = "tests/test_cross.py::test_payments"
+"own lookup" = "tests/test_cross.py::test_own"
+"internal judge" = "tests/test_cross.py::test_read"
+"verified late review" = "tests/test_cross.py::test_reviewed"
+"stopped copy" = "tests/test_backup.py::test_the_command_says_what_to_do"
+
+[ways_in]
+act = "tests/test_cross.py::test_nested"
+workflow = "tests/test_app_sparring_partner.py::test_scene"
+adapters = "tests/test_cross.py::test_retry"
+other_run = "tests/test_cross.py::test_conflict"
+undo = "tests/test_limits.py::test_a_landed_payment_allows_its_undo"
+person = "tests/test_cross.py::test_other"
+
+[later]
+repeated = "tests/test_cross.py::test_conflict"
+restarted = "tests/test_cross.py::test_missing_verifier"
+stopped_half_way = "tests/test_cross.py::test_running"
+waits_for_a_person = "tests/test_cross.py::test_late_vote"
+two_releases = "tests/test_guard_round2.py::test_rotation"
+disposed = "tests/test_cross.py::test_reviewed"
+
+[silence]
+missing = "tests/test_cross.py::test_required"
+unknown = "tests/test_cross.py::test_tier"
+part = "tests/test_scalar_controls.py::test_dispose"
+
+[same]
+"whose run" = "causeway.stores._sql:owns_run"
+"which payment" = "causeway.stores._rules:check_payment"
+"which votes count" = "causeway.life.approval:derive"
+"which word" = "causeway.protect.vault:TokenVault._matches"
+"which decision" = "causeway.registry.models:ModelCard.informs"
+
+[settings]
+left_out = "tests/test_cross.py::test_required"
+cannot_work = "tests/test_guard_round2.py::test_rotation"
+
+[outside]
+real_form = "tests/test_cross.py::test_restore"
+odd_text = "tests/test_cross.py::test_nested"
+fewer_rights = "tests/test_cross.py::test_tier"
+large = "tests/test_protect_vault.py::test_table_work"
+unsigned = "tests/test_cross.py::test_missing_verifier"
+who_pays = "tests/test_cross.py::test_other"
+
+[[guard]]
+file = "src/causeway/protect/vault.py"
+line = "known.outputs.add(output)"
+without = "pass"
+red = ["tests/test_cross.py::test_nested"]
+green = ["tests/test_cross.py::test_fields"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = 'or exc.recovery() == "outcome_open"'
+without = "or False"
+red = ["tests/test_cross.py::test_conflict"]
+green = ["tests/test_cross.py::test_payments"]
+
+[[guard]]
+file = "src/causeway/cli/act.py"
+line = "return whole(platform.store).owns_run(item.run_id, platform.audience)"
+without = "return True"
+red = ["tests/test_cross.py::test_other", "tests/test_cross.py::test_running"]
+green = ["tests/test_cross.py::test_own"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "self.judge(labels, risk_tier=risk_tier).ask"
+without = "self.judge(labels, risk_tier=RiskTier.R1_INTERNAL_READ).ask"
+red = ["tests/test_cross.py::test_tier[ask]"]
+green = ["tests/test_cross.py::test_read[ask]"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "suite.run(self.judge(labels, risk_tier=risk_tier)"
+without = "suite.run(self.judge(labels, risk_tier=RiskTier.R1_INTERNAL_READ)"
+red = ["tests/test_cross.py::test_tier[falsify]"]
+green = ["tests/test_cross.py::test_read[falsify]"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "self._context(risk_tier),\n                self.platform.guard.vault"
+without = "self._context(RiskTier.R1_INTERNAL_READ),\n                self.platform.guard.vault"
+red = ["tests/test_cross.py::test_tier[judge]"]
+green = ["tests/test_cross.py::test_read[judge]"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "not check(item, votes)"
+without = "questions.pending(item, votes, False, item.requested_at)"
+red = ["tests/test_cross.py::test_late_vote"]
+green = ["tests/test_cross.py::test_reviewed"]
+
+[[guard]]
+file = "src/causeway/cli/act.py"
+line = "Close all waiting workers"
+without = "Check the copy"
+red = ["tests/test_cross.py::test_restore"]
+green = ["tests/test_backup.py::test_the_command_says_what_to_do"]
+
+# Independent review. Never let a different app replace the verifier or tell
+# a caller to abandon the request whose approval the guard kept.
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._reviews[audience] = check"
+without = "self._reviews = {audience: check}"
+red = ["tests/test_cross.py::test_two_apps"]
+green = ["tests/test_cross.py::test_reviewed"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "reason is Advice.HOLD:\n        refusal.next_step = Next.PERSON"
+without = "False:\n        refusal.next_step = Next.PERSON"
+red = ["tests/test_cross.py::test_retry"]
+green = ["tests/test_adapters_tools.py::test_the_exact_reason_stays_with_the_operator"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "risk_tier: RiskTier,\n    ) -> SystemOne:"
+without = "risk_tier: RiskTier = RiskTier.R1_INTERNAL_READ,\n    ) -> SystemOne:"
+red = ["tests/test_cross.py::test_required[judge]"]
+green = ["tests/test_cross.py::test_read[judge]"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "questions: Mapping[str, Question],\n        *,\n        risk_tier: RiskTier,"
+without = "questions: Mapping[str, Question],\n        *,\n        risk_tier: RiskTier = RiskTier.R1_INTERNAL_READ,"
+red = ["tests/test_cross.py::test_required[ask]"]
+green = ["tests/test_cross.py::test_read[ask]"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "risk_tier: RiskTier,\n        subject: str ="
+without = "risk_tier: RiskTier = RiskTier.R1_INTERNAL_READ,\n        subject: str ="
+red = ["tests/test_cross.py::test_required[falsify]"]
+green = ["tests/test_cross.py::test_read[falsify]"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "if check is None or not check(item, votes):"
+without = "if check is not None and not check(item, votes):"
+red = ["tests/test_cross.py::test_missing_verifier"]
+green = ["tests/test_cross.py::test_reviewed"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "fields=rest.keys(),"
+without = "fields=frozenset(),"
+red = ["tests/test_cross.py::test_nested[replay]"]
+green = ["tests/test_cross.py::test_fields"]

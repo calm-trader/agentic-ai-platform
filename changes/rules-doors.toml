@@ -1,0 +1,162 @@
+never = "Do not grant, disclose or report success on a malformed selector or a misplaced packet field."
+harm = "A user could receive someone else's history or mistake a refused call for finished work."
+strength = 3
+why_not_stronger = "Declarations and options fail at construction. A proposal or history request first arrives at runtime."
+attacked = "Independent review by examples."
+
+[honest]
+"One or more declared names" = "tests/test_rules_doors.py::test_step_names"
+"Real yes and no" = "tests/test_rules_doors.py::test_switches"
+"Bounds on the caller's own records" = "tests/test_rules_doors.py::test_bound"
+"Named fields" = "tests/test_rules_doors.py::test_board"
+
+[ways_in]
+act = "tests/test_rules_doors.py::test_bad_tool"
+workflow = "tests/test_rules_doors.py::test_step_scalar"
+adapters = "tests/test_rules_doors.py::test_bound"
+other_run = "tests/test_rules_doors.py::test_history"
+undo = "does not apply: the same proposal check precedes capability lookup for every action"
+person = "tests/test_rules_doors.py::test_blank_selector"
+
+[later]
+repeated = "tests/test_rules_doors.py::test_bad_tool"
+restarted = "tests/test_rules_doors.py::test_packet_reopened"
+stopped_half_way = "does not apply: the checks precede the requested operation"
+waits_for_a_person = "tests/test_rules_doors.py::test_packet_reopened"
+two_releases = "tests/test_rules_doors.py::test_packet_reopened"
+disposed = "does not apply: no new data retained by the checks"
+
+[silence]
+missing = "tests/test_rules_doors.py::test_no_anchor"
+unknown = "tests/test_rules_doors.py::test_no_subject"
+part = "tests/test_rules_doors.py::test_empty_bound"
+
+[same]
+"Is this text" = "causeway.strict:text"
+"Is this a switch" = "causeway.strict:boolean"
+"Which names may a step use" = "causeway.strict:freeze_names"
+"Which options were supplied" = "causeway.cli.__init__:CommandParser.parse_args"
+
+[settings]
+left_out = "tests/test_rules_doors.py::test_lint_path"
+cannot_work = "tests/test_rules_doors.py::test_false_attestation"
+
+[outside]
+real_form = "tests/test_rules_doors.py::test_bound"
+odd_text = "tests/test_rules_doors.py::test_text"
+fewer_rights = "tests/test_rules_doors.py::test_bad_tool"
+large = "tests/test_rules_doors.py::test_tool"
+unsigned = "tests/test_rules_doors.py::test_no_anchor"
+who_pays = "tests/test_rules_doors.py::test_bad_tool"
+
+[[guard]]
+file = "src/causeway/strict.py"
+line = "return optional_text(str.__str__(value), path)"
+without = "return optional_text(value, path)"
+red = ["tests/test_rules_doors.py::test_text"]
+green = ["tests/test_rules_doors.py::test_step_names"]
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = "strict.freeze_names(self, \"step\", \"edges\", \"capabilities\", \"tools\")"
+without = "object.__setattr__(self, \"edges\", frozenset(self.edges))\n        object.__setattr__(self, \"capabilities\", frozenset(self.capabilities))"
+red = ["tests/test_rules_doors.py::test_step_scalar"]
+green = ["tests/test_rules_doors.py::test_step_names"]
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = "except ConfigurationError:\n            charge_refusal()"
+without = "except ConfigurationError:\n            return \"missing\""
+red = ["tests/test_rules_doors.py::test_bad_tool"]
+green = ["tests/test_rules_doors.py::test_tool"]
+
+[[guard]]
+file = "src/causeway/contracts/identity.py"
+line = "strict.boolean(self.attested, \"workload.attested\")"
+without = "pass"
+red = ["tests/test_rules_doors.py::test_false_attestation"]
+green = ["tests/test_rules_doors.py::test_switches"]
+
+[[guard]]
+file = "src/causeway/evidence/replay.py"
+line = "strict.boolean(include_protected, \"include_protected\")"
+without = "pass"
+red = ["tests/test_rules_doors.py::test_text_export"]
+green = ["tests/test_rules_doors.py::test_switches"]
+
+[[guard]]
+file = "src/causeway/evidence/replay.py"
+line = "subject_ref = strict.text(subject_ref, \"subject_ref from an event about this person\")"
+without = "pass"
+red = ["tests/test_rules_doors.py::test_no_subject"]
+green = ["tests/test_rules_doors.py::test_history"]
+
+[[guard]]
+file = "src/causeway/evidence/anchor.py"
+line = "strict.required(held, SignatureInvalid(\n        \"verify_anchor: missing anchor: give the anchor and signer\"\n    ))"
+without = "held"
+red = ["tests/test_rules_doors.py::test_no_anchor"]
+green = ["tests/test_rules_doors.py::test_with_anchor"]
+
+[[guard]]
+file = "src/causeway/cli/__init__.py"
+line = "if any(isinstance(value, str) and not value.strip() for value in values):"
+without = "if False:"
+red = ["tests/test_rules_doors.py::test_blank_selector"]
+green = ["tests/test_rules_doors.py::test_lint_path"]
+
+[[guard]]
+file = "src/causeway/contracts/human.py"
+line = "board: BoardAdvice | None = field(default=None, kw_only=True)"
+without = "board: BoardAdvice | None = None"
+red = ["tests/test_rules_doors.py::test_packet_reopened"]
+green = ["tests/test_rules_doors.py::test_board"]
+
+[[guard]]
+file = "src/causeway/adapters/session.py"
+line = "strict.members(bound, f\"session.{name}\", strict.text, kind=frozenset,"
+without = "strict.members(bound, f\"session.{name}\", strict.name, kind=frozenset,"
+red = ["tests/test_rules_doors.py::test_bound"]
+green = ["tests/test_rules_doors.py::test_plain_bound"]
+
+[[guard]]
+file = "src/causeway/adapters/session.py"
+line = "strict.set_of(strict.text, allow_empty=True)(raw, path)"
+without = "strict.set_of(strict.name, allow_empty=True)(raw, path)"
+red = ["tests/test_rules_doors.py::test_bound"]
+green = ["tests/test_rules_doors.py::test_plain_bound"]
+
+[[guard]]
+file = "src/causeway/adapters/session.py"
+line = "if not ids:"
+without = "if False:"
+red = ["tests/test_rules_doors.py::test_empty_bound"]
+green = ["tests/test_rules_doors.py::test_bound"]
+
+[[guard]]
+file = "src/causeway/cli/__init__.py"
+line = "if self.dest == \"removed_key\":"
+without = "if False:"
+red = ["tests/test_rules_doors.py::test_old_key"]
+green = ["tests/test_rules_doors.py::test_verify_key"]
+
+[[guard]]
+file = "src/causeway/strict.py"
+line = "if type(value) is not bool:"
+without = "if not isinstance(value, bool):"
+red = ["tests/test_rules_doors.py::test_imitation_switch"]
+green = ["tests/test_rules_doors.py::test_switches"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "self.platform.registry.refused_names(asked)"
+without = "[ascii(name)[1:-1][:200] for name in sorted(asked)]"
+red = ["tests/test_rules_doors.py::test_name_on_record"]
+green = ["tests/test_rules_doors.py::test_tool"]
+
+[[guard]]
+file = "src/causeway/cli/__init__.py"
+line = "isinstance(value, str) and not value.strip() for value in values"
+without = "not value.strip() for value in values"
+red = ["tests/test_rules_doors.py::test_typed_selector"]
+green = ["tests/test_rules_doors.py::test_lint_path"]

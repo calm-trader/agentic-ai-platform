@@ -1,12 +1,13 @@
 """Supply the site's services and the gate proof for this build."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 from causeway.authority.signer import Signer
 from causeway.contracts.action import ActionIntent, CredentialGrant
-from causeway.contracts.identity import SignInVerifier
+from causeway.contracts.identity import Principal, SignInVerifier
 from causeway.contracts.judgment import SystemOne
 from causeway.contracts.store import Store
 from causeway.registry.capability import Capability
@@ -31,11 +32,11 @@ class Broker(ABC):
 def production(
     spec: AppSpec, *, store: Store, signer: Signer, credentials: Broker,
     sign_in: SignInVerifier, judge: SystemOne, judge_model_id: str,
-    catalog: ModelCatalog, release: Path,
+    catalog: ModelCatalog, release: Path, can_read_packet: Callable[[Principal, str, str], bool],
 ) -> Platform:
     """Use platform.sign_in(token) for the caller and for each reviewer."""
     return Platform.build(
         spec, environment=PRODUCTION, store=store, signer=signer, credentials=credentials,
         sign_in=sign_in, judge=judge, judge_model_id=judge_model_id, catalog=catalog,
-        release=release,
+        release=release, can_read_packet=can_read_packet,
     )

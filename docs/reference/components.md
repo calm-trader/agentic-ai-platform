@@ -74,7 +74,7 @@ issues temporary permission (a grant) before the start transaction. The guard ch
 start conditions, spends any approval and writes the start event. Then
 the guard can pass the intent and grant to the app’s handler.
 
-For a list, the handler gets an item at a time. For a payment, the receiving
+For a payment, the receiving
 system should recognise the key on a repeat. If the result goes missing,
 use a lookup (a reconciler) or have an operator check the outside record. The store cannot roll
 the outside change back. See [one action](../how-it-works/3-one-action.md)
@@ -88,7 +88,7 @@ a model’s answer should cause more review.
 
 | Package | Who calls it and what it calls | What it keeps and where it stops |
 |---|---|---|
-| [knowledge](../../src/causeway/knowledge/retrieval.py) | `AgentRun.retrieve` calls the retrieval gateway. It filters chunks by access before matching. The [memory service](../../src/causeway/knowledge/memory.py) handles task notes. A run needs a guarded write for preferences and case notes. It cannot write enterprise notes. | Chunks and the live note collection are in memory. The store records retrieval, withdrawals and guarded writes. Reopening the store does not reload the note collection. |
+| [knowledge](../../src/causeway/knowledge/retrieval.py) | `AgentRun.retrieve` calls the retrieval gateway. It filters chunks by access before matching. The [memory service](../../src/causeway/knowledge/memory.py) handles task notes. For later use, write to the system that owns the record through its own capability. | Chunks and the live note collection are in memory. The store records retrieval, withdrawals and note access. Reopening the store does not reload the note collection. |
 | [judgment](../../src/causeway/judgment/questions.py) | The guard asks narrow questions. The gateway uses the configured judge and [validates answers](../../src/causeway/judgment/validation.py). The [offline judge](../../src/causeway/judgment/offline.py) supplies a local fixture. | The gateway records attempts through the store. A call event alone cannot show that an answer arrived. A well-formed distribution can describe a wrong answer. |
 | [verify](../../src/causeway/verify/falsify.py) | The run can ask a suite to test a claim or a [board](../../src/causeway/verify/supervisors.py) to combine supervisor findings. These use the run’s judge where needed. | The SDK records verdicts and protected detail. The app selects the reviewers and next step. A board cannot verify that a payment landed. |
 
@@ -117,7 +117,7 @@ An early refusal can appear even when there was no action row.
 
 Before a restart, distinguish the store file, the keys needed to recognise
 old requests and the process memory that will disappear. See
-[backup](../guides/backup.md), [release overlap](../guides/releases.md)
+[backup](../guides/backup.md), [release changes](../guides/releases.md)
 and [disposal](../guides/disposal.md).
 
 ## Inspection and release

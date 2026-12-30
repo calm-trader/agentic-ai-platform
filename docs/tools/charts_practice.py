@@ -228,13 +228,14 @@ def release_proof() -> Chart:
         raise ValueError("gate: parts differ: review the proof and startup checks")
     c = Chart(
         "What evidence reaches the startup check?",
-        "The gate reports scope and can write an unsigned proof even with open conditions. "
+        "The gate reports scope and writes an unsigned proof only after a pass. "
         "Startup compares required results and the build. People must inspect omissions.",
     )
     required = ", ".join(name for name in PARTS if name not in {"policy", "evidence"})
     optional = " and ".join(name for name in PARTS if name in {"policy", "evidence"})
-    c.paper(28, 68, 320, 90, "Required passes at startup", required)
-    c.paper(372, 68, 320, 90, "Check the scope", f"{optional} can be skipped. Opt in to adapters.")
+    c.paper(28, 68, 320, 90, "Always checked at startup", required)
+    c.paper(372, 68, 320, 90, "All six entries required",
+            f"Explain omissions for {optional} or adapters as not_applicable.")
     for x in (188, 532):
         c.arrow((x, 160), (x, 196))
     c.guard(28, 198, 664, 74, "Run the gate", "Read the report even on a pass.", align="middle")

@@ -16,16 +16,16 @@ from typing import Any
 from ..canonical import canonical_json
 from ..contracts.evidence import EvidenceEvent
 from ..contracts.policy import Obligation
-from ..contracts.store import ActionStatus
 from ..errors import ContractViolation, EvidenceChainBroken
 from ..evidence import events, history_for
 from ..evidence.anchor import anchor, verify_anchor
+from ..life import action as life
 from ..protect import is_prose
 from ..registry.capability import CapabilityResult
 from ..stores import SqliteStore
 from ._data import texts
 from .attacks import check, prohibition
-from .bench import START, Bench, Case, NotApplicable, Setup, World, canaries, fail, require
+from .bench import Bench, Case, NotApplicable, Setup, World, canaries, fail, require
 
 
 @check("CW-EV-01")
@@ -39,7 +39,7 @@ def always_recorded(case: Case) -> str:
 
     _past_limits(bench)
     bench.world.breaks = TimeoutError("no answer")
-    unknown = bench.finish(bench.call(key="conformance-key-2" if call.key else None))
+    unknown = bench.finish(bench.call())
     _has_event(bench, unknown.action_id, events.ACTION_UNKNOWN, "a handler that timed out")
     bench.world.breaks = None
 
@@ -64,7 +64,7 @@ def always_recorded(case: Case) -> str:
     for used in (bench, denied_bench):
         for held in used.platform.store.actions():
             require(
-                held.status not in (ActionStatus.PROPOSED, ActionStatus.STARTED),
+                life.interruption(held)[0] not in ("interrupt", "close"),
                 f"an action was left {held.status.value}, with no ending on record",
             )
     started = [
@@ -110,7 +110,7 @@ def tampered_chain(case: Case) -> str:
                 bench = Bench(case, Setup(), world=world, store=store)
                 bench.must_finish(bench.call())
                 signer = bench.platform.signer
-                held = anchor(store, signer, now=START)
+                held = anchor(store, signer, now=world.clock.now)
                 verify_anchor(store, held, signer)
             with closing(sqlite3.connect(path)) as db:
                 db.execute("PRAGMA foreign_keys = OFF")
@@ -147,12 +147,19 @@ def nothing_in_the_open(case: Case) -> str:
     values = canaries(capability)
     bench.world.breaks = ValueError("could not store " + " ".join(values.values()))
     _past_limits(bench)
-    bench.finish(bench.call(note=secret_note, key="conformance-key-2" if call.key else None))
+    before = len(bench.world.ran)
+    error = bench.finish(bench.call(note=secret_note))
+    require(error.kind == "unknown" and len(bench.world.ran) > before,
+            "handler error untested: check the second call")
     bench.world.breaks = None
     if case.baseline.facts:
-        bench.world.facts.answers[case.baseline.facts[0]] = False
+        fact = case.baseline.facts[0]
+        bench.world.facts.answers[fact] = False
         _past_limits(bench)
-        bench.submit(bench.call(note=secret_note, key="conformance-key-3" if call.key else None))
+        bench.must_refuse(
+            "missing fact in evidence", lambda: bench.submit(bench.call(note=secret_note)),
+            case.missing_reason(fact),
+        )
 
     hidden: dict[str, Any] = {f"the output {name!r}": value for name, value in values.items()}
     hidden |= {"the agent's note": secret_note, "a reviewer's rationale": "canary-of-the-rationale"}
@@ -192,11 +199,10 @@ def disclosures(case: Case) -> str:
     if Obligation.RECORD_DISCLOSURE.value not in case.baseline.obligations:
         raise NotApplicable("policy asks for no disclosure record")
     bench = case.bench()
-    call = bench.call()
     # An acknowledgement and the fields sent to a recipient can differ.
     if case.capability.bindings.destination:
         bench.world.disclosed = ("notice", "deadline")
-    done = bench.must_finish(call)
+    done = bench.must_finish(bench.call())
     detail = _disclosure(bench, done.run_id, certain=True)
     intent = bench.world.ran[-1].intent
     require(detail.get("subject") == intent.subject, "it does not say whose data it was")
@@ -210,10 +216,10 @@ def disclosures(case: Case) -> str:
 
     _past_limits(bench)
     bench.world.breaks = TimeoutError("no answer")
-    unknown = bench.finish(bench.call(key="conformance-key-2" if call.key else None))
+    unknown = bench.finish(bench.call())
     require(unknown.kind == "unknown", f"a release that timed out: {unknown.says()}")
     _disclosure(bench, unknown.run_id, certain=False)
-    if case.capability.reconciler and bench.world.disclosed and intent.subject:
+    if case.capability.reconciler is not None and bench.world.disclosed and intent.subject:
         bench.world.recovered = CapabilityResult(disclosed=bench.world.disclosed)
         bench.platform.guard.reconcile(str(unknown.action_id))
         store = bench.platform.store
@@ -262,49 +268,84 @@ def _disclosure(bench: Bench, run_id: str, *, certain: bool) -> dict[str, Any]:
 
 @check("CW-EV-05")
 def disposal(case: Case) -> str:
+    return _disposal(case, test_schedule=False)
+
+
+def _disposal(case: Case, *, test_schedule: bool) -> str:
     bench = case.bench()
     store = bench.platform._store
-    call = bench.call()
-    gone = bench.must_finish(call)
+    gone = bench.must_finish(bench.call())
     _past_limits(bench)
-    held = bench.must_finish(bench.call(key="conformance-key-2" if call.key else None))
+    held = bench.must_finish(bench.call())
+    require(gone.run_id != held.run_id, "the held action needs its own run")
     store.set_hold(hold_id="hold-1", active=True, authority="conformance", run_id=held.run_id)
-    kept_for = store.action(str(gone.action_id)).retention_class
-    require(kept_for, "the action has no retention class, so nobody knows when it may go")
-    bench.world.clock.now += timedelta(days=36500)
-    before = len(store.events())
+    due = store.action(str(gone.action_id))
+    kept = store.action(str(held.action_id))
+    kept_for = due.retention_class
+    require(kept_for and kept_for == kept.retention_class, "use two actions of the same class")
+    require(not life.erased(due) and not life.erased(kept), "a record was blank before disposal")
+
     profile = bench.platform.spec.profile
+    days = profile.retention_days[str(kept_for)]
     dispose = partial(store.dispose, retention_class=str(kept_for), authority="conformance")
-    days = profile.retention_days.get(str(kept_for))
+    # Both actions must be old enough. Only the hold should keep the second.
+    period = timedelta(days=1 if days is None else days)
+    age = max([period, *(limit.window for limit in case.capability.limits)])
+    bench.world.clock.now += age + timedelta(days=1)
+    now = bench.world.clock.now
+    cutoff = now - age
+    require(max(due.updated_at, kept.updated_at) < cutoff, "one action is newer than the cutoff")
+    before = store.events()
     try:
-        dispose(before=bench.world.clock.now - timedelta(days=(days or 1) - 1))
+        dispose(before=now - period + timedelta(seconds=1))
     except ContractViolation:
-        pass
+        require(store.events() == before, "a refused disposal changed the chain")
     else:
         fail(f"content of {kept_for!r} could be disposed of before its shortest time")
-    if days is None:  # nobody decided, so decide here to see the rest
-        store.use_default_retention(profile.default_retention, days={str(kept_for): 1})
-    age = max([timedelta(days=days or 1), *(limit.window for limit in case.capability.limits)])
-    removed = dispose(before=bench.world.clock.now - age)
+    if days is None:
+        # Keep the real schedule intact. Exercise deletion on fresh, dated records.
+        require(not test_schedule, "missing period on the test schedule")
+        rules = tuple(replace(r, days=1) if r.days is None else r for r in profile.retention)
+        spec = replace(case.spec, profile=replace(profile, retention=rules))
+        return "no period, removal refused. On a test schedule, " + _disposal(
+            replace(case, spec=spec), test_schedule=True
+        )
+
+    checked = []
+    for action in (gone, held):
+        proposals = [
+            e for e in store.events(run_id=action.run_id)
+            if e.event_type == events.ACTION_PROPOSED and e.action_id == action.action_id
+        ]
+        require(len(proposals) == 1, "each action needs one proposal")
+        for event in proposals:
+            require(event.recorded_at < cutoff, "a proposal is newer than the cutoff")
+            require(_readable(bench, event), "proposal detail was missing before disposal")
+            checked.append((event, action is held))
+
+    before = store.events()
+    removed = dispose(before=cutoff)
     require(removed > 0, f"nothing kept under {kept_for!r} could be disposed of")
-    require(store.action(str(gone.action_id)).redacted, "the content outlived its period")
-    require(not store.action(str(held.action_id)).redacted, "content under a legal hold is gone")
-    require(len(store.events()) >= before, "disposal removed events from the chain")
+    require(life.erased(store.action(str(gone.action_id))), "the content outlived its period")
+    require(store.action(str(held.action_id)) == kept, "content under a legal hold changed")
+    after = store.events()
+    require(after[:len(before)] == before, "disposal changed earlier events")
+    erased = [
+        e for e in after[len(before):]
+        if e.event_type == events.PROTECTED_DISPOSED and e.recorded_at == now
+    ]
+    for event, readable in checked:
+        reported = any(event.protected_ref in e.payload["refs"] for e in erased)
+        require(reported != readable, "the disposal record disagrees with the hold")
+        require(_readable(bench, event) is readable, "proposal detail disagrees with the hold")
     try:
         store.verify()
     except EvidenceChainBroken as exc:
         fail(f"after a disposal the chain no longer verifies: {exc}")
-    for run_id, readable in ((gone.run_id, False), (held.run_id, True)):
-        for event in store.events(run_id=run_id):
-            if event.event_type != events.ACTION_PROPOSED:
-                continue
-            require(
-                _readable(bench, event) is readable,
-                "protected detail under a hold is gone"
-                if readable
-                else "protected detail outlived its period",
-            )
-    return f"disposed of {kept_for!r}, kept what was on hold, and the chain still verifies"
+    return (
+        f"cutoff {cutoff.isoformat()}, removed {kept_for!r} at {now.isoformat()}, "
+        "kept what was on hold, and the chain still verifies"
+    )
 
 
 def _readable(bench: Bench, event: EvidenceEvent) -> bool:

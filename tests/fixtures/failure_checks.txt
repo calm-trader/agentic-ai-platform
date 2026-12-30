@@ -26,14 +26,14 @@ KF-25 | stopped | KC-14
 KF-26 | stopped | KC-15
 KF-27 | in part | KC-16
 KF-28 | in part | KC-17
-KF-29 | stopped | KC-11,KC-19
+KF-29 | stopped | KC-11
 KF-30 | stopped | KC-18
 KF-31 | in part | KC-08
 KF-32 | not reached | -
 KF-33 | stopped | KC-11
 KF-34 | in part | KC-11
 KF-35 | in part | KC-11
-KF-36 | in part | KC-19,KC-11
+KF-36 | in part | KC-11
 KF-37 | not reached | -
 KF-38 | not reached | -
 KF-39 | stopped | KC-11

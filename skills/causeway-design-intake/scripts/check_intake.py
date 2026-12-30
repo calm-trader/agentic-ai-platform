@@ -8,7 +8,6 @@ Exit codes: 0 passed, 1 blocked, 2 not checked.
 
 from __future__ import annotations
 
-import re
 import tomllib
 from collections.abc import Collection, Iterator
 from datetime import date
@@ -27,13 +26,13 @@ from _support import (
     possible_labels,
     reaches,
     release_id,
-    review_capabilities,
     run,
     statement_fields,
 )
 
+from causeway.cli.proof import answered
 from causeway.contracts.risk import FLOOR, Touches
-from causeway.errors import CausewayError
+from causeway.errors import CausewayError, check_removed
 from causeway.lint import lint_app
 from causeway.policy import RuleEffect
 from causeway.policy.pack import NoPerson, Rule
@@ -74,7 +73,6 @@ EXCEPTION: dict[str, type] = {
     "rule": str,
     "acknowledged_by": str,
 }
-UNFINISHED = re.compile(r"\b(tbd|todo|tbc|to be (decided|confirmed)|fixme|xxx)\b|^[\s?.-]*$", re.I)
 CHANGES_NOTHING, NO_UNDO, NEVER_RUNS = "changes nothing", "cannot be undone", "never runs"
 STOPS = ("prohibited", "limit", "fact", "rule", "approval", "people")
 
@@ -186,11 +184,9 @@ def fields(place: str, entry: dict[str, Any], wanted: dict[str, type]) -> Iterat
         if type(value) is not kind:
             problem = "is missing" if value is None else f"must be a {kind.__name__}"
             yield gap(f"{place}.{name}", problem)
-        elif isinstance(value, str) and UNFINISHED.search(value):
+        elif isinstance(value, str) and not answered(value):
             yield gap(f"{place}.{name}", f"is not decided: {value!r}")
-        elif isinstance(value, list) and not all(
-            isinstance(item, str) and item.strip() for item in value
-        ):
+        elif isinstance(value, list) and not all(answered(item) for item in value):
             yield gap(f"{place}.{name}", "must be a list of names")
 
 
@@ -243,10 +239,10 @@ def one_capability(
         yield Finding("INTAKE-TIER", where, f"there is no tier {tier}", "Use 0 to 5.")
         return
     allowed = {NEVER_RUNS} if tier == 5 else {CHANGES_NOTHING} if tier < 2 else {NO_UNDO} | ids
-    if name in {"memory.keep", "memory.forget"}:
-        allowed.add("memory.forget" if name == "memory.keep" else "memory.keep")
-        if not entry["facts"] and not entry["approved_by"]:
-            yield gap(where, "unchecked lasting note", "Name a fact about its owner or a person.")
+    try:
+        check_removed(name)
+    except CausewayError as exc:
+        yield gap(where, str(exc), "Declare the capability for that record.")
     if name.startswith("say.") and name != "say.quote":
         if entry["when"] not in set(When) or not entry["channels"]:
             yield gap(where, "give a statement outcome and at least one channel")
@@ -437,7 +433,7 @@ def against(intake: dict[str, Any], spec: AppSpec) -> Iterator[Finding]:
     planned = {entry["id"]: entry for entry in intake["capabilities"]}
     try:
         with Platform.build(spec) as platform:
-            built = {c.id: c for c in review_capabilities(spec, platform.registry)}
+            built = {c.id: c for c in platform.registry.all()}
     except CausewayError as exc:
         yield Finding("REGISTRATION", spec.name, str(exc), "Correct the declaration.")
         return
@@ -457,6 +453,18 @@ def against(intake: dict[str, Any], spec: AppSpec) -> Iterator[Finding]:
         )
     for name in sorted(set(planned) & set(built)):
         yield from compare(planned[name], built[name], spec)
+        undo = built[name].compensation_capability
+        if undo and built[name].risk_tier != 5 and (
+            undo not in built or built[undo].risk_tier == 5
+            or any(undo in pack.hard_deny_capabilities
+                   for pack in (spec.profile.guardrails, *spec.domain_packs))
+            or not any(rule.effect is RuleEffect.ALLOW and reaches(rule, built[undo])
+                       for pack in spec.domain_packs for rule in pack.rules)
+        ):
+            yield Finding(
+                "INTAKE-UNDO", name, f"no rule permits {undo}",
+                "Agree who may undo this action and give them a rule.",
+            )
     for entry in intake["must_never"]:
         yield from still_stopped(entry, spec, built)
 

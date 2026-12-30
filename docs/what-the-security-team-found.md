@@ -75,14 +75,14 @@ people who decide, and what the agent reads. They reported 16 problems. Seven we
 |---|---|
 | **Serious.** Somebody changed an account to their own and at once to a third, then undid the last step. The next payment went to them without a warning | A possible restoration warns for 72 hours. The earlier warning still stands |
 | **Serious, honest work.** A release could not go back after a new capability had been added | It can, under a new version, as long as nothing was counted under a new name |
-| **Serious.** Workers of an old release went on with the old limits | Once the [overlap](guides/releases.md#choose-the-cutoff) ends, the store blocks new effects under old rules. The protected reason is `stale_code`. |
+| **Serious.** Workers of an old release went on with the old limits | At the [switch](guides/releases.md#switch-versions), the store blocks new effects under old rules. The protected reason is `stale_code`. |
 | **Serious.** A sandbox with the real broker acted on real records without the production checks | It does not start |
 | **Serious.** A clerk could approve a payment to themselves that a colleague had asked for | The guard checks [who the action names](how-it-works/decision.md). Use `names_party=False` only for data such as a count |
 | **Serious.** A direct search passed by the rules and the stop switches | There is one way to search, and it asks both |
 | **Serious.** A tool answer carried an instruction in characters that no reviewer saw | They are taken out and counted |
 | Whoever approved a change of address could approve the payment that followed it | They cannot |
 | An old name moved to `retired` while its successor was still here, and a limit started at zero | The start is refused |
-| An answer that came after the session hour of the tool server was lost | The same request can finish |
+| An answer that came after the session hour of the tool server was lost | Sign in again to finish the same request |
 | A deny rule for a misspelled role loaded and matched nobody | The start is refused |
 | One name in small and in capital letters was two people, with two votes | One person in any spelling. An id that mixes alphabets is refused |
 | One person could approve hundreds of requests in a minute | 60 an hour, or what you set |
@@ -96,7 +96,7 @@ Then a fourth reviewer attacked these repairs and found eight mistakes in them, 
 
 | What the repair got wrong | What holds now |
 |---|---|
-| **Serious.** One old worker that restarted took over, brought the old limits back and stopped all new workers | It warns and may write nothing. Going back needs a new version of the app |
+| **Serious.** One old worker that restarted took over, brought the old limits back and stopped all new workers | It warns and can settle earlier calls. Going back needs a new version of the app |
 | **Serious, honest work.** A manager named in a request could not decide it, and the only switch let the employee decide too | `decider_arguments` lists the argument that names the manager |
 | **Honest work.** A verifier that asked again later got the masked reference and said that the action had failed | It gets the real one |
 | The undo of an undo put a bad address back without a warning | It counts as a change |

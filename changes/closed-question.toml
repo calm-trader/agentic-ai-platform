@@ -1,0 +1,76 @@
+never = "A change of form must not strand a question that expired or invite a second effect."
+harm = "A customer loses a service or receives it twice. A wrong file can also be mistaken for lost evidence."
+strength = 3
+why_not_stronger = "The prior action, current form and file supplied by the operator are known only at use. Remove the assumption that only the closing caller knows nothing started and the assumption that every positional file is an export."
+attacked = "not yet"
+
+[honest]
+"ordinary expiry keeps its key" = "tests/test_properties_advice.py::TestAdvice::test_late_caller"
+"check an export" = "tests/test_cli_commands.py::test_evidence_verify"
+"an empty private file can still be created" = "tests/test_store_open.py::test_restart"
+
+[ways_in]
+act = "tests/test_properties_advice.py::TestAdvice::test_closed_form"
+workflow = "does not apply: a workflow part has a case key and cannot change it"
+adapters = "tests/test_properties_advice.py::TestAdvice::test_histories"
+other_run = "tests/test_properties_advice.py::TestAdvice::test_closed_form"
+undo = "does not apply: no special path for undo, the same direct key lookup applies"
+person = "tests/test_cli_commands.py::test_store_as_export"
+
+[later]
+repeated = "tests/test_properties_advice.py::TestAdvice::test_histories"
+restarted = "tests/test_store_open.py::test_restart"
+stopped_half_way = "tests/test_properties_advice.py::TestAdvice::test_histories"
+waits_for_a_person = "tests/test_properties_advice.py::TestAdvice::test_closed_form"
+two_releases = "tests/test_properties_advice.py::TestAdvice::test_closed_form"
+disposed = "tests/test_record_answer.py::test_disposed"
+
+[silence]
+missing = "tests/test_cli_commands.py::test_empty_store_words"
+unknown = "tests/test_properties_advice.py::TestAdvice::test_histories"
+part = "tests/test_properties_advice.py::TestAdvice::test_histories"
+
+[same]
+"may the current form start" = "causeway.life.action:changed_form"
+"has this been asked again" = "causeway.contracts.store:asked_again"
+"what file did the operator supply" = "causeway.stores.sqlite:has_store_mark"
+
+[settings]
+left_out = "tests/test_cli_commands.py::test_store_as_export"
+cannot_work = "does not apply: the change introduces no app settings or new options"
+
+[outside]
+real_form = "tests/test_cli_commands.py::test_store_as_export"
+odd_text = "tests/test_cli_commands.py::test_a_store_is_checked_while_it_is_in_use_and_after"
+fewer_rights = "tests/test_store_open.py::test_read_only"
+large = "does not apply: only the store mark and the existing indexed retry lookup are needed"
+unsigned = "tests/test_cli_commands.py::test_evidence_verify"
+who_pays = "tests/test_store_open.py::test_header_keeps_peer_lock"
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "in (Advice.FORM, Advice.EXPIRED)"
+without = "== Advice.FORM"
+red = ["tests/test_properties_advice.py::TestAdvice::test_histories"]
+green = ["tests/test_properties_advice.py::TestAdvice::test_late_caller"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "self._store.action_history(query).retried"
+without = "False"
+red = ["tests/test_properties_advice.py::TestAdvice::test_histories"]
+green = ["tests/test_properties_advice.py::TestAdvice::test_late_caller"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = "if args.file and has_store_mark(path):"
+without = "if False:"
+red = ["tests/test_cli_commands.py::test_store_as_export"]
+green = ["tests/test_cli_commands.py::test_evidence_verify"]
+
+[[guard]]
+file = "src/causeway/stores/sqlite.py"
+line = 'raise ConfigurationError(f"{path}: empty file: choose an existing Causeway store")'
+without = "pass"
+red = ["tests/test_cli_commands.py::test_empty_store_words"]
+green = ["tests/test_store_open.py::test_restart"]

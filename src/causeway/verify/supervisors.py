@@ -25,21 +25,24 @@ dozen lines, and no amount of persuasive text from any supervisor can change
 the arithmetic. A model that could be talked into a different aggregation would
 put the whole board back to being one judge.
 
-The board never authorizes anything. It produces a ``board_concern`` and a
-``board_confidence`` signal, which the policy engine may take into account
-alongside everything else it knows. A blocking board is a strong input to a
-deny; it is not the deny itself.
+The board never authorizes anything. Its advice includes the outcome, the
+case id and the measurements behind the decision. Policy owns approval.
 """
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Protocol, runtime_checkable
 
+from .. import strict
 from ..contracts.action import ActionIntent
 from ..contracts.judgment import SystemOne
+from ..contracts.policy import BoardAdvice
+from ..contracts.policy import BoardOutcome as BoardOutcome
 from ..contracts.risk import RiskTier
+from ..errors import ContractViolation
 from ..ids import new_case_id
 from ..judgment.counting import CountingJudge
 from .falsify import FalsificationReport, Severity
@@ -53,14 +56,6 @@ class Position(StrEnum):
     BLOCK = "block"
 
 
-class BoardOutcome(StrEnum):
-    """What the board concluded, as an input to policy."""
-
-    CLEAR = "clear"
-    REVIEW = "review"
-    BLOCK = "block"
-
-
 @dataclass(frozen=True, slots=True)
 class SupervisorFinding:
     """One specific thing a supervisor objects to."""
@@ -70,6 +65,9 @@ class SupervisorFinding:
     severity: Severity = Severity.CONCERN
     probability: float | None = None
     evidence_ref: str | None = None
+
+    def __post_init__(self) -> None:
+        Severity.check(self.severity)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,10 +85,12 @@ class SupervisorVerdict:
     detail: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        strict.text(self.supervisor_id, "supervisor_id")
+        if not isinstance(self.position, Position):
+            strict.fail("position", "unknown: use a Position")
         for name in ("concern", "confidence"):
-            value = getattr(self, name)
-            if not 0.0 <= value <= 1.0:
-                raise ValueError(f"{self.supervisor_id}: {name} must be within [0, 1]")
+            score = strict.finite(getattr(self, name), name, low=0, high=1, open_low=False)
+            object.__setattr__(self, name, score)
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +111,15 @@ class ReviewCase:
     destination: str | None = None
     permitted_class: str = "internal"
 
+    def __post_init__(self) -> None:
+        strict.text(self.case_id, "case_id")
+        if not isinstance(self.risk_tier, RiskTier):
+            strict.fail("risk_tier", "unknown: use a RiskTier")
+        object.__setattr__(self, "subject", deepcopy(self.subject))
+        object.__setattr__(self, "claims", dict(self.claims))
+        object.__setattr__(self, "sources", tuple(self.sources))
+        object.__setattr__(self, "intent", deepcopy(self.intent))
+
     @staticmethod
     def build(
         subject: dict[str, Any],
@@ -128,7 +137,7 @@ class ReviewCase:
             subject=subject,
             risk_tier=risk_tier,
             intent=intent,
-            claims=dict(claims or {}),
+            claims={} if claims is None else claims,
             sources=sources,
             destination=destination,
             permitted_class=permitted_class,
@@ -207,13 +216,15 @@ class BoardDecision:
             )
         )
 
-    def signals(self) -> dict[str, float]:
-        """The board's contribution to a policy decision.
-
-        Exactly two numbers. Everything else the board produced is for humans
-        and for evidence; the policy engine sees only what it can threshold.
-        """
-        return {"board_concern": self.concern, "board_confidence": self.confidence}
+    def advice(self) -> BoardAdvice:
+        """Keep the case and decision together when passing them on."""
+        return BoardAdvice(
+            outcome=self.outcome,
+            concern=self.concern,
+            confidence=self.confidence,
+            disagreement=self.disagreement,
+            case_id=self.case_id,
+        )
 
     def summary(self) -> str:
         """One line for a status checklist."""
@@ -234,12 +245,27 @@ class SupervisorBoard:
         min_confidence: float = 0.5,
         disagreement_threshold: float = 0.5,
     ) -> None:
-        if not supervisors:
-            raise ValueError("a board with no supervisors reviews nothing")
         self._supervisors = tuple(supervisors)
-        self._review_threshold = review_threshold
-        self._min_confidence = min_confidence
-        self._disagreement_threshold = disagreement_threshold
+        if not self._supervisors:
+            strict.fail("board", "empty: seat at least one supervisor")
+        seen: set[str] = set()
+        seats = []
+        for supervisor in self._supervisors:
+            seat_id = strict.text(supervisor.id, "supervisor.id")
+            if seat_id in seen:
+                strict.fail(seat_id, "duplicate id: use a different supervisor id")
+            seen.add(seat_id)
+            weight = strict.finite(supervisor.weight, "weight", low=0, high=None, open_low=True)
+            veto = supervisor.veto_from
+            if veto is not None and not isinstance(veto, RiskTier):
+                strict.fail(seat_id, "invalid veto_from: use a RiskTier or None")
+            seats.append((seat_id, weight, veto))
+        self._seats = tuple(seats)
+        self._review_threshold = strict.probability(review_threshold, "review_threshold")
+        self._min_confidence = strict.probability(min_confidence, "min_confidence")
+        self._disagreement_threshold = strict.probability(
+            disagreement_threshold, "disagreement_threshold"
+        )
 
     @property
     def supervisors(self) -> tuple[Supervisor, ...]:
@@ -247,39 +273,31 @@ class SupervisorBoard:
         return self._supervisors
 
     def deliberate(self, case: ReviewCase, judge: SystemOne) -> BoardDecision:
-        """Collect every verdict and aggregate them.
-
-        The aggregation rules, in order, and they are the whole decision:
-
-        1. A supervisor with veto authority at this case's risk tier returning
-           BLOCK is decisive. One reviewer who is certain outranks a quiet
-           majority, because the majority mostly did not look at what they saw.
-        2. Otherwise the composite concern is the weighted mean of the
-           supervisors' concern scores, floored by the highest concern held by
-           any supervisor that filed a named finding. At or above the review
-           threshold, a human decides.
-        3. Low aggregate confidence routes to a human. "We are not sure" is a
-           reason to ask someone, not a reason to proceed.
-        4. Strong disagreement routes to a human, even when the mean is low. A
-           board split between 0.1 and 0.9 has found something that averaging
-           destroys.
-        5. Otherwise, clear.
+        """A veto blocks. Any other objection requests review, as do high
+        concern, low confidence and strong disagreement.
         """
         counted = CountingJudge(judge)
-        verdicts = tuple(supervisor.review(case, counted) for supervisor in self._supervisors)
-        return replace(self._aggregate(case, verdicts), judge_calls=counted.calls)
+        verdicts = []
+        case = deepcopy(case)
+        for supervisor, (seat_id, _, _) in zip(self._supervisors, self._seats, strict=True):
+            verdict = supervisor.review(deepcopy(case), counted)
+            if not isinstance(verdict, SupervisorVerdict):
+                raise ContractViolation(f"{seat_id}: missing verdict: return a SupervisorVerdict")
+            if verdict.supervisor_id != seat_id:
+                raise ContractViolation(f"{seat_id}: wrong supervisor: return the seated id")
+            verdicts.append(verdict)
+        return replace(self._aggregate(case, tuple(verdicts)), judge_calls=counted.calls)
 
     def _aggregate(
         self, case: ReviewCase, verdicts: tuple[SupervisorVerdict, ...]
     ) -> BoardDecision:
         """The arithmetic: a pure function of the verdicts and the case's tier."""
-        weights = {s.id: s.weight for s in self._supervisors}
-        veto_from = {s.id: s.veto_from for s in self._supervisors}
-
-        total_weight = sum(weights.get(v.supervisor_id, 1.0) for v in verdicts) or 1.0
+        # Scale first so even two large, finite weights cannot overflow.
+        scale = max(weight for _, weight, _ in self._seats)
+        weights = [weight / scale for _, weight, _ in self._seats]
         weighted_mean = sum(
-            v.concern * weights.get(v.supervisor_id, 1.0) for v in verdicts
-        ) / total_weight
+            v.concern * weight for v, weight in zip(verdicts, weights, strict=True)
+        ) / sum(weights)
         # A supervisor that filed a specific, named finding sets a floor. The
         # weighted mean alone would let five quiet supervisors average away one
         # reviewer's concrete objection, which is precisely how a board becomes
@@ -293,16 +311,22 @@ class SupervisorBoard:
 
         vetoes = [
             v
-            for v in verdicts
-            if v.position is Position.BLOCK
-            and veto_from.get(v.supervisor_id) is not None
-            and case.risk_tier >= veto_from[v.supervisor_id]  # type: ignore[operator]
+            for v, (_, _, veto) in zip(verdicts, self._seats, strict=True)
+            if v.position is Position.BLOCK and veto is not None and case.risk_tier >= veto
         ]
         if vetoes:
             names = ", ".join(v.supervisor_id for v in vetoes)
             return self._decision(
                 case, BoardOutcome.BLOCK, concern, confidence, disagreement, verdicts,
                 f"vetoed by {names} at {case.risk_tier.label}",
+            )
+        if any(v.position is not Position.CLEAR for v in verdicts):
+            names = ", ".join(
+                v.supervisor_id for v in verdicts if v.position is not Position.CLEAR
+            )
+            return self._decision(
+                case, BoardOutcome.REVIEW, concern, confidence, disagreement, verdicts,
+                f"review requested by {names}",
             )
         if concern >= self._review_threshold:
             return self._decision(
@@ -343,9 +367,9 @@ class SupervisorBoard:
         return BoardDecision(
             case_id=case.case_id,
             outcome=outcome,
-            concern=round(concern, 6),
-            confidence=round(confidence, 6),
-            disagreement=round(disagreement, 6),
+            concern=concern,
+            confidence=confidence,
+            disagreement=disagreement,
             verdicts=verdicts,
             rationale=rationale,
             reports=reports,

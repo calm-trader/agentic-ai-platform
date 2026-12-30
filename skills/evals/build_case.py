@@ -10,12 +10,14 @@ nothing from ``answer_key.json``: give the agent that folder and nothing else.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from contextlib import closing, suppress
 from decimal import Decimal
 from pathlib import Path
@@ -29,10 +31,20 @@ CLAIM = {"claim_id": "CL-900001", "claimant_id": "PH-1001"}
 
 def build(skill: str, case: str, out: Path) -> Path:
     """Materialise one case and return its folder."""
-    spec, folder = KEY[skill][case], out / skill / case
-    if folder.exists():
-        raise SystemExit(f"{folder} exists. Choose an empty folder, so no old fault stays behind.")
-    folder.mkdir(parents=True)
+    spec, target = KEY[skill][case], out / skill / case
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".building-") as work:
+        folder = Path(work) / "desk"
+        _prepare(skill, case, spec, folder)
+        with (target.parent / ".publish.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if target.exists() or target.is_symlink():
+                raise SystemExit(f"{target} exists. Choose an empty folder.")
+            folder.rename(target)
+    return target
+
+
+def _prepare(skill: str, case: str, spec: dict[str, Any], folder: Path) -> None:
     clean = shutil.ignore_patterns("__pycache__", ".*_cache")
     shutil.copytree(HERE / "base", folder, dirs_exist_ok=True, ignore=clean)
     shutil.copytree(SKILLS / skill, folder / "skill", ignore=clean)
@@ -55,7 +67,6 @@ def build(skill: str, case: str, out: Path) -> Path:
     (folder / "TASK.md").write_text(task)
     for cache in folder.rglob("__pycache__"):
         shutil.rmtree(cache)
-    return folder
 
 
 def environment() -> dict[str, str]:
@@ -165,7 +176,7 @@ STAGES = {
         f"capability-{name}": check(
             "causeway-capability-review", "check_capability.py", *APP, "--capability", name
         )
-        for name in ("claim.read", "claim.pay", "claim.share", "say.paid", "memory.keep")
+        for name in ("claim.read", "claim.pay", "claim.share", "say.paid")
     },
 }
 GATE = check(
@@ -178,26 +189,11 @@ GATE = check(
 
 
 def sample_proof() -> None:
-    """Invented evidence for the eval only. WP6 will supply the gate writer."""
-    sys.path.insert(0, str(Path.cwd()))
-    from claims_desk.app import build
+    """Produce the same release evidence the deployment exercise reads."""
+    from causeway.cli import main as gate
 
-    from causeway import __version__
-    from causeway.canonical import canonical_json
-    from causeway.sdk.platform import Platform
-    from causeway.sdk.release import ReleaseProof
-
-    spec = build()
-    with Platform.build(spec) as platform:
-        proof = ReleaseProof(
-            app=spec.name, version=spec.version,
-            profile=f"{spec.profile.id}@{spec.profile.version}",
-            code=platform.code_digest, policy_digest=platform.policy.pack.artifact_digest,
-            parts={"lint": "pass", "controls": "pass", "conformance": "pass"},
-            not_here={}, adapters="skipped", waivers=(), lint_comments=(),
-            made_at=platform.clock(), causeway_version=__version__,
-        )
-    Path("release.json").write_text(canonical_json(proof))
+    if gate(["gate", "--app", "claims_desk.app:build", "--proof", "release.json"]):
+        raise RuntimeError("claims desk: gate incomplete: inspect the release checks")
 
 
 def prepare_release(folder: Path, plan: dict[str, Any]) -> None:

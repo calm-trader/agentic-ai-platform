@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -22,7 +23,6 @@ from causeway.contracts.limits import Limit, LimitCheck, LimitScope
 from causeway.contracts.purpose import Purpose, PurposeRegistry
 from causeway.contracts.risk import RiskTier
 from causeway.contracts.store import (
-    TOLD_BY,
     ActionRecord,
     ActionStatus,
     EventDraft,
@@ -108,7 +108,8 @@ def record(run_id: str = "run-1", **changes: Any) -> ActionRecord:
         break_glass=emergency,
         now=NOW,
     )
-    return ActionRecord(intent, delegation, ActionStatus.PROPOSED, NOW, NOW)
+    return ActionRecord(intent, delegation, NOW, NOW,
+                        tier=RiskTier.R3_CUSTOMER_IMPACT)
 
 
 EMERGENCY = BreakGlass("power cut", "p.moreau", NOW + timedelta(days=1))
@@ -169,19 +170,12 @@ def asked(item: ActionRecord) -> list[EventDraft]:
 
 def told(
     item: ActionRecord,
-    was: ActionStatus,
-    to: ActionStatus,
+    kind: str,
     approval: ApprovalItem | None = None,
     **changes: Any,
 ) -> EventDraft:
     """The one event that tells this move."""
     payload: dict[str, Any] = {}
-    if TOLD_BY[was, to] == events.ACTION_RECONCILED:
-        payload["landed"] = (
-            "part_done" if to is ActionStatus.PART_DONE else to is ActionStatus.SUCCEEDED
-        )
-        if to is ActionStatus.UNVERIFIED:
-            payload.update(landed=True, verified=False)
     if approval is not None:
         payload["approval_id"] = approval.approval_id
     values: dict[str, Any] = {
@@ -190,24 +184,26 @@ def told(
         "payload": payload,
         **changes,
     }
-    return draft(TOLD_BY[was, to], item.intent.run_id, **values)
+    return draft(kind, item.intent.run_id, **values)
 
 
 def move(
     store: Any,
     item: ActionRecord,
-    to: ActionStatus,
+    kind: str,
     *,
-    was: ActionStatus = ActionStatus.PROPOSED,
+    payload: dict[str, Any] | None = None,
     approval: ApprovalItem | None = None,
     **changes: Any,
 ) -> ActionRecord:
     """Move ``item`` with its event, and with the question it is to wait for."""
+    event = told(item, kind, approval)
+    if payload is not None:
+        event = replace(event, payload=payload)
     moved: ActionRecord = store.move_action(
         item.intent.action_id,
-        expected=was,
-        to=to,
-        events=[told(item, was, to, approval)],
+        revision=store.action(item.intent.action_id).revision,
+        events=[event],
         approval=approval,
         **changes,
     )
@@ -230,7 +226,7 @@ def review(store: Any, approval: ApprovalItem) -> None:
 def begin(store: Any, item: ActionRecord, **changes: Any) -> ActionRecord:
     """Start ``item`` with sensible defaults."""
     values: dict[str, Any] = {
-        "expected": ActionStatus.PROPOSED,
+        "revision": item.revision,
         "approval_id": None,
         "event": started(item),
     }
@@ -307,8 +303,6 @@ def approval_for(item: ActionRecord, **changes: Any) -> ApprovalItem:
 
 def vote_on(item: ApprovalItem, approver: str = "s.okafor", **changes: Any) -> Vote:
     """A signed approval."""
-    from dataclasses import replace
-
     values: dict[str, Any] = {
         "approval_id": item.approval_id,
         "action_digest": item.action_digest,
@@ -345,18 +339,30 @@ def vote_event(
 
 def receipt_for(item: ActionRecord) -> ExecutionReceipt:
     """A receipt with output."""
-    return ExecutionReceipt(
-        action_id=item.intent.action_id,
-        action_digest=item.intent.digest,
-        run_id=item.intent.run_id,
-        capability="pay",
-        risk_tier=RiskTier.R3_CUSTOMER_IMPACT,
-        result_class=ResultClass.SUCCESS,
-        executed_at=NOW,
-        policy_version="1",
-        decision_id="d1",
-        evidence_ref="e",
-        verified=True,
+    begun = item if item.started_at else replace(item, started_at=NOW)
+    return replace(
+        begun.make_receipt(ResultClass.SUCCESS, True),
         notes=("one",),
         output={"paid": Decimal("40.10"), "at": NOW, "$set": ["looks like a tag"]},
     )
+
+
+def facts_for(status: ActionStatus):
+    """Build a witness for a projection, including deliberately broken store doubles."""
+    from causeway.life.action import State, apply
+    state = State()
+    for word in {
+        "proposed": ("propose",), "waiting": ("propose", "ask"),
+        "denied": ("propose", "deny"), "started": ("propose", "start"),
+        "stale": ("propose", "ask", "expire"),
+        "unknown": ("propose", "start", "interrupt"),
+        "succeeded": ("propose", "start", "pass"),
+        "unverified": ("propose", "start", "unanswered"),
+        "not_executed": ("propose", "start", "absent"),
+    }[status]:
+        state, _ = apply(state, word)
+    return state
+
+
+def checkpoint(store: Any, key: str, facts: dict[str, Any], event: str) -> None:
+    assert store.swap_run(key, facts, was=store.load_run(key), event=draft(event, key))

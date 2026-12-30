@@ -16,7 +16,6 @@ from causeway.adapters.session import Session
 from causeway.canonical import digest
 from causeway.contracts import (
     ActionIntent,
-    ActionStatus,
     CredentialGrant,
     DataClass,
     EvidencePacket,
@@ -27,15 +26,10 @@ from causeway.contracts import (
     PolicyDecision,
     Principal,
     PrincipalKind,
-    ResultClass,
     RiskTier,
     Store,
 )
 from causeway.contracts.store import (
-    COUNTS_TOWARD_LIMITS,
-    HOLDS_KEY,
-    SETTLED,
-    TOLD_BY,
     StartConditions,
 )
 from causeway.errors import (
@@ -48,7 +42,7 @@ from causeway.errors import (
 from causeway.evidence import events
 from causeway.gateway import COMMIT_STEPS, ENTRY_STEPS, LocalCredentialBroker, TransactionGuard
 from causeway.gateway.model_gateway import ModelClient, ModelReply
-from causeway.knowledge import SHARED, Chunk, MemoryPlane
+from causeway.knowledge import SHARED, Chunk, MemoryPlane, MemoryScope
 from causeway.policy import PackKind, PolicyEngine, PolicyPack, Reason, Rule, RuleEffect
 from causeway.profiles import Profile
 from causeway.protect import Detector, check_egress
@@ -74,7 +68,7 @@ def test_exports() -> None:
     for package, module, names in [
         (contracts, "risk", "Touches FLOOR"),
         (contracts, "identity", "SignInVerifier"),
-        (registry, "capability", "OPEN Text OutputSpec ArgumentBindings"),
+        (registry, "capability", "OPEN RETURN_OF Text OutputSpec ArgumentBindings"),
         (registry, "models", "Validation"),
         (registry, "code", "CodeDigest code_digest"),
         (policy, "pack", "NoPerson"),
@@ -98,12 +92,12 @@ def test_choices() -> None:
         ("right", 3), ("care", 3), ("system", 3),
     ]
     assert list(registry.Text) == ["for_a_person", "search_words"]
-    assert list(sdk.When) == ["done", "waiting", "not_done", "part_done", "unknown"]
+    assert list(sdk.When) == ["done", "waiting", "not_done", "unknown"]
     assert Detector.LINK == "link" and Detector.CREDENTIAL == "credential"
     for code in (
         "ungrounded_effect", "stale_code", "waiver_ended", "wrong_record", "grant_mismatch",
         "egress_class_refused", "link_not_allowed", "unproven_person", "unknown_tenant",
-        "model_changed", "too_many_items", "duplicate_item", "stopped_part_way", "daily_runs",
+        "model_changed", "daily_runs",
         "daily_tokens", "no_such_action", "action_of_another", "wrong_outcome", "value_missing",
         "value_wrong_form", "stale_source", "source_not_reviewed", "reference_unresolved",
     ):
@@ -115,14 +109,6 @@ def test_choices() -> None:
 
 
 def test_events_and_steps() -> None:
-    part = ActionStatus.PART_DONE
-    assert part == ResultClass.PART_DONE == "part_done"
-    assert all(part in states for states in (SETTLED, HOLDS_KEY, COUNTS_TOWARD_LIMITS))
-    assert TOLD_BY[ActionStatus.STARTED, part] == events.ACTION_PART_DONE == "tool.action_part_done"
-    for start in ActionStatus.UNKNOWN, ActionStatus.UNVERIFIED:
-        assert TOLD_BY[start, part] == events.ACTION_RECONCILED
-    assert events.ITEM_DONE == "tool.item_done"
-    assert events.open_fields(events.ITEM_DONE) == {"index", "outcome", "duration_ms"}
     assert "waiver" in events.open_fields(events.ACTION_STARTED)
     assert {"code", "waivers", "waivers_ended", "proof", "waiting_under_other_build"} <= (
         events.open_fields(events.PLATFORM_STARTED)
@@ -140,11 +126,11 @@ def test_records() -> None:
                         "approval deliver limits"),
         (sdk.Said, "text for_agent action_id statement sources"),
         (sdk.ReportLine, "action_id capability summary outcome at capability_version "
-                         "settled_by_person undo shared_return retried status"),
-        (sdk.RunReport, "run_id lines all_done"),
+                         "settled_by_person undo retried status"),
+        (sdk.RunReport, "run_id lines all_done custody"),
         (sdk.Daily, "runs model_tokens"),
         (sdk.ReleaseProof, "app version profile code policy_digest parts not_here adapters "
-                           "waivers lint_comments made_at causeway_version"),
+                           "waivers lint_comments made_at causeway_version expected results"),
         (CapabilityResult, "output external_ref disclosed subject tenant"),
     ]:
         assert list(signature(cls).parameters) == names.split()
@@ -167,9 +153,8 @@ def test_defaults() -> None:
         (OutputSpec, dict(label=UNSET)),
         (ArgumentSpec, dict(text=None, links=EMPTY, holds_address=False, resolves=None,
                             names_party=None)),
-        (ArgumentBindings, dict(items=None)),
-        (Capability, dict(touches=UNSET, risk_tier=None, max_items=None, destinations=None)),
-        (CapabilityResult, dict(external_ref=None, disclosed=(), subject=None, tenant=None)),
+        (Capability, dict(touches=UNSET, risk_tier=None, destinations=None)),
+        (CapabilityResult, dict(external_ref=None, disclosed=None, subject=None, tenant=None)),
         (ModelCard, dict(validation=None, serves=EMPTY, retired=False)),
         (ModelReply, dict(input_tokens=None, output_tokens=None, served_by=UNSET)),
         (Rule, dict(touches=EMPTY)),
@@ -178,23 +163,25 @@ def test_defaults() -> None:
         (PolicyDecision, dict(waiver=None, waiver_ends_at=None)),
         (Profile, dict(general_facts=EMPTY)),
         (FactRequest, dict(amount=None, currency=None)),
-        (ActionIntent, dict(build="", item=None, item_index=None)),
-        (ExecutionReceipt, dict(build="", items=None, items_done=None)),
+        (ActionIntent, dict(build="")),
+        (ExecutionReceipt, dict(build="")),
         (CredentialGrant, dict(environment="")),
         (EvidencePacket, dict(links=())),
         (TransactionGuard, dict(build="", statements=None)),
         (Chunk, dict(tenant=UNSET, reviewed_until=None)),
         (check_egress, dict(run_class=DataClass.PUBLIC)),
         (AppSpec, dict(tenants=UNSET, statements=(), daily=sdk.Daily(), code_roots=())),
-        (Platform.build, dict(sign_in=None, release=None, shares_store_with=EMPTY)),
+        (Platform.build, dict(can_read_packet=None, sign_in=None, release=None,
+                              shares_store_with=EMPTY)),
         (Platform.begin, dict(capabilities=UNSET, subject=UNSET, constraints=None, budget=None,
-                              emergency=None, run_id=None)),
+                              emergency=None, run_id=None, until=None)),
         (Principal, dict(proof="")),
         (Session, dict(subject=UNSET, capabilities=UNSET, resources=None, destinations=None)),
-        (Store.swap_run, dict(event=None, alive=None)),
+        (Store.swap_run, dict(event=None, alive=None, step=None, model=None,
+                              daily_tokens=None, opening=None)),
         (StartConditions, dict(build=Parameter.empty, waiver_ends_at=Parameter.empty)),
-        (AgentRun.say, dict(action=None, channel="reply", key=None)),
-        (AgentRun.quote, dict(channel="reply", key=None)),
+        (AgentRun.say, dict(action=None, channel="reply", key=None, part=None)),
+        (AgentRun.quote, dict(channel="reply", key=None, part=None)),
     ]:
         params = signature(method).parameters
         for name, default in expected.items():
@@ -204,7 +191,8 @@ def test_defaults() -> None:
     assert "status" not in signature(ModelCard).parameters
     assert "free_text" not in signature(ArgumentSpec).parameters
     assert signature(ModelReply).parameters["served_by"].kind == Parameter.KEYWORD_ONLY
-    assert "scope" not in signature(MemoryPlane.write).parameters
+    assert list(MemoryScope) == [MemoryScope.TASK]
+    assert signature(MemoryPlane.write).parameters["scope"].default is MemoryScope.TASK
 
 
 def test_methods() -> None:
@@ -217,15 +205,18 @@ def test_methods() -> None:
         (sdk.StatementResolver.resolve, "self intent", "now"),
         (contracts.SignInVerifier.verify, "self token", "now"),
         (sdk.RunReport.text, "self", ""),
-        (AgentRun.say, "self statement", "action channel key"),
-        (AgentRun.quote, "self citation", "channel key"),
-        (AgentRun.report, "self", ""),
+        (AgentRun.say, "self statement", "action channel key part"),
+        (AgentRun.quote, "self citation", "channel key part"),
+        (AgentRun.report, "self", "reader"),
         (Platform.sign_in, "self token", ""),
         (Platform.begin, "self", "principal workload purpose capabilities subject constraints "
-                                 "budget emergency run_id"),
+                                 "budget emergency run_id until"),
         (Store.marks_since, "self tenant principal_id subject since", ""),
         (Store.stamp, "self app environment shares_with", ""),
-        (Store.swap_run, "self run_id state", "was event alive"),
+        (Store.begin_run, "self event caller", "release"),
+        (Store.approvals, "self", "queue include_answered"),
+        (Store.swap_run, "self run_id state",
+         "was event alive step model daily_tokens opening"),
         (check_egress, "capability destination argument_labels run_labels run_class", ""),
     ]:
         params = signature(method).parameters
@@ -268,11 +259,12 @@ def test_existing_digests() -> None:
         "sha256:e862aebc177b83b38f631f702c376f1965fb21dec53710bff9017920e97fb4a9",
         "sha256:933a9a549c5dcf8460909bfe98c7fa67971a2e7d217168aae85da184d7a6381d",
         "sha256:2a929393c62e0480d23065ad700f3e62a5073fb70c0f6b36cd0b16a077f102ff",
-        "sha256:e790442ca7bf5f6bdc4c64f689f01ccebefa0cf68ea4644fcb5b0ab2ae18193b",
+        "sha256:777608bbaee706220409b55cf8a152d382f75de886cb65a81a4e7522e91a809e",
         "sha256:07a80b4cbb936ccfaa74fd2493d19ed24915d9bc7d70f003368c01347c12c7fb",
-        "sha256:a19d2f68f2bf17d4762bd7d99bac00aa13d65e376311edb4dbe47261f9f3fc56",
+        "sha256:6063b6627374625f0fa8768738b9f071f001d4319cf631ed2c0fadb605dc3d0b",
         "sha256:f0afd2005feb4675c2b04badcc1b6b8b1447a9ca40273fe7ab6c192ec80c5e29",
-        "sha256:260703c04ef53da9e57b02f60ec5964e04c02e94cb94948d6acb32448464b471",
+        # The codec writes party_arguments even when the signed packet omits the empty set.
+        "sha256:dc49da180b81bb2c0ffe4d1583fa149481a378f5c140dfad044a54d5e1c4def5",
         "sha256:89af3eeafd6245692bc3f7faae0951be80e7a9a8a285e21c6289e7df09faba5d",
     ]
     assert replace(intent, build="v").digest != intent.digest
@@ -280,7 +272,6 @@ def test_existing_digests() -> None:
     assert replace(packet, links=("example.org",)).digest != packet.digest
     assert replace(packet, bounds={"days": "minimum=1 maximum=7"}).digest != packet.digest
     assert digest(replace(person, proof="signed")) != digest(person)
-    assert replace(intent, item="x", item_index=0).digest == intent.digest
     assert replace(question, amount=Decimal(0)).digest != question.digest
     assert replace(question, currency="USD").digest != question.digest
 
@@ -353,8 +344,6 @@ def test_unbuilt_operations() -> None:
     assert registry.code_digest(spec, desk.platform.registry).all
     assert ModelCard("test", "1", "local").status_on(NOW.date()) is registry.ModelStatus.UNVALIDATED
     assert not read().asks_a_person
-    with pytest.raises(ConfigurationError, match="bind items"):
-        read(max_items=2)
     address = ArgumentSpec("email", ArgumentType.STRING, "Email", pattern=r"\S+@\S+",
                            holds_address=True)
     assert address.holds_address
@@ -449,7 +438,9 @@ def test_types_for_later_packages() -> None:
     assert hints["destinations"] == frozenset[str] | None
     assert get_type_hints(ModelClient.complete)["max_tokens"] is int
     assert get_type_hints(contracts.SignInVerifier.verify)["return"] is Principal
-    assert get_type_hints(sdk.StatementResolver.resolve)["return"] is str
+    from causeway.contracts.operations import Rendered
+
+    assert get_type_hints(sdk.StatementResolver.resolve)["return"] is Rendered
     assert get_type_hints(Store.marks_since)["return"] == tuple[frozenset[str], DataClass]
 
 
@@ -459,7 +450,8 @@ def test_unavailable_options_are_not_lost() -> None:
     assert query.resolves == "source.exists"
     desk = Desk(MemoryStore())
     spec = desk.platform.spec
-    assert ArgumentBindings(items="ids").items == "ids"
+    with pytest.raises(ConfigurationError, match="omit max_items"):
+        read(max_items=1)
     assert ModelCard("test", "1", "local", retired=True).status is registry.ModelStatus.RETIRED
     assert Platform.build(replace(spec, daily=sdk.Daily(runs=1))).spec.daily.runs == 1
     with pytest.raises(ConfigurationError, match="code_roots"):
@@ -557,47 +549,6 @@ def test_bad_touches(touches: Any) -> None:
     )
 
 
-def partial_receipt(run: AgentRun) -> ExecutionReceipt:
-    from guard_kit import READ
-
-    return replace(
-        run.act("read_member", READ), result_class=ResultClass.PART_DONE, items_done=2, items=5
-    )
-
-
-def test_partial_resume(monkeypatch: pytest.MonkeyPatch) -> None:
-    from causeway.adapters.tools import dispatch, resume
-    from guard_kit import READ
-
-    run = Desk(MemoryStore()).run()
-    receipt = partial_receipt(run)
-    monkeypatch.setattr(TransactionGuard, "resume", lambda *a, **kw: receipt)
-    monkeypatch.setattr(AgentRun, "act", lambda *a, **kw: receipt)
-    for result in resume(run, receipt.action_id), dispatch(run, "read_member", READ, "call"):
-        assert result["status"] == "part_done"
-        assert (result["items_done"], result["items"]) == (2, 5)
-        assert result["action_id"] == receipt.action_id
-
-
-def test_partial_bench() -> None:
-    from causeway.conformance.bench import Bench
-
-    receipt = partial_receipt(Desk(MemoryStore()).run())
-    outcome = Bench._outcome(receipt.run_id, lambda: receipt)
-    assert outcome.kind == "part_done"
-    assert "part" in outcome.says()
-
-
-def test_partial_mcp(monkeypatch: pytest.MonkeyPatch) -> None:
-    from causeway.adapters import mcp
-
-    monkeypatch.setattr(mcp, "MAX_MESSAGE", 1000)
-    result = {"status": "part_done", "items": 5, "items_done": 2, "output": {"x": "x" * 500}}
-    sent = mcp._tool_result(result)["structuredContent"]
-    assert "part" in sent["next"].lower()
-    assert "part_done" in mcp._INSTRUCTIONS
-
-
 def test_session_keywords() -> None:
     for args in (EMPTY, "subject"), ("subject", EMPTY):
         with pytest.raises(TypeError):
@@ -663,31 +614,56 @@ def test_foreign_metadata() -> None:
     assert canonical_json(Foreign()) == '{"a":1,"b":2}'
 
 
-def test_partial_cli(monkeypatch: pytest.MonkeyPatch) -> None:
-    from argparse import Namespace
-    from types import SimpleNamespace
-
-    from causeway.cli import act
-
-    run = Desk(MemoryStore()).run()
-    receipt = partial_receipt(run)
-    record = run.platform.store.action(receipt.action_id)
-    target = SimpleNamespace(built=True, platform=lambda *_: run.platform)
-    monkeypatch.setattr(act, "load_app", lambda _: target)
-    monkeypatch.setattr(MemoryStore, "actions", lambda *a, **kw: [record])
-    monkeypatch.setattr(TransactionGuard, "reconcile", lambda *a: receipt)
-    args = Namespace(
-        app="test", by=None, reason=None, recover=False, mark_unknown=False,
-        store=None, key_file=None, action=[],
-    )
-    answer = act.reconcile(args)
-    assert answer.data["actions"][0]["result"] == "part done (2 of 5)"
-    assert "part done (2 of 5)" in answer.text
-
-
 def test_workflow_exports() -> None:
     from causeway import runtime
 
     for name in ("Workflow", "Step", "StepOutcome", "WorkflowRunner", "RunStatus"):
         assert name in sdk.__all__
         assert getattr(sdk, name) is getattr(runtime, name)
+
+
+def test_removed_binding():
+    for build in (lambda: ArgumentBindings(items="ids"),
+                  lambda: ArgumentBindings(*[None] * 8),
+                  lambda: replace(ArgumentBindings(), items=None)):
+        with pytest.raises(ConfigurationError) as caught:
+            build()
+        assert str(caught.value) == (
+            "ArgumentBindings.items: one request can act on only one record: "
+            "bind resource to one string argument and send one request per record"
+        )
+
+
+def test_single_binding():
+    binding = ArgumentBindings(resource="items")
+    assert replace(binding).resource == "items"
+    for kind, removed in ((ArgumentBindings, "items"), (Capability, "max_items"),
+                          (ExecutionReceipt, "items"), (ExecutionReceipt, "items_done"),
+                          (ActionIntent, "items_argument"), (EvidencePacket, "address_starts")):
+        assert removed not in signature(kind).parameters
+        assert not hasattr(kind, removed)
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        ArgumentBindings(itmes="ids")
+    assert replace(read()).id == "read"
+
+
+def test_removed_limit():
+    for value in (None, 1, 3):
+        for build in (lambda n=value: read(max_items=n),
+                      lambda n=value: replace(read(), max_items=n)):
+            with pytest.raises(ConfigurationError) as caught:
+                build()
+            assert str(caught.value) == (
+                "Capability.max_items: list actions were removed: omit max_items "
+                "and send one request per record"
+            )
+
+
+def test_removed_app(monkeypatch):
+    from apps.careless import app
+
+    from causeway.cli.loading import CannotRun, load_app
+
+    monkeypatch.setattr(app, "build", lambda: ArgumentBindings(items="ids"), raising=False)
+    with pytest.raises(CannotRun, match="bind resource to one string argument"):
+        load_app("apps.careless.app:build")

@@ -1,0 +1,96 @@
+# on a986e26. A replacement must never widen access to a private file. Validate before changing permissions.
+# C10. File and directory publication use exclusive operations. Only a locked,
+# mutable regular fixture may replace its own version. The builder closes its writers.
+"never" = "No partial file may be reported complete or displace another publisher."
+"harm" = "A reader could trust an unfinished export or lose an earlier result."
+"strength" = 3
+"why_not_stronger" = "The value or filesystem state is known only when the caller supplies it."
+attacked = "Independent VERDICT reviewer. Empty backup start remains with CORE in ASK.md."
+"ways_in" = "does not apply: shared primitives have no action entry point"
+"settings" = "does not apply: there is no deployment switch"
+
+[honest]
+"file and bundle" = "tests/test_inputs.py::test_publish_complete"
+"owned fixture" = "tests/test_inputs.py::test_fixture_update"
+
+[later]
+"repeated" = "tests/test_inputs.py::test_competing_file"
+"restarted" = "tests/test_inputs.py::test_fixture_update"
+"stopped_half_way" = "tests/test_inputs.py::test_build_failure"
+"waits_for_a_person" = "does not apply: no wait for approval"
+"two_releases" = "tests/test_inputs.py::test_competing_directory"
+"disposed" = "tests/test_inputs.py::test_build_failure"
+
+[silence]
+"missing" = "tests/test_inputs.py::test_bad_build"
+"unknown" = "tests/test_inputs.py::test_build_failure"
+"part" = "tests/test_inputs.py::test_sync_failure"
+
+[same]
+"which artifact gets the name" = "causeway.publish:publish"
+
+[outside]
+"real_form" = "tests/test_inputs.py::test_publish_complete"
+"odd_text" = "tests/test_inputs.py::test_publish_complete"
+"fewer_rights" = "tests/test_inputs.py::test_sync_failure"
+"large" = "tests/test_verdict_q2.py::test_copy_failure"
+"unsigned" = "tests/test_inputs.py::test_bad_build"
+"who_pays" = "tests/test_inputs.py::test_competing_file"
+
+[[guard]]
+"file" = "src/causeway/publish.py"
+"line" = "os.link(source, target)"
+"without" = "os.replace(source, target)"
+"red" = ["tests/test_inputs.py::test_competing_file"]
+"green" = ["tests/test_inputs.py::test_publish_complete"]
+
+[[guard]]
+"file" = "src/causeway/publish.py"
+"line" = "_exclusive_move(source, target)"
+"without" = "os.replace(source, target)"
+"red" = ["tests/test_inputs.py::test_competing_directory"]
+"green" = ["tests/test_inputs.py::test_publish_complete"]
+
+[[guard]]
+"file" = "src/causeway/publish.py"
+"line" = "_flush(source, directory)"
+"without" = "pass"
+"red" = ["tests/test_inputs.py::test_sync_failure"]
+"green" = ["tests/test_inputs.py::test_publish_complete"]
+
+[[guard]]
+file = "src/causeway/publish.py"
+line = "source.chmod(mode)"
+without = "pass"
+red = ["tests/test_verdict.py::test_private_replacement"]
+green = ["tests/test_inputs.py::test_fixture_update"]
+
+[[guard]]
+file = "src/causeway/cli/proof.py"
+line = 'temp.chmod(0o600)'
+without = 'temp.chmod(0o644)'
+red = ["tests/test_verdict.py::test_retired_private_proof"]
+green = ["tests/test_verdict.py::test_no_controls"]
+
+# Remove the hard link requirement for files.
+# A killed copy can leave a partial file. Readers check the contents.
+[[guard]]
+file = "src/causeway/publish.py"
+line = "if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM):"
+without = "if True:"
+red = ["tests/test_verdict_q2.py::test_linkless"]
+green = ["tests/test_inputs.py::test_publish_complete"]
+
+[[guard]]
+file = "src/causeway/publish.py"
+line = "os.O_WRONLY | os.O_CREAT | os.O_EXCL"
+without = "os.O_WRONLY | os.O_CREAT | os.O_TRUNC"
+red = ["tests/test_verdict_q2.py::test_linkless_race"]
+green = ["tests/test_verdict_q2.py::test_linkless"]
+
+[[guard]]
+file = "src/causeway/publish.py"
+line = "target.unlink()"
+without = "pass"
+red = ["tests/test_verdict_q2.py::test_copy_failure"]
+green = ["tests/test_verdict_q2.py::test_linkless"]

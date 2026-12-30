@@ -199,9 +199,9 @@
       "id": "security_event_log",
       "title": "Security event logs",
       "minimum": "30 months",
-      "days": 913,
+      "days": 915,
       "source": "GRS 3.2 item 036; OMB M-26-14",
-      "note": "M-26-14 asks for at least 12 months. The schedule still names the rescinded M-21-31."
+      "note": "The longest 30 calendar months span 915 days. This is a minimum, not a deletion date. M-26-14 asks for at least 12 months. The schedule still names the rescinded M-21-31."
     },
     {
       "id": "access_record_special",

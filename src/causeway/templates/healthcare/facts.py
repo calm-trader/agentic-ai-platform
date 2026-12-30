@@ -7,8 +7,11 @@ client for your own system and keep ``ClinicFacts``: policy believes only what i
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from threading import Lock
 
+from causeway.contracts.action import ActionIntent
 from causeway.contracts.facts import Fact, FactRequest
+from causeway.errors import NotExecuted
 from causeway.gateway.facts import answer
 
 
@@ -22,6 +25,20 @@ class Patient:
     prepare: str
     care_team: frozenset[str]
     accepts: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Message:
+    actor: str
+    recipient: str
+    channel: str
+    text: str
+
+    @classmethod
+    def from_request(cls, intent: ActionIntent, text: str) -> Message:
+        if not intent.subject or not intent.destination:
+            raise NotExecuted("message: missing address: supply a recipient and channel")
+        return cls(intent.principal_id, intent.subject, intent.destination, text)
 
 
 @dataclass
@@ -44,9 +61,28 @@ class Clinic:
             ),
         }
     )
-    reminders: dict[str, tuple[str, str]] = field(default_factory=dict)
-    sent: dict[str, str] = field(default_factory=dict)
-    """Idempotency key to message. The key makes a second attempt visible."""
+    sent: dict[str, Message] = field(default_factory=dict)
+    _one_at_a_time: Lock = field(default_factory=Lock, repr=False, compare=False)
+
+    def send(self, intent: ActionIntent, text: str) -> str:
+        key = intent.idempotency_key
+        if not key:
+            raise NotExecuted("message: missing key: supply a request key")
+        message = Message.from_request(intent, text)
+        with self._one_at_a_time:
+            if key in self.sent:
+                if self.sent[key] != message:
+                    raise NotExecuted("message: key already used: repeat the same request")
+                return key
+            patient = self.patients.get(message.recipient)
+            if patient is None or patient.id != message.recipient:
+                raise NotExecuted("message: unknown recipient: check the patient id")
+            if message.actor not in patient.care_team:
+                raise NotExecuted("message: staff changed: check the assignment")
+            if message.channel not in patient.accepts:
+                raise NotExecuted("message: channel declined: check the contact choice")
+            self.sent[key] = message
+            return key
 
 
 class ClinicFacts:

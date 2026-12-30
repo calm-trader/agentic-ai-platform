@@ -60,7 +60,9 @@ def test_the_agent_writes_a_letter_it_cannot_read() -> None:
     assert waiting["status"] == "needs_approval" and not agency.sent
     approve(run)
     assert resume(run, waiting["action_id"])["status"] == "done"
-    assert list(agency.sent.values()) == ["Please send us: Proof of income."]
+    sent, = agency.sent.values()
+    assert (sent.recipient, sent.channel) == (LETTER["claimant_id"], "portal")
+    assert sent.text == "Please send us: Proof of income."
 
 
 def test_a_letter_is_sent_once() -> None:

@@ -1,5 +1,6 @@
 """Address votes follow the party and each dispatch. Only the lender knows the owner."""
 from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 
@@ -18,12 +19,12 @@ from guard_kit import (
     Desk,
     ToolLibrary,
 )
-from test_guard_items import ASK, Loans
 from test_guard_last_moment import address_book
 from test_one_spelling import member
-from test_returns import payment, reversible_return, voter
+from test_returns import payment, reversible_return
 from test_review_people import dispose
-from test_review_people import no_window as no_window
+from test_review_people import one_day as one_day
+from test_review_people import scheduled_store as scheduled_store
 
 LOAN = dict(LEND, remark="4 Mill Lane")
 OTHER = dict(SELL, member_id="M-1002")
@@ -44,8 +45,8 @@ class Lender(ToolLibrary):
 
 
 @pytest.mark.parametrize("source", ["waiting", "older", "disposed", "optional", "missing"])
-@pytest.mark.usefixtures("no_window")
-def test_handler_checks_owner(store, source):
+def test_handler_checks_owner(scheduled_store, source):
+    store, clock = scheduled_store
     library = Lender()
 
     def change(cap):
@@ -60,9 +61,11 @@ def test_handler_checks_owner(store, source):
         run.act("lend_tool", LEND, key="loan")
         run.end()
         if source == "disposed":
+            old.wait(days=1, seconds=1)
+            clock.now = old.now
             dispose(old)
             assert store.actions()[0].redacted
-    d = Desk(store, library, change=change)
+    d = Desk(store, library, change=change, now=clock.now)
     other = d.run(subject="M-1002")
     if source == "waiting":
         library.borrowers["T-042"] = "M-1002"
@@ -151,19 +154,21 @@ def spelling(cap):
 
 
 @pytest.mark.parametrize("blank", [False, True])
-@pytest.mark.usefixtures("no_window")
-def test_spelling(store, blank):
+def test_spelling(scheduled_store, blank):
+    store, clock = scheduled_store
     d = Desk(store, change=spelling)
     run = d.run(OTHER_CLERK, subject="É-01001")
     loan = run.act("lend_tool", dict(LOAN, member_id="É-01001"), key="loan")
     run.end()
     if blank:
+        d.wait(days=1, seconds=1)
+        clock.now = d.now
         dispose(d)
         assert store.action(loan.action_id).redacted
     _, ask = d.waiting(arguments=dict(REFUND, member_id="é-001001"), run=d.run(subject="é-001001"))
     assert store.approval(ask.approval_id)[0].address_changes == (loan.action_id,)
     with pytest.raises(ContractViolation, match="conflicting step"):
-        d.vote(ask.approval_id, OTHER_CLERK)
+        d.vote(ask.approval_id, OTHER_CLERK, signed_in=d.now)
 
 
 def refund(d, name, key):
@@ -172,12 +177,21 @@ def refund(d, name, key):
 
 
 @pytest.mark.parametrize("blank", [False, True])
-@pytest.mark.usefixtures("no_window")
-def test_total(store, blank):
-    d = Desk(store, change=spelling)
+def test_total(scheduled_store, blank):
+    store, clock = scheduled_store
+    def two_days(cap):
+        cap = spelling(cap)
+        if cap.id == "refund_deposit":
+            first, second = cap.limits
+            return replace(cap, limits=(replace(first, window=timedelta(days=2)), second))
+        return cap
+
+    d = Desk(store, change=two_days)
     for key in ("one", "two"):
         refund(d, "É-01001", key)
     if blank:
+        d.wait(days=1, seconds=1)
+        clock.now = d.now
         dispose(d)
         assert store.actions()[0].redacted
     assert d.refused(lambda: refund(d, "é-001001", "third")) == "limit_reached"
@@ -233,56 +247,18 @@ def test_money_writer(store):
     assert d.resume(ask).verified
 
 
-def batch(store):
-    loans = Loans()
-
-    def change(cap):
-        if cap.id != "lend_tool":
-            return cap
-        many = loans.batch(cap)
-        return replace(many, arguments=(*many.arguments, address_book(cap).arguments[-1]))
-
-    return Desk(store, loans, change=change), loans
-
-
-def lend_many(d):
-    return d.run(OTHER_CLERK).act("lend_tool", dict(ASK, remark="4 Mill Lane"), key="loans")
-
-
-@pytest.mark.parametrize("item", [1, 2])
-def test_later_item(store, item):
-    d, loans = batch(store)
-    votes = []
-
-    def approve():
-        if len(loans.calls) == item:
-            votes.append(d.approved()[1])
-
-    loans.after = approve
-    assert lend_many(d).items_done == 3
-    assert d.refused(lambda: d.resume(votes[0])) == "stale_decision"
-    assert not loans.did("refund_deposit")
-
-
-def test_fresh_vote(store):
-    d, _ = batch(store)
-    assert lend_many(d).items_done == 3
-    _, ask = d.approved()
-    assert d.resume(ask).verified
-
-
 def test_old_write(store):
     old = Desk(store, change=address_book)
     old.run().act("lend_tool", LOAN, key="loan")
     d = Desk(store, change=lambda cap: replace(cap, version="2"))
     d.wait(hours=80)
-    clerk = voter(d, OTHER_CLERK)
+    clerk = replace(OTHER_CLERK, authenticated_at=d.now)
     back = d.run(clerk).act("take_back", SELL, key="back")
-    item = payment(d)
+    item = payment(d, signed_in=d.now)
     assert item.address_changes == (back.action_id,)
     with pytest.raises(ContractViolation, match="conflicting step"):
         d.vote(item.approval_id, clerk)
-    d.vote(item.approval_id, LEAD)
+    d.vote(item.approval_id, replace(LEAD, authenticated_at=d.now))
 
 
 def test_corrected(store):
@@ -296,22 +272,6 @@ def test_corrected(store):
     assert d.resume(ask).verified
 
 
-def test_failed_item(store):
-    d, loans = batch(store)
-
-    def unavailable():
-        if len(loans.calls) == 2:
-            raise NotExecuted("tool unavailable")
-
-    loans.before = unavailable
-    loans.after = lambda: d.wait(hours=80)
-    assert lend_many(d).items_done == 1
-    d.wait(minutes=2)
-    fact = payment(d).packet.facts[0]
-    assert "tried 2 minutes ago" in fact and "may have changed" in fact
-
-
-@pytest.mark.usefixtures("no_window")
 def test_stored_undo_without_registry(store):
     d = Desk(store, change=address_book)
     d.run().act("lend_tool", LOAN, key="loan")
@@ -342,26 +302,5 @@ def test_old_chain(store, reverse_link):
 
     d = Desk(store, change=change)
     d.wait(hours=80)
-    last = d.run(voter(d, OTHER_CLERK)).act("sell_tool", SELL, key="restore")
-    assert payment(d).address_changes == (last.action_id,)
-
-
-def test_link_during_list(store):
-    loans = Loans()
-    d = Desk(store, loans, change=lambda c: loans.batch(c) if c.id == "take_back" else c)
-    votes = []
-
-    def before_next():
-        if len(loans.calls) == 1:
-            loans.after = lambda: None
-            # Another worker records an address write whose undo is this running list.
-            original = d.run().act("lend_tool", LEND, key="old")
-            with store._transaction() as db:
-                db.execute("UPDATE actions SET body = json_set(body, '$.fields.writes_address',"
-                           " json('true')) WHERE action_id = ?", (original.action_id,))
-            votes.append(d.approved()[1])
-
-    loans.after = before_next
-    back = d.run(OTHER_CLERK).act("take_back", ASK, key="back")
-    assert back.action_id in store.approval(votes[0].approval_id)[0].address_changes
-    assert d.refused(lambda: d.resume(votes[0])) == "stale_decision"
+    last = d.run(replace(OTHER_CLERK, authenticated_at=d.now)).act("sell_tool", SELL, key="restore")
+    assert payment(d, signed_in=d.now).address_changes == (last.action_id,)

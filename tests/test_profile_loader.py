@@ -6,6 +6,7 @@ import ast
 import copy
 import json
 import shutil
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -331,3 +332,94 @@ def test_a_credential_is_never_stored_or_allowed(name: str) -> None:
         and not rule.purposes and not rule.capabilities and not rule.touches
         for rule in profile.guardrails.rules
     )
+
+
+@pytest.mark.parametrize("days", [0, -1, True, "30", 0.5])
+def test_bad_days(days: Any) -> None:
+    rule = load_profile("general").retention[0]
+    with pytest.raises(ConfigurationError, match="days: invalid count: expected a whole number"):
+        replace(rule, days=days)
+
+
+def test_days_or_hold() -> None:
+    profile = load_profile("general")
+    for days in (1, None):
+        rule = replace(profile.retention[0], days=days)
+        assert replace(profile, retention=(rule,)).retention_days[rule.id] == days
+
+
+def test_control_coverage_uses_the_enum() -> None:
+    controls = load_profile("government").controls
+    control = next(c for c in controls if c.coverage is Coverage.ENFORCED)
+    with pytest.raises(ConfigurationError, match="coverage: invalid value: use Coverage"):
+        replace(control, coverage="enforced", checks=())
+    with pytest.raises(ConfigurationError, match="checks: wrong collection: use a tuple"):
+        replace(control, checks="CW-FACT-01")
+
+
+def test_control_ids_are_unique() -> None:
+    profile = load_profile("general")
+    same = replace(profile.controls[0], title="New words")
+    with pytest.raises(ConfigurationError, match="declared twice: give each control a unique id"):
+        replace(profile, controls=(*profile.controls, same))
+
+
+def test_deployment_switches() -> None:
+    needs = load_profile("general").requirements
+    for name in ("durable_store", "asymmetric_signer", "validated_models", "forbid_offline_judge"):
+        with pytest.raises(ConfigurationError, match=f"{name}: invalid switch"):
+            replace(needs, **{name: "false"})
+    with pytest.raises(ConfigurationError, match="model_residency: wrong collection"):
+        replace(needs, model_residency="us")
+
+
+def test_profile_limits_are_whole() -> None:
+    profile = load_profile("general")
+    with pytest.raises(ConfigurationError, match=r"run_limits\.max_steps: invalid count"):
+        replace(profile, run_limits={"max_steps": 1.5})
+    limits = {"max_steps": 2}
+    fresh = replace(profile, run_limits=limits)
+    limits["max_steps"] = 100
+    assert fresh.default_budget.max_steps == 2
+
+
+def test_control_lists_match_the_profile() -> None:
+    government = load_profile("government")
+    controls = {c.id: c.mechanism for c in government.controls}
+    children = sorted(p.id for p in government.purposes.all() if p.parent == "outside_disclosure")
+    assert children and ", ".join(children) in controls["GOV-PA-01"]
+    assert "one action names one capability" in controls["GOV-NIST-01"]
+    assert "keep or narrow" in controls["GOV-NIST-01"]
+
+    health = load_profile("healthcare")
+    controls = {c.id: c.mechanism for c in health.controls}
+    covered = sorted(
+        p.id for p in health.purposes.all()
+        if any(
+            rule.permitted_fields is not None and any(
+                health.purposes.may_narrow(parent, p.id) for parent in rule.purposes
+            )
+            for rule in health.guardrails.rules
+        )
+    )
+    assert covered and ", ".join(covered) in controls["hipaa.minimum-necessary"]
+    assert "required_by_law" not in covered
+    for key in ("hipaa.emergency-access", "part2.notice-and-emergency"):
+        assert "when an action uses a waiver" in controls[key]
+
+
+def test_catalogue_freeze() -> None:
+    from causeway.registry.models import ModelCatalog
+    from guard_kit import Desk, MemoryStore
+
+    with MemoryStore() as store:
+        platform = Desk(store).platform
+        card = platform.catalog.all()[0]
+        fresh = ModelCatalog()
+        fresh.register(card)
+        assert fresh.get(card.id) == card
+        with pytest.raises(ConfigurationError, match="catalog is in use"):
+            platform.catalog.register(replace(card, id="another"))
+        assert "The build freezes the catalogue" in (
+            platform.spec.profile.requirements.model_problems.__doc__ or ""
+        )

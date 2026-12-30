@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -22,6 +23,7 @@ from causeway.contracts.delegation import BreakGlass
 from causeway.contracts.facts import Fact, FactRequest
 from causeway.contracts.human import DecisionOutcome, Vote
 from causeway.contracts.identity import DataClass
+from causeway.contracts.operations import Rendered
 from causeway.contracts.policy import Obligation
 from causeway.contracts.store import ActionStatus
 from causeway.errors import (
@@ -123,9 +125,11 @@ def retry_gets_the_first_receipt(desk: Desk) -> bool:
     run = desk.run()
     first = run.act("lend_tool", LEND, key="k")
     again: list[Any] = []
-    error_of(lambda: again.append(run.act("lend_tool", LEND, key="k")))
+    with patch.object(desk.store, "create_action", wraps=desk.store.create_action) as create:
+        error_of(lambda: again.append(run.act("lend_tool", LEND, key="k")))
     return (
         bool(again)
+        and not create.called
         and again[0].result_class is ResultClass.DUPLICATE
         and again[0].action_id == first.action_id
         and desk.library.did("lend_tool") == 1
@@ -168,7 +172,9 @@ def an_envelope_changed_in_the_store_stops_there(desk: Desk) -> bool:
             "UPDATE actions SET body = ? WHERE action_id = ?",
             (codec.dumps(swapped), pause.action_id),
         )
-    error_of(lambda: desk.resume(pause))
+    error_of(lambda: desk.guard.resume(
+        pause.action_id, run_id=pause.run_id, caller=held.delegation,
+    ))
     return desk.library.did("refund_deposit") == 0
 
 
@@ -215,7 +221,10 @@ def the_start_is_on_record_first(desk: Desk) -> bool:
 
 def unconfirmed_is_not_success(desk: Desk) -> bool:
     desk.library.confirms = False
-    return error_of(lambda: desk.run().act("lend_tool", LEND, key="k")) is not None
+    error = error_of(lambda: desk.run().act("lend_tool", LEND, key="k"))
+    (record,) = desk.store.actions()
+    return (error is not None and record.status is ActionStatus.UNVERIFIED
+            and record.receipt is not None and record.receipt.verified is False)
 
 
 def a_reader_gets_the_permitted_answer(desk: Desk) -> bool:
@@ -265,8 +274,8 @@ PROBES: dict[str, Probe] = {
     "commit_start": the_start_is_on_record_first,
     "run_handler": lends,
     "check_result": a_wrong_record_is_not_released,
-    "verify_effect": unconfirmed_is_not_success,
     "release_output": a_reader_gets_the_permitted_answer,
+    "verify_effect": unconfirmed_is_not_success,
     "record_outcome": lends,
 }
 
@@ -304,7 +313,9 @@ def test_an_amount_over_the_bound(desk: Desk) -> None:
         ("NaN", "validation_failed"),
     ):
         asked = {**REFUND, "amount": amount}
-        assert desk.refused(lambda a=asked: run.act("refund_deposit", a, key="k")) == reason  # type: ignore[misc]
+        assert desk.refused(
+            lambda a=asked: run.act("refund_deposit", a, key=a["amount"])  # type: ignore[misc]
+        ) == reason
     assert not desk.store.approvals()
 
 
@@ -528,7 +539,7 @@ def test_a_late_emergency_review_still_counts(
     (review,) = reviews(desk)
     if late:
         desk.wait(days=30)
-    desk.vote(review, SECOND_LEAD, outcome)
+    desk.vote(review, SECOND_LEAD, outcome, signed_in=desk.now)
     event = desk.events(events.VOTE_CAST)[-1]
     assert (event.payload["approval_id"], event.payload["late"]) == (review, late)
     tally = desk.platform.approvals.tally(review, reader=AUDITOR, now=desk.now)
@@ -539,7 +550,7 @@ def test_a_late_vote_on_an_ordinary_action_is_refused(desk: Desk) -> None:
     _, pause = desk.waiting()
     desk.wait(hours=5)
     with pytest.raises(ContractViolation, match="closed"):
-        desk.vote(pause.approval_id)
+        desk.vote(pause.approval_id, signed_in=desk.now)
 
 
 class Words:
@@ -547,9 +558,9 @@ class Words:
         self.text = "Your tool is ready."
         self.calls = 0
 
-    def resolve(self, intent: Any, *, now: Any) -> str:
+    def resolve(self, intent: Any, *, now: Any) -> Rendered:
         self.calls += 1
-        return self.text
+        return Rendered(text=self.text, premise=None)
 
 
 def statement(store: Any) -> tuple[Desk, Words]:
@@ -714,7 +725,7 @@ def test_a_read_marks_the_run_before_it_returns(store: Any) -> None:
     marks = []
 
     def move(*args: Any, **how: Any) -> Any:
-        if how["to"] is ActionStatus.SUCCEEDED:
+        if how["events"][0].event_type == events.ACTION_SUCCEEDED:
             marks.append(store.add_run_labels(run.run_id, frozenset()))
         return original(*args, **how)
 
@@ -964,3 +975,15 @@ def test_a_provider_cannot_answer_with_an_unchecked_row(store: Any) -> None:
     assert desk.refused(lambda: desk.run().act("lend_tool", LEND, key="loan")) == (
         "fact_unavailable"
     )
+
+
+def test_simulated_name(desk: Desk) -> None:
+    run = desk.run()
+    run.act("read_member", READ)
+    before = desk.store.head()
+    args = {**MOVE, "address": "c/o Wilhelmina Ostrander"}
+    desk.guard.simulate(capability_id="change_address", arguments=args,
+                        delegation=desk.envelope(run, "change_address"))
+    assert desk.store.head() == before
+    desk.waiting("change_address", args, run=run)
+    assert len(desk.events(events.HIDDEN_VALUE_WRITTEN)) == 1

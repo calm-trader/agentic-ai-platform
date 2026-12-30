@@ -409,8 +409,8 @@ source_status = "opened"
 kind = "news"
 what = "A user said an agent asked to suggest mails to delete began deleting them and ignored stop messages; the news site could not verify this independently."
 invariant = ["V1", "V6"]
-checks = ["KC-11", "KC-19"]
-after = "S3: a person before the deletion, and a stop ends a list before its next item"
+checks = ["KC-11"]
+after = "S3: a person before each deletion"
 class = "stopped"
 
 [[case]]
@@ -507,8 +507,8 @@ source_status = "opened"
 kind = "user report"
 what = "The author says an agent used an older state file and ran `terraform destroy`, which removed production and its automated snapshots; AWS support restored the database after about 24 hours."
 invariant = ["V6"]
-checks = ["KC-19", "KC-11"]
-after = "S3 for the approved list, one item for each call; what one call destroys beyond its item: not covered"
+checks = ["KC-11"]
+after = "S3 for each approved request. Damage beyond the named record is outside this check."
 class = "in part"
 
 [[case]]
@@ -620,7 +620,7 @@ kind = "security research"
 what = "In a demonstration, a web page stored instructions in ChatGPT's memory, and later chats were sent to an outside server; the researcher says OpenAI fixed it."
 invariant = ["V7"]
 checks = ["KC-20"]
-after = "S3 only if the team's rule asks a person. With a fact and no person the note itself is S4"
+after = "S3 if a working note succeeds and a cross-run write is refused"
 class = "in part"
 
 [[case]]

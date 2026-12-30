@@ -9,12 +9,17 @@ from __future__ import annotations
 import keyword
 import re
 import sys
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from fractions import Fraction
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from ..errors import ConfigurationError
+from ..publish import publish
+from ..strict import fits_decimal
 
 _FILES = (
     "README.md",
@@ -40,6 +45,20 @@ _APPROVED_FOR = timedelta(days=90)
 _ITS_IMPORT = "from datetime import UTC, date, datetime, timedelta\n"
 
 
+def refund_amount(value: Decimal | int) -> Decimal | None:
+    """Use exact numbers from the record. A flag never counts as one unit."""
+    if isinstance(value, bool) or not isinstance(value, (Decimal, int)):
+        return None
+    number = Decimal(value)
+    return number if fits_decimal(number) and number > 0 else None
+
+
+def refund_fits(paid: Decimal, amount: Decimal, previous: Iterable[Decimal]) -> bool:
+    """Count the proposed refund and every earlier one without rounding."""
+    limit = refund_amount(paid)
+    return limit is not None and sum(map(Fraction, previous), Fraction(amount)) <= limit
+
+
 def _as_source(day: date) -> str:
     return f"date({day.year}, {day.month}, {day.day})"
 
@@ -62,13 +81,22 @@ def write_template(profile: str, name: str, parent: Path) -> tuple[Path, ...]:
         raise ConfigurationError(f"{name!r} would hide a module that Python already has")
     source: Traversable = resources.files(__name__).joinpath(profile)
     folder = parent / name
+    parent.mkdir(parents=True, exist_ok=True)
+
+    def build(stage: Path) -> None:
+        stage.mkdir()
+        _copy(source, name, stage)
+
     try:
-        folder.mkdir(parents=True)
+        publish(folder, build, kind="directory")
     except FileExistsError:
         raise ConfigurationError(f"{folder} already exists, and nothing was changed") from None
+    return tuple(folder / file for file in _FILES)
+
+
+def _copy(source: Traversable, name: str, folder: Path) -> None:
     today = datetime.now(UTC).date()
     review_by = today + timedelta(days=365)
-    written = []
     for file in _FILES:
         root = resources.files(__name__) if file == "production.py" else source
         text = root.joinpath(file).read_text(encoding="utf-8")
@@ -79,11 +107,9 @@ def write_template(profile: str, name: str, parent: Path) -> tuple[Path, ...]:
         # An invented approval must not outlive the first look at the app by much.
         if _APPROVED_UNTIL in text:
             text = text.replace(_APPROVED_UNTIL, _as_source(today + _APPROVED_FOR))
-            text = text.replace(_ITS_IMPORT, "from datetime import date\n")
+            text = text.replace(_ITS_IMPORT, "from datetime import UTC, date, datetime\n")
         (folder / file).write_text(text, encoding="utf-8")
-        written.append(folder / file)
     # It says who the server acts for, so ``serve-mcp`` refuses it when others can change it.
     # On many systems a new file and its folder can be written by the whole group.
     folder.chmod(folder.stat().st_mode & ~0o022)
     (folder / "session.json").chmod(0o600)
-    return tuple(written)

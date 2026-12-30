@@ -18,6 +18,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
+from causeway.conformance import assessment
+
 from .v02 import ATTACKS, Finding, run_all
 
 ROOT: Final = Path(__file__).resolve().parents[2]
@@ -78,16 +80,15 @@ def main() -> int:
         old = run_v01()
     except CannotRun as error:
         print(error, file=sys.stderr)
-        return 2
+        return assessment.NOT_CHECKED
     new = run_all()
     print(table(old, new))
-    reproduced = sum(answer["open"] for answer in old.values())
-    left = sum(finding.open or not finding.honest for finding in new.values())
+    reproduced, left, decision = assessment.reproduction(old, new, len(ATTACKS))
     print(
         f"\n{reproduced} of {len(ATTACKS)} worked on 0.1. {left} of {len(ATTACKS)} work here "
         "or block honest use."
     )
-    return 0 if reproduced == len(ATTACKS) and left == 0 else 1
+    return decision.exit_code
 
 
 if __name__ == "__main__":

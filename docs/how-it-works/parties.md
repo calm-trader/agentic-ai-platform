@@ -85,21 +85,15 @@ nobody access to another record. See the
 
 ## Check the time at the start
 
-![A reviewer approves a payment after seeing a possible restoration. Another list item starts. The store blocks the payment because the packet missed that start.](../charts/address-window.svg)
+![A new address change after a vote makes the payment packet stale and blocks the payment.](../charts/address-window.svg)
 
 The [store](../../src/causeway/stores/_sql.py) looks back **less than
 <!-- fact:address.hours -->72<!-- /fact --> hours** from the check. At exactly that age the start drops out.
-An action still running, in doubt, unverified, partly done or successful
+An action still running, in doubt, unverified or successful
 can count. A proposal alone cannot. A finding that nothing ran removes
 that start from consideration.
 
-For a list, the store saves all declared parties at the first start.
-It uses the later of that time and the last item start, even if that
-item failed and only earlier items landed. The packet shows the age of
-the attempt when the guard prepared it. That age does not update on screen. An incomplete list, a possible restoration or an unverified
-change gets a warning that the address **may** have changed.
-[Boundary cases](../../tests/test_returns.py) include a long pause
-between items.
+The window begins when the action starts. The store keeps each named party.
 
 ## Read the packet before voting
 
@@ -120,9 +114,7 @@ Neither exception removes the [conflict or authority checks](../../src/causeway/
 
 When recording the payment start, the store looks again under the
 transaction lock. Every current warning must be covered by the packet.
-A new matching change or a later start on a listed change can make
-the decision stale. The store compares both the item start count and the
-time, so it can spot two starts at the same time. Seek a fresh approval.
+A new matching change can make the decision stale. Seek a fresh approval.
 The store also checks the voters against
 the people behind each change. [Tests cover both an old packet and a fresh vote](../../tests/test_address_votes.py).
 

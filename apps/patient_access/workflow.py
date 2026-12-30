@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from causeway.runtime.workflow import Step, StepOutcome, Workflow
+from causeway.runtime.workflow import Case, Step, StepOutcome, Workflow
 from causeway.sdk.run import AgentRun
 
 from .capabilities import RELEASABLE, RELEASE
@@ -34,7 +34,7 @@ def _release(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
             "recipient_id": state["recipient_id"],
             "sections": list(state["sections"]),
         },
-        key=f"release:{state['request_id']}",
+        part="release",
         note="The sections match the logged request.",
     )
     return StepOutcome.go("close", outcome="released", receipt_action=receipt.action_id)
@@ -51,6 +51,7 @@ def _hand_back(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
 
 
 RELEASE_WORKFLOW = Workflow(
+    case=Case("release", "request_id", "RR-####"),
     id="patient_access.release",
     version="1.0.0",
     start="sort",

@@ -1,0 +1,112 @@
+never = "A store cannot pass a check on missing work or a result that contradicts the record."
+harm = "An operator could install a store that loses work or reports a save that never happened."
+strength = 3
+why_not_stronger = "The check has to see the store run to compare its answers with the fixture."
+attacked = "Independent VERDICT reviewer."
+ways_in = "does not apply: these checks run on fresh fixtures from the store and app suites"
+
+[honest]
+"one winner and one busy rival" = "tests/test_conformance_store_witnesses.py::test_one_winner"
+"memory with no restart" = "tests/test_conformance_stores.py::test_a_store_in_memory_is_asked_for_no_restart"
+"store on disk" = "tests/test_conformance_stores.py::test_the_shipped_stores_keep_every_promise"
+"the busy store clears" = "tests/test_conformance_store_witnesses.py::test_transient_busy"
+"held and removed proposals" = "tests/test_conformance_store_witnesses.py::test_dated_disposal"
+
+[later]
+repeated = "tests/test_conformance_store_witnesses.py::test_transient_busy"
+restarted = "tests/test_conformance_stores.py::test_the_shipped_stores_keep_every_promise"
+stopped_half_way = "tests/test_conformance_store_witnesses.py::test_stuck_worker"
+waits_for_a_person = "does not apply: no person intervenes during the contract"
+two_releases = "does not apply: one store class per contract run"
+disposed = "tests/test_conformance_store_witnesses.py::test_dated_disposal"
+
+[silence]
+missing = "tests/test_conformance_store_witnesses.py::test_incomplete_inventory"
+unknown = "tests/test_conformance_store_witnesses.py::test_no_winner"
+part = ["tests/test_conformance_store_witnesses.py::test_short_pages", "tests/test_conformance_store_witnesses.py::test_partial_overview", "tests/test_conformance_store_witnesses.py::test_swap_result"]
+
+[same]
+"did any worker win" = "causeway.conformance._store_bench:winners"
+"did the report cover the required ids" = "causeway.conformance.assessment:assess"
+
+[settings]
+left_out = "tests/test_conformance_store_witnesses.py::test_incomplete_inventory"
+cannot_work = "tests/test_conformance_store_witnesses.py::test_duplicate_promise"
+
+[outside]
+real_form = "tests/test_conformance_stores.py::test_the_shipped_stores_keep_every_promise"
+odd_text = "does not apply: fixture identifiers are generated in the suite"
+fewer_rights = "does not apply: the suite runs on its own test database"
+large = "tests/test_conformance_store_witnesses.py::test_short_pages"
+unsigned = "does not apply: compare fixture records by value without external attestations"
+who_pays = "tests/test_conformance_store_witnesses.py::test_stuck_worker"
+
+[[guard]]
+file = "src/causeway/conformance/_store_bench.py"
+line = "if None not in said:"
+without = "if False:"
+red = ["tests/test_conformance_store_witnesses.py::test_no_winner"]
+green = ["tests/test_conformance_store_witnesses.py::test_one_winner"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_watching.py"
+line = "if observed != expected or tuple(got) != one.events():"
+without = "if tuple(got) != one.events():"
+red = ["tests/test_conformance_store_witnesses.py::test_short_pages"]
+green = ["tests/test_conformance_store_witnesses.py::test_normal_pages"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_watching.py"
+line = "if [line.action_id for line in all_lines] != expected:"
+without = "if False:"
+red = ["tests/test_conformance_store_witnesses.py::test_partial_overview"]
+green = ["tests/test_conformance_store_witnesses.py::test_memory_scope"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_watching.py"
+line = 'if place.durable else "one connection was tested"'
+without = 'if True else "one connection was tested"'
+red = ["tests/test_conformance_store_witnesses.py::test_memory_scope"]
+green = ["tests/test_conformance_store_witnesses.py::test_durable_scope"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_upkeep.py"
+line = "if saved is not True or other.load_run(\"run-over\") != over:"
+without = "if False:"
+red = ["tests/test_conformance_store_witnesses.py::test_swap_result[saved]"]
+green = ["tests/test_conformance_store_witnesses.py::test_normal_swap"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_bench.py"
+line = "if check_id in STORE_CHECKS:"
+without = "if False:"
+red = ["tests/test_conformance_store_witnesses.py::test_duplicate_promise"]
+green = ["tests/test_conformance_store_witnesses.py::test_registration"]
+
+[[guard]]
+file = "src/causeway/conformance/stores.py"
+line = "if set(STORE_CHECKS) != REQUIRED:"
+without = "if False:"
+red = ["tests/test_conformance_store_witnesses.py::test_incomplete_inventory"]
+green = ["tests/test_conformance_store_witnesses.py::test_normal_swap"]
+
+[[guard]]
+file = "src/causeway/conformance/_store_bench.py"
+line = "if thread.is_alive():"
+without = "if False:"
+red = ["tests/test_conformance_store_witnesses.py::test_stuck_worker"]
+green = ["tests/test_conformance_store_witnesses.py::test_transient_busy"]
+
+[[guard]]
+file = "src/causeway/conformance/_evidence.py"
+line = "require(len(proposals) == 1,"
+without = "require(True,"
+red = ["tests/test_conformance_store_witnesses.py::test_missing_proposal"]
+green = ["tests/test_conformance_store_witnesses.py::test_dated_disposal"]
+
+[[guard]]
+file = "src/causeway/conformance/stores.py"
+line = "STORE_CHECKS = MappingProxyType(_registered)"
+without = "STORE_CHECKS = _registered"
+red = ["tests/test_conformance_store_witnesses.py::test_public_inventory"]
+green = ["tests/test_conformance_store_witnesses.py::test_registration"]

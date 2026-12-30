@@ -1,16 +1,14 @@
 # Changing releases on a shared store
 
-For operators. When can old and new workers act side by side?
+Several workers can serve one app version with the same rules. When the
+store accepts a different version or different rules, the old workers
+can only record and settle work they already started.
 
-![The incoming release can allow old rules until a cutoff. An old restart cannot extend it, but a committed call can finish later.](../charts/release-overlap.svg)
+![The store switches versions in one write. An old restart cannot open a run, but a call already started can finish.](../charts/release-overlap.svg)
 
-By default, a new set of rules blocks old workers from starting new
-effects. An overlap gives both releases a limited time to start work.
-An effect is an action that can change a record or send something.
-
-For an urgent restriction, stop the affected work first. Let active calls
-finish or account for them. Leave the incoming release's overlap at zero.
-An old worker can still be alive after it loses permission to start effects.
+Stop new requests and let active calls finish. Check the approval queue.
+Finish waiting work before switching if you can. Otherwise plan for
+fresh decisions. Remove `AppSpec.overlap`. Any nonzero interval stops setup.
 
 This guide assumes the same application, environment and store format.
 For a different format follow the [new file procedure](take-it-to-production.md#when-you-take-a-newer-version).
@@ -24,7 +22,7 @@ the [start events](../../src/causeway/sdk/platform.py) on the shared store.
 
 | Decision | What the code compares |
 |---|---|
-| May this worker start an effect? | The rules digest in `release` combines the registry digest, policy artifact digest, profile id and version, and the daily settings. |
+| May this worker start an effect? | The rules digest in `release` combines the app version, purposes, registry digest, policy artifact digest, profile id and version, storage times, tenant scope, model choices, catalogue, retired names and daily settings. |
 | Can it spend a waiting vote? | The [build digest](../../src/causeway/registry/code.py) combines declarations, source files, package versions and Python version. |
 | Can it look up a lost result? | The [capability](../../src/causeway/registry/capability.py) needs a suitable reconciler for the recorded version. |
 
@@ -38,68 +36,88 @@ The [registry digest](../../src/causeway/registry/capability.py) counts
 a callback by name. Change the capability version when the meaning of
 the handler changes.
 
-Give a changed policy pack a new version. Reusing a label for different
-content can stop startup. Keep the same secret `tag_key` so repeats and
+Changing rules while keeping the same app version can still start a
+new release. Compare the recorded rules digest before sending traffic.
+The store checks policy packs separately. Give a changed pack a new
+version or the store can refuse it. Keep the same secret `tag_key` so repeats and
 history still match. Check the [release gate](take-it-to-production.md)
 before opening traffic.
 
-## Choose the cutoff
+## Rotate signing keys
 
-When a worker starts normally, the store records `platform.started`.
-[Release selection](../../src/causeway/stores/_rules.py) reads these events
-in order for each app. The incoming rules take over if they differ from the current
-rules and the store has never seen that combination of rules and app version. Starting
-again with unchanged rules records the pair but leaves the cutoff in place.
+For a new store, give the signer a separate, stable `tag_key`. Back it up
+with the other secrets. Change the signing key and keep the earlier
+verification keys. Losing the tag key breaks the link to earlier requests.
 
-Set `AppSpec.overlap` on the **incoming** release. The [allowed interval](../../src/causeway/sdk/app.py)
-runs from zero to seven days. The deadline uses the store clock at startup.
-Check the clocks used by both sets of workers. The guard supplies its clock
-for the check inside the start transaction.
+If you started `HmacSigner` with one key and omitted `tag_key`, it derives
+that secret from the first signing key. On **each restart**, construct the
+signer with that original key alone, add the later keys with `add_key`,
+then select the active key with `rotate_to`. Keep the original secret.
+Starting with the new key alone changes the tags. Passing several keys
+at construction requires the original tag secret. See the
+[rotation test](../../tests/test_signer.py).
 
-During overlap any older rules may authorise a new effect before the
-deadline. This includes workers several releases behind. Inventory them all. Each can apply its own limits. Do not use this
-window to test a stricter limit while relying on it to protect every start.
+## Switch versions
 
-In the [rolling release test](../../tests/test_old_and_new_release.py) an old
-worker restarts during the window. Both old workers can lend before the
-deadline. At the deadline the new worker can still lend. For a new loan
-on either old worker, the caller sees `not_permitted`. The
-[protected reason](../../src/causeway/gateway/transaction_guard.py) is
-`stale_code`. A previously committed start can still reach the outside system.
+1. Choose a fresh `AppSpec.version`. Keep the same app name and store.
+2. Start one worker of the new version. The store records `platform.started`
+   and the storage schedule together. A record keeps its original minimum.
+   If apps share a class, disposal observes the longest applicable period.
+3. Check the start event and the [waiting actions](#deal-with-outstanding-votes).
+   If startup was interrupted, start the same version again. The store keeps
+   the previous release until the switch commits.
+4. Start the other workers of this version and reopen traffic.
 
-For a [list](../how-it-works/lists.md), the release check runs at the
-parent start. Later items can still go out after the cutoff. Stop the
-capability too if they must not proceed. Check for calls already in flight.
+The [store](../../src/causeway/stores/_sql.py) checks the release when
+it admits each run, action, read,
+workflow step and model call. An old run cannot start another one.
+A call whose start already committed can still reach the outside system.
 
-The [guard](../../src/causeway/gateway/transaction_guard.py) supplies the rules
-digest for capabilities that can have an effect. An unchanged read can continue.
-The name check below also applies to reads.
+The [process tests](../../tests/test_release_switch.py) switch both before
+and after a loan starts. The earlier worker can record the result of a
+started loan. A displaced worker gets `stale_code` as the protected
+reason for a refused start.
 
 ## Keep name history
 
 Put every former id on its successor in `formerly`. Call the current id.
-List removals without successors in `AppSpec.retired` and carry those ids
-forward. Do not split a family of former names across active capabilities.
+For example, after renaming "lend" to "lend.out" and then to "loan", a
+return to `lend` should declare `formerly=("lend.out", "loan")`.
+A loan made under the middle name still counts. A return to an earlier
+name can omit an unused successor. A stop under that id counts as use.
+A stop set later from an older console still stops the whole family.
+Lift each stop under the name used
+to set it. The current console accepts names declared in `formerly`.
+If a used name is missing, add it to `formerly` on the active successor.
 
-The durable store checks earlier capability lists for the same app. An
-unexplained omission can stop startup. Earlier events without a list
-cannot establish what disappeared. Preserve the mapping separately too.
-
-Prior names connect repeat keys, limits, conflicts, denials, undo history
-and stop switches. On a store serving this app alone, an old worker cannot
-start under a renamed or retired id, even during overlap. On a shared
-store the [name check](../../src/causeway/stores/_sql.py) first looks for
-the id among active names across apps. Review shared names explicitly.
+List removals without successors in `AppSpec.retired` and carry them
+forward. If a family is active, keep its names together on one capability.
+Retiring some of its names can hide earlier limits, refusals, switches
+and repeat keys. The store checks the old links even after a rollback.
 
 ## Deal with outstanding votes
 
-Read `waiting_under_other_build` on `platform.started` for the count
-of requests waiting under other builds. It covers the tenants this app
-serves. Inspect individual requests.
-The [queue](../../src/causeway/human/decisions.py) flags a waiting item from
-another build as stale. An identical build can still use a valid vote if
-all other checks pass. Reviews after the fact remain due. For a changed
-build follow the [approval procedure](../how-it-works/approvals.md).
+Read `waiting_under_other_build` on the start event. This count covers the
+tenants the app serves and may include other apps. For this app, the startup
+log names each incompatible waiting action, capability, old version and
+run. Check the [queue](../how-it-works/approvals.md) before acting.
+
+- On a matching release and build, the asking run can still resume with
+  a valid approval and live authority.
+- For a waiting request still needed and offered, use the current form
+  with the original key. If the form still fits, repeat with that key
+  when the old question closes. If a required field changed, follow a
+  new-key instruction only when Causeway confirms the old question
+  closed without a start. This includes a question that ran out of time.
+  Choose one replacement key, record it before submitting and keep it
+  for repeats. A repeated instruction refers to the same replacement.
+  If the outcome is unclear, ask the operator to check the original
+  action. A workflow keeps its named part.
+- For obsolete work, stop the caller, check for unresolved actions and
+  [end the old run](operate-and-handle-incidents.md#end-an-abandoned-run).
+  This closes all its waits, including those before the first checkpoint.
+- Reviews after the fact remain due. Investigate a started action before
+  requesting another one.
 
 ## Recover one old action
 
@@ -119,12 +137,12 @@ turn an abandoned start into `unknown`. Handle that [first](operate-and-handle-i
 
 ## Roll back deliberately
 
-Restarting a known old pair cannot put its rules back in charge. After cutoff,
-a successful old restart warns that its effects will be refused.
+Restarting a displaced version leaves the current workers in charge.
+The old worker warns that it can only help settle earlier work. Changing
+the old version's rules cannot bring that version back.
 
-To restore earlier rules, use a fresh `AppSpec.version`. Preserve name history.
-A return to the old registry can fail if the successor already has counted
-actions. In that case keep the successor and prepare a release that can
-account for those actions. Never erase rows to force a rollback.
+To restore earlier rules, give them a fresh `AppSpec.version`. Preserve
+all used names and repeat the switch procedure. Never erase records
+to force a rollback.
 
 [All pages](../index.md) · [Check outstanding work](operate-and-handle-incidents.md)

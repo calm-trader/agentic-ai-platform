@@ -32,6 +32,7 @@ platform instance. A fresh instance needs a fresh sign-in.
 the tenant against the app's list or `MANY`, the workload service and version
 and the capability names. Your deployment must confirm the environment and
 image digest. Policy checks the workload's `attested` flag when required. Keep control of that input.
+Use the Boolean `False` or `True`. Text such as `"false"` stops construction.
 
 The [issuer](../../src/causeway/authority/issuer.py) checks the purpose
 and signs the envelope body. It includes both identities, the run id,
@@ -157,10 +158,38 @@ nonce in the same transaction. Checking the signature alone spends nothing.
 
 The [default envelope](../../src/causeway/authority/issuer.py) lasts ten minutes.
 Without approval the envelope must still be live at start.
-For a [waiting action](approvals.md), the guard
-can check the original authority at proposal time. That exception lets
-the same run finish a particular request. It gives no extra time for
-new work. Only after a recorded start does the handler receive the
+
+Keep the run that asked. To finish a [waiting action](approvals.md), repeat
+the same call or pass the run to the tool adapter's `resume`. If you call the
+guard directly, read `run.delegation` when you resume. The platform can issue
+a fresh envelope for that action. A saved envelope still expires on time.
+A helper keeps its own limits and its parent's deadline.
+
+Pass the end of the sign-in as `until` to `Platform.begin`. A
+[pipe session](../guides/mcp-over-a-pipe.md#when-the-session-ends)
+supplies its own deadline. Until then the run can ask for new work across
+envelope renewals, even when no action is waiting. The same rule applies
+to a workflow and to a direct call. Once the run has seen the sign-in
+expire, setting the clock back cannot restore it. A later sign-in for
+the conversation supersedes earlier sign-ins. A crashed workflow needs
+[a new run for the case](runtime.md#when-a-worker-disappears). If the sign-in ends,
+an action awaiting approval still waits. A peer may already have finished
+it, so check its recorded status before resuming.
+Sign in again and resume on the open run. For a write you can also
+repeat the original request with its explicit key in a new run.
+Closing the run cancels its waits.
+
+Keep the issuer and worker clocks in step. Even a clock moving back
+half a second can put a sign-in in the future and end a run. Check the
+clock and the recorded outcome, then sign in again. Keep the original
+key for any repeat.
+
+Without a session or sign-in deadline, the run can finish that request
+while its approval lasts. The guard checks the original authority at
+proposal time. At start it checks today's rights, votes, facts and stop
+switches. A wait gives no extra time for a new request. When the run's time
+is over, begin again for new work. Only after a
+recorded start does the handler receive the
 [grant for its call](contracts.md#what-the-handler-receives).
 
 [All pages](../index.md) · [Resume or rejoin a run](runtime.md) · [Back to one action](3-one-action.md)

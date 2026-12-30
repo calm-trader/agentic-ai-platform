@@ -35,6 +35,7 @@ from apps.patient_access.capabilities import (
     RELEASE,
     SEND_MESSAGE,
 )
+from apps.patient_access.facts import ClinicFacts
 from apps.patient_access.records import Entry, synthetic_records
 from apps.patient_access.scenarios import SCENES, Clinic
 from apps.patient_access.workflow import RELEASE_WORKFLOW
@@ -43,6 +44,7 @@ from causeway.authority.signer import HmacSigner
 from causeway.contracts.delegation import BreakGlass
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import DataClass
+from causeway.contracts.judgment import Noul
 from causeway.contracts.risk import RiskTier
 from causeway.errors import (
     ContractViolation,
@@ -50,8 +52,10 @@ from causeway.errors import (
     PolicyDenied,
 )
 from causeway.judgment.offline import Cue, OfflineSystemOne
-from causeway.runtime.workflow import RunStatus, WorkflowRunner
-from causeway.sdk import Platform
+from causeway.knowledge import Chunk
+from causeway.runtime.budgets import RunBudget
+from causeway.runtime.workflow import RunStatus, Step, StepOutcome, Workflow, WorkflowRunner
+from causeway.sdk import AgentRun, Platform
 from causeway.stores import SqliteStore
 
 REFILL_ASK = {"patient_id": "PT-1001", "prescription_id": "RX-3001", "pharmacy": "pharmacy-harbor"}
@@ -188,7 +192,12 @@ def test_an_expired_authorization_stops_a_waiting_release(clinic: Clinic) -> Non
     clinic.records.authorizations[0].expires_at = clinic.now + timedelta(minutes=10)
     runner, run, state = clinic.start_release()
     clinic.now += timedelta(minutes=11)
-    clinic.decide(str(state.pending_approval_id), PRIVACY_OFFICER)
+    run = clinic.platform.rejoin(
+        run.run_id, principal=replace(RELEASE_DESK, authenticated_at=clinic.now),
+        workload=run.delegation.body.workload,
+    )
+    officer = replace(PRIVACY_OFFICER, authenticated_at=clinic.now)
+    clinic.decide(str(state.pending_approval_id), officer)
     assert runner.resume(run).status is RunStatus.FAILED
     assert untouched(clinic)
 
@@ -407,10 +416,14 @@ def test_no_patient_data_in_open_evidence(clinic: Clinic) -> None:
 
 def test_a_chart_indexed_under_the_wrong_patient_stays_closed(clinic: Clinic) -> None:
     clinic.records.patients["PT-1001"] = clinic.records.patients["PT-1002"]
-    run = clinic.run(PHYSICIAN, "treatment", "PT-1001")
+    team = clinic.run(PHYSICIAN, "treatment", "PT-1001")
+    assert clinic.refused(team, READ_CHART, {"patient_id": "PT-1001"}) == (
+        "fact_missing:relationship.treating"
+    )
+    run = clinic.run(FRONT_DESK, "operations.scheduling", "PT-1001")
     with pytest.raises(NotExecuted, match="the action did not run"):
         run.act(READ_CHART, {"patient_id": "PT-1001"})
-    (action,) = clinic.platform.store.actions()
+    (action,) = clinic.platform.store.actions(run_id=run.run_id)
     assert action.reason_code == "wrong_record" and action.receipt is None
 
 
@@ -546,3 +559,199 @@ def test_missing_chart(clinic: Clinic) -> None:
     with pytest.raises(NotExecuted, match="the action did not run"):
         run.act(READ_CHART, {"patient_id": "PT-9999"})
     assert untouched(clinic)
+
+
+@pytest.mark.parametrize("kind", ["refill", "message", "release"])
+def test_clinic_write_lock(clinic: Clinic, kind: str) -> None:
+    from test_app_starters import after_edit
+
+    records = clinic.records
+    if kind == "release":
+        runner, run, state = clinic.start_release()
+        clinic.decide(str(state.pending_approval_id), PRIVACY_OFFICER)
+        records.lock = after_edit(lambda: records.verified_recipients.clear())
+        assert runner.resume(run).status is RunStatus.FAILED
+    else:
+        run = clinic.run(COORDINATOR, "treatment", "PT-1001")
+        cap, args = (REFILL, REFILL_ASK) if kind == "refill" else (SEND_MESSAGE, MESSAGE)
+        pause = clinic.waits(run, cap, args, "once")
+        clinic.decide(pause.approval_id, PHYSICIAN)
+        records.lock = after_edit(lambda: records.patients["PT-1001"].care_team.clear())
+        with pytest.raises(NotExecuted):
+            run.act(cap, args, key="once")
+    assert untouched(clinic)
+
+
+def test_clinic_dates(clinic: Clinic) -> None:
+    consent = clinic.records.authorizations[0]
+    assert consent.live(clinic.now)
+    assert clinic.now.date().isoformat() < clinic.records.patients["PT-1001"].next_appointment[:10]
+    assert clinic.now == datetime(2026, 12, 22, 14, tzinfo=UTC)
+
+
+def test_refill_story(clinic: Clinic) -> None:
+    from apps.patient_access.scenarios import refill_waits_for_prescriber
+
+    order = clinic.records.prescriptions["RX-3001"]
+    order.refills_left = 5
+    story = refill_waits_for_prescriber(clinic)
+    assert order.refills_left == 4
+    assert f"{order.refills_left} left" in story and "order itself is unchanged" not in story
+
+
+def test_unknown_question(clinic: Clinic) -> None:
+    from causeway.contracts.facts import FactRequest
+
+    for provider in clinic.platform.spec.fact_providers:
+        try:
+            question = FactRequest("unknown", "clinic", "doctor", REFILL, "treatment", clinic.now)
+            assert provider.fetch(question) is None
+        except KeyError:
+            pytest.fail("a foreign name has no answer")
+
+
+def test_message_preview(clinic: Clinic) -> None:
+    from test_app_benefits_casework import after_the_start
+
+    run = clinic.run(COORDINATOR, "treatment", "PT-1001")
+    pause = clinic.waits(run, SEND_MESSAGE, MESSAGE, "message")
+    clinic.decide(pause.approval_id, PHYSICIAN)
+    after_the_start(clinic, lambda: setattr(clinic.records.patients["PT-1001"], "name", "Other"))
+    with pytest.raises(NotExecuted):
+        run.act(SEND_MESSAGE, MESSAGE, key="message")
+    assert untouched(clinic)
+
+
+def test_case_crash(store, monkeypatch):
+    from case_crash import crash_after, on_store
+
+    clinic = on_store(monkeypatch, store, Clinic)
+
+    runner = WorkflowRunner(RELEASE_WORKFLOW)
+
+    def journey():
+        run = clinic.run(RELEASE_DESK, "authorized_disclosure", "PT-1001")
+        state = runner.start(run, initial=RELEASE_ARGUMENTS)
+        if state.status is RunStatus.WAITING:
+            clinic.decide(state.pending_approval_id, PRIVACY_OFFICER)
+            state = runner.resume(run)
+        return state
+
+    state = crash_after(monkeypatch, runner, journey, (RELEASE,))
+    assert state.data["outcome"] == "released" and len(clinic.records.releases) == 1
+
+
+def ask_about_visit(run: AgentRun) -> None:
+    note = run.recall("plan")
+    assert note and note.value == "Call about the visit"
+    answer = run.ask(note.value, {"due": Noul("Is a call due?")},
+                     risk_tier=RiskTier.R1_INTERNAL_READ)
+    assert answer.noul("due")
+
+
+def test_draft_without_tools(clinic: Clinic) -> None:
+    def read(run: AgentRun, state: Any) -> StepOutcome:
+        run.act(READ_CHART, {"patient_id": "PT-1001"})
+        run.remember("plan", "Call about the visit")
+        return StepOutcome.go("draft")
+
+    def draft(run: AgentRun, state: Any) -> StepOutcome:
+        ask_about_visit(run)
+        return StepOutcome.finish()
+
+    chart = frozenset({READ_CHART})
+    workflow = Workflow(id="visit.draft", version="1", start="read", steps=(
+        Step("read", read, "Read the chart", frozenset({"draft"}), capabilities=chart),
+        Step("draft", draft, "Draft the reminder", terminal=True),
+    ))
+    spec = build_on(clinic.records)
+    platform = Platform.build(replace(spec, workflows=(*spec.workflows, workflow)),
+                              clock=lambda: clinic.now)
+    run = platform.begin(principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment",
+                         subject="PT-1001", capabilities=chart)
+    assert WorkflowRunner(workflow).start(run, initial={}).status is RunStatus.COMPLETED
+
+
+def test_message_helper(clinic: Clinic) -> None:
+    run = clinic.run(PHYSICIAN, "treatment", "PT-1001")
+    run.act(READ_CHART, {"patient_id": "PT-1001"})
+    run.remember("plan", "Call about the visit")
+    helper = run.spawn(capabilities=frozenset({SEND_MESSAGE}))
+    ask_about_visit(helper)
+    clinic.waits(helper, SEND_MESSAGE, MESSAGE, "message")
+
+
+def test_emergency_note(clinic: Clinic) -> None:
+    run = clinic.run(OUTSIDE_PHYSICIAN, "treatment", "PT-1001",
+                     emergency(clinic, OUTSIDE_PHYSICIAN.id))
+    run.act(READ_CHART, {"patient_id": "PT-1001"})
+    run.remember("plan", "Call about the visit")
+    ask_about_visit(run)
+    assert clinic.platform.approvals.pending(reader=PRIVACY_OFFICER)
+
+
+def test_thousand_reads(clinic: Clinic, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+    fetch = ClinicFacts.fetch
+
+    def counted(self: ClinicFacts, request: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return fetch(self, request)
+
+    monkeypatch.setattr(ClinicFacts, "fetch", counted)
+    run = clinic.platform.begin(principal=PHYSICIAN, workload=WORKLOAD, purpose="treatment",
+                                subject="PT-1001", capabilities=frozenset({READ_CHART}),
+                                budget=RunBudget(max_steps=2000, max_tool_calls=1000))
+    for _ in range(1000):
+        run.act(READ_CHART, {"patient_id": "PT-1001"})
+    before = calls
+    assert before >= 1000
+    run.remember("plan", "Call about the visit")
+    ask_about_visit(run)
+    assert calls == before
+
+
+def visit_page(clinic: Clinic) -> None:
+    clinic.platform.retrieval.ingest(Chunk(
+        "visit", "visit summary", "visits", "1", "records", DataClass.INTERNAL, clinic.now,
+        tenant=PHYSICIAN.tenant, subject="PT-1001", read_via=READ_CHART,
+        purposes=frozenset({"treatment"}),
+    ))
+
+
+def test_register_down(clinic: Clinic, monkeypatch: pytest.MonkeyPatch) -> None:
+    visit_page(clinic)
+    run = clinic.run(PHYSICIAN, "treatment", "PT-1001")
+    assert run.retrieve("visit").chunks
+
+    def down(self: ClinicFacts, request: Any) -> None:
+        raise ConnectionError("register down")
+
+    monkeypatch.setattr(ClinicFacts, "fetch", down)
+    for patient in ("PT-1001", "PT-9999"):
+        run = clinic.run(PHYSICIAN, "treatment", patient)
+        with pytest.raises(PolicyDenied, match=r"^unavailable$") as search:
+            run.retrieve("visit")
+        with pytest.raises(PolicyDenied, match=r"^unavailable$") as chart:
+            run.act(READ_CHART, {"patient_id": patient})
+        assert search.value.public_code == chart.value.public_code == "unavailable"
+        assert search.value.retryable and chart.value.retryable
+
+
+@pytest.mark.parametrize("who", [OUTSIDE_PHYSICIAN, person("other-nurse", "nurse")])
+def test_patient_roads(clinic: Clinic, who: Any) -> None:
+    from causeway.adapters.tools import dispatch
+
+    visit_page(clinic)
+    for patient in ("PT-1001", "PT-9999"):
+        run = clinic.run(who, "treatment", patient)
+        for reader in (run, run.spawn(capabilities=frozenset({READ_CHART}))):
+            result = reader.retrieve("visit")
+            assert not result.chunks and result.withheld == 0
+        for tool, args in (("chart_read_summary", {}), ("patient_send_portal_message", MESSAGE),
+                           ("medication_request_refill", REFILL_ASK)):
+            reply = dispatch(run, tool, dict(args, patient_id=patient), tool)
+            assert reply["code"] == "not_permitted"
+        assert not clinic.platform.approvals.pending(reader=PHYSICIAN)
+        assert untouched(clinic)

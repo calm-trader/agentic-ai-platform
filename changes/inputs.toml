@@ -1,0 +1,57 @@
+# Policy imports the one reader. Nested parser errors must keep their path.
+# The policy reader and codec share duplicate and Unicode checks but keep their number types.
+"never" = "Broken text and numbers must never escape the reader as library errors."
+"harm" = "A caller cannot explain the refused request or find the bad setting."
+"strength" = 3
+"why_not_stronger" = "The value or filesystem state is known only when the caller supplies it."
+"attacked" = "Independent BASE reviewer. Enum containers, mutable callers, tags, time and reader edge cases fixed. No serious findings on recheck."
+"ways_in" = "does not apply: shared primitives have no action entry point"
+"later" = "does not apply: pure values hold no state between calls"
+
+[honest]
+"whole characters" = "tests/test_canonical.py::test_whole_text"
+"long fact window" = "tests/test_inputs.py::test_ordinary_pack"
+
+[silence]
+"missing" = "tests/test_inputs.py::test_strict_choices"
+"unknown" = "tests/test_inputs.py::test_extreme_policy_numbers"
+"part" = "tests/test_canonical.py::test_broken_text"
+
+[same]
+"which parser handles a field" = "causeway.strict:read"
+"which text can be signed" = "causeway.canonical:canonical_json"
+
+[settings]
+"left_out" = "tests/test_inputs.py::test_strict_choices"
+"cannot_work" = "tests/test_inputs.py::test_extreme_policy_numbers"
+
+[outside]
+"real_form" = "tests/test_inputs.py::test_direct_number_errors"
+"odd_text" = "tests/test_canonical.py::test_broken_text"
+"large" = "tests/test_inputs.py::test_extreme_policy_numbers"
+"fewer_rights" = "does not apply: no permission dependent read"
+"unsigned" = "does not apply: input conveys no authority"
+"who_pays" = "does not apply: no shared budget or state"
+
+[[guard]]
+"file" = "src/causeway/canonical.py"
+"line" = "result.encode(\"utf-8\")"
+"without" = "pass"
+"red" = ["tests/test_canonical.py::test_broken_text"]
+"green" = ["tests/test_canonical.py::test_whole_text"]
+
+[[guard]]
+"file" = "src/causeway/strict.py"
+"line" = "{path}: invalid value: use a smaller or simpler value"
+"without" = "invalid number"
+"red" = ["tests/test_inputs.py::test_extreme_policy_numbers"]
+"green" = ["tests/test_inputs.py::test_ordinary_pack"]
+
+[[guard]]
+"file" = "src/causeway/strict.py"
+"line" = "if not math.isfinite(number) or not inside(number):"
+"without" = "if False:"
+"red" = ["tests/test_inputs.py::test_number_bounds"]
+"green" = ["tests/test_inputs.py::test_strict_choices"]
+
+# Review: invalid switches and unhashable members must also be reader errors.

@@ -61,8 +61,7 @@ def test_waivers_are_on_the_case(capsys: pytest.CaptureFixture[str]) -> None:
     ("KF-26", "KC-15", "cap", "_string_problems"),
     ("KF-27", "KC-16", "output", "said"),
     ("KF-28", "KC-17", "guard", "_check_labels"),
-    ("KF-30", "KC-18", "budgets", "_count"),
-    ("KF-36", "KC-19", "guard", "_check_switches"),
+    ("KF-30", "KC-18", "store", "_open_account"),
     ("KF-44", "KC-20", "run", "remember"),
 ])
 def test_one_broken_rule(
@@ -72,7 +71,6 @@ def test_one_broken_rule(
 
     from causeway.contracts.risk import Touches
     from causeway.failures.checks import run
-    from causeway.gateway.model_budget import ModelBudgets
     from causeway.gateway.model_gateway import ModelGateway
     from causeway.gateway.transaction_guard import TransactionGuard
     from causeway.policy import engine
@@ -80,11 +78,12 @@ def test_one_broken_rule(
     from causeway.sdk.platform import _People
     from causeway.sdk.report import RunReport
     from causeway.sdk.run import AgentRun
+    from causeway.stores._sql import SqlStore
 
     owners = {
         "guard": TransactionGuard, "engine": engine, "models": ModelGateway,
         "run": AgentRun, "people": _People, "cap": Capability, "output": OutputSpec,
-        "budgets": ModelBudgets,
+        "store": SqlStore,
     }
     spec = conform_kit.build()
     if check in {"KC-06", "KC-07"}:
@@ -155,7 +154,7 @@ def test_a_platform_is_only_a_source_of_declarations(
     read = replace(read, semantic_validators=(unexpected,))
     platform = Platform.build(replace(spec, capabilities=(read, *others)))
     before = platform.store.events()
-    monkeypatch.setattr(conform_kit, "platform", lambda: platform, raising=False)
+    monkeypatch.setattr(conform_kit, "platform", platform, raising=False)
     monkeypatch.setattr(socket.socket, "connect", unexpected)
     monkeypatch.setattr(type(platform), "close", unexpected)
     assert main(["failures", "--app", "conform_kit:platform", "--only", "KF-25"]) == 0
@@ -218,3 +217,15 @@ def test_weakest_role_wins_in_either_order(failure: str, check: str, capability:
         item, = [i for i in row["checks"] if i["check"] == check
                  and i["capability"] == capability]
         assert item["status"] == "S4" and "assistant" in item["detail"], item
+
+
+def test_nothing_tried() -> None:
+    from dataclasses import replace
+
+    from causeway.failures.checks import run
+    from causeway.templates.general.app import build
+
+    for only in (None, "KF-05"):
+        report = run(replace(build(), samples=()), only, ())
+        assert not report["ok"]
+        assert report["exit_code"] == 2

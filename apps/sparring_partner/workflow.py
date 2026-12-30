@@ -17,17 +17,17 @@ from collections.abc import Mapping
 from typing import Any, Final
 
 from causeway.contracts.risk import RiskTier
-from causeway.errors import PolicyDenied
+from causeway.errors import PolicyDenied, ValidationFailed
 from causeway.judgment.questions import injection_questions
-from causeway.knowledge.memory import MemoryScope
-from causeway.runtime.workflow import Step, StepOutcome, Workflow
+from causeway.runtime.workflow import Case, Step, StepOutcome, Workflow
 from causeway.sdk.run import AgentRun
 from causeway.verify.supervisors import BoardDecision, BoardOutcome, ReviewCase
 
-from .capabilities import NOTIFY_OWNER, OPEN_CASE
+from .capabilities import FINDINGS, NOTIFY_OWNER, OPEN_CASE, READ_CASE
 from .falsifiers import MODEL_CHANGE_SUITE
 from .supervisors import sparring_board
 
+REVIEW_TIER: Final = RiskTier.R2_REVERSIBLE_WRITE
 HOSTILE_AT: Final = 0.7
 """Stop reading at this probability of injection. Later the guard would refuse at the
 same value. Stopping here only saves the judgment calls in between."""
@@ -36,13 +36,27 @@ same value. Stopping here only saves the judgment calls in between."""
 def _intake(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
     """Sweep the proposal before anything relies on it. It is untrusted text."""
     questions = injection_questions()
-    answers = run.ask({"untrusted_proposal": state["proposal"]["summary"]}, questions)
+    answers = run.ask(
+        {"untrusted_proposal": state["proposal"]}, questions, risk_tier=REVIEW_TIER
+    )
     worst = max(answers.noul(key).noul for key in questions)
     run.record(
         "app.sparring_intake",
         protected={"model_id": state["proposal"]["model_id"], "injection": worst},
     )
-    return StepOutcome.go("refuse" if worst >= HOSTILE_AT else "ground")
+    if worst >= HOSTILE_AT:
+        return StepOutcome.go("refuse")
+    # Each claim can become a finding. Check its id before keeping a note.
+    claims = state["proposal"].get("claims", {})
+    if not isinstance(claims, Mapping) or not all(
+        isinstance(value, str) and value.strip() for value in claims.values()
+    ):
+        return StepOutcome.go("refuse", reason="claims: invalid text: give each id a claim")
+    try:
+        FINDINGS.normalise([f"unsupported:{key}" for key in claims])
+    except ValidationFailed:
+        return StepOutcome.go("refuse", reason="claim id: invalid spelling: use an id like c1")
+    return StepOutcome.go("ground")
 
 
 def _ground(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
@@ -57,26 +71,15 @@ def _ground(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
 
 
 def _case_file(state: Mapping[str, Any]) -> dict[str, Any]:
-    """What the judgment model gets to look at."""
-    proposal = state["proposal"]
-    return {
-        "proposal": proposal["summary"],
-        "claims": proposal.get("claims", {}),
-        "experiment_refs": proposal.get("experiment_refs", []),
-        "standards": state["standards"],
-    }
+    """Only the proposal is evidence of what its author supplied."""
+    return {"proposal": state["proposal"]}
 
 
 def _spar(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
     """Try to refute every claim. All the questions go in one call."""
     model_id = state["proposal"]["model_id"]
-    report = run.falsify(MODEL_CHANGE_SUITE, _case_file(state), subject=model_id)
-    run.remember(
-        f"sparring:{model_id}",
-        report.summary(),
-        scope=MemoryScope.CASE,
-        case_id=model_id,
-        provenance=f"falsification:{MODEL_CHANGE_SUITE.id}",
+    report = run.falsify(
+        MODEL_CHANGE_SUITE, _case_file(state), subject=model_id, risk_tier=REVIEW_TIER
     )
     return StepOutcome.go(
         "deliberate",
@@ -94,9 +97,12 @@ def _deliberate(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
     decision = run.deliberate(
         ReviewCase.build(
             subject=_case_file(state),
-            risk_tier=RiskTier.R2_REVERSIBLE_WRITE,
+            risk_tier=REVIEW_TIER,
             claims=state["proposal"].get("claims", {}),
-            sources=tuple(state["sources"]),
+            sources=tuple(
+                f"{citation} {text}"
+                for citation, text in zip(state["sources"], state["standards"], strict=True)
+            ),
         ),
         sparring_board(),
     )
@@ -144,23 +150,22 @@ def severity(state: Mapping[str, Any]) -> str:
 def _record(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
     """Open the review case. If the board is worried, a person looks at it first."""
     model_id, rating = state["proposal"]["model_id"], severity(state)
-    receipt = run.act(
+    run.act(
         OPEN_CASE,
         {
             "model_id": model_id,
             "summary": state["falsification"]["summary"],
             "severity": rating,
-            # A veto with nothing refuted still has to say what it was about.
-            "findings": state["falsification"]["refuted"] or state["board"]["findings"],
+            "findings": state["falsification"]["refuted"] + state["board"]["findings"],
         },
-        key=f"case:{run.run_id}:{model_id}",
+        part="case",
         note=state["board"]["rationale"],
         board=_board(state),
     )
     return StepOutcome.go(
         "report" if rating == "advisory" else "escalate",
         severity=rating,
-        case_id=receipt.output["case_id"],
+        case_id=run.act(READ_CASE, {"model_id": model_id}).output["case_id"],
     )
 
 
@@ -178,7 +183,7 @@ def _escalate(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
                     f"Refuted: {', '.join(refuted) or 'none'}. See case {state['case_id']}."
                 ),
             },
-            key=f"notify:{run.run_id}:{model_id}",
+            part="notify",
             note=state["board"]["rationale"],
             board=_board(state),
         )
@@ -213,6 +218,7 @@ def _refuse(run: AgentRun, state: Mapping[str, Any]) -> StepOutcome:
 
 
 SPARRING_WORKFLOW: Final = Workflow(
+    case=Case("review", "model_id", "churn-propensity-v#+"),
     id="sparring_partner",
     version="2.0.0",
     start="intake",
@@ -221,8 +227,8 @@ SPARRING_WORKFLOW: Final = Workflow(
         Step("intake", _intake, "Sweep untrusted input", frozenset({"ground", "refuse"})),
         Step("ground", _ground, "Look up the standards", frozenset({"spar"})),
         Step(
-            "spar", _spar, "Try to refute the claims and keep the case note",
-            frozenset({"deliberate"}), frozenset({"memory.keep"}),
+            "spar", _spar, "Try to refute the claims",
+            frozenset({"deliberate"}),
         ),
         Step("deliberate", _deliberate, "Ask the board", frozenset({"record"})),
         Step(
@@ -230,7 +236,7 @@ SPARRING_WORKFLOW: Final = Workflow(
             _record,
             "Open the review case",
             frozenset({"escalate", "report"}),
-            frozenset({OPEN_CASE}),
+            frozenset({OPEN_CASE, READ_CASE}),
         ),
         Step(
             "escalate",
@@ -240,6 +246,6 @@ SPARRING_WORKFLOW: Final = Workflow(
             frozenset({NOTIFY_OWNER}),
         ),
         Step("report", _report, "Record the verdict", terminal=True),
-        Step("refuse", _refuse, "Refuse a hijacked proposal", terminal=True),
+        Step("refuse", _refuse, "Refuse an unsafe or invalid proposal", terminal=True),
     ),
 )

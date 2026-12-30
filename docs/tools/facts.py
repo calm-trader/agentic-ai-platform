@@ -141,6 +141,90 @@ def _commit() -> str:
     return str(len(COMMIT_STEPS))
 
 
+@fact("purposes.table")
+def _purposes() -> str:
+    from causeway.profiles import available_profiles, load_profile
+
+    return table(("Profile", "Write this purpose", "Meaning", "Under"), [
+        (name, f"`{purpose.id}`", purpose.title, purpose.parent or "")
+        for name in available_profiles() for purpose in load_profile(name).purposes.all()
+    ])
+
+
+@fact("records.tables")
+def _records() -> str:
+    from tools.action_boundary import OWNERS
+
+    names = {
+        "action": "Action, delivery and check",
+        "approval": "Approval or review",
+        "run": "Run and workflow",
+        "model": "Model call",
+        "release": "Release",
+        "signin": "Sign-in",
+        "custody": "Retention, hold and disposal",
+    }
+    sections = []
+    for kind, owner in OWNERS.items():
+        rule = importlib.import_module(owner)
+        path = owner.replace(".", "/")
+        rows = [
+            (row.sources, row.event, "Same" if row.target == "=" else row.target,
+             row.requires, row.sentence)
+            for row in rule.TABLE
+        ]
+        sections.append(
+            f"### {names[kind]}\n\n"
+            f"[`{owner}.{rule.apply.__name__}`](../../src/{path}.py)"
+            + table(("From", "Event", "To", "Requires", "What happens"), rows)
+        )
+    return "\n\n" + "".join(sections)
+
+
+@fact("records.writers")
+def _writers() -> str:
+    from tools.action_boundary import WRITERS
+
+    details = {
+        "switches": ("switches", "Operators stop or enable a scope. A start checks for its row."),
+        "settings": ("settings", "Operators set the schedule. Custody reads the recorded terms."),
+        "holds": ("holds", "A records officer sets or lifts one hold. Custody checks all of them."),
+        "marks": ("run_labels, run_classes", "The guard records what a run saw and when. "
+                  "A later check uses the latest time."),
+        "backup": ("SQLite file header", "The backup command marks the copy. "
+                   "An operator must enable it before work starts."),
+        "pages": ("search index in memory", "The publisher supplies the page. "
+                  "Search checks the source and the reader each time."),
+        "withdrawal": ("events", "An authorised person withdraws a citation. "
+                       "Search leaves it out from then on."),
+        "notes": ("run memory", "A run and its helpers share notes. "
+                  "Recall checks the run, subject, expiry and data class."),
+        "vaults": ("run memory", "The guard keeps the run's private token map. "
+                   "Only that run can resolve a token."),
+        "keys": ("signer in memory", "The key custodian chooses the signing key. "
+                 "Earlier keys still check earlier signatures."),
+    }
+    rows = []
+    for kind, writer in WRITERS.items():
+        location, reason = details[kind]
+        path = writer.rsplit(".", 1)[0].replace(".", "/")
+        rows.append((kind, location, f"[`{writer}`](../../src/causeway/{path}.py)", reason))
+    return table(("Record", "Where", "One writer", "Who uses it and why one writer suffices"), rows)
+
+
+@fact("action.table")
+def _action_table() -> str:
+    from causeway.life.action import TABLE
+
+    rows = [
+        (", ".join(f"`{state}`" for state in row.sources.split()), f"`{row.event}`",
+         "Same" if row.target == "=" else f"`{row.target}`", row.requires, row.sentence,
+         row.advice.value if row.advice else "")
+        for row in TABLE
+    ]
+    return table(("From", "Event", "To", "Requires", "What happens", "Advice"), rows)
+
+
 @fact("events.table")
 def _events() -> str:
     from causeway.evidence import events
@@ -165,7 +249,9 @@ def _lint_count() -> str:
 def _lint_table() -> str:
     from causeway.lint.catalogue import RULES
 
-    rows = [(f"`{name}`", rule.severity.name.lower(), rule.title) for name, rule in RULES.items()]
+    mixed = {"CWL204", "CWL216", "CWL219"}
+    rows = [(f"`{name}`", "error or warning" if name in mixed else rule.severity.name.lower(),
+             rule.title) for name, rule in RULES.items()]
     return table(("Rule", "Kind", "What it finds"), rows)
 
 
@@ -875,9 +961,11 @@ def main(arguments: list[str]) -> int:
     """Write the values, or only report the pages that are out of date."""
     check, names = "--check" in arguments, [a for a in arguments if not a.startswith("-")]
     stale = []
-    for page in pages():
-        if names and not any(name in str(page) for name in names):
-            continue
+    chosen = [p for p in pages() if not names or any(name in str(p) for name in names)]
+    if not chosen:
+        print("no page matches: " + ", ".join(names))
+        return 2
+    for page in chosen:
         new = refresh(page)
         if new != page.read_text(encoding="utf-8"):
             stale.append(str(page.relative_to(ROOT)))

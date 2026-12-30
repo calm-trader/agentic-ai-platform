@@ -1,0 +1,58 @@
+never = "An app must not need an earlier effect's private reply to finish a case."
+harm = "Work could stop after a payment or a notice could be sent twice."
+strength = 3
+why_not_stronger = "Only the owning system can answer a live read under the current grant."
+attacked = "not yet"
+settings = "does not apply: the workflow declaration is checked on the handover card"
+
+[honest]
+"the apps finish after each interruption" = ["tests/test_app_client_service.py::test_case_crash", "tests/test_app_benefits_casework.py::test_case_crash", "tests/test_app_sparring_partner.py::test_case_crash", "tests/test_app_patient_access.py::test_case_crash"]
+
+[ways_in]
+act = "tests/test_app_client_service.py::test_case_crash"
+workflow = "tests/test_app_sparring_partner.py::test_case_crash"
+adapters = "does not apply: the app workflows use run.act directly"
+other_run = "tests/test_app_patient_access.py::test_case_crash"
+undo = "does not apply: no change to what can be undone"
+person = "tests/test_app_benefits_casework.py::test_case_crash"
+
+[later]
+repeated = "tests/test_app_benefits_casework.py::test_rounds"
+restarted = "tests/test_app_client_service.py::test_case_crash"
+stopped_half_way = "tests/test_app_sparring_partner.py::test_case_crash"
+waits_for_a_person = "tests/test_app_client_service.py::test_the_journey_survives_a_restart_while_it_waits"
+two_releases = "tests/test_workflow_place.py::test_replay"
+disposed = "tests/test_review_people.py::test_disposed_case"
+
+[silence]
+missing = "tests/test_app_client_service.py::test_case_crash"
+unknown = "tests/test_workflow_place.py::test_private_unknown"
+part = "tests/test_app_benefits_casework.py::test_case_crash"
+
+[same]
+"which dispute" = "apps.client_service.capabilities:capabilities.read_dispute"
+"which notice" = "apps.benefits_casework.records:CaseSystem.current_notice"
+"which review" = "apps.sparring_partner.capabilities:capabilities.read_case"
+
+[outside]
+real_form = "tests/test_app_patient_access.py::test_case_crash"
+odd_text = "does not apply: the examples read their own typed records"
+fewer_rights = "tests/test_workflow_place.py::test_handover"
+large = "does not apply: one record in each read"
+unsigned = "tests/test_app_sparring_partner.py::test_a_case_needs_a_real_proposal"
+who_pays = "tests/test_app_client_service.py::test_a_credit_card_dispute_skips_the_credit"
+
+[[guard]]
+file = "apps/client_service/workflow.py"
+line = '''run.act(DISPUTE, {**ids, "reason": state["reason"]}, part="open")
+    found = run.act(READ_DISPUTE, ids).output'''
+without = 'found = {"credit_id": None, **run.act(DISPUTE, {**ids, "reason": state["reason"]}, part="open").output}'
+red = ["tests/test_app_client_service.py::test_case_crash"]
+green = ["tests/test_app_client_service.py::test_a_credit_card_dispute_skips_the_credit"]
+
+[[guard]]
+file = "apps/benefits_casework/workflow.py"
+line = 'return StepOutcome.go(step, notice_id=_reference(run, state, "notice_id"))'
+without = 'return StepOutcome.go(step)'
+red = ["tests/test_app_benefits_casework.py::test_case_crash[memory-90001]", "tests/test_app_benefits_casework.py::test_case_crash[sqlite-90001]"]
+green = ["tests/test_app_benefits_casework.py::test_case_crash[memory-90002]", "tests/test_app_benefits_casework.py::test_case_crash[sqlite-90002]"]

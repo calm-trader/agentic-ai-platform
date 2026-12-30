@@ -44,21 +44,19 @@ It imports the team's code. `--probe` also calls the verifier and the reconciler
 that never ran, so use it only where the app talks to test systems. Without `--probe` they are
 only read. Say which one you did.
 
-## Statements and lasting notes
+## Statements
 
-Use the registered name, such as `--capability say.refunded` or `--capability memory.keep`.
+Use the registered name, such as `--capability say.refunded`.
 Use a run on invented records for these built-ins. The standalone probe needs an app callback.
 
 - Compare the statement with the intake. Check the owner, source action, outcome, slot
   patterns and channel classes. A verified request proves only the request. Try a waiting
-  action and another subject. Retry a confirmation under another tool call id. Expect one delivery.
+  action and another subject. In a direct run retry under another tool call id. Expect one delivery.
+  In a case workflow try two call ids. Both tools must refuse the effect. Have the step
+  use the proposal as data and call the same named part in both runs. Expect one delivery.
 - Try two refunds on one order. A statement's `RESOURCE` limit counts both confirmations.
 - Check `deliver` sends the preview to the run's subject and returns proof of delivery.
   Check public review dates and withdraw superseded pages.
-- Check `run.remember` scope. A case or preference needs `memory.keep` in the run and
-  any workflow step. The owner is the resource. Try another case and a missing record.
-  Treat a recalled note as untrusted. After a record read, try recalling it under
-  another subject, even for an unlabelled record. Check the next run may see its labels.
 
 ## Then read, with these questions
 

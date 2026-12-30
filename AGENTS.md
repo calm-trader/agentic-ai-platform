@@ -6,9 +6,35 @@ Version 0.3 had 137 mistakes. [Why they happened](docs/why-the-mistakes-happened
 Rules 2 to 9 each close one cause. The tests passed every time, because a test asks only what its author thought of.
 So the thinking comes first here, in a fixed form, and a program checks what a program can check.
 
-**The goal.** A mistake that cannot be written needs no guard. Take the strongest place that works:
-1 it cannot be written, 2 it is refused at the start, 3 it is refused when it runs, 4 it is only detected.
-When the same kind of mistake comes back, do not repair it again in the same place. Move it up one step.
+**Choose the strongest place first.** In order, make the mistake impossible
+to store, make it impossible to write, put the decision in one function,
+check the property across many histories, then test a particular example.
+When a mistake comes back, move up that list. A repair names what it
+removes, including the old place that answered the question.
+
+## Eleven rules for the product
+
+The [sequence checks](tests/test_properties_sequences.py) try short histories on both
+stores. Names in the last column are in that file unless linked elsewhere. Each
+check covers the situations it tries. Say “no check” for a rule or part of a rule
+that still depends on a reader.
+
+| Rule | What must hold | Check |
+|---|---|---|
+| 1 | Accept only clear requests and settings that can work. | [test_doors and test_refusals](tests/test_properties_doors.py), test_inputs |
+| 2 | A missing answer stays unknown. | test_missing, test_lookups and [test_histories](tests/test_properties_advice.py) |
+| 3 | Check rights, stops and limits together at each start. | test_rights, test_stop, test_budget |
+| 4 | A vote covers only the request, record and release shown, while the vote is live. | test_vote, test_changed, test_release and [test_expiry](tests/test_properties_approval.py) |
+| 5 | Using a key again cannot pay twice. | test_key, test_case_identity, test_crash |
+| 6 | Opposite delivery answers stop retries until a person settles them. | test_late, test_advice, test_verdict_race |
+| 7 | Delivery and verification are separate facts. | test_verdict and test_reachable on the real action table |
+| 8 | Count work once, even across a restart. | test_budget and [test_midnight](tests/test_properties_accounts.py) |
+| 9 | Give information about a person only to allowed readers. | [test_roads and test_parties](tests/test_properties_privacy.py). No check for equal response times. |
+| 10 | Keep the evidence when private details go. | test_disposal and [test_custody and test_restore](tests/test_properties_custody.py) |
+| 11 | A check passes only if it ran. | test_complete, test_incomplete, [test_empty](tests/test_properties_index.py) and the card proof |
+
+No program checks that a reader has found every road in or that the rules
+cover every harm. That judgement needs the independent review below.
 
 ## Before the code
 
@@ -27,7 +53,17 @@ Something half made never carries the name of something finished.
 **4. Silence is not an answer.** Missing, unknown, late and half done are values of their own. They never become yes,
 no, zero, empty or all. If the code cannot tell, it says so and stops.
 
-**5. One question, one function.** Is this the same person, record, amount or action? Find the function that already
+**5. One question, one function.** Each record has one canonical owner and one function that
+changes it. Derive every other view from that record or refuse it. The
+[record list](docs/how-it-works/records.md) names each owner, table and reader.
+A record with a life has a table of state, event, requirements and next state.
+Keep the rule pure. The caller does the reading, waiting and writing under
+the right lock. A simple record can have one writer and one lookup. Name
+both and say why that suffices. The [boundary check](tools/action_boundary.py)
+checks reads outside owners and the single writers it knows. A capability that changes
+a record names the lookup that says whether the change happened and what the record says now.
+
+Is this the same person, record, amount or action? Find the function that already
 answers it and call it. Never compare ids, names or money by hand in a second place.
 
 **6. A setting that cannot work stops the start.** So does one that was left out or misspelt. Name what is
@@ -46,6 +82,30 @@ that leaves things out. Trust only what is signed or read from the record.
 the line and its replacement, and `python -m tools.change prove CARD` takes it out. It also names a test that stays
 green, or code that is simply broken would pass for proof. The same holds for our own checks: without a yes first, a
 no proves nothing.
+
+### Choose tests together
+
+From the root run `tools/tests_for.sh BASE` with the commit before the change.
+Use its list. It includes changed test files, files naming a changed function
+or class, and the whole-app and store checks that exercise code indirectly.
+Add affected tests the names cannot reveal, such as [the docs](tests/test_docs.py)
+after a guide changes. Use at most two test processes. Run a failed case
+on its own. Reuse and report passes whose inputs did not change. Reserve the
+full suite for the release machine or an explicit request.
+
+Run `make gate` on every change. It checks the owners, exercises both stores
+and checks every name in the [reproduction table](tests/reproductions.md).
+Use `make reproductions` for the longer run. Run `python -m tools.change check`
+and `python -m tools.change prove changes/NAME.toml` for the changed cards.
+
+After the last change run `python docs/tools/facts.py`,
+`python docs/tools/charts.py` and `PYTHONPATH=src python tests/conform_mutants.py`.
+Check the results with `tests/test_docs.py` and `tests/test_conformance_steps.py`.
+They run the printed examples and compare the pages, charts and table to the code.
+
+**Never hand over a known failure.** Say whether the product or the test is
+wrong and why. Repair it or get the owner to settle the cause first. An older
+failure still counts. Explain any change to an existing expectation.
 
 **10. Somebody else attacks it, repairs included.** 40 of the 137 mistakes were in code that had just been written. A
 repair is new code: it gets its answers on the card, and a look by someone who did not write it. Done means that a

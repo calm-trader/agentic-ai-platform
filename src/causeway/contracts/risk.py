@@ -50,6 +50,12 @@ class RiskTier(IntEnum):
         return self.name.split("_", 1)[0]
 
 
+def proposed_tier(score: float) -> RiskTier:
+    """A tie between tiers goes to the higher one."""
+    whole = int(score)
+    return RiskTier(whole + (score - whole >= 0.5))
+
+
 class Touches(StrEnum):
     """What changes when a capability runs. A read touches NOTHING."""
 

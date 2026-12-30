@@ -14,7 +14,7 @@ people_affected = "People who ask for or live on household support, and their fa
 [[capabilities]]
 id = "case.read"
 touches = ["nothing"]
-does = "Show a caseworker what one case says. A contact agent gets the status only"
+does = "Show a caseworker what one case says. A contact agent gets the status and missing evidence"
 tier = 1
 why_this_tier = "Read only. Protected values reach the agent as tokens."
 subject = "claimant_id"

@@ -8,7 +8,7 @@ attacked = "An independent reviewer who did not write the change found that a fa
 [honest]
 "a check by key alone" = "tests/test_delivery.py::test_long_id"
 "a no with a usable id" = "tests/test_delivery.py::test_recovered_no"
-"a complete reply" = "tests/test_party_delivery.py::test_complete"
+"a complete reply" = "tests/test_receipt_progress.py::test_lost_record_after_timeout"
 "a genuinely absent id" = "tests/test_limit_key.py::test_a_no_with_the_whole_reply_is_final"
 
 [ways_in]
@@ -34,7 +34,7 @@ part = "tests/test_delivery.py::test_overlap"
 
 [same]
 "which id can the verifier use" = "causeway.gateway.transaction_guard:_reply"
-"which fields belong to this check" = "causeway.gateway.transaction_guard:_verify_again"
+"which fields belong to this check" = "causeway.gateway.transaction_guard:_resume"
 
 [settings]
 left_out = "does not apply: no setting chooses how to keep an id"
@@ -50,14 +50,14 @@ who_pays = "does not apply: only the pending delivery needs another read"
 
 [[guard]]
 file = "src/causeway/gateway/transaction_guard.py"
-line = "attempt.lost_ref = self._reference_problem(ref) if ref is not None else lost_ref"
+line = "attempt.lost_ref = self._reference_problem(ref)"
 without = "attempt.lost_ref = None"
-red = ["tests/test_delivery.py::test_late_id", "tests/test_delivery.py::test_bad_lookup_id", "tests/test_delivery.py::test_long_id", "tests/test_delivery.py::test_interrupted_id", "tests/test_delivery.py::test_recovered_no"]
-green = ["tests/test_delivery.py::test_lookup", "tests/test_limit_key.py::test_a_no_with_the_whole_reply_is_final"]
+red = ["tests/test_delivery.py::test_late_id", "tests/test_delivery.py::test_bad_lookup_id", "tests/test_delivery.py::test_long_id", "tests/test_delivery.py::test_interrupted_id", "tests/test_delivery.py::test_recovered_no", "tests/test_delivery.py::test_lookup"]
+green = ["tests/test_limit_key.py::test_a_no_with_the_whole_reply_is_final"]
 
 [[guard]]
-file = "src/causeway/gateway/transaction_guard.py"
-line = "latest = self._store.action(intent.action_id)"
-without = "latest = record"
-red = ["tests/test_delivery.py::test_overlap", "tests/test_delivery.py::test_finished_during_lookup"]
-green = ["tests/test_party_delivery.py::test_complete"]
+file = "src/causeway/life/action.py"
+line = "if now - record.checking <= STUCK_AFTER and not alone:"
+without = "if False:"
+red = ["tests/test_delivery.py::test_finished_during_lookup", "tests/test_recovery_calls.py::test_parallel"]
+green = ["tests/test_outcome.py::test_read"]

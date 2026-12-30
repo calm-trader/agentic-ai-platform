@@ -84,11 +84,12 @@ supervisor role and in the provider for what “refundable” means.
 |---|---|
 | `effect` | `allow` grants permission subject to checks. `deny` wins. `require` adds a demand and grants nothing. |
 | `capabilities`, `domains`, `principal_roles` | All supplied conditions must match. One listed role suffices. An allow must name capabilities. |
-| `touches`, `risk_tier_at_least`, `amount_over` | Use on a denial or requirement. Any listed effect matches. The amount must be strictly above the threshold. |
+| `touches`, `risk_tier_at_least`, `amount_over` | Use on a denial or requirement. Any listed effect matches. The amount must be strictly above the threshold. Use a nonnegative Decimal in Python or amount text in JSON, with at most 64 digits on either side of the point. |
 | `facts`, `waivable_facts` | Name the record checks, their freshness and which may be skipped in an emergency. |
 | `obligations`, `permitted_fields` | Duties accumulate. Output restrictions narrow to the common fields. |
 | `retention_class`, `source` | Specify the retention rule and cite the authority for the policy. |
 
+Choose from the [purposes for your profile](../reference/profiles.md#purposes-supplied-with-each-profile).
 A misspelt purpose or label fails the build. A role such as
 `permit_clark` in an allow rule may simply match nobody. Losing a
 denial that way could let work through. [Startup](../../src/causeway/sdk/platform.py)
@@ -141,8 +142,8 @@ reason: allowed: chart.read_summary at R1: permitted
 rules: hc-treating, pa-clinician-reads-chart
 $ causeway policy simulate --app apps.patient_access.app:build chart.read_summary --all-facts --purpose treatment.referral | sed -n 1,3p
 DENY chart.read_summary
+public code: not_permitted
 reason: no_matching_rule: no rule in composed@healthcare-guardrails@2026.12.22+patient-access@2026.12.22 allows this
-rules: hc-treating
 ```
 
 The treating relationship requirement still matches on referral.
@@ -162,29 +163,33 @@ duties the rules impose. The shorter outputs isolate the reasons for refusal.
 ```console run
 $ causeway policy simulate --app permits:build permit.refund_fee --all-facts
 REVIEW permit.refund_fee
+partial decision, more checks are required
+public code: needs_approval
 reason: approval_required: permit.refund_fee at R3: deterministic part only; signals still to come
 rules: clerk-refunds-withdrawn-permits
 obligations: emit_enhanced_evidence, require_human_approval, require_idempotency_key, verify_after_execute
 a person is asked because it cannot be undone and is R3
 a person is asked because rule clerk-refunds-withdrawn-permits asks for it
 facts assumed: permit.refundable=True
-guardrail judge: not asked; add --signal injection_probability=0.1 to include one
+guardrail judge: signals not supplied: ['injection_probability']: give --signal NAME=NUMBER for each missing signal
 policy: composed@general-guardrails@2026.12.22+permits@1
+permitted fields: ['status']
 $ causeway policy simulate --app permits:build permit.refund_fee --all-facts --role visitor | sed -n 1,3p
 DENY permit.refund_fee
+public code: not_permitted
 reason: no_matching_rule: no rule in composed@general-guardrails@2026.12.22+permits@1 allows this
-rules: none matched
 $ causeway policy simulate --app permits:build permit.refund_fee --fact permit.refundable=false | sed -n 1,3p
 DENY permit.refund_fee
+public code: not_permitted
 reason: fact_missing:permit.refundable: permit.refundable is absent, says no, is stale, or answers something else
-rules: clerk-refunds-withdrawn-permits
 ```
 
 [Simulation](../../src/causeway/cli/look.py) uses the guard's policy
 path with assumptions. `--all-facts` assumes yes for names that have
 providers. An explicit `--fact` overrides that answer. Without
 `--all-facts`, unstated facts are missing. Without `--signal`, the result covers only the deterministic
-checks. A supplied signal is also an assumption. The command neither
+checks. When signals are still required, the command exits 2 and names
+them. Give each one with `--signal NAME=NUMBER`. A supplied signal is also an assumption. The command neither
 asks a judge nor pays the fee. It skips the start checks, including
 live limits and stop switches. It also skips the provider calls for
 [`resolves` references](../../src/causeway/gateway/transaction_guard.py)
@@ -234,14 +239,14 @@ $ cp permits.json original.json
 $ cp new.json permits.json
 $ causeway policy simulate --app permits:build permit.refund_fee --all-facts | sed -n 1,5p
 REVIEW permit.refund_fee
+partial decision, more checks are required
+public code: needs_approval
 reason: approval_required: permit.refund_fee at R3: deterministic part only; signals still to come
 rules: clerk-refunds-withdrawn-permits
-obligations: emit_enhanced_evidence, require_human_approval, require_idempotency_key, verify_after_execute
-a person is asked because it cannot be undone and is R3
 $ causeway policy simulate --app permits:build permit.refund_fee --all-facts --role visitor | sed -n 1,3p
 DENY permit.refund_fee
+public code: not_permitted
 reason: no_matching_rule: no rule in composed@general-guardrails@2026.12.22+permits@2 allows this
-rules: none matched
 $ cp original.json permits.json
 ```
 
@@ -259,7 +264,7 @@ requires at least four space-separated words containing letters or ten letters i
 normally omit spaces.
 
 The waiver lifts only the built-in vote. It cannot cover a system action
-with text or a list without item checks. Rules, labels, risk tiers,
+with text. Rules, labels, risk tiers,
 signals and address warnings can still require a person. The specific
 fact requirement still applies.
 

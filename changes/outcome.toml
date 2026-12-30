@@ -1,0 +1,198 @@
+never = "No later reply can complete an earlier report or free a key under review."
+harm = "A second payment can land or a person can be told that the wrong fields went out."
+strength = 3
+why_not_stronger = "Only the external system can supply a reply. Keep the first one on the action before verification. Remove the merge and the weaker close."
+attacked = "not yet"
+
+[honest]
+"first full lookup after a timeout" = "tests/test_guard_results.py::test_reconcile_records_what_went_out"
+"ordinary refund" = "tests/test_outcome.py::test_paid"
+"identified read" = "tests/test_outcome.py::test_read"
+"a slow lookup agrees with the record" = "tests/test_late_answer.py::test_reply_after_yes"
+"another worker takes over from a killed one" = "tests/test_late_answer.py::test_killed_lookup"
+
+[ways_in]
+act = "tests/test_outcome.py::test_paid"
+workflow = "tests/test_recovery_calls.py::test_workflow"
+adapters = "tests/test_delivery.py::test_display"
+other_run = "tests/test_outcome.py::test_claim"
+undo = "tests/test_guard_last_moment.py::test_an_undo_declared_later_restores_the_old_address"
+person = "tests/test_outcome.py::test_decide_again"
+
+[later]
+repeated = "tests/test_outcome.py::test_original"
+restarted = "tests/test_delivery.py::test_interrupted"
+stopped_half_way = ["tests/test_outcome.py::test_close", "tests/test_late_answer.py::test_killed_lookup"]
+waits_for_a_person = "tests/test_outcome.py::test_decide_again"
+two_releases = "tests/test_outcome.py::test_decide_again"
+disposed = "tests/test_settled_disposal.py::test_late"
+
+[silence]
+missing = "tests/test_core2_history.py::test_late_output"
+unknown = ["tests/test_outcome.py::test_original", "tests/test_late_answer.py::test_late_lookup"]
+part = "tests/test_outcome.py::test_interrupted_yes"
+
+[same]
+"which reply owns the report" = "causeway.gateway.transaction_guard:_reply"
+
+[settings]
+left_out = "tests/test_outcome.py::test_removed"
+cannot_work = "tests/test_core2_history.py::test_removed_lookup"
+
+[outside]
+real_form = "tests/test_outcome.py::test_report"
+odd_text = "tests/test_outcome.py::test_paid"
+fewer_rights = "tests/test_guard_results.py::test_reconcile_respects_the_grant_and_masks_output"
+large = "tests/test_delivery.py::test_long_id"
+unsigned = "tests/test_outcome.py::test_wrong"
+who_pays = "tests/test_outcome.py::test_claim"
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if now - record.checking <= STUCK_AFTER and not alone:"
+without = "if False:"
+red = ["tests/test_outcome.py::test_claim"]
+green = ["tests/test_outcome.py::test_decide_again"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if isinstance(error, StoreUnavailable) and current == record:"
+without = "if False:"
+red = ["tests/test_outcome.py::test_first_write"]
+green = ["tests/test_receipt_progress.py::test_pending_yes"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "                          verified=False if facts.check == \"failed\" else None)"
+without = "                          verified=None)"
+red = ["tests/test_outcome.py::test_failed_detail"]
+green = ["tests/test_outcome.py::test_decide_again"]
+
+# A direct store close must respect the same claim as a vote.
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if changes.pop(\"checking\", None) != record.checking:"
+without = "if changes.pop(\"checking\", None) and False:"
+red = ["tests/test_outcome.py::test_direct"]
+green = ["tests/test_outcome.py::test_claim"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "settled = retry(store, record, lambda: store.move_action("
+without = "settled = (lambda row, save, verdict: save())(record, lambda: store.move_action("
+red = ["tests/test_outcome.py::test_lookup_close"]
+green = ["tests/test_guard_results.py::test_retry_after_a_lost_reply"]
+
+# A payment followed by a failed projection or reply write must still hold its key.
+# A lookup that says yes owns no fields but also prevents an automatic no.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "retry(\n            self._store, record, lambda: self._observe(record, attempt, lookup=False)\n        )"
+without = "self._observe(record, attempt, lookup=False)"
+red = ["tests/test_outcome.py::test_first_write"]
+green = ["tests/test_outcome.py::test_before_check"]
+
+[[guard]]
+line = 'kept[name] = strict.output(value, "output")'
+without = "kept[name] = value"
+red = ["tests/test_outcome.py::test_paid"]
+green = ["tests/test_outcome.py::test_report"]
+file = "src/causeway/gateway/transaction_guard.py"
+
+[[guard]]
+line = "if not isinstance(report, (tuple, list, set, frozenset)):"
+without = "if False:"
+red = ["tests/test_outcome.py::test_report"]
+green = ["tests/test_outcome.py::test_original"]
+file = "src/causeway/gateway/transaction_guard.py"
+
+[[guard]]
+line = "not record.tier.has_side_effect and not record.verifier_required\n    ):"
+without = "False\n    ):"
+red = ["tests/test_outcome.py::test_read"]
+green = ["tests/test_guard_results.py::test_reconcile_checks_the_record"]
+file = "src/causeway/life/action.py"
+
+[[guard]]
+line = "event=event if lookup or attempt.wrong_record or attempt.invalid_output else None,"
+without = "event=event if lookup or attempt.invalid_output else None,"
+red = ["tests/test_outcome.py::test_wrong"]
+green = ["tests/test_outcome.py::test_paid"]
+file = "src/causeway/gateway/transaction_guard.py"
+
+[[guard]]
+line = "not record.lookup_required or ("
+without = "True or ("
+red = ["tests/test_outcome.py::test_removed"]
+green = ["tests/test_core2_history.py::test_removed_lookup"]
+file = "src/causeway/life/action.py"
+
+[[guard]]
+line = "absent=False, disputed=True, settled=False,"
+without = "absent=False, disputed=True, settled=lambda s: s.settled,"
+red = ["tests/test_outcome.py::test_decide_again"]
+green = ["tests/test_outcome.py::test_failed_detail"]
+file = "src/causeway/life/action.py"
+
+[[guard]]
+line = "store, record, landed=result,"
+without = "store, record, landed=None,"
+red = ["tests/test_outcome.py::test_interrupted_yes"]
+green = ["tests/test_outcome.py::test_original"]
+file = "src/causeway/gateway/transaction_guard.py"
+
+[[guard]]
+line = "retry(store, record, lambda: store.move_action(\n            attempt.action_id, revision=record.revision, events=closing"
+without = "(lambda row, save, verdict: save())(record, lambda: store.move_action(\n            attempt.action_id, revision=record.revision, events=closing"
+red = ["tests/test_outcome.py::test_close"]
+green = ["tests/test_outcome.py::test_before_check"]
+file = "src/causeway/gateway/transaction_guard.py"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "record = attempt.row\n        assert record is not None\n        receipt = issue(self, record, confirmed, attempt)"
+without = "record = store.action(attempt.action_id)\n        assert record is not None\n        receipt = issue(self, record, confirmed, attempt)"
+red = ["tests/test_outcome.py::test_no_read_after_send"]
+green = ["tests/test_outcome.py::test_before_check"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if opposed or contrary or (fresh and reply.pop(\"conflict\", False)):"
+without = "if opposed or fresh and reply.pop(\"conflict\", False):"
+red = ["tests/test_late_answer.py::test_late_lookup", "tests/test_late_answer.py::test_late_reply"]
+green = ["tests/test_late_answer.py::test_reply_after_yes"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "db.execute(\"UPDATE actions SET binding = 0 WHERE action_id = ?\","
+without = "db.execute(\"UPDATE actions SET binding = 1 WHERE action_id = ?\","
+red = ["tests/test_late_answer.py::test_late_after_retry"]
+green = ["tests/test_late_answer.py::test_late_no"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "[event, closing], fresh"
+without = "[closing], fresh"
+red = ["tests/test_late_answer.py::test_late_lookup", "tests/test_late_answer.py::test_late_no"]
+green = ["tests/test_late_answer.py::test_killed_lookup"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if not fresh and late:"
+without = "if False:"
+red = ["tests/test_late_answer.py::test_late_reply", "tests/test_late_answer.py::test_reply_after_yes"]
+green = ["tests/test_late_answer.py::test_late_lookup"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "operation, since = life.interruption(record)"
+without = "operation, since = life.interruption(record)[0], record.updated_at"
+red = ["tests/test_late_answer.py::test_fresh_claim"]
+green = ["tests/test_late_answer.py::test_killed_lookup"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "events=[event, *proof], receipt=receipt,"
+without = "events=[event, *(proof if complete else ())], receipt=receipt,"
+red = ["tests/test_guard_obligations.py::test_a_disclosure_says_how_sure_it_is"]
+green = ["tests/test_outcome.py::test_original"]

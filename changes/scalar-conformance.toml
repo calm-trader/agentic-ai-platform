@@ -1,0 +1,28 @@
+never = "A missing argument in an approval packet must never pass the single request probe."
+harm = "A reviewer could approve an unseen change."
+strength = 4
+why_not_stronger = "An external implementation can only be checked by observing its answers."
+attacked = "not yet"
+ways_in = "does not apply: this change concerns scalar conformance at a shared boundary before callers differ"
+later = "does not apply: the check uses a single fixed input without a stored transition"
+same = "does not apply: no new identity decision"
+outside = "does not apply: local Python declarations and fixtures only"
+
+[honest]
+"one ordinary request" = "tests/test_scalar_controls.py::test_approved"
+
+[silence]
+missing = "tests/test_scalar_controls.py::test_packet"
+unknown = "does not apply: the fixture is local and supplies every input"
+part = "does not apply: list outcomes are removed"
+
+[settings]
+left_out = "tests/test_scalar_controls.py::test_approved"
+cannot_work = "tests/test_scalar_controls.py::test_packet"
+
+[[guard]]
+file = "src/causeway/conformance/_data.py"
+line = "canonical_json(shown) == canonical_json(expected)"
+without = "True"
+red = ["tests/test_scalar_controls.py::test_packet"]
+green = ["tests/test_scalar_controls.py::test_approved"]

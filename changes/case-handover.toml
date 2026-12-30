@@ -1,0 +1,60 @@
+never = "Changing the worker must not repeat an effect or expose private results."
+harm = "A claimant could be paid twice or have their file shown to another clerk."
+strength = 3
+why_not_stronger = "The store knows who has acted only when the case arrives."
+attacked = "not yet"
+
+[honest]
+"another tenant can use its own number" = "tests/test_workflow_place.py::test_tenants"
+"the next clerk can finish" = "tests/test_workflow_place.py::test_handover"
+
+[ways_in]
+act = "tests/test_workflow_place.py::test_direct_keys"
+workflow = "tests/test_workflow_place.py::test_case_conflict"
+adapters = ["tests/test_workflow_place.py::test_handles", "tests/test_workflow_place.py::test_private_tool"]
+other_run = "tests/test_workflow_place.py::test_handover"
+undo = "does not apply: a separate operation requires its own part"
+person = "tests/test_workflow_place.py::test_open_vote"
+
+[later]
+repeated = "tests/test_workflow_place.py::test_case_race"
+restarted = "tests/test_app_client_service.py::test_case_crash"
+stopped_half_way = "tests/test_workflow_place.py::test_payment"
+waits_for_a_person = "tests/test_workflow_place.py::test_open_vote"
+two_releases = "tests/test_workflow_place.py::test_replay"
+disposed = "tests/test_review_people.py::test_disposed_case"
+
+[silence]
+missing = "tests/test_workflow_place.py::test_case_subject"
+unknown = "tests/test_workflow_place.py::test_private_unknown"
+part = "tests/test_workflow_place.py::test_case_conflict"
+
+[same]
+"which case step and part" = "causeway.gateway.transaction_guard:_case_place"
+"which subject" = "causeway.contracts.identity:same_subject"
+
+[settings]
+left_out = "tests/test_workflow_place.py::test_case_pattern"
+cannot_work = "tests/test_workflow_place.py::test_case_pattern"
+
+[outside]
+real_form = "tests/test_workflow_place.py::test_payment"
+odd_text = "tests/test_workflow_place.py::test_bad_case"
+fewer_rights = "tests/test_workflow_place.py::test_handover"
+large = "does not apply: one case and one payment"
+unsigned = "tests/test_workflow_place.py::test_raw"
+who_pays = "tests/test_workflow_place.py::test_tenants"
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = 'digest([body.audience, body.tenant, case.kind, value])'
+without = 'digest([body.audience, body.tenant, body.principal.id, case.kind, value])'
+red = ["tests/test_workflow_place.py::test_handover"]
+green = ["tests/test_workflow_place.py::test_tenants"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = 'if known and not same_subject('
+without = 'if False and known and not same_subject('
+red = ["tests/test_workflow_place.py::test_case_subject"]
+green = ["tests/test_workflow_place.py::test_replay"]

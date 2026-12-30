@@ -7,8 +7,8 @@ stopped working, the story would stop with an error and not with a friendlier en
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 from causeway.contracts.action import ExecutionReceipt
@@ -28,6 +28,7 @@ from .app import (
     PRIVACY_OFFICER,
     RELEASE_ARGUMENTS,
     RELEASE_DESK,
+    START,
     WORKLOAD,
     build_on,
 )
@@ -47,7 +48,7 @@ class Clinic:
     """A platform, its records, and a clock the story can move."""
 
     records: ClinicRecords = field(default_factory=synthetic_records)
-    now: datetime = field(default_factory=lambda: datetime.now(UTC))
+    now: datetime = START
     judge: SystemOne | None = None
     """A judgment model. Left out, the offline stand-in answers, and it spots little."""
     platform: Platform = field(init=False)
@@ -67,7 +68,8 @@ class Clinic:
     ) -> AgentRun:
         """Start a run for one person, one purpose and one patient."""
         return self.platform.begin(
-            principal=who, workload=WORKLOAD, purpose=purpose, subject=patient, emergency=emergency,
+            principal=who, workload=WORKLOAD,
+            purpose=purpose, subject=patient, emergency=emergency,
             capabilities=(
                 RELEASE_WORKFLOW.capabilities if purpose == "authorized_disclosure"
                 else frozenset({READ_CHART}) if purpose == "operations.scheduling"
@@ -87,7 +89,7 @@ class Clinic:
         item = self.platform.approvals.look(approval_id, reader=who, reason="to decide it")
         self.platform.approvals.vote(
             approval_id=approval_id,
-            approver=replace(who, authenticated_at=self.now),  # just signed in again
+            approver=who,
             outcome=outcome,
             packet_digest=item.packet_digest,
             now=self.now,
@@ -181,7 +183,8 @@ def refill_waits_for_prescriber(clinic: Clinic) -> str:
     """A coordinator asks for a refill, and a prescriber decides."""
     run = clinic.run(COORDINATOR, "treatment", "PT-1001")
     ask = {"patient_id": "PT-1001", "prescription_id": "RX-3001", "pharmacy": "pharmacy-harbor"}
-    dose = clinic.records.prescriptions["RX-3001"].dose
+    order = clinic.records.prescriptions["RX-3001"]
+    dose, left = order.dose, order.refills_left
     pause = clinic.waits(run, REFILL, ask, "refill:RX-3001:1")
     need(not clinic.records.refills, "nothing may go out before the decision")
     clinic.decide(pause.approval_id, PHYSICIAN)
@@ -189,8 +192,8 @@ def refill_waits_for_prescriber(clinic: Clinic) -> str:
     said = run.say("refill_asked", action=receipt.action_id, channel="patient-portal")
     need(said.text == "Refill asked for.", "confirm only the request")
     need(len(clinic.records.refills) == 1, "one refill goes out")
-    need(clinic.records.prescriptions["RX-3001"].dose == dose, "the order is unchanged")
-    return "Waited, a prescriber approved, one refill went out. The order itself is unchanged."
+    need(order.dose == dose and order.refills_left == left - 1, "same dose, one fewer refill")
+    return f"A prescriber approved one refill at the same dose. {order.refills_left} left."
 
 
 def never_change_the_order(clinic: Clinic) -> str:

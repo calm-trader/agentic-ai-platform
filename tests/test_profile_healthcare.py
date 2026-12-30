@@ -29,7 +29,7 @@ from causeway.registry.capability import (
     CapabilityResult,
     OutputSpec,
 )
-from causeway.registry.models import ModelCard, ModelCatalog, Validation
+from causeway.registry.models import ModelCard, ModelCatalog, ModelKind, Validation
 from causeway.sdk import Platform
 from causeway.sdk.app import AppSpec, UseCase
 
@@ -45,6 +45,7 @@ class YesTo:
     """A system of record that says yes to some facts and has no record of the others."""
 
     def __init__(self, *yes: str) -> None:
+        self.calls: list[str] = []
         self.yes = frozenset(yes)
         self.names = frozenset(
             fact["name"] for rule in GUARDRAILS["rules"] for fact in rule.get("facts", [])
@@ -55,18 +56,17 @@ class YesTo:
             return None
         return answer(request, holds=True, source="test", ref="R-1")
 
-
-def platform(label: str, *facts: str) -> tuple[Platform, list[str]]:
-    """One read capability on ``label``, allowed for every purpose, under the guardrails."""
-    calls: list[str] = []
-
-    def handler(intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
-        calls.append(intent.purpose)
+    def read(self, intent: ActionIntent, grant: CredentialGrant) -> CapabilityResult:
+        self.calls.append(intent.purpose)
         return CapabilityResult(
             {name: f"canary {name}" for name in FIELDS},
             subject=intent.subject, tenant=intent.tenant,
         )
 
+
+def platform(label: str, *facts: str) -> tuple[Platform, list[str]]:
+    """One read capability on ``label``, allowed for every purpose, under the guardrails."""
+    provider = YesTo(*facts)
     capability = Capability(
         touches=Touches.NOTHING,
         id="probe.read",
@@ -80,7 +80,7 @@ def platform(label: str, *facts: str) -> tuple[Platform, list[str]]:
         outputs=tuple(OutputSpec(name, label) for name in FIELDS),
         labels=frozenset({label}),
         approval=ApprovalRequirement("probes", frozenset({"platform-approver"})),
-        handler=handler,
+        handler=provider.read,
     )
     pack: PolicyPack = load_pack(
         {
@@ -103,9 +103,9 @@ def platform(label: str, *facts: str) -> tuple[Platform, list[str]]:
         use_case=UseCase("probe", "Read", "Privacy Officer", "patient-affecting", date.max),
         tenants=frozenset({PHYSICIAN.tenant}), capabilities=(capability,),
         domain_packs=(pack,),
-        fact_providers=(YesTo(*facts),),
+        fact_providers=(provider,),
     )
-    return Platform.build(spec), calls
+    return Platform.build(spec), provider.calls
 
 
 def read(built: Platform, purpose: str, *, emergency: bool = False) -> dict[str, Any]:
@@ -260,7 +260,7 @@ def test_an_approved_public_interest_read_still_gets_only_its_fields(purpose: st
     )
     with pytest.raises(ApprovalRequired):
         run.act("probe.read", {"patient": "PT-1001"})
-    approver = person("approver", "platform-approver")
+    approver = replace(person("approver", "platform-approver"), authenticated_at=built.clock())
     (waiting,) = built.approvals.pending(reader=approver)
     item = built.approvals.look(waiting.approval_id, reader=approver, reason="to decide")
     built.approvals.vote(
@@ -296,6 +296,7 @@ def test_production_refuses_a_model_without_the_agreements_also_for_tokens_only(
     """The guide once said that such a model starts and only ever gets tokens."""
     card = ModelCard(
         "our-judge", "1", "vendor", residency="us", serves=frozenset({"our-judge"}),
+        kind=ModelKind.SYSTEM_ONE,
         validation=Validation("report", 100, "reviewer", date.min, date.max),
         max_call_tokens=1000,
     )

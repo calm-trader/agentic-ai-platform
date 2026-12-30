@@ -69,7 +69,7 @@
       "status_date": "2026-12-23",
       "url": "https://genai.owasp.org/agentic-applications-2026/asi06-memory-context-poisoning/",
       "coverage": "supported",
-      "mechanism": "Memory is keyed by tenant and scope, and retrieval filters by the verified delegation before it matches anything. Facts a decision rests on come from systems of record, never from memory.",
+      "mechanism": "Working notes are keyed by tenant and run, and retrieval filters by the verified delegation before it matches anything. Facts a decision rests on come from systems of record, never from memory.",
       "checks": [
         "tests/test_policy_engine.py::test_a_fact_must_hold_be_fresh_and_answer_this_question"
       ],
@@ -102,7 +102,7 @@
       "status_date": "2026-12-23",
       "url": "https://airc.nist.gov/airmf-resources/airmf/5-sec-core/",
       "coverage": "supported",
-      "mechanism": "Every application declares its use case, accountable owner, impact class and review date, and does not start without them.",
+      "mechanism": "Lint flags a missing or unclear owner and an overdue review. Startup checks the impact class. Production startup also checks the review date. Sandbox startup alone does not establish ownership.",
       "you_must": "Keep the inventory across all your AI systems, including those not built on this framework."
     },
     {

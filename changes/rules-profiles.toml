@@ -1,0 +1,134 @@
+# Profiles and comparison, before a run.
+# The reach cases in test_one_edit_to_a_require_rule and test_touch_reach
+# used a named retention class with no schedule. That can shorten the default.
+# Keep the original reach assertions and also check the retention warning.
+# test_turning_a_rule_into_a_denial_is_tightening_only_with_the_same_reach
+# called the loss of that class safe. Denials also keep records. Check each effect.
+
+never = "A profile must not accept a false control or an unsafe period, and comparison must flag a new public failure ahead of a private one or a shorter minimum."
+harm = "A reviewer could permit a private reason to escape or let a record disappear too soon."
+strength = 2
+why_not_stronger = "Authors supply the data at load time. The comparison can only warn about a change across packs."
+attacked = "Independent RULES reviewer found no serious issue on recheck."
+ways_in = "does not apply: these are declaration checks and a pack comparison before any action"
+
+[honest]
+"private extra check" = "tests/test_policy_diff.py::test_private_fact_stays_private"
+"known longer minimum" = "tests/test_policy_diff.py::test_longer_retention"
+"positive days or hold" = "tests/test_profile_loader.py::test_days_or_hold"
+"shipped profiles" = "tests/test_profile_loader.py::test_every_shipped_profile_loads"
+
+[later]
+repeated = "tests/test_policy_diff.py::test_a_pack_does_not_differ_from_itself"
+restarted = "tests/test_profile_loader.py::test_a_copied_profile_can_be_loaded_and_adapted"
+stopped_half_way = "does not apply: reading a profile commits nothing"
+waits_for_a_person = "tests/test_policy_diff.py::test_queue_advice_does_not_route_votes"
+two_releases = ["tests/test_policy_diff.py::test_fact_reason_can_become_public", "tests/test_policy_diff.py::test_shorter_retention"]
+disposed = "tests/test_profile_government.py::test_security_logs_cover_thirty_months"
+
+[silence]
+missing = "tests/test_profile_loader.py::test_nothing_that_matters_may_be_left_out"
+unknown = "tests/test_policy_diff.py::test_unknown_retention"
+part = "tests/test_profile_loader.py::test_control_coverage_uses_the_enum"
+
+[same]
+"which public reason can now answer" = "causeway.policy.diff:overheard"
+"how long is each class kept" = "causeway.profiles:Profile.retention_days"
+
+[settings]
+left_out = "tests/test_profile_loader.py::test_nothing_that_matters_may_be_left_out"
+cannot_work = ["tests/test_profile_loader.py::test_bad_days", "tests/test_profile_loader.py::test_control_ids_are_unique"]
+
+[outside]
+real_form = ["tests/test_profile_loader.py::test_control_lists_match_the_profile", "tests/test_profile_loader.py::test_catalogue_freeze"]
+odd_text = "tests/test_profile_loader.py::test_overclaims_are_refused_in_any_file"
+fewer_rights = "does not apply: no service or account takes part"
+large = "tests/test_profile_government.py::test_security_logs_cover_thirty_months"
+unsigned = "does not apply: authors supply policy data at setup"
+who_pays = "does not apply: one invalid profile stops its own build"
+
+[[guard]]
+file = "src/causeway/policy/diff.py"
+line = "yield from _fact_reasons(old, new)"
+without = "yield from ()"
+red = ["tests/test_policy_diff.py::test_fact_reason_can_become_public"]
+green = ["tests/test_policy_diff.py::test_private_fact_stays_private"]
+
+[[guard]]
+file = "src/causeway/policy/diff.py"
+line = "if after < before:"
+without = "if False:"
+red = ["tests/test_policy_diff.py::test_shorter_retention"]
+green = ["tests/test_policy_diff.py::test_longer_retention"]
+
+[[guard]]
+# The proof tool compiles mutated files as Python. Reproduce the old value
+# where the loaded day count is handed to the engine.
+file = "src/causeway/profiles/__init__.py"
+line = 'rule.id: rule.days for rule in self.retention'
+without = 'rule.id: (913 if rule.id == "security_event_log" else rule.days) for rule in self.retention'
+red = ["tests/test_profile_government.py::test_security_logs_cover_thirty_months"]
+green = ["tests/test_profile_government.py::test_case_records_have_no_invented_period"]
+
+[[guard]]
+file = "src/causeway/policy/diff.py"
+line = "queue advice only. The capability sets the approval queue"
+without = "who is asked, not whether"
+red = ["tests/test_policy_diff.py::test_queue_advice_does_not_route_votes"]
+green = ["tests/test_policy_diff.py::test_a_tier_change_shows_at_every_tier_that_inherits_it"]
+
+[[guard]]
+file = "src/causeway/profiles/controls.py"
+line = "if not isinstance(self.coverage, Coverage):"
+without = "if False:"
+red = ["tests/test_profile_loader.py::test_control_coverage_uses_the_enum"]
+green = ["tests/test_profile_loader.py::test_every_shipped_profile_loads"]
+
+[[guard]]
+file = "src/causeway/profiles/__init__.py"
+line = "if len(known) != len(self.controls):"
+without = "if False:"
+red = ["tests/test_profile_loader.py::test_control_ids_are_unique"]
+green = ["tests/test_profile_loader.py::test_every_shipped_profile_loads"]
+
+[[guard]]
+file = "src/causeway/profiles/__init__.py"
+line = "strict.optional(strict.integer(1))(self.days,"
+without = "strict.optional(strict.integer(0))(self.days,"
+red = ["tests/test_profile_loader.py::test_bad_days[0]"]
+green = ["tests/test_profile_loader.py::test_days_or_hold"]
+
+[[guard]]
+file = "src/causeway/profiles/government/controls.json"
+line = "disclosure_court_order"
+without = "extra_condition"
+red = ["tests/test_profile_loader.py::test_control_lists_match_the_profile"]
+green = ["tests/test_profile_loader.py::test_every_shipped_profile_loads"]
+
+[[guard]]
+file = "src/causeway/profiles/healthcare/controls.json"
+line = "operations.scheduling"
+without = "required_by_law"
+red = ["tests/test_profile_loader.py::test_control_lists_match_the_profile"]
+green = ["tests/test_profile_loader.py::test_every_shipped_profile_loads"]
+
+[[guard]]
+file = "src/causeway/profiles/__init__.py"
+line = "The build freezes the catalogue"
+without = "The catalogue can grow afterwards"
+red = ["tests/test_profile_loader.py::test_catalogue_freeze"]
+green = ["tests/test_profile_loader.py::test_every_shipped_profile_loads"]
+
+[[guard]]
+file = "src/causeway/profiles/__init__.py"
+line = "strict.boolean(getattr(self, name),"
+without = "strict.boolean(False,"
+red = ["tests/test_profile_loader.py::test_deployment_switches"]
+green = ["tests/test_profile_loader.py::test_every_shipped_profile_loads"]
+
+[[guard]]
+file = "src/causeway/profiles/__init__.py"
+line = "limits = strict.map_of(strict.integer(1))"
+without = "limits = strict.map_of(lambda v, p: v)"
+red = ["tests/test_profile_loader.py::test_profile_limits_are_whole"]
+green = ["tests/test_profile_loader.py::test_every_shipped_profile_loads"]

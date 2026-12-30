@@ -111,7 +111,7 @@ WIRE: dict[str, Any] = {
     },
     "s": {
         "type": "score",
-        "score": 1,
+        "score": 1.1,
         "probabilities": {"0": 0.2, "1": 0.5, "2": 0.3},
         "confidence": 0.4,
     },
@@ -211,3 +211,124 @@ def test_refusal_after_a_timeout_is_still_uncertain() -> None:
     with pytest.raises(JudgmentUnavailable) as error:
         HostedSystemOne(client=Client(error=failure)).ask("x", QUESTIONS)
     assert not isinstance(error.value, NotSent)
+
+
+def test_half_level() -> None:
+    assert ScoreAnswer(2.5, {}, {}, 0).level == 3
+
+
+def test_impossible_score() -> None:
+    with pytest.raises(JudgmentUnavailable):
+        check(s=ScoreAnswer(0, {"0": 0, "1": 0, "2": 1}, {}, 1))
+
+
+def test_impossible_choice() -> None:
+    with pytest.raises(JudgmentUnavailable):
+        check(c=ChoiceAnswer("left", {"left": 0, "right": 1}, 1))
+
+
+def test_rounded_score() -> None:
+    answer = ScoreAnswer(1.0, dict.fromkeys(("0", "1", "2"), 0.333333), {}, 0)
+    check(s=answer)
+    assert answer.level == 1
+
+
+def hosted(fault: str = "", *, objects: bool = True) -> JudgmentResult:
+    from types import SimpleNamespace
+
+    def wire(**values: Any) -> Any:
+        return SimpleNamespace(**values) if objects else values
+
+    probabilities: dict[Any, float] = {"None": 1, "other": 0}
+    row: dict[str, Any] = dict(type="choice", choice="None", probabilities=probabilities,
+                               confidence=1)
+    if fault == "missing-choice":
+        del row["choice"]
+    if fault == "null-choice":
+        row["choice"] = None
+    if fault == "key":
+        probabilities[None] = 0
+    rows = {"q": wire(**row)}
+    if fault == "extra":
+        rows["unexpected"] = rows["q"]
+    reply = {"model": "m", "answers": wire(**rows)}
+    if fault == "missing":
+        del reply["model"]
+    if fault == "blank":
+        reply["model"] = " "
+    if fault == "usage":
+        reply["usage"] = wire(input_tokens=False)
+    client = SimpleNamespace(system_one=lambda **kwargs: wire(**reply))
+    question = Choice("Which?", {"None": None, "other": None})
+    return HostedSystemOne(client=client).ask("x", {"q": question})
+
+
+@pytest.mark.parametrize("fault", ["missing", "blank", "missing-choice", "null-choice",
+                                   "key", "extra", "usage"])
+def test_hosted_gaps(fault: str) -> None:
+    for objects in True, False:
+        with pytest.raises(JudgmentUnavailable):
+            hosted(fault, objects=objects)
+
+
+def test_literal_choice() -> None:
+    for objects in True, False:
+        result = hosted(objects=objects)
+        assert result.choice("q").choice == "None"
+        assert result.model == "m"
+        assert result.usage.input_tokens is result.usage.output_tokens is None
+
+
+def test_object_extra() -> None:
+    class Answers:
+        extra = WIRE["n"]
+
+        def __init__(self) -> None:
+            self.n = WIRE["n"]
+
+    class Property:
+        n = WIRE["n"]
+
+        @property
+        def extra(self) -> Any:
+            return WIRE["n"]
+
+    for reply in Answers(), Property():
+        with pytest.raises(JudgmentUnavailable):
+            HostedSystemOne(client=Client(reply)).ask("x", {"n": QUESTIONS["n"]})
+
+
+def test_object_answers() -> None:
+    from typing import NamedTuple
+
+    class Slotted:
+        __slots__ = ("n",)
+
+        def __init__(self) -> None:
+            self.n = WIRE["n"]
+
+    class Record(NamedTuple):
+        n: Any
+
+    class Property:
+        @property
+        def n(self) -> Any:
+            return WIRE["n"]
+
+    for reply in Slotted(), Record(WIRE["n"]), Property():
+        result = HostedSystemOne(client=Client(reply)).ask("x", {"n": QUESTIONS["n"]})
+        assert result.noul("n").noul == .2
+
+
+@pytest.mark.parametrize("name", ["extra", "_extra"], ids=["public", "private"])
+def test_slot_extra(name: str) -> None:
+    class Answers:
+        __slots__ = ("n", name)
+
+        def __init__(self) -> None:
+            self.n = WIRE["n"]
+            setattr(self, name, WIRE["n"])
+
+    client = Client(Answers())
+    with pytest.raises(JudgmentUnavailable):
+        HostedSystemOne(client=client).ask("x", {"n": QUESTIONS["n"]})

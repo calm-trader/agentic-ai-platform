@@ -13,11 +13,11 @@ import pytest
 
 from causeway.contracts.action import ResultClass
 from causeway.contracts.store import ActionStatus
-from causeway.errors import ApprovalRequired, NotExecuted, OutcomeUnknown
+from causeway.errors import ApprovalRequired, NotExecuted, OutcomeUnknown, PolicyDenied
 from causeway.runtime.workflow import RunStatus, WorkflowRunner
 from causeway.stores import SqliteStore
-from guard_kit import CLERK, CRASHED, LEND, REFUND, WORKLOAD, Desk, ToolLibrary
-from test_guard_run import LENDING
+from guard_kit import CLERK, CRASHED, LEND, OPERATOR, REFUND, WORKLOAD, Desk, ToolLibrary
+from test_workflow_place import CASE, JOURNEY
 
 HERE = Path(__file__).parent
 S = ActionStatus
@@ -89,7 +89,7 @@ def test_killed_with_an_approval_on_file(
     desk = crash(tmp_path, "waiting", "refund", open_store)
     (record,) = desk.store.actions()
     assert record.status is S.WAITING and desk.guard.recover() == ()
-    receipt = desk.guard.resume(record.intent.action_id, run_id=CRASHED)
+    receipt = desk.guard.resume(record.intent.action_id, run_id=CRASHED, caller=record.delegation)
     assert receipt.verified is True and desk.library.did("refund_deposit") == 1
 
 
@@ -106,22 +106,31 @@ def test_an_approval_spent_by_a_dead_process_stays_spent(
     assert desk.library.did("refund_deposit") == 0
 
 
-@pytest.mark.parametrize("moment", ["judging", "after the effect"])
+@pytest.mark.parametrize("moment", ["judging", "after the effect", "before save", "after save"])
 def test_a_killed_workflow_continues_where_it_was(
     tmp_path: Path, moment: str, open_store: Callable[[Path], SqliteStore]
 ) -> None:
     desk = crash(tmp_path, moment, "workflow", open_store)
     unknown = desk.guard.recover()
-    runner = WorkflowRunner(LENDING)
-
-    def rejoin() -> object:
-        run = desk.platform.rejoin(CRASHED, principal=CLERK, workload=WORKLOAD)
-        return runner.resume(run)
-
+    runner = WorkflowRunner(JOURNEY)
+    saved = desk.store.load_run(CRASHED)
+    assert saved["current_step"] == ("finish" if moment == "after save" else "send")
+    run = desk.platform.rejoin(CRASHED, principal=CLERK, workload=WORKLOAD)
+    with pytest.raises(PolicyDenied, match="another worker holds"):
+        runner.resume(run)
+    desk.platform.end_run(run.run_id, person=OPERATOR, reason="the original process has stopped")
+    run = desk.run()
+    state = runner.start(run, initial=CASE)
     if moment == "after the effect":
-        state = rejoin()
-        assert state.status is RunStatus.BLOCKED  # type: ignore[attr-defined]
+        assert state.status is RunStatus.BLOCKED
         desk.guard.reconcile(unknown[0].intent.action_id)
-    state = rejoin()
-    assert state.status is RunStatus.COMPLETED  # type: ignore[attr-defined]
+        state = runner.resume(run)
+    assert state.status is RunStatus.COMPLETED
+    assert state.history.count("prepare") == 1 and len(desk.events("app.prepared")) == 2
+    # An unknown effect blocks once before the lookup lets the same step finish.
+    assert state.history.count("send") == (2 if moment == "after the effect" else 1)
+    assert state.data["lent"] == desk.library.landed[0]["action"]
+    assert len(desk.events("run.finished")) == 1
+    assert not desk.store.load_run(CRASHED + "/models")["pending"]
     assert desk.library.did("lend_tool") == 1
+    desk.store.verify()

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="667" viewBox="0 0 720 667" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
 <title>Where does each line of a report come from?</title>
-<desc>A run&#x27;s events supply order, early refusals and progress. Stored actions and receipts give outcomes. Later actions can add a retry or undo to the historical account.</desc>
+<desc>A run&#x27;s events supply order and early refusals. Stored actions and receipts give outcomes. Later actions can add a retry or undo to the historical account.</desc>
 <rect x="1" y="1" width="718" height="665" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
 <path d="M28 618h664" stroke="#cfccc3" stroke-width="1.2"/>
 <path data-arrow="1" d="M131.0 172.0L131.0 201.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="131.0,208.0 135.5,198.0 126.5,198.0" fill="#1f2328"/>
@@ -14,9 +14,8 @@
 <path data-arrow="1" d="M589.0 438.0L589.0 469.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="589.0,476.0 593.5,466.0 584.5,466.0" fill="#1f2328"/>
 <text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">Where does each line of a report come from?</text>
 <g data-shape="28,70,206,102" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M28 78v86a103 8 0 0 0 206 0v-86a103 8 0 0 0 -206 0a103 8 0 0 0 206 0"/></g>
-<text x="131" y="114.78" font-size="16" fill="#1f2328" data-in="28,70,206,102" font-weight="650" text-anchor="middle">Events in this run</text>
-<text x="131" y="134.6" font-size="15" fill="#1f2328" data-in="28,70,206,102" text-anchor="middle">Order, early denials</text>
-<text x="131" y="154.1" font-size="15" fill="#1f2328" data-in="28,70,206,102" text-anchor="middle">and item checks</text>
+<text x="131" y="124.53" font-size="16" fill="#1f2328" data-in="28,70,206,102" font-weight="650" text-anchor="middle">Events in this run</text>
+<text x="131" y="144.35" font-size="15" fill="#1f2328" data-in="28,70,206,102" text-anchor="middle">Order and early denials</text>
 <g data-shape="257,70,206,102" fill="#e4e7eb" stroke="#58616b" stroke-width="1.8" stroke-linejoin="round"><path d="M257 78v86a103 8 0 0 0 206 0v-86a103 8 0 0 0 -206 0a103 8 0 0 0 206 0"/></g>
 <text x="360" y="114.78" font-size="16" fill="#1f2328" data-in="257,70,206,102" font-weight="650" text-anchor="middle">Actions in this run</text>
 <text x="360" y="134.6" font-size="15" fill="#1f2328" data-in="257,70,206,102" text-anchor="middle">Saved summary,</text>

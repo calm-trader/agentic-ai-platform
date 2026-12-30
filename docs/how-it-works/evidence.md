@@ -20,15 +20,12 @@ a wait for a person and a repeat of the same request. Counting events can overst
 
 | Question | Evidence to compare |
 |---|---|
-| Which rules and build were in use? | Check `platform.started` for the app, policy, profile, code digests and waivers. Workers can [overlap](../guides/releases.md), so check the action's own build and decision too. |
+| Which rules and build were in use? | Check `platform.started` for the app, policy, profile, code digests and waivers. An earlier call can finish after a [switch](../guides/releases.md). Check the action's own build and decision too. |
 | Who wanted what? | Read `delegation.minted` and `tool.action_proposed`. The proposed arguments are protected. A refusal can precede any action row. |
 | Who agreed? | Compare each vote's packet digest with the digest of the review packet, the information prepared for the reviewer. A queue entry alone says nothing about who opened it. See [approvals](approvals.md). |
 | Which decision let work begin? | `tool.action_started` names the decision and any waiver used. This decision can differ from the one before a wait. Its grounds are protected. |
 | What reached the other system? | Compare the outcome and any `human.settlement` or `tool.action_reconciled` with the target's own record. A start alone leaves delivery open. |
 
-For a list, read the outcome on each `tool.item_done`. An item may have failed its check.
-A crash may leave the last call without an event. Compare the verified count with the
-later [list receipt](lists.md) before inferring how many arrived.
 
 ## The chain
 
@@ -48,7 +45,9 @@ reader can. The export contains neither the protected values nor their salts.
 [Anchoring](../../src/causeway/evidence/anchor.py) reads the last position and hash,
 checks the chain, then signs that position, hash and time. An event added during this
 work may already be beyond the signed position. Keep the signed note where a writer
-of the store cannot replace it.
+of the store cannot replace it. The Python call
+`verify_anchor(store, held, signer)` requires both the signed note
+and the signer. Use `store.verify()` for a check without an anchor.
 
 Compare the hash **at the signed position**. A longer history can match. A shorter
 history can agree with itself but fail that comparison. A cut after the signed position
@@ -94,6 +93,7 @@ delegation.minted
 tool.action_proposed
 policy.evaluated
 tool.action_started
+tool.action_observed
 tool.action_succeeded
 timeline succeeded
 row succeeded verified None
@@ -107,26 +107,38 @@ Compare the [stop drill](../guides/operate-and-handle-incidents.md#try-the-stop-
 Its next read is refused before a proposal. Look for `policy.denied`
 even when there is no action row.
 
-Start with `to_reconcile` for possible lost results. A person can confirm delivery of the last
-list item while verification is still pending. The action can then be `succeeded`
-and absent from that list. Check the receipt before using the [run report](reports.md).
+Start with `to_reconcile` for possible lost results. A person can confirm delivery
+while verification is still pending. The action stays unverified.
+A recovered read that needed no verifier carries no unanswered
+check after erasure. Check the receipt before using the [run report](reports.md).
 For models, `open_model_calls` lists calls without a recorded end. A call alone
 cannot prove an answer.
 
 ### Follow the person
 
 Use `history_for` with `subject_ref`, the value computed from the tenant
-and subject with a secret key. It includes
+and subject with a secret key. Take it from an event about that person.
+A missing or malformed reference stops the request. The history includes
 possible access through a queue and recorded packet openings. A later model call
 without a subject may concern that person. The history marks the possibility.
 It cannot identify every person whose data was in a prompt.
+
+History groups possible spellings like a hold. It includes the other parties
+declared on an action, even after its text is gone. Older actions recorded
+only the primary subject. Check possible matches before releasing details.
+A match in this ledger gives no permission to read another chart.
 
 For a disclosure, keep the time and sequence of the first record. Use
 `protected_ref` for the latest confirmed detail if there is one.
 Without confirmation the reference can still point to the initial estimate. Delivery can be known before the
 fields sent are known. Until then, keep the wider list under review. An uncertain
-disclosure appears as `may_have_been_disclosed`. A confirmed non-delivery removes
-that uncertain entry from this view. The original events stay.
+disclosure appears as `may_have_been_disclosed`. Without a report, the
+estimate covers the fields approved for sending, even if the receipt names
+different fields. An explicit empty report means no fields were sent.
+
+The latest decision for each action counts. A no removes that disclosure
+from this view. A later conflict brings back the possible exposure at its
+original position. The earlier items and the original events stay.
 See [how the histories are assembled](../../src/causeway/evidence/replay.py).
 
 ### Control who opens the detail

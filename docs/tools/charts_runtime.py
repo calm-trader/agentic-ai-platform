@@ -10,7 +10,8 @@ from draw import Chart, Journey
 from causeway.adapters.mcp import CALL_KEY, CURRENT, WITH_HANDSHAKE
 from causeway.adapters.webhook import Webhooks
 from causeway.conformance.adapters import _TITLES
-from causeway.runtime.workflow import ENDED, RESUMABLE, RunStatus
+from causeway.life.run import TABLE as RUNS
+from causeway.life.run import RunStatus
 from causeway.sdk.app import AppSpec
 from causeway.sdk.platform import Platform
 
@@ -129,15 +130,19 @@ def checks() -> Chart:
 def runs() -> Chart:
     live = (RunStatus.RUNNING, RunStatus.WAITING, RunStatus.BLOCKED)
     final = (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED)
-    if set(live) != RESUMABLE or set(final) != ENDED or set(live + final) != set(RunStatus):
+    entries = {r.event: set(r.sources.split()) for r in RUNS}
+    if (set(live[1:]) != entries["run.resumed"] or set(final) != entries["erase"]
+            or set(live + final) != set(RunStatus)):
         raise ValueError("run states differ from the resume and end groups")
     c = Chart(
         "When can the runner re-enter a step?",
-        "Resume from running after interruption, waiting after an answer or blocked after "
+        "Close a crashed run and start the case again. Resume waiting or blocked work after "
         "investigation. The runner starts the saved step again. Ended runs cannot resume.",
     )
     running, waiting, blocked = live
-    c.paper(210, 68, 300, 96, running.value, "Enter the saved step, even if a worker died here.")
+    c.paper(
+        210, 68, 300, 96, running.value, "After a crash, close this run and start the case again."
+    )
     c.paper(28, 254, 286, 88, waiting.value, "Approval needed or temporary refusal")
     c.paper(406, 254, 286, 88, blocked.value, "Uncertain action or expired token")
     c.arrow((210, 116), (84, 116), (84, 252), label="Pause", at=(128, 105))

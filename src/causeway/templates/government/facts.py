@@ -6,10 +6,14 @@ client for your own system and keep ``AgencyFacts``: policy believes only what i
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from threading import Lock
 
+from causeway.contracts.action import ActionIntent
 from causeway.contracts.facts import Fact, FactRequest
+from causeway.errors import NotExecuted
 from causeway.gateway.facts import answer
 
 
@@ -31,6 +35,20 @@ class AiUse:
 
     approved_until: date
     """The last day on which the approval counts."""
+
+
+@dataclass(frozen=True)
+class Message:
+    actor: str
+    recipient: str
+    channel: str
+    text: str
+
+    @classmethod
+    def from_request(cls, intent: ActionIntent, text: str) -> Message:
+        if not intent.subject or not intent.destination:
+            raise NotExecuted("message: missing address: supply a recipient and channel")
+        return cls(intent.principal_id, intent.subject, intent.destination, text)
 
 
 @dataclass
@@ -60,8 +78,35 @@ class Agency:
     )
     """Invented: nobody has approved this use. It ends soon, so that you notice. Read your
     agency's own inventory here before the app touches a real case."""
-    sent: dict[str, str] = field(default_factory=dict)
-    """Idempotency key to letter. The key makes a second attempt visible."""
+    sent: dict[str, Message] = field(default_factory=dict)
+    _one_at_a_time: Lock = field(default_factory=Lock, repr=False, compare=False)
+    today: Callable[[], date] = lambda: datetime.now(UTC).date()
+
+    def approved(self, day: date) -> bool | None:
+        use = self.ai_uses.get("AI-001")
+        return None if use is None else day <= use.approved_until
+
+    def send(self, intent: ActionIntent, text: str) -> str:
+        key = intent.idempotency_key
+        if not key:
+            raise NotExecuted("message: missing key: supply a request key")
+        message = Message.from_request(intent, text)
+        with self._one_at_a_time:
+            if key in self.sent:
+                if self.sent[key] != message:
+                    raise NotExecuted("message: key already used: repeat the same request")
+                return key
+            claimant = self.claimants.get(message.recipient)
+            if claimant is None or claimant.id != message.recipient:
+                raise NotExecuted("message: unknown recipient: check the claimant id")
+            if message.actor not in claimant.assigned:
+                raise NotExecuted("message: staff changed: check the assignment")
+            if message.channel not in claimant.accepts:
+                raise NotExecuted("message: channel declined: check the contact choice")
+            if self.approved(self.today()) is not True:
+                raise NotExecuted("letter: no current approval: check the AI use inventory")
+            self.sent[key] = message
+            return key
 
 
 class AgencyFacts:
@@ -78,10 +123,9 @@ class AgencyFacts:
         if claimant is None or request.name not in self.names:
             return None
         if request.name == "ai_use_authorized":
-            use = self._agency.ai_uses.get("AI-001")  # the id in app.py and intake.toml
-            if use is None:
+            approved = self._agency.approved(request.at.astimezone(UTC).date())
+            if approved is None:
                 return None
-            approved = request.at.date() <= use.approved_until
             return answer(request, holds=approved, source="ai-inventory", ref="AI-001")
         if request.name == "case.assigned":
             holds, record = request.principal_id in claimant.assigned, "assignment"

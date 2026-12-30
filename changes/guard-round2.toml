@@ -1,0 +1,183 @@
+never = "An answer or a start must never contradict the recorded request, its owner or its limits."
+harm = "A person can repeat a payment, lose an approval or disclose another app's record."
+strength = 3
+why_not_stronger = "Only the store at the time of the call knows the result, the votes and the remaining budget."
+attacked = "Independent review and second pass on c2a59fd working tree."
+
+[honest]
+"one approval after a fresh sign-in" = "tests/test_guard_round2.py::test_read"
+"the designated payment step" = "tests/test_guard_round2.py::test_payment_step"
+"ordinary labelled memo" = "tests/test_guard_round2.py::test_memo"
+"read an ordinary table" = "tests/test_guard_round2.py::test_frame"
+"same app citation" = "tests/test_guard_round2.py::test_local"
+"two current votes" = "tests/test_people.py::test_two_leads_half_an_hour_apart_can_release_an_action"
+
+[ways_in]
+act = "tests/test_guard_round2.py::test_shape"
+workflow = "tests/test_guard_round2.py::test_wrong_step"
+adapters = "tests/test_guard_round2.py::test_late"
+other_run = "tests/test_guard_round2.py::test_roles"
+undo = "tests/test_repeats.py::test_renamed_loan_and_return"
+person = "tests/test_guard_round2.py::test_deciders"
+
+[later]
+repeated = "tests/test_guard_round2.py::test_ceiling"
+restarted = "tests/test_guard_round2.py::test_close"
+stopped_half_way = "tests/test_guard_round2.py::test_foreign"
+waits_for_a_person = "tests/test_guard_round2.py::test_last"
+two_releases = "tests/test_guard_round2.py::test_graph"
+disposed = "tests/test_store_disposal.py::test_a_run_waits_for_its_last_action"
+
+[silence]
+missing = "tests/test_guard_round2.py::test_broker"
+unknown = "tests/test_guard_round2.py::test_timeout"
+part = "tests/test_scalar_controls.py::test_dispose"
+
+[same]
+"same request" = "causeway.gateway.transaction_guard:_same_read"
+"what happened" = "causeway.gateway.transaction_guard:_settled"
+"same rights" = "causeway.gateway.transaction_guard:_beyond"
+"same workflow" = "causeway.runtime.workflow:fingerprint"
+"same release" = "causeway.sdk.platform:_rules_digest"
+"which votes count" = "causeway.life.approval:derive"
+
+[settings]
+left_out = "tests/test_guard_round2.py::test_broker"
+cannot_work = "tests/test_guard_round2.py::test_rotation"
+
+[outside]
+real_form = "tests/test_guard_round2.py::test_frame"
+odd_text = "tests/test_package1.py::test_late_decimal_after_restart"
+fewer_rights = "tests/test_core2.py::test_reduced_role"
+large = "tests/test_guard_round2.py::test_frame"
+unsigned = "tests/test_guard_round2.py::test_rotation"
+who_pays = "tests/test_repeats.py::test_two_servers_share_one_budget"
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "if not isinstance(arguments, Mapping):"
+without = "if False:"
+red = ["tests/test_guard_round2.py::test_shape"]
+green = ["tests/test_guard_round2.py::test_read"]
+
+[[guard]]
+file = "src/causeway/adapters/mcp.py"
+line = "if compact:"
+without = "if compact or len(text) > MAX_MESSAGE // 3:"
+red = ["tests/test_guard_round2.py::test_frame"]
+green = ["tests/test_adapters_mcp.py::test_compact_call"]
+
+[[guard]]
+file = "src/causeway/life/approval.py"
+line = "return Count(apply(state, \"no\", item), item, noes)"
+without = "return Count(apply(state, \"no\", item), item, votes)"
+red = ["tests/test_guard_round2.py::test_deciders"]
+green = ["tests/test_people.py::test_a_yes_can_become_a_no_and_a_no_stays"]
+
+# Independent review. Separate status from permission to start. A peer can finish
+# between the read and charge. The stored id must then give the same answer.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "return self._settled(record, run_id=record.intent.run_id, whole=False)"
+without = "return self._settled(record, run_id=record.intent.run_id, whole=True)"
+red = ["tests/test_guard_round2.py::test_renewed_status", "tests/test_guard_round2.py::test_late"]
+green = ["tests/test_adapters_mcp.py::test_late_read"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "check_step(body.run_id, record.intent.capability, state=self._store.load_run(run_id))"
+without = "pass"
+red = ["tests/test_guard_round2.py::test_guard_step"]
+green = ["tests/test_guard_round2.py::test_payment_step"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "prior = self._recorded(capability_id, arguments, key, spent=True)"
+without = "prior = None"
+red = ["tests/test_guard_round2.py::test_ceiling"]
+green = ["tests/test_guard_round2.py::test_helper_limit"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "and held.workload == body.workload"
+without = "and held.workload == body.workload and held.principal == body.principal"
+red = ["tests/test_guard_round2.py::test_read"]
+green = ["tests/test_repeats.py::test_an_approved_read_finishes_over_mcp"]
+
+[[guard]]
+file = "src/causeway/adapters/tools.py"
+line = "if run and life.needs_record(refusal) else None"
+without = "if False else None"
+red = ["tests/test_guard_round2.py::test_outage"]
+green = ["tests/test_guard_round2.py::test_timeout"]
+
+[[guard]]
+file = "src/causeway/adapters/mcp.py"
+line = "and run.budget.tool_calls < run.budget.budget.max_tool_calls"
+without = "and True"
+red = ["tests/test_guard_round2.py::test_last"]
+green = ["tests/test_adapters_mcp.py::test_a_refund_waits_for_a_person_in_another_process_and_happens_once"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if who.roles != original.roles:"
+without = "if who.roles != original.roles: return PolicyDenied('roles changed')\n        if False:"
+red = ["tests/test_guard_round2.py::test_roles", "tests/test_guard_round2.py::test_same_grant"]
+green = ["tests/test_core2.py::test_reduced_role"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "if record.delegation.body.audience != self._audience:\n            raise ContractViolation("
+without = "if False:\n            raise ContractViolation("
+red = ["tests/test_guard_round2.py::test_foreign"]
+green = ["tests/test_guard_stuck.py::test_a_version_that_says_it_can_answer_is_asked"]
+
+[[guard]]
+file = "src/causeway/human/decisions.py"
+line = "if not self._here(intent.run_id):"
+without = "if False:"
+red = ["tests/test_guard_round2.py::test_foreign"]
+green = ["tests/test_people.py::test_people_settle_a_payment"]
+
+[[guard]]
+file = "src/causeway/sdk/speech.py"
+line = "or not store.owns_run(intent.run_id, record.delegation.body.audience)"
+without = "or False"
+red = ["tests/test_guard_round2.py::test_citation"]
+green = ["tests/test_guard_round2.py::test_local"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "sorted(spec.profile.purposes.extended(spec.purposes).all(), key=lambda p: p.id),"
+without = "None,"
+red = ["tests/test_guard_round2.py::test_graph"]
+green = ["tests/test_guard_round2.py::test_local"]
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = 'digest(_Graph("sandbox").words(self))'
+without = 'digest([self.id, self.version])'
+red = ["tests/test_guard_round2.py::test_partial"]
+green = ["tests/test_guard_round2.py::test_payment_step"]
+
+[[guard]]
+file = "src/causeway/sdk/platform.py"
+line = "approvals.check_reviews()"
+without = "pass"
+red = ["tests/test_guard_round2.py::test_rotation"]
+green = ["tests/test_guard_round2.py::test_deciders"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = 'strict.sync(getattr(self._credentials, "mint", None), "credential broker.mint")'
+without = "pass"
+red = ["tests/test_guard_round2.py::test_broker"]
+green = ["tests/test_guard_failures.py::test_broker_down_does_not_cost_the_approval"]
+
+# No execution or disclosure after expiry.
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "raise life.sign_in(record.intent.action_id)"
+without = 'raise PolicyDenied("expired")'
+red = ["tests/test_guard_round2.py::test_two_waits"]
+green = ["tests/test_guard_round2.py::test_read"]

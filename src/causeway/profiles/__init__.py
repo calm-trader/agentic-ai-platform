@@ -26,12 +26,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from .. import strict
 from ..contracts.identity import DataClass
 from ..contracts.labels import DataLabel, Fallback, LabelScheme
 from ..contracts.policy import Obligation
 from ..contracts.purpose import Purpose, PurposeRegistry
 from ..errors import ConfigurationError
-from ..policy import strict
 from ..policy.engine import PolicyEngine
 from ..policy.pack import PackKind, PolicyPack, compose, read_pack
 from ..registry.models import ModelCard, ModelStatus
@@ -69,6 +69,10 @@ class RetentionRule:
     """The period as the source words it, such as "6 years"."""
     note: str = ""
 
+    def __post_init__(self) -> None:
+        strict.name(self.id, "retention.id")
+        strict.optional(strict.integer(1))(self.days, f"retention[{self.id}].days")
+
 
 @dataclass(frozen=True, slots=True)
 class DeploymentRequirements:
@@ -90,14 +94,31 @@ class DeploymentRequirements:
     agreements_by_label: Mapping[str, frozenset[str]] = field(default_factory=dict)
     """The same agreements by the label they protect, for a profile that says so."""
 
-    def model_problems(self, card: ModelCard) -> tuple[str, ...]:
+    def __post_init__(self) -> None:
+        for name in ("durable_store", "asymmetric_signer", "validated_models",
+                     "forbid_offline_judge"):
+            strict.boolean(getattr(self, name), f"requirements.{name}")
+        for name in ("model_residency", "model_agreements"):
+            strict.members(getattr(self, name), f"requirements.{name}", strict.name,
+                           kind=frozenset, empty=True)
+        path = "requirements.agreements_by_label"
+        if not isinstance(self.agreements_by_label, Mapping):
+            strict.fail(path, "invalid mapping: give the agreements for each label")
+        required = dict(self.agreements_by_label)
+        for label, names in required.items():
+            strict.name(label, path)
+            strict.members(names, f"{path}.{label}", strict.name, kind=frozenset, empty=False)
+            if not names <= self.model_agreements:
+                strict.fail(path, "missing agreements: include each in model_agreements")
+        object.__setattr__(self, "agreements_by_label", MappingProxyType(required))
+
+    def model_problems(self, card: ModelCard, *, day: date) -> tuple[str, ...]:
         """Why this model may not be used in a real deployment. Empty means that it may.
 
-        Asked about every card in the catalogue at the start, and again at each call,
-        because a catalogue can grow afterwards.
+        The build freezes the catalogue. Add cards before building a platform.
         """
         problems = []
-        if self.validated_models and card.status is not ModelStatus.VALIDATED:
+        if self.validated_models and card.status_on(day) is not ModelStatus.VALIDATED:
             problems.append("is not validated")
         if self.model_residency and card.residency not in self.model_residency:
             problems.append(f"runs in {card.residency!r}, which is not allowed")
@@ -132,12 +153,19 @@ class Profile:
 
     def __post_init__(self) -> None:
         owner = f"profile {self.id!r}"
-        for name, most in self.run_limits.items():
-            if name not in RUN_LIMITS or isinstance(most, bool) or most < 1:
-                raise ConfigurationError(
-                    f"{owner}: run_limits holds {name!r}: {most!r}; there is "
-                    f"{', '.join(RUN_LIMITS)}, each at least 1"
-                )
+        limits = strict.map_of(strict.integer(1))(self.run_limits, f"{owner}.run_limits")
+        for name in limits:
+            if name not in RUN_LIMITS:
+                strict.fail(f"{owner}.run_limits", f"unknown {name!r}: use {', '.join(RUN_LIMITS)}")
+        object.__setattr__(self, "run_limits", MappingProxyType(limits))
+        for name, kind in (("retention", RetentionRule), ("controls", Control)):
+            values = getattr(self, name)
+            if type(values) is not tuple or not all(isinstance(v, kind) for v in values):
+                strict.fail(f"{owner}.{name}", f"invalid list: use a tuple of {kind.__name__}")
+        strict.members(self.general_facts, f"{owner}.general_facts", strict.name,
+                       kind=frozenset, empty=True)
+        strict.members(self.impact_classes, f"{owner}.impact_classes", strict.name,
+                       kind=tuple, empty=False)
         if self.guardrails.kind is not PackKind.GUARDRAIL:
             raise ConfigurationError(f"{owner}: its policy pack must be a guardrail pack")
         classes = [rule.id for rule in self.retention]
@@ -146,12 +174,12 @@ class Profile:
             problems.append("a retention class is declared twice")
         if self.default_retention not in classes:
             problems.append(f"default_retention {self.default_retention!r} is not a declared class")
-        if not self.impact_classes:
-            problems.append("it needs at least one impact class")
         unknown = sorted(set(self.requirements.agreements_by_label) - self.labels.ids())
         if unknown:
             problems.append(f"model_agreements names unknown labels {unknown}")
         known = {control.id for control in self.controls}
+        if len(known) != len(self.controls):
+            problems.append("control declared twice: give each control a unique id")
         cited = {f"label {label.id!r}": label.source for label in self.labels.all()}
         cited |= {f"rule {rule.id!r}": rule.source for rule in self.guardrails.rules}
         problems += [

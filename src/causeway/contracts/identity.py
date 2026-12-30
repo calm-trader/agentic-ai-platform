@@ -12,13 +12,17 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import IntEnum, StrEnum
-from typing import Final, Protocol
+from types import MappingProxyType
+from typing import Protocol
 
-from ..canonical import one_spelling
+from .. import strict
+from ..canonical import canonical_json, one_spelling, utc
 from ..errors import ContractViolation
+from ..strict import Id as Id
 
 
 class AuthStrength(IntEnum):
@@ -86,42 +90,21 @@ class Principal:
     proof: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
-        if not 0.0 <= self.session_risk <= 1.0:
-            raise ValueError("session_risk must be within [0, 1]")
+        for key in ("id", "tenant", "session_id", "proof"):
+            object.__setattr__(self, key, strict.plain(getattr(self, key)))
+        for key in ("roles", "entitlements"):
+            values = getattr(self, key)
+            if isinstance(values, frozenset):
+                object.__setattr__(self, key, frozenset(map(strict.plain, values)))
+        object.__setattr__(self, "session_risk", strict.share(self.session_risk, "session_risk"))
         proved = self.authenticated_at
-        if proved is not None and proved.tzinfo is not None:
+        if isinstance(proved, datetime) and proved.tzinfo is not None:
             # In local time, fifteen minutes can be an hour more when the clocks change.
-            object.__setattr__(self, "authenticated_at", proved.astimezone(UTC))
+            object.__setattr__(self, "authenticated_at", utc(proved))
 
 
-_INVISIBLE: Final = frozenset(
-    "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
-) | frozenset(chr(code) for code in (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)))
-"""Characters that show nothing and that Unicode counts as letters, marks or symbols."""
-
-
-def check_id(what: str, value: str) -> None:
-    """Refuse an id that can look like another one and not be equal to it.
-
-    "The same person?" is asked by comparing ids exactly. An id has to be in Unicode's
-    composed form, without white space around it and without characters nobody can see.
-    Upper and lower case stay as they came, because in some directories they are two people.
-    """
-    if (
-        not value
-        or value != value.strip()
-        or unicodedata.normalize("NFC", value) != value
-        or any(
-            char in _INVISIBLE
-            or (char != " " and unicodedata.category(char)[0] in "CZ")
-            for char in value
-        )
-    ):
-        raise ContractViolation(
-            f"{what} is empty, has white space around it, holds a character that cannot be "
-            "seen, or is not in Unicode's composed form (NFC); pass the permanent id from "
-            "your identity provider"
-        )
+def check_id(what: str, value: str) -> strict.Id:
+    return strict.identifier(value, what)
 
 
 def same_subject(held: str | None, requested: str | None) -> bool:
@@ -131,11 +114,7 @@ def same_subject(held: str | None, requested: str | None) -> bool:
 
 def party_key(value: str) -> str:
     """Group totals, warnings, conflicts and returns. Never use this to grant access."""
-    def simple(letter: str) -> str:
-        folded = letter.casefold()
-        return folded if len(folded) == 1 else letter.lower()
-
-    text = one_spelling("".join(map(simple, one_spelling(value))))
+    text = strict.comparison(value, party=True)
     return re.sub(r"[0-9]+", lambda m: m[0].lstrip("0") or "0", text)
 
 
@@ -144,12 +123,8 @@ def subject_key(subject: str | None) -> str | None:
 
 
 def person_key(person: str) -> str:
-    """Maybe the same person? Only ever a reason to refuse or to count together.
-
-    Wider than ``party_key`` for letters: a directory in capitals turns ß into SS.
-    Leading zeros stay, because an id from the sign-in is not typed by hand.
-    """
-    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", person).casefold())
+    """Only for exclusion or counting, never for access."""
+    return strict.comparison(person)
 
 
 def _mixes_alphabets(value: str) -> bool:
@@ -163,15 +138,24 @@ def _mixes_alphabets(value: str) -> bool:
 
 def check_principal(principal: Principal) -> None:
     """``check_id`` for the person, the tenant and every role. Asked wherever one comes in."""
+    if not isinstance(principal, Principal):
+        raise ContractViolation("sign-in: invalid principal: return a Principal")
     check_id("the id of a person or service", principal.id)
+    if not isinstance(principal.kind, PrincipalKind) or not isinstance(
+        principal.auth_strength, AuthStrength
+    ):
+        raise ContractViolation("sign-in: invalid identity: use PrincipalKind and AuthStrength")
     if _mixes_alphabets(principal.id):
         raise ContractViolation(
-            "the id of a person or service mixes alphabets, so two people could look the same; "
+            "sign-in: the id of a person or service mixes alphabets: "
             "pass the permanent id from your identity provider"
         )
     check_id("a tenant", principal.tenant)
-    for role in principal.roles | principal.entitlements:
-        check_id("a role or entitlement", role)
+    for roles in (principal.roles, principal.entitlements):
+        if not isinstance(roles, (set, frozenset)):
+            raise ContractViolation("roles: invalid collection: supply a frozenset of ids")
+        for role in roles:
+            check_id("a role or entitlement", role)
 
 
 def check_reader(reader: Principal) -> None:
@@ -197,6 +181,12 @@ class WorkloadIdentity:
     image_digest: str | None = None
     attested: bool = False
 
+    def __post_init__(self) -> None:
+        strict.boolean(self.attested, "workload.attested")
+        for key in ("service", "version", "environment"):
+            value = strict.identifier(getattr(self, key), f"workload.{key}", public=True)
+            object.__setattr__(self, key, value)
+
 
 class SignInVerifier(Protocol):
     """The site's sign-in service, which vouches for a person."""
@@ -216,3 +206,116 @@ class UnprovenPerson(ContractViolation):
     """The person did not come from this platform's sign-in."""
 
     reason_code = "unproven_person"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OwnerKey:
+    """Exact authority. Keep missing and empty subjects distinct."""
+
+    app: Id
+    tenant: Id
+    principal: Id
+    subject: str | None
+    purpose: str
+    scope_tag: str
+
+    def __post_init__(self) -> None:
+        for name in ("purpose", "scope_tag"):
+            object.__setattr__(self, name, strict.text(getattr(self, name), name))
+        if self.subject is not None:
+            strict.optional_text(self.subject, "subject")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RequestKey:
+    key_tag: str | None
+    written_tag: str
+    request_tag: str
+    former_tags: Mapping[str, tuple[str | None, str]]
+
+    def __post_init__(self) -> None:
+        if self.key_tag is not None:
+            strict.text(self.key_tag, "key_tag")
+        strict.optional_text(self.written_tag, "written_tag")
+        strict.optional_text(self.request_tag, "request_tag")
+        if not isinstance(self.former_tags, Mapping):
+            strict.fail("former_tags", "invalid tags: give a mapping")
+        saved = {}
+        for name, pair in self.former_tags.items():
+            strict.text(name, "former_tags")
+            if type(pair) is not tuple or len(pair) != 2:
+                strict.fail("former_tags", "invalid pair: give (key, request)")
+            key, request = pair
+            if key is not None:
+                strict.text(key, "former_tags.key")
+            strict.optional_text(request, "former_tags.request")
+            saved[name] = pair
+        object.__setattr__(self, "former_tags", MappingProxyType(saved))
+
+    def for_name(self, current: str, name: str) -> tuple[str | None, str]:
+        if current == name:
+            return self.key_tag, self.request_tag
+        return self.former_tags.get(name, (None, ""))
+
+
+class Identity:
+    """Use the owning run for names and the typed written arguments for repeats."""
+
+    def __init__(self, *, tag: Callable[[str, str], str], encode: Callable[[object], str],
+                 owner_for: Callable[[str], OwnerKey],
+                 former: Callable[[str], tuple[str, ...]]) -> None:
+        self._tag = tag
+        self._encode = encode
+        self._owner_for = owner_for
+        self._former = former
+
+    @staticmethod
+    def owner(app: str, tenant: str, principal: str, subject: str | None,
+              purpose: str, scope_tag: str) -> OwnerKey:
+        return OwnerKey(app=strict.identifier(app, "app"),
+                        tenant=strict.identifier(tenant, "tenant"),
+                        principal=strict.identifier(principal, "principal"),
+                        subject=subject, purpose=purpose, scope_tag=scope_tag)
+
+    @staticmethod
+    def currency(code: str) -> str:
+        from ..registry.currency import _PLACES
+
+        unit = strict.text(code, "currency").strip()
+        if not unit.isascii():
+            return code
+        standard = unit.upper()
+        return standard if standard in _PLACES else code
+
+    @staticmethod
+    def key_tag(tag: Callable[[str, str], str], app: str, tenant: str, capability: str,
+                person: str, subject: str | None, key: str, *, workflow: bool = False) -> str:
+        if workflow:
+            return "case:" + tag("idempotency", canonical_json(["case", key]))
+        return tag("idempotency", canonical_json([
+            app, tenant, capability, person, subject, one_spelling(key)
+        ]))
+
+    def request(self, run_id: str, capability: str, purpose: str,
+                written: Mapping[str, object], client_key: str | None) -> RequestKey:
+        owner = self._owner_for(strict.text(run_id, "run_id"))
+        strict.text(capability, "capability")
+        strict.text(purpose, "purpose")
+        if client_key is not None:
+            strict.text(client_key, "client_key")
+        payload = self._encode(written)
+
+        def mark(*parts: object) -> str:
+            return self._tag("idempotency", canonical_json(parts))
+
+        def pair(name: str) -> tuple[str | None, str]:
+            key = None if client_key is None else self.key_tag(
+                self._tag, owner.app, owner.tenant, name, owner.principal, owner.subject, client_key
+            )
+            return key, mark("request", name, purpose, payload)
+
+        key, request = pair(capability)
+        return RequestKey(key_tag=key, written_tag=mark("written", owner.tenant, payload),
+                          request_tag=request, former_tags={
+                              name: pair(name) for name in self._former(capability)
+                          })

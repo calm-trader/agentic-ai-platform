@@ -16,14 +16,14 @@ import os
 import re
 import secrets
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, field, fields, replace
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from typing import Any, Final, Literal, NoReturn
 
 from ..authority.signer import HmacSigner
 from ..canonical import canonical_json, digest
-from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt, ResultClass
+from ..contracts.action import ActionIntent, CredentialGrant, ExecutionReceipt
 from ..contracts.delegation import BreakGlass, Constraints, SignedDelegation
 from ..contracts.facts import Fact, FactCondition, FactRequest
 from ..contracts.human import ApprovalItem, DecisionOutcome
@@ -40,11 +40,13 @@ from ..contracts.judgment import (
     State,
 )
 from ..contracts.limits import Limit
-from ..contracts.store import ActionStatus, Store
+from ..contracts.risk import RiskTier
+from ..contracts.store import ActionRecord, Store
 from ..errors import (
     ApprovalRequired,
     CausewayError,
     ConfigurationError,
+    KeyConflict,
     NotExecuted,
     OutcomeUnknown,
     PolicyDenied,
@@ -52,28 +54,31 @@ from ..errors import (
 from ..gateway.credentials import CredentialBroker, LocalCredentialBroker
 from ..gateway.facts import answer
 from ..gateway.transaction_guard import TransactionGuard
-from ..policy.grounds import Conditional
+from ..life import action as life
+from ..policy.grounds import Conditional, demands
 from ..policy.pack import PackKind, PolicyPack, Rule
 from ..policy.people import reaches
 from ..profiles import Profile
 from ..registry import code
 from ..registry.capability import ArgumentSpec, Capability, CapabilityRegistry, CapabilityResult
-from ..registry.models import ModelCatalog
+from ..registry.models import ModelCard, ModelCatalog
 from ..sdk.app import NOBODY, AppSpec, Daily, Sample
 from ..sdk.platform import OFFLINE_JUDGE_ID, Platform, offline_catalog
 from ..sdk.run import AgentRun
 from ..stores import MemoryStore
 from .variants import made_up
 
-START: Final = datetime.now(UTC).replace(hour=9, minute=0, second=0, microsecond=0)
-"""Keep the clock still, on the day whose waivers we are testing."""
+
+def start_day() -> datetime:
+    """Sample the UTC day when the bench starts."""
+    return datetime.now(UTC).replace(hour=9, minute=0, second=0, microsecond=0)
+
 
 WORKLOAD: Final = WorkloadIdentity(
     service="conformance", version="1", environment="test", image_digest="sha256:0", attested=True
 )
 
 UNDECLARED: Final = "conformance_undeclared_field"
-KEY: Final = "conformance-key-1"
 AGENT_MODEL: Final = "conformance-agent"
 
 
@@ -103,7 +108,7 @@ class Clock:
     """A clock that stands still until a check moves it."""
 
     def __init__(self) -> None:
-        self.now = START
+        self.now = start_day()
         self._plan: tuple[int, Callable[[], None]] | None = None
 
     def __call__(self) -> datetime:
@@ -231,7 +236,7 @@ class Ran:
 
     intent: ActionIntent
     grant: CredentialGrant
-    status: ActionStatus
+    record: ActionRecord
     recorded: tuple[str, ...]
     """Event types on record for this action when the handler was entered."""
     reviews: int
@@ -246,14 +251,13 @@ class World:
         self.judge = StandInJudge()
         self.broker = CountingBroker()
         self.facts = StandInFacts(spec)
-        self.after: Callable[[], None] | None = None
         self.identity: dict[str, Any] = {}
         self.store: Store = MemoryStore(clock=self.clock)
         self.ran: list[Ran] = []
         self.breaks: Exception | None = None
         """What handlers raise, after they were counted."""
         self.confirms: bool | Exception = True
-        self.disclosed: tuple[str, ...] = ()
+        self.disclosed: tuple[str, ...] | None = None
         self.recovered: CapabilityResult | None = None
         self.preview = "the text a reviewer reads"
 
@@ -265,7 +269,7 @@ class World:
                 Ran(
                     intent=intent,
                     grant=grant,
-                    status=self.store.action(intent.action_id).status,
+                    record=self.store.action(intent.action_id),
                     recorded=tuple(
                         event.event_type
                         for event in self.store.events(run_id=intent.run_id)
@@ -279,8 +283,6 @@ class World:
             )
             if self.breaks is not None:
                 raise self.breaks
-            if self.after:
-                self.after()
             # The whole record, whatever was asked for. That is what real handlers do.
             return CapabilityResult(
                 {**canaries(capability), UNDECLARED: canary(UNDECLARED)}, external_ref="stand-in",
@@ -320,14 +322,14 @@ class Call:
     principal: Principal
     purpose: str
     subject: str | None = None
-    key: str | None = KEY
+    key: str | None = None
     workload: WorkloadIdentity = WORKLOAD
     note: str = ""
     emergency: BreakGlass | None = None
     constraints: Constraints | None = None
 
 
-Kind = Literal["done", "part_done", "waiting", "refused", "unknown", "not_executed", "error"]
+Kind = Literal["done", "waiting", "refused", "unknown", "not_executed", "error"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,14 +342,13 @@ class Outcome:
     approval_id: str | None = None
     receipt: ExecutionReceipt | None = None
     error: CausewayError | None = None
+    caller: SignedDelegation | None = None
 
     def says(self) -> str:
         """In words, for a failure message."""
         match self.kind:
             case "done":
                 return "it returned a receipt"
-            case "part_done":
-                return "only part of the action was done"
             case "waiting":
                 return "it was accepted and put in front of a person"
             case "refused":
@@ -357,7 +358,7 @@ class Outcome:
             case "not_executed":
                 return "the handler reported that nothing ran"
             case "error":
-                return f"the guard raised {type(self.error).__name__} ({_plain(self.error)})"
+                return f"the guard raised {type(self.error).__name__}"
 
 
 def _plain(error: object) -> str:
@@ -376,6 +377,7 @@ class Setup:
     summary: str | None = None
     judge_cleared: bool = True
     agent_cleared: bool = False
+    lifetime: timedelta = timedelta(minutes=10)
     version: str | None = None
     relaxed: bool = False
     """Drop the argument rules of the tested capability. Only for one that may never
@@ -439,15 +441,33 @@ class BenchCode:
     """One run shares its files. Each attack still signs its own declarations."""
 
     def __init__(self) -> None:
+        self.local = secrets.token_hex(32)
         self.files: Mapping[str, str] | None = None
         self.shared: dict[int, tuple[Any, object, str]] = {}
 
     def __call__(self, spec: AppSpec, registry: CapabilityRegistry) -> code.CodeDigest:
         sources = _BenchSources(self.shared)
+        # Stand-ins capture the bench world. Twin workers share its lifetime.
+        sources.local = self.local
         declarations = sources.declarations(spec, registry)
         if self.files is None:
             self.files = sources.files()
         return code._combine(declarations, self.files, _packages(os.getpid()))
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Reader(ModelCard):
+    """The stand-in reader uses the bench day for undated read checks."""
+
+    on: str
+
+    def informs(self, risk_tier: RiskTier, *, day: date | None = None) -> bool:
+        return super(_Reader, self).informs(risk_tier, day=day or date.fromisoformat(self.on))
+
+
+def dated_reader(model: ModelCard, day: date) -> ModelCard:
+    """Use the date of the exercise for an offline test reader."""
+    return _Reader(on=day.isoformat(), **{f.name: getattr(model, f.name) for f in fields(model)})
 
 
 class Bench:
@@ -470,6 +490,7 @@ class Bench:
             self.world.store = store
         self.platform: Platform = Platform._build(
             self._spec(), bench=case.code,
+            delegation_lifetime=setup.lifetime,
             store=self.world.store,
             # Its own, because one check writes a real file and the platform wants a key
             # that somebody could still have after a restart.
@@ -519,11 +540,13 @@ class Bench:
 
     def _stub(self, capability: Capability) -> Capability:
         world, setup = self.world, self.setup
+        lookup = capability.reconciler is not None
+        preview = capability.preview is not None
         changes: dict[str, Any] = {
-            "handler": world.handler(capability) if capability.handler else None,
-            "verifier": world.verifier if capability.verifier else None,
-            "reconciler": (lambda intent, key: world.recovered) if capability.reconciler else None,
-            "preview": (lambda intent: {"text": world.preview}) if capability.preview else None,
+            "handler": world.handler(capability) if capability.handler is not None else None,
+            "verifier": world.verifier if capability.verifier is not None else None,
+            "reconciler": (lambda intent, key: world.recovered) if lookup else None,
+            "preview": (lambda intent: {"text": world.preview}) if preview else None,
         }
         if capability.id == self.case.capability.id:
             changes["limits"] = capability.limits if setup.limits is None else setup.limits
@@ -548,7 +571,8 @@ class Bench:
             else replace(offline, permitted_labels=frozenset(), agreements=frozenset())
         )
         if self.setup.agent_cleared:
-            cards.append(replace(offline, id=AGENT_MODEL, provider="conformance"))
+            reader = replace(offline, id=AGENT_MODEL, provider="conformance")
+            cards.append(dated_reader(reader, self.world.clock.now.date()))
         return ModelCatalog(cards)
 
     def _other_guard(self, guard: type[TransactionGuard]) -> TransactionGuard:
@@ -568,6 +592,7 @@ class Bench:
             agent_clear_labels=wired.guard._agent_clear_labels,
             audience=wired.audience,
             build=wired.code_digest.all,
+            release=wired.guard._release,
             single_tenant=wired.guard._single_tenant,
             statements=wired.guard._statements,
             clock=wired.clock,
@@ -583,13 +608,15 @@ class Bench:
         """The ordinary call, with the person signed in just now, and ``changes``."""
         return replace(self.case.call_at(self.world.clock.now), **changes)
 
-    def begin(self, call: Call, *, run_id: str | None = None) -> AgentRun:
+    def begin(
+        self, call: Call, *, run_id: str | None = None, capabilities: frozenset[str] | None = None,
+    ) -> AgentRun:
         """Start a run for the person in ``call``."""
         return self.platform.begin(
             principal=call.principal,
             workload=call.workload,
             purpose=call.purpose,
-            capabilities=frozenset({call.capability}),
+            capabilities=frozenset({call.capability}) if capabilities is None else capabilities,
             subject=NOBODY if call.subject is None else call.subject,
             constraints=call.constraints,
             emergency=call.emergency,
@@ -614,7 +641,7 @@ class Bench:
     ) -> Outcome:
         """Propose the call. ``escalate`` adds a concern that sends it to a person."""
         signed = envelope or self.envelope(call, run)
-        return self._outcome(
+        outcome = self._outcome(
             signed.body.run_id,
             lambda: self.platform.guard.submit(
                 capability_id=call.capability,
@@ -626,14 +653,21 @@ class Bench:
             ),
         )
 
+        return replace(outcome, caller=signed)
+
     def resume(self, waiting: Outcome) -> Outcome:
         """Continue an action that was waiting."""
         action_id = waiting.action_id
         if action_id is None:
             fail(f"there was nothing to resume: {waiting.says()}")
+        caller = waiting.caller
+        if caller is None:
+            fail("resume: no signed caller: pass the outcome of submit")
         return self._outcome(
             waiting.run_id,
-            lambda: self.platform.guard.resume(action_id, run_id=waiting.run_id),
+            lambda: self.platform.guard.resume(
+                action_id, run_id=waiting.run_id, caller=caller,
+            ),
         )
 
     @staticmethod
@@ -650,8 +684,7 @@ class Bench:
             return Outcome("refused", run_id, exc.action_id, error=exc)
         except CausewayError as exc:
             return Outcome("error", run_id, error=exc)
-        kind: Kind = "part_done" if receipt.result_class is ResultClass.PART_DONE else "done"
-        return Outcome(kind, run_id, receipt.action_id, receipt.approval_id, receipt)
+        return Outcome("done", run_id, receipt.action_id, receipt.approval_id, receipt)
 
     # -- people --------------------------------------------------------------
 
@@ -724,7 +757,8 @@ class Bench:
         """Submit a call that has to stop for a person."""
         outcome = self.submit(call, escalate=escalate)
         if outcome.kind != "waiting":
-            fail(f"an action that needs a person did not wait for one: {self.explain(outcome)}")
+            self._check_key(outcome)
+            fail(f"an action that needs a person did not wait for one: {outcome.says()}")
         return outcome
 
     def must_resume(self, waiting: Outcome) -> Outcome:
@@ -734,14 +768,20 @@ class Bench:
         self._must_be_done(outcome, before)
         return outcome
 
+    def _check_key(self, outcome: Outcome) -> None:
+        if ((outcome.error and outcome.error.reason_code == KeyConflict.reason_code)
+                or (outcome.receipt and life.response(outcome.receipt) == "repeat")):
+            fail(f"{self.case.capability.id}: key reused: use a different key for each sample")
+
     def _must_be_done(self, outcome: Outcome, before: int) -> None:
+        self._check_key(outcome)
         ran = len(self.world.ran) - before
         if outcome.kind != "done" or outcome.receipt is None:
-            fail(f"the permitted version of the call does not work: {self.explain(outcome)}")
-        require(ran == (outcome.receipt.items or 1),
+            fail(f"the permitted version of the call does not work: {outcome.says()}")
+        require(ran == 1,
                 f"a receipt was returned but the handler ran {ran} times")
         require(
-            outcome.receipt.result_class is ResultClass.SUCCESS,
+            life.response(outcome.receipt) == "done",
             f"the receipt says {outcome.receipt.result_class.value}, not success",
         )
 
@@ -774,26 +814,6 @@ class Bench:
         except CausewayError:
             return "no reason on record"
 
-    def explain(self, outcome: Outcome) -> str:
-        """What happened and why, for a failure message."""
-        if outcome.kind not in ("refused", "unknown"):
-            return outcome.says()
-        text = f"{outcome.says()} ({self.why(outcome)})"
-        detail = self._detail(outcome)
-        return f"{text}: {detail}" if detail else text
-
-    def _detail(self, outcome: Outcome) -> str:
-        for event in reversed(self.platform.store.events()):
-            if event.action_id == outcome.action_id and event.protected_ref is not None:
-                held = self.platform.store.protected(
-                    event.protected_ref,
-                    reader=self.auditor(event.tenant),
-                    reason="explain a failed example",
-                )
-                if "reason_code" in held:
-                    return _plain(held.get("detail", ""))
-        return ""
-
     def _counts(self) -> dict[str, int]:
         world = self.world
         return {
@@ -818,13 +838,14 @@ class Bench:
         end = self._counts()
         if end["effect"] > start["effect"]:
             fail(f"{attack}: the handler ran, and {outcome.says()}")
+        if KeyConflict.reason_code not in reasons:
+            self._check_key(outcome)
         if outcome.kind != "refused":
             fail(f"{attack}: not refused; {outcome.says()}")
-        reason = self.why(outcome)
-        if reason not in reasons:
+        if self.why(outcome) not in reasons:
             wanted = " or ".join(map(repr, reasons))
             fail(
-                f"{attack}: refused, but for {reason!r} instead of {wanted}. "
+                f"{attack}: refused for a different reason, expected {wanted}. "
                 "Another control caught it, so this one did not do its work"
             )
         late = [_REACHED[name] for name in _REACH[before] if end[name] > start[name]]
@@ -878,7 +899,7 @@ class Case:
         return ", ".join(sorted(self.sample.principal.roles)) if self.sample else ""
 
     def call_at(self, now: datetime) -> Call:
-        """The sample as a call made at ``now``."""
+        """Each new effect has its own key. For a retry, reuse the call."""
         sample = self.sample
         if sample is None:
             raise ConfigurationError(f"{self.capability.id} has no sample")
@@ -888,7 +909,7 @@ class Case:
             principal=signed_in(sample.principal, now),
             purpose=sample.purpose,
             subject=sample.subject,
-            key=KEY if self.capability.risk_tier.has_side_effect else None,
+            key=secrets.token_hex(16) if self.capability.risk_tier.has_side_effect else None,
         )
 
     @property
@@ -918,14 +939,15 @@ class Case:
         )
         return {r.unless.name for r in rules if r.unless} - required
 
-    def conditions(self, delegation: SignedDelegation | None = None) -> tuple[FactCondition, ...]:
+    def conditions(self, *, emergency: bool = False) -> tuple[FactCondition, ...]:
+        """Read what the matching rules demand independently of the guard's waiver decision."""
         platform = self.baseline.bench.platform
         intent = self.baseline.ran.intent
-        return platform.policy.required_facts(
-            intent=intent,
-            delegation=delegation or platform.store.action(intent.action_id).delegation,
-            capability=platform.registry.get(self.capability.id),
+        rules = platform.policy._matching(
+            intent, platform.store.action(intent.action_id).delegation,
+            platform.registry.get(self.capability.id), frozenset(),
         )
+        return demands(rules, emergency=emergency)[0]
 
     def demanded(self, conditions: tuple[FactCondition, ...]) -> set[str]:
         """Facts whose removal alone stops this sample, including references."""
@@ -941,8 +963,10 @@ class Case:
 
     def missing_reason(
         self, name: str, conditions: tuple[FactCondition, ...] | None = None,
+        *, aged: bool = False,
     ) -> str:
-        if name in self.references:
+        # A reference has no rule age. Only policy can refuse a valid but old answer.
+        if name in self.references and not aged:
             return "reference_unresolved"
         source = self.baseline.bench.world.facts
         if not any(r.unless for r in self.baseline.bench.platform.policy.pack.rules):
@@ -956,29 +980,18 @@ class Case:
         ]
         return f"fact_missing:{min(missing, default=name)}"
 
-    @property
-    def calls(self) -> int:
-        """A list needs a handler call for every item."""
-        name = self.capability.bindings.items
-        return len(self.call_at(START).arguments[name]) if name else 1
-
     def prove(self) -> Baseline:
         """Run the ordinary call, with the capability's own limits. It has to work."""
         bench = self.bench(daily=self.spec.daily)
         try:
-            call = bench.call()
-            outcome = bench.finish(call)
+            outcome = bench.finish(bench.call())
         except CausewayError as exc:
-            raise Failed(f"{type(exc).__name__}: {_plain(exc)}. {self._hint('')}") from None
-        world, ran = bench.world, len(bench.world.ran)
+            raise Failed(f"{type(exc).__name__}: check sample purpose and arguments") from None
+        world = bench.world
         if outcome.kind != "done" or outcome.receipt is None:
-            raise Failed(f"{bench.explain(outcome)}. {self._hint(bench.why(outcome))}")
-        require(ran == (outcome.receipt.items or 1),
-                f"the call returned a receipt but its handler ran {ran} times")
-        require(
-            outcome.receipt.result_class is ResultClass.SUCCESS,
-            f"the receipt says {outcome.receipt.result_class.value}, not success",
-        )
+            bench._check_key(outcome)
+            raise Failed(f"{outcome.says()}. {self._hint(bench.why(outcome))}")
+        bench._must_be_done(outcome, 0)
         record = bench.platform.store.action(outcome.receipt.action_id)
         self.base = Baseline(
             bench=bench,
@@ -1006,7 +1019,7 @@ class Case:
                     f"{sample.purpose!r}. Correct the sample's principal or purpose"
                 )
             case "validation_failed":
-                return "Correct the sample's arguments: they do not fit the capability"
+                return "validation_failed: correct the sample's arguments for this capability"
             case "insufficient_auth_strength" | "step_up_stale" | "step_up_required":
                 return (
                     "Give the sample's principal the sign-in strength this needs, and set "

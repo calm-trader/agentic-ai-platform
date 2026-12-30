@@ -18,6 +18,12 @@
 - Which numbers change a record? Ask for their units and inclusive bounds.
 - For a list, which fact checks each item against the subject and parent record?
   Without that check a person must review the list in order.
+- Which kind, initial field and exact number form identify the case? Declare
+  `case=Case("request", "request_id", "REQ-#+")`. Keep the subject, step and part stable
+  across handovers and releases. Which authorised read supplies the next step?
+- Which reads may the model call? List them in `Step.tools`. Treat proposals as data.
+  The step calls `run.act(..., part="payment")`. Never use a model call id as the part.
+  Who settles open work and sees earlier refusals when a proposal changes?
 - For payments, which record ties repeat requests together? Check the total for each currency
   over at least 30 days. A cap on one payment cannot bound the sum.
 - What has to be true first, and which system knows it? That is a fact. "The user said so" is not.
@@ -32,8 +38,8 @@
   `about = "fixed"` and `when = "done"`. The signed run identifies the recipient.
 - Record who is actually asked. An action may need approval while its confirmation needs
   none. For quotations ask when the public source was reviewed and when that review ends.
-- Does the note end with the task? A preference or case note uses `memory.keep`. Who owns
-  the case, who else can read it, how long is it kept and who may use `memory.forget`?
+- Which information needs to survive the run? Which record owns it, and who
+  may read, update and erase it through the record's capability?
   Ask which labels the value accepts and which fact or person permits the change.
 
 ## Choosing a tier

@@ -1,0 +1,100 @@
+never = "A broken single dispatch, receipt or review must never pass because only a list exposed the mistake."
+harm = "An operator could trust a store that loses a reply or treats delivery as verification."
+strength = 4
+why_not_stronger = "A store supplied by an app can be checked only by exercising its behaviour."
+attacked = "not yet"
+settings = "does not apply: these controls add no setting"
+
+[honest]
+"the store keeps a single settlement" = "tests/test_scalar_controls.py::test_store"
+"a matching reference survives" = "tests/test_scalar_controls.py::test_same_reference"
+[ways_in]
+act = "tests/test_scalar_controls.py::test_dispatch"
+workflow = "does not apply: these checks exercise the guard below a workflow"
+adapters = "tests/test_scalar_controls.py::test_packet"
+other_run = "tests/test_scalar_controls.py::test_store"
+undo = "does not apply: these controls do not calculate returns"
+person = "tests/test_scalar_controls.py::test_dispose"
+[later]
+repeated = "tests/test_scalar_controls.py::test_dispatch"
+restarted = "tests/test_scalar_controls.py::test_reopen"
+stopped_half_way = "tests/test_scalar_controls.py::test_dispatch"
+waits_for_a_person = "tests/test_scalar_controls.py::test_dispose"
+two_releases = "does not apply: same handler and policy throughout"
+disposed = "tests/test_scalar_controls.py::test_dispose"
+[silence]
+missing = "tests/test_scalar_controls.py::test_emergency"
+unknown = "tests/test_scalar_controls.py::test_conflict"
+part = "tests/test_scalar_controls.py::test_dispose"
+[same]
+"same reference" = "causeway.life.action:check_reference"
+[ outside ]
+real_form = "tests/test_scalar_controls.py::test_store"
+odd_text = "tests/test_scalar_controls.py::test_changed_reference"
+fewer_rights = "tests/test_scalar_controls.py::test_emergency"
+large = "does not apply: the check reads one receipt at a time"
+unsigned = "tests/test_scalar_controls.py::test_packet"
+who_pays = "tests/test_scalar_controls.py::test_dispatch"
+
+[[guard]]
+file = "src/causeway/conformance/_store_watching.py"
+line = "_single_delivery(store, seen)"
+without = "pass"
+red = ["tests/test_scalar_controls.py::test_broken_store"]
+green = ["tests/test_scalar_controls.py::test_store"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "except NotExecuted as exc:\n            refusal = exc"
+without = "except NotExecuted as exc:\n            raise OutcomeUnknown('unknown', action_id=attempt.action_id) from exc"
+red = ["tests/test_scalar_controls.py::test_dispatch"]
+green = ["tests/test_scalar_controls.py::test_same_reference"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "if record.given_ref is not None and ref != record.given_ref:"
+without = "if False:"
+red = ["tests/test_scalar_controls.py::test_changed_reference"]
+green = ["tests/test_scalar_controls.py::test_same_reference"]
+
+[[guard]]
+file = "src/causeway/life/action.py"
+line = "contrary = landed is not None and current.delivery is not None and landed != current.delivery"
+without = "contrary = False"
+red = ["tests/test_scalar_controls.py::test_conflict"]
+green = ["tests/test_scalar_controls.py::test_same_reference"]
+
+[[guard]]
+file = "src/causeway/stores/_redact.py"
+line = "given_ref=None,"
+without = "given_ref=record.given_ref,"
+red = ["tests/test_scalar_controls.py::test_dispose"]
+green = ["tests/test_scalar_controls.py::test_same_reference"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "CASE WHEN redacted THEN 0 ELSE verification_pending END"
+without = "verification_pending"
+red = ["tests/test_scalar_controls.py::test_reopen"]
+green = ["tests/test_scalar_controls.py::test_dispose"]
+
+[[guard]]
+file = "src/causeway/conformance/_data.py"
+line = "canonical_json(shown) == canonical_json(expected)"
+without = "True"
+red = ["tests/test_scalar_controls.py::test_packet"]
+green = ["tests/test_scalar_controls.py::test_approved"]
+
+[[guard]]
+file = "src/causeway/conformance/_data.py"
+line = "canonical_json(bench.world.ran[0].intent.arguments) == canonical_json(expected)"
+without = "True"
+red = ["tests/test_scalar_controls.py::test_handler"]
+green = ["tests/test_scalar_controls.py::test_approved"]
+
+[[guard]]
+file = "src/causeway/conformance/_people.py"
+line = "for name in sorted(needed):"
+without = "for name in ():"
+red = ["tests/test_scalar_controls.py::test_emergency"]
+green = ["tests/test_scalar_controls.py::test_waiver"]

@@ -1,0 +1,162 @@
+never = "A gate must not pass missing work, lose a store verdict or replace another job's proof."
+harm = "Operators may deploy on evidence they did not get or lose their record of a later build."
+strength = 3
+why_not_stronger = "The proofs and test systems arrive at run time."
+attacked = "Independent VERDICT reviewer."
+
+[honest]
+"one writer" = "tests/test_cli_controls_edge.py::test_one_writer"
+"no store requested" = "tests/test_cli_controls_edge.py::test_listing"
+"all parameters" = "tests/test_cli_controls_edge.py::test_all_parameters"
+"complete proof" = "tests/test_cli_controls_edge.py::test_proof"
+"deliberate skip" = "tests/test_cli_controls_edge.py::test_explicit"
+
+[ways_in]
+act = "does not apply: performing an action never writes a gate proof"
+workflow = "does not apply: no workflow step runs the gate"
+adapters = "tests/test_cli_gate.py::test_the_first_line_says_what_ran"
+other_run = "tests/test_cli_controls_edge.py::test_overlap"
+undo = "does not apply: the gate has no undo operation"
+person = "tests/test_cli_controls_edge.py::test_store"
+
+[later]
+repeated = "tests/test_cli_gate.py::test_a_failed_rerun_retires_the_proof_first"
+restarted = "tests/test_cli_gate.py::test_gate_then_production_then_a_changed_handler"
+stopped_half_way = "tests/test_cli_gate.py::test_proof_is_published_whole"
+waits_for_a_person = "tests/test_cli_gate.py::test_not_here_closes_a_condition"
+two_releases = "tests/test_cli_controls_edge.py::test_overlap"
+disposed = "does not apply: the gate does not dispose of evidence"
+
+[silence]
+missing = "tests/test_cli_controls_edge.py::test_missing_results"
+unknown = "tests/test_cli_controls_edge.py::test_unrun_store"
+part = "tests/test_cli_controls_edge.py::test_filtered"
+
+[same]
+"which checks" = "causeway.conformance.assessment:assess"
+"which lint waiver" = "causeway.sdk.release:waiver_id"
+
+[settings]
+left_out = "tests/test_cli_controls_edge.py::test_automatic"
+cannot_work = "tests/test_cli_controls_edge.py::test_key_only"
+
+[outside]
+real_form = "tests/test_cli_controls_edge.py::test_filtered"
+odd_text = "tests/test_cli_controls_edge.py::test_waiver"
+fewer_rights = "tests/test_cli_controls_edge.py::test_store"
+large = "does not apply: no size dependent sampling or page limit"
+unsigned = "tests/test_cli_controls_edge.py::test_missing_results"
+who_pays = "tests/test_cli_controls_edge.py::test_factory_closed"
+
+[[guard]]
+file = "src/causeway/cli/proof.py"
+line = "fcntl.LOCK_EX | fcntl.LOCK_NB"
+without = "fcntl.LOCK_SH | fcntl.LOCK_NB"
+red = ["tests/test_cli_controls_edge.py::test_overlap"]
+green = ["tests/test_cli_controls_edge.py::test_one_writer"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = "if report is None and (ours or opener is not None or any(c.facts for c in claims)):"
+without = "if report is None and (ours or any(c.facts for c in claims)):"
+red = ["tests/test_cli_controls_edge.py::test_store"]
+green = ["tests/test_cli_controls_edge.py::test_listing"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = "if opener is not None and report.store is None:"
+without = "if False:"
+red = ["tests/test_cli_controls_edge.py::test_unrun_store"]
+green = ["tests/test_cli_controls_edge.py::test_store"]
+
+[[guard]]
+file = "src/causeway/conformance/_results.py"
+line = "if set(expected) != set(collected) or len(collected) != len(expected):"
+without = "if False:"
+red = ["tests/test_cli_controls_edge.py::test_filtered"]
+green = ["tests/test_cli_controls_edge.py::test_all_parameters"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = "omission(name, target.spec.name, frozenset(args.skip))"
+without = "omission(name, target.spec.name, frozenset(skip))"
+red = ["tests/test_cli_controls_edge.py::test_automatic"]
+green = ["tests/test_cli_controls_edge.py::test_explicit"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = "evidence_options(args.anchor, args.public_key)  # before omissions"
+without = "pass"
+red = ["tests/test_cli_controls_edge.py::test_key_only"]
+green = ["tests/test_cli_controls_edge.py::test_automatic"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = 'Outcome(report["exit_code"], checks.render(report), report)'
+without = 'Outcome(0 if report["ok"] else 1, checks.render(report), report)'
+red = ["tests/test_cli_controls_edge.py::test_incomplete_failures"]
+green = ["tests/test_failures.py::test_only_one_case"]
+
+[[guard]]
+file = "src/causeway/cli/loading.py"
+line = "made = _made_by(reference, made)\n        if isinstance(made, Platform):"
+without = "made = _made_by(reference, made)\n        if False:"
+red = ["tests/test_cli_controls_edge.py::test_factory_closed"]
+green = ["tests/test_failures.py::test_a_platform_is_only_a_source_of_declarations"]
+
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = "if not report.ok:"
+without = "if False:"
+red = ["tests/test_cli_controls_edge.py::test_missing_results"]
+green = ["tests/test_cli_controls_edge.py::test_proof"]
+
+[[guard]]
+file = "src/causeway/sdk/release.py"
+line = "digest(reason)"
+without = "digest('')"
+red = ["tests/test_cli_controls_edge.py::test_waiver"]
+green = ["tests/test_cli_controls_edge.py::test_proof"]
+
+[[guard]]
+file = "src/causeway/conformance/assessment.py"
+line = "if not claims:"
+without = "if False:"
+red = ["tests/test_verdict.py::test_no_controls"]
+green = ["tests/test_cli_controls_edge.py::test_listing"]
+
+# A reviewer must see the public refusal and the actual intersection.
+[[guard]]
+file = "src/causeway/cli/look.py"
+line = 'public_code = None if decision.effect is Effect.ALLOW else decision.public_code.value'
+without = 'public_code = None if decision.effect is Effect.ALLOW else decision.reason_code'
+red = ["tests/test_cli_commands.py::test_simulate_public_refusal"]
+green = ["tests/test_cli_commands.py::test_simulate_allowed_read"]
+
+[[guard]]
+file = "src/causeway/cli/act.py"
+line = '"and never pass on [withheld].",'
+without = '"and copy every other value.",'
+red = ["tests/test_cli_commands.py::test_demo"]
+green = ["tests/test_cli_commands.py::test_simulate_answers_and_changes_nothing"]
+
+[[guard]]
+file = "src/causeway/cli/check.py"
+line = 'if unexpected := supplied.keys() - closed.keys():'
+without = 'if unexpected := set():'
+red = ["tests/test_verdict.py::test_unsupported_exception"]
+green = ["tests/test_verdict.py::test_no_controls"]
+
+[[guard]]
+file = "src/causeway/cli/look.py"
+line = 'public_code = None if decision.effect is Effect.ALLOW else decision.public_code.value'
+without = 'public_code = decision.public_code.value'
+red = ["tests/test_cli_commands.py::test_simulate_allowed_read"]
+green = ["tests/test_cli_commands.py::test_simulate_public_refusal"]
+
+[[guard]]
+file = "src/causeway/cli/look.py"
+line = 'partial = not decision.complete and decision.effect is not Effect.DENY'
+without = 'partial = not decision.complete'
+red = ["tests/test_cli_commands.py::test_simulate_public_refusal"]
+green = ["tests/test_cli_commands.py::test_simulate_allowed_read"]

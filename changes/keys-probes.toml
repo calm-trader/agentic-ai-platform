@@ -1,0 +1,60 @@
+never = "A reused key cannot stand in for a bound or make a missing repeat check pass."
+harm = "The gate could reject a working app or miss a broken guard."
+strength = 4
+why_not_stronger = "These checks observe the guard on a running application."
+attacked = "Independent review found a repeated working sample could hide key reuse. Rechecked the advice and ordinary calls after repair. No serious issue remained."
+ways_in = "does not apply: these probes use the stand-in bench or the historical comparison"
+later = "does not apply: a probe owns a fresh temporary store"
+same = "does not apply: each independent probe chooses a key and only a repeat keeps it"
+outside = "does not apply: there are no external systems in these probes"
+
+[honest]
+"site with a reader rule" = "tests/test_platform_start.py::test_a_site_can_supply_its_own_mint"
+"an ordinary payment" = "tests/test_holes.py::test_the_attack_fails_here_and_honest_use_works"
+"the starter app works" = "tests/test_conformance_apps.py::test_every_control_holds_in_time"
+
+# The gate example in apps/careless/test_careless.py also checks the full refusal.
+# core2-authority.toml guards "if can_read_packet is None:" with "if False:".
+[settings]
+left_out = "tests/test_platform_start.py::test_queue_boundary"
+cannot_work = "does not apply: working samples have no key setting"
+
+[silence]
+missing = "tests/test_holes.py::test_missing_reason"
+unknown = "tests/test_holes.py::test_a_forgotten_key_would_be_noticed"
+part = "tests/test_holes.py::test_wrong_payment_refusal"
+
+[[guard]]
+file = "src/causeway/conformance/bench.py"
+line = 'secrets.token_hex(16) if self.capability.risk_tier.has_side_effect else None'
+without = '"one" if self.capability.risk_tier.has_side_effect else None'
+red = ["tests/test_conformance_suite.py::test_bound_keys"]
+green = ["tests/test_conformance_suite.py::test_sample_key_conflict"]
+
+[[guard]]
+file = "tools/holes/v02.py"
+line = "key=expected"
+without = 'key="k-1"'
+red = ["tests/test_holes.py::test_the_attack_fails_here_and_honest_use_works[amount_in_arguments_only]"]
+green = ["tests/test_holes.py::test_the_attack_fails_here_and_honest_use_works[retry_after_timeout]"]
+
+[[guard]]
+file = "src/causeway/conformance/bench.py"
+line = 'outcome.error and outcome.error.reason_code == KeyConflict.reason_code'
+without = 'False'
+red = ["tests/test_conformance_suite.py::test_sample_key_conflict", "tests/test_conformance_suite.py::test_reused_sample_advice[approval]", "tests/test_conformance_suite.py::test_reused_sample_advice[bound]"]
+green = ["tests/test_conformance_suite.py::test_bound_keys"]
+
+[[guard]]
+file = "src/causeway/conformance/_running.py"
+line = 'require(not create.called, "a repeat tried to store a new proposal")'
+without = 'pass'
+red = ["tests/test_conformance_suite.py::test_repeat_before_proposal"]
+green = ["tests/test_conformance_suite.py::test_sample_key_conflict"]
+
+[[guard]]
+file = "src/causeway/conformance/bench.py"
+line = "outcome.receipt and life.response(outcome.receipt) == \"repeat\""
+without = "False"
+red = ["tests/test_conformance_suite.py::test_reused_sample_advice[duplicate]"]
+green = ["tests/test_conformance_suite.py::test_sample_key_conflict"]

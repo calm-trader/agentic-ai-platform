@@ -1,22 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="838" viewBox="0 0 720 838" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="798" viewBox="0 0 720 798" role="img" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
 <title>What can happen next to this action?</title>
-<desc>A proposal can wait, start or be denied. Waiting can also lapse. After a start, delivery and verification can differ. A person can confirm the last item and leave a succeeded list with a pending check.</desc>
-<rect x="1" y="1" width="718" height="836" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
+<desc>A proposal can wait, start or be denied. Waiting can also lapse. After a start, delivery and verification can differ. A person can confirm delivery while verification is pending.</desc>
+<rect x="1" y="1" width="718" height="796" rx="14" fill="#fbfaf7" stroke="#cfccc3" stroke-width="1.5"/>
 <path d="M28 602h664" stroke="#cfccc3" stroke-width="1.2"/>
 <path d="M28 644h664" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M28 700h664" stroke="#cfccc3" stroke-width="1.2"/>
-<path d="M28 768h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 680h664" stroke="#cfccc3" stroke-width="1.2"/>
+<path d="M28 728h664" stroke="#cfccc3" stroke-width="1.2"/>
 <path data-arrow="1" d="M244.0 108.0L118.0 108.0L118.0 183.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="118.0,190.0 122.5,180.0 113.5,180.0" fill="#b3261e"/>
 <path data-arrow="1" d="M360.0 142.0L360.0 183.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,190.0 364.5,180.0 355.5,180.0" fill="#1f2328"/>
 <path data-arrow="1" d="M476.0 108.0L692.0 108.0L692.0 370.0L483.0 370.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="476.0,370.0 486.0,374.5 486.0,365.5" fill="#1f2328"/>
 <path data-arrow="1" d="M244.0 233.0L217.0 233.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="210.0,233.0 220.0,237.5 220.0,228.5" fill="#b3261e"/>
 <path data-arrow="1" d="M476.0 233.0L503.0 233.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="510.0,233.0 500.0,228.5 500.0,237.5" fill="#b3261e"/>
 <path data-arrow="1" d="M360.0 276.0L360.0 327.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,334.0 364.5,324.0 355.5,324.0" fill="#1f2328"/>
-<path data-arrow="1" d="M274.0 406.0L274.0 430.0L90.0 430.0L90.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="90.0,480.0 94.5,470.0 85.5,470.0" fill="#1f2328"/>
-<path data-arrow="1" d="M317.0 406.0L317.0 450.0L225.0 450.0L225.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="225.0,480.0 229.5,470.0 220.5,470.0" fill="#1f2328"/>
-<path data-arrow="1" d="M360.0 406.0L360.0 470.0L360.0 470.0L360.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="360.0,480.0 364.5,470.0 355.5,470.0" fill="#1f2328"/>
-<path data-arrow="1" d="M403.0 406.0L403.0 450.0L495.0 450.0L495.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="495.0,480.0 499.5,470.0 490.5,470.0" fill="#1f2328"/>
-<path data-arrow="1" d="M446.0 406.0L446.0 430.0L630.0 430.0L630.0 473.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="630.0,480.0 634.5,470.0 625.5,470.0" fill="#b3261e"/>
+<path data-arrow="1" d="M276.0 406.0L276.0 410.0L113.0 410.0L113.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="113.0,480.0 117.5,470.0 108.5,470.0" fill="#1f2328"/>
+<path data-arrow="1" d="M332.0 406.0L332.0 450.0L278.0 450.0L278.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="278.0,480.0 282.5,470.0 273.5,470.0" fill="#1f2328"/>
+<path data-arrow="1" d="M388.0 406.0L388.0 450.0L443.0 450.0L443.0 473.0" fill="none" stroke="#1f2328" stroke-width="2.2" stroke-linejoin="round"/><polygon points="443.0,480.0 447.5,470.0 438.5,470.0" fill="#1f2328"/>
+<path data-arrow="1" d="M444.0 406.0L444.0 410.0L608.0 410.0L608.0 473.0" fill="none" stroke="#b3261e" stroke-width="2.2" stroke-linejoin="round"/><polygon points="608.0,480.0 612.5,470.0 603.5,470.0" fill="#b3261e"/>
 <text x="28" y="40" font-size="23" fill="#1f2328" font-weight="650">What can happen next to this action?</text>
 <g data-shape="246,76,228,64" fill="#d9e9fb" stroke="#1d5fa8" stroke-width="1.8" stroke-linejoin="round"><rect x="246" y="76" width="228" height="64" rx="4"/><rect x="246" y="76" width="7" height="64" rx="2" fill="#1d5fa8" stroke="none"/></g>
 <text x="360" y="103.53" font-size="16" fill="#1f2328" data-in="246,76,228,64" font-weight="650" text-anchor="middle">Proposed</text>
@@ -36,38 +35,31 @@
 <text x="360" y="385.35" font-size="15" fill="#1f2328" data-in="246,336,228,68" text-anchor="middle">call may be in flight</text>
 <text x="492" y="96" font-size="15" fill="#1f2328">no review needed</text>
 <text x="374" y="310" font-size="15" fill="#1f2328">votes and fresh checks</text>
-<g data-shape="28,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M28 482h110l14 14v86h-124z"/><path d="M138 482v14h14" fill="none"/></g>
-<text x="90" y="517.78" font-size="16" fill="#1f2328" data-in="28,482,124,100" font-weight="650" text-anchor="middle">Succeeded</text>
-<text x="90" y="537.6" font-size="15" fill="#1f2328" data-in="28,482,124,100" text-anchor="middle">delivered</text>
-<text x="90" y="557.1" font-size="15" fill="#1f2328" data-in="28,482,124,100" text-anchor="middle">or read</text>
-<g data-shape="163,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M163 482h110l14 14v86h-124z"/><path d="M273 482v14h14" fill="none"/></g>
-<text x="225" y="517.78" font-size="16" fill="#1f2328" data-in="163,482,124,100" font-weight="650" text-anchor="middle">Part done</text>
-<text x="225" y="537.6" font-size="15" fill="#1f2328" data-in="163,482,124,100" text-anchor="middle">list stopped</text>
-<text x="225" y="557.1" font-size="15" fill="#1f2328" data-in="163,482,124,100" text-anchor="middle">early</text>
-<g data-shape="298,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M298 482h110l14 14v86h-124z"/><path d="M408 482v14h14" fill="none"/></g>
-<text x="360" y="517.78" font-size="16" fill="#1f2328" data-in="298,482,124,100" font-weight="650" text-anchor="middle">Unverified</text>
-<text x="360" y="537.6" font-size="15" fill="#1f2328" data-in="298,482,124,100" text-anchor="middle">check failed</text>
-<text x="360" y="557.1" font-size="15" fill="#1f2328" data-in="298,482,124,100" text-anchor="middle">or pending</text>
-<g data-shape="433,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M433 482h110l14 14v86h-124z"/><path d="M543 482v14h14" fill="none"/></g>
-<text x="495" y="517.78" font-size="16" fill="#1f2328" data-in="433,482,124,100" font-weight="650" text-anchor="middle">Unknown</text>
-<text x="495" y="537.6" font-size="15" fill="#1f2328" data-in="433,482,124,100" text-anchor="middle">outcome</text>
-<text x="495" y="557.1" font-size="15" fill="#1f2328" data-in="433,482,124,100" text-anchor="middle">in doubt</text>
-<g data-shape="568,482,124,100" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="580,482 680,482 692,494 692,570 680,582 580,582 568,570 568,494"/></g>
-<text x="630" y="517.13" font-size="16" fill="#1f2328" data-in="568,482,124,100" font-weight="650" text-anchor="middle">Not</text>
-<text x="630" y="537.93" font-size="16" fill="#1f2328" data-in="568,482,124,100" font-weight="650" text-anchor="middle">executed</text>
-<text x="630" y="557.75" font-size="15" fill="#1f2328" data-in="568,482,124,100" text-anchor="middle">no effect</text>
+<g data-shape="51,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M51 482h110l14 14v86h-124z"/><path d="M161 482v14h14" fill="none"/></g>
+<text x="113" y="517.78" font-size="16" fill="#1f2328" data-in="51,482,124,100" font-weight="650" text-anchor="middle">Succeeded</text>
+<text x="113" y="537.6" font-size="15" fill="#1f2328" data-in="51,482,124,100" text-anchor="middle">delivered</text>
+<text x="113" y="557.1" font-size="15" fill="#1f2328" data-in="51,482,124,100" text-anchor="middle">or read</text>
+<g data-shape="216,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M216 482h110l14 14v86h-124z"/><path d="M326 482v14h14" fill="none"/></g>
+<text x="278" y="517.78" font-size="16" fill="#1f2328" data-in="216,482,124,100" font-weight="650" text-anchor="middle">Unverified</text>
+<text x="278" y="537.6" font-size="15" fill="#1f2328" data-in="216,482,124,100" text-anchor="middle">check failed</text>
+<text x="278" y="557.1" font-size="15" fill="#1f2328" data-in="216,482,124,100" text-anchor="middle">or pending</text>
+<g data-shape="381,482,124,100" fill="#ffffff" stroke="#3d444d" stroke-width="1.8" stroke-linejoin="round"><path d="M381 482h110l14 14v86h-124z"/><path d="M491 482v14h14" fill="none"/></g>
+<text x="443" y="517.78" font-size="16" fill="#1f2328" data-in="381,482,124,100" font-weight="650" text-anchor="middle">Unknown</text>
+<text x="443" y="537.6" font-size="15" fill="#1f2328" data-in="381,482,124,100" text-anchor="middle">outcome</text>
+<text x="443" y="557.1" font-size="15" fill="#1f2328" data-in="381,482,124,100" text-anchor="middle">in doubt</text>
+<g data-shape="546,482,124,100" fill="#fbdcd8" stroke="#b3261e" stroke-width="1.8" stroke-linejoin="round"><polygon points="558,482 658,482 670,494 670,570 658,582 558,582 546,570 546,494"/></g>
+<text x="608" y="517.13" font-size="16" fill="#1f2328" data-in="546,482,124,100" font-weight="650" text-anchor="middle">Not</text>
+<text x="608" y="537.93" font-size="16" fill="#1f2328" data-in="546,482,124,100" font-weight="650" text-anchor="middle">executed</text>
+<text x="608" y="557.75" font-size="15" fill="#1f2328" data-in="546,482,124,100" text-anchor="middle">no effect</text>
 <text x="36" y="631" font-size="15" fill="#4b535d" data-in="28,608,116,36" font-weight="650">From</text>
 <text x="152" y="631" font-size="15" fill="#4b535d" data-in="144,608,274,36" font-weight="650">By lookup</text>
 <text x="426" y="631" font-size="15" fill="#4b535d" data-in="418,608,274,36" font-weight="650">By human settlement</text>
-<text x="36" y="667" font-size="15" fill="#1f2328" data-in="28,644,116,56">Unknown</text>
-<text x="152" y="667" font-size="15" fill="#1f2328" data-in="144,644,274,56">Succeeded, part done, unverified,</text>
-<text x="152" y="687" font-size="15" fill="#1f2328" data-in="144,644,274,56">not executed</text>
-<text x="426" y="667" font-size="15" fill="#1f2328" data-in="418,644,274,56">Unverified, part done, succeeded,</text>
-<text x="426" y="687" font-size="15" fill="#1f2328" data-in="418,644,274,56">not executed</text>
-<text x="36" y="723" font-size="15" fill="#1f2328" data-in="28,700,116,56">Unverified</text>
-<text x="152" y="723" font-size="15" fill="#1f2328" data-in="144,700,274,56">Succeeded, part done, unverified</text>
-<text x="426" y="723" font-size="15" fill="#1f2328" data-in="418,700,274,56">Unverified, part done, succeeded,</text>
-<text x="426" y="743" font-size="15" fill="#1f2328" data-in="418,700,274,56">not executed</text>
-<text x="28" y="796" font-size="16" fill="#1f2328" font-weight="650">A person can confirm the last item and make a list succeed. Only a check</text>
-<text x="28" y="817" font-size="16" fill="#1f2328" font-weight="650">can verify it. If a lookup is inconclusive, the state can stay unchanged.</text>
+<text x="36" y="667" font-size="15" fill="#1f2328" data-in="28,644,116,36">Unknown</text>
+<text x="152" y="667" font-size="15" fill="#1f2328" data-in="144,644,274,36">Succeeded, unverified, not executed</text>
+<text x="426" y="667" font-size="15" fill="#1f2328" data-in="418,644,274,36">Unverified, not executed</text>
+<text x="36" y="703" font-size="15" fill="#1f2328" data-in="28,680,116,36">Unverified</text>
+<text x="152" y="703" font-size="15" fill="#1f2328" data-in="144,680,274,36">Succeeded, unverified</text>
+<text x="426" y="703" font-size="15" fill="#1f2328" data-in="418,680,274,36">Unverified, not executed</text>
+<text x="28" y="756" font-size="16" fill="#1f2328" font-weight="650">A late answer can reopen a finished action as</text>
+<text x="28" y="777" font-size="16" fill="#1f2328" font-weight="650">unverified. Only a check can verify delivery.</text>
 </svg>

@@ -1,0 +1,70 @@
+# MODEL W75 W79. The claim belongs in the protected state. Channel class comes from the capability.
+never = "A guard question must never copy the raw claim or substitute a label's minimum for the channel ceiling."
+harm = "An uncleared judge could read private text or wrongly stop a permitted message."
+strength = 1
+why_not_stronger = "Grounding instructions use only field names and the guard obtains the ceiling from the channel itself."
+attacked = "Unicode reviewer checked claim keys with punctuation and accents, offline cues for masked and visible fields, custom questions, and both orders of public and internal messages on both stores."
+
+[honest]
+"ordinary claims" = "tests/test_supervisors.py::test_ordinary_draft"
+"internal message to internal channel" = "tests/test_review_inputs.py::test_internal_channel"
+
+[ways_in]
+act = "tests/test_review_inputs.py::test_internal_channel"
+workflow = "does not apply: workflows hand the same request to the guard"
+adapters = "does not apply: adapters supply no questions or channel ceilings to the guard"
+other_run = "tests/test_review_inputs.py::test_public_channel"
+undo = "does not apply: undo creates a new request checked by the same guard"
+person = "does not apply: a human vote supplies neither question text nor the channel ceiling"
+
+[later]
+repeated = "tests/test_review_inputs.py::test_grounding_by_key"
+restarted = "does not apply: wording is built anew for each judge call"
+stopped_half_way = "does not apply: questions precede the single call and have no durable state"
+waits_for_a_person = "does not apply: no change to the lifetime of approvals"
+two_releases = "does not apply: no stored question is replayed"
+disposed = "does not apply: no new material is stored"
+
+[silence]
+missing = "tests/test_policy_engine.py::test_a_destination_the_capability_never_declared_is_refused"
+unknown = "tests/test_protect_egress.py::test_egress_checks_the_destination_itself"
+part = "tests/test_review_inputs.py::test_grounding_by_key"
+
+[same]
+"where is the claim" = "causeway.verify.roles:GroundednessSupervisor.review"
+"which ceiling" = "causeway.registry.capability:Capability.class_for"
+
+[settings]
+left_out = "tests/test_protect_egress.py::test_class_above_destination"
+cannot_work = "tests/test_guard_last_moment.py::test_every_destination_must_fit_the_declared_labels"
+
+[outside]
+real_form = "tests/test_review_inputs.py::test_grounding_by_key"
+odd_text = "tests/test_review_inputs.py::test_grounding_by_key"
+fewer_rights = "tests/test_review_inputs.py::test_public_channel"
+large = "does not apply: this changes field references with no new size limit"
+unsigned = "tests/test_supervisors.py::test_draft_cannot_supply_evidence"
+who_pays = "does not apply: the same questions use the existing single call"
+
+[[guard]]
+file = "src/causeway/judgment/questions.py"
+line = 'the claim in claims.{key}'
+without = 'this claim: {claims[key]!r}'
+red = ["tests/test_review_inputs.py::test_grounding_by_key"]
+green = ["tests/test_supervisors.py::test_ordinary_draft"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = 'attempt.cap.class_for(intent.destination).value'
+without = 'self._labels.data_class(attempt.cap.labels).value'
+red = ["tests/test_review_inputs.py::test_internal_channel"]
+green = ["tests/test_review_inputs.py::test_public_channel"]
+
+# Offline cues used to find the claim inside the question. Resolve the reference
+# only in the local test judge, from the same state it actually received.
+[[guard]]
+file = "src/causeway/judgment/offline.py"
+line = 'words += f" {claims[claim]!r}"'
+without = 'pass'
+red = ["tests/test_review_inputs.py::test_cues_match_the_referenced_field"]
+green = ["tests/test_review_inputs.py::test_grounding_by_key"]

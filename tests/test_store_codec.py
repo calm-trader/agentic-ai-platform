@@ -136,12 +136,13 @@ def test_stored_form() -> None:
     import inspect
     from dataclasses import fields, is_dataclass
 
+    from causeway import strict
     from causeway.authority.signer import keyed_tag
     from causeway.contracts.action import resource_key
     from causeway.contracts.identity import party_key, person_key, subject_key
     from causeway.contracts.limits import limit_key
     from causeway.evidence import events
-    from causeway.stores import _rules, _sql
+    from causeway.stores import _custody, _rules, _sql
 
     records = {
         name: [(f.name, str(f.type), dict(f.metadata)) for f in fields(kind)]
@@ -150,13 +151,113 @@ def test_stored_form() -> None:
     }
     tags = [inspect.getsource(f) for f in (
         codec._encode, _rules.review_scope, resource_key, party_key, subject_key, keyed_tag,
-        events.subject_ref, events.tag_key_check, events.page_tag,
+        events.subject_ref, events.subject_form, events.hold_target, events.tag_key_check,
+        events.page_tag, _custody.install,
         events.party_tag, events.resource_tag, events.undo_tag,
-        limit_key, person_key, _sql.SqlStore._principal_tag,
+        limit_key, person_key, strict.comparison, strict._spelling, _sql.SqlStore._principal_tag,
     )]
-    body = json.dumps([_sql.SCHEMA, records, tags], sort_keys=True)
-    found = hashlib.sha256(body.encode()).hexdigest()
-    assert _sql.STORED_FORMS.get(_sql.SCHEMA_VERSION) == found, (
+    additions = {
+        "Effective", "OwnerKey", "RequestKey", "When", "BoardAdvice", "BoardOutcome",
+        "Premise", "Quote", "Rendered",
+    }
+    removed = {
+        "Manifest", "ReleaseKey", "Live", "Deadline", "StartEvidence",
+        "Observation", "Verification", "Delivery",
+    }
+    assert additions <= records.keys()
+    assert removed.isdisjoint(records)
+    duration = ('    if isinstance(value, timedelta):\n'
+                '        return {"$duration_us": value // timedelta(microseconds=1)}\n')
+    assert tags[0].count(duration) == 1
+    from causeway.canonical import utc
+    from causeway.contracts.delegation import Delegation
+    from causeway.contracts.identity import Identity
+
+    tags.extend(inspect.getsource(f) for f in (Identity, utc, Delegation, _sql.SqlStore._owner_tag))
+    schema = [_sql.SCHEMA, _custody.SCHEMA, _custody._TABLES]
+    full = json.dumps([*schema, records, tags], sort_keys=True)
+    found = hashlib.sha256(full.encode()).hexdigest()
+    assert _sql.SCHEMA_VERSION == 11
+    assert found == _sql.STORED_FORMS[_sql.SCHEMA_VERSION], (
         f"stored form: changed: raise SCHEMA_VERSION and append {found} "
         "under the new version in STORED_FORMS. Older stores will be refused."
     )
+
+
+@pytest.mark.parametrize("raw", [
+    '{"$enum":[]}', '{"$enum":["ActionStatus","DENIED",0]}', '{"$decimal":"NaN"}',
+    '{"$decimal":1}', '{"x":{"a":1,"a":0}}', '1e9999', 'Infinity', '"\\ud800"',
+    '{"$set":[1,1]}', '{"$tuple":"ab"}', '{"$duration_us":true}', '{"$duration_us":1.5}',
+    '{"$duration_us":123456789012345678901234}', '{"$datetime":"2026-01-01"}',
+])
+def test_bad_tags(raw):
+    with pytest.raises(ContractViolation, match="stored"):
+        codec.loads(raw, object)
+
+
+def test_record_shape():
+    from store_helpers import PERSON
+
+    raw = json.loads(codec.dumps(PERSON))
+    with pytest.raises(ContractViolation):
+        codec.loads(json.dumps(raw | {"other": 0}), object)
+    raw["fields"]["unexpected"] = "value"
+    with pytest.raises(ContractViolation):
+        codec.loads(json.dumps(raw), object)
+    with pytest.raises(ContractViolation):
+        codec.loads("true", int)
+
+
+def test_literal_map():
+    value = {"$duration_us": False, "inner": {"$type": "Principal", "fields": {}}}
+    assert codec.loads(codec.dumps(value), dict) == value
+
+
+@pytest.mark.parametrize("duration", [timedelta.min, timedelta.max, timedelta(0),
+                                      timedelta(microseconds=-1)])
+def test_duration_limits(duration):
+    raw = codec.dumps(duration)
+    assert json.loads(raw) == {"$duration_us": duration // timedelta(microseconds=1)}
+    assert codec.loads(raw, timedelta) == duration
+
+
+def test_duration_window(tmp_path):
+    from causeway.contracts.limits import Limit, LimitCheck, LimitScope
+    from causeway.stores import MemoryStore, SqliteStore
+
+    cap = Limit(LimitScope.TENANT, timedelta(days=1), max_count=1)
+    check = LimitCheck(cap, "t", "read", "t", None, None)
+    state = {"cap": cap, "check": check, "$decimal": "letters", "names": "大阪\r\nनमस्ते"}
+    with MemoryStore(clock=lambda: NOW) as store:
+        store.swap_run("r", state, was=None)
+        assert store.load_run("r") == state
+    path = tmp_path / "window.db"
+    with SqliteStore(path, clock=lambda: NOW) as writer:
+        writer.swap_run("r", state, was=None)
+    with SqliteStore(path, clock=lambda: NOW) as reader:
+        assert reader.load_run("r") == state
+
+
+def test_enum_container():
+    from dataclasses import replace
+
+    from causeway.contracts.risk import Touches
+
+    saved = replace(record(), touches=frozenset({Touches.MONEY}))
+    raw = json.loads(codec.dumps(saved))
+    assert codec.loads(json.dumps(raw), ActionRecord) == saved
+    for wrong in (["money"], {"$tuple": []}, {"$set": ["money"]}, "money"):
+        raw["fields"]["touches"] = wrong
+        with pytest.raises(ContractViolation, match="stored"):
+            codec.loads(json.dumps(raw), ActionRecord)
+    raw["fields"]["touches"] = None
+    assert codec.loads(json.dumps(raw), ActionRecord).touches is None
+
+
+@pytest.mark.parametrize("field", ["item", "item_index", "items_argument"])
+def test_old_intent_is_not_a_single_dispatch(field):
+    intent = record().intent
+    encoded = json.loads(codec.dumps(intent))
+    encoded["fields"][field] = "ids"
+    with pytest.raises(ContractViolation):
+        codec.loads(json.dumps(encoded), type(intent))

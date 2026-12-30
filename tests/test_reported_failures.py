@@ -35,7 +35,7 @@ from causeway.gateway.credentials import LocalCredentialBroker
 from causeway.judgment import default_judge
 from causeway.knowledge import Chunk
 from causeway.registry.capability import ArgumentSpec, ArgumentType, Capability, Text
-from causeway.registry.models import ModelCard, ModelCatalog, Validation
+from causeway.registry.models import ModelCard, ModelCatalog, ModelKind, Validation
 from causeway.sdk import AgentRun, Platform
 from causeway.stores import MemoryStore, SqliteStore
 from guard_kit import (
@@ -147,7 +147,7 @@ def test_a_move_needs_its_own_event(desk: Desk, missing: str) -> None:
     reason = "another action" if missing == "action_id" else "needs its one event"
     with pytest.raises(ContractViolation, match=reason):
         desk.store.move_action(
-            action_id, expected=S.UNKNOWN, to=S.NOT_EXECUTED, events=evidence[missing]
+            action_id, revision=desk.store.action(action_id).revision, events=evidence[missing]
         )
     assert desk.status(action_id) is S.UNKNOWN
     assert desk.store.head() == before
@@ -539,6 +539,7 @@ class Site:
             LibraryJudge.model_id,
             "1",
             "in-house",
+            kind=ModelKind.SYSTEM_ONE,
             validation=Validation("library-report", 100, "Lead", NOW.date(), date.max),
             serves=frozenset({default_judge().model_id}),
             max_call_tokens=1000,
@@ -546,6 +547,7 @@ class Site:
         return Platform.build(
             self.desk.platform.spec,
             environment="production",
+            can_read_packet=lambda reader, queue, tenant: reader.tenant == tenant,
             sign_in=LibraryLogin(),
             release=proof_for(self.desk.platform.spec, self.desk.platform.registry),
             store=self.store,

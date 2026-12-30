@@ -30,6 +30,10 @@ The [run](../../src/causeway/sdk/run.py) reads events before actions.
 A proposal that arrived in between can appear at the end. If work is
 still changing, read again before drawing conclusions.
 
+A tool name passed to `run.act` must be nonblank text. A malformed
+name costs a proposal and the report shows a refusal. The report
+keeps the supplied value private.
+
 ## Separate delivery from the check
 
 The [same function](../../src/causeway/sdk/speech.py) chooses the outcome
@@ -40,26 +44,12 @@ for reports and for statements about an action.
 | Proposed or awaiting approval | Waiting |
 | Denied, stale or known to have had no effect | Not done |
 | Successful read with a receipt, or successful effect with a verified receipt | Done |
-| List closed as `part_done` with a verified receipt | Partly done |
 | Started, unknown or missing the required verification | Outcome unknown |
-
-A verified first loan followed by a timeout is still “Outcome unknown”.
-A stop before the second call can instead leave “Partly done”.
-[Compare the two lists](../../tests/test_guard_items.py).
 
 A vote cannot make a payment “Done”. A person can settle whether it
 landed. If a check is still missing or failed, the report can say
 “Landed, unverified, settled by a person”.
 
-On a [list](lists.md), the report uses the receipt count where available.
-For an open outcome without a receipt it counts the
-[verified item events](../../src/causeway/evidence/events.py).
-The count may be short even when the action says `succeeded`.
-If a person confirms the last loan, the line distinguishes that loan
-from those that passed. If a person confirms an earlier item
-and the list ends there with its check outstanding or failed, the
-report says “Partly done, unverified, settled by a person”.
-Its `ReportLine.part` is true and its outcome is `When.UNKNOWN`.
 
 ## Follow an undo
 
@@ -74,8 +64,8 @@ Read `ReportLine.undo` before using the original outcome.
 - `open` means an undo is in doubt. With `unclear`, the record cannot
   establish which action the undo affected.
 
-If a return covers matching payments and `shared_return` is true, check
-the payment ledger before attributing it to a particular payment.
+For a refund, follow `return_of` to the original action. Only that
+payment’s line changes.
 See [what an undo changes](states.md#what-an-undo-changes).
 
 ## Follow a refusal

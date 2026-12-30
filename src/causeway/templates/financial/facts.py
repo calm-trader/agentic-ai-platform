@@ -12,6 +12,7 @@ from threading import Lock
 
 from causeway.contracts.facts import Fact, FactRequest
 from causeway.gateway.facts import answer
+from causeway.templates import refund_amount, refund_fits
 
 
 @dataclass
@@ -31,6 +32,8 @@ class Refund:
 
     fee_id: str
     amount: Decimal
+    customer: str = field(repr=False)
+    requested_customer: str | None = field(repr=False)
 
 
 @dataclass
@@ -52,20 +55,28 @@ class Bank:
         found = self.fees.get(fee_id or "")
         return found if found is not None and found.customer == customer else None
 
-    def refund(self, key: str, fee_id: str, amount: Decimal) -> bool:
-        """Give money back, never more in total than was paid. ``False``: nothing happened.
-
-        The sum and the write are one step, or two refunds at once would both see room.
-        In your system that is one database transaction that locks the fee.
-        """
-        asked = Refund(fee_id, amount)
+    def refund(
+        self, key: str, fee_id: str, amount: Decimal, customer: str | None = None
+    ) -> bool:
+        """Reverse a charge to its payer. An agent must also name that payer."""
+        parsed = refund_amount(amount)
+        if parsed is None or not key or not key.strip():
+            return False
+        amount = parsed
         with self._one_at_a_time:
-            if key in self.refunds:
-                return self.refunds[key] == asked  # the same request again: done already
-            given = sum(r.amount for r in self.refunds.values() if r.fee_id == fee_id)
-            if amount <= 0 or given + amount > self.fees[fee_id].paid:
+            prior = self.refunds.get(key)
+            if prior is not None:
+                if prior.requested_customer != customer:
+                    return False
+                return (prior.fee_id, prior.amount) == (fee_id, amount)
+            fee = (self.fees.get(fee_id) if customer is None
+                     else self.fee(fee_id, customer))
+            if fee is None or fee.refundable is not True:
                 return False
-            self.refunds[key] = asked
+            given = (r.amount for r in self.refunds.values() if r.fee_id == fee_id)
+            if not fee.customer or not refund_fits(fee.paid, amount, given):
+                return False
+            self.refunds[key] = Refund(fee_id, amount, fee.customer, customer)
             return True
 
 

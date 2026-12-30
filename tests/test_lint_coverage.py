@@ -76,9 +76,12 @@ def run(root: Path, command: str, *arguments: str, app: str = "payer.app:build")
         text=True,
         check=False,
     )
-    assert done.returncode in (0, 1), done.stderr or done.stdout
+    assert done.returncode in (0, 1, 2), done.stderr or done.stdout
     document = dict(json.loads(done.stdout))
+    assert "could_not_run" not in document, document
     assert document["ok"] is (done.returncode == 0)
+    if done.returncode == 2:
+        assert document["state"] == "open" and "CWL004" in str(document)
     return document
 
 
@@ -182,7 +185,7 @@ def test_an_in_house_client_is_seen_once_the_app_names_it(tmp_path: Path) -> Non
     body = "def look(intent, grant):\n    acme_core.refund('F-1')"
     app(tmp_path, body, imports="import acme_core")
     before = gate(tmp_path)
-    assert before["ok"]
+    assert not before["ok"] and "acme_core.py" in str(before["open_checks"])
     assert any("extra_outbound is empty" in n for n in before["parts"][0]["notes"])
     file = tmp_path / "payer" / "app.py"
     file.write_text(
@@ -224,6 +227,7 @@ def test_a_folder_left_unread_is_named_in_the_report_and_the_verdict(
     found = run(tmp_path, "lint")["findings"]
     assert [(f["rule"], f["path"]) for f in found] == [("CWL004", f"payer/{name}")]
     verdict = gate(tmp_path)
+    assert not verdict["ok"] and verdict["exit_code"] == 2
     assert f"NOT READ payer/{name}: this folder" in str(verdict["parts"][0]["notes"])
 
 
@@ -285,8 +289,8 @@ def test_the_file_of_the_factory_has_to_be_read(tmp_path: Path) -> None:
     assert "payer/wiring/main.py was not read" in str(found)
 
 
-def test_code_beside_the_app_is_named_and_does_not_fail_it(tmp_path: Path) -> None:
+def test_code_beside_the_app_is_named_and_leaves_it_open(tmp_path: Path) -> None:
     app(tmp_path, LOOK, imports="import acme_core")
     verdict = gate(tmp_path)
-    assert verdict["ok"]
+    assert not verdict["ok"] and verdict["exit_code"] == 2
     assert "acme_core.py is imported from beside this app" in str(verdict["parts"][0]["notes"])

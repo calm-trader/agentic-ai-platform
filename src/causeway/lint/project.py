@@ -11,13 +11,15 @@ A resolved value is a string:
 * ``?guard.submit`` - a name whose origin the reader could not find.
 
 One name may have several values, because the reader ignores the order of
-assignments. It keeps them all, which can cause an extra finding but not a missed one.
+assignments. It reports when it cannot keep them all.
 """
 
 from __future__ import annotations
 
 import ast
 import builtins
+import keyword
+import unicodedata
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -158,20 +160,33 @@ def imported_from(module: Module, node: ast.ImportFrom) -> str:
     return ".".join([*package, *([node.module] if node.module else [])])
 
 
+def _import_name(name: str) -> bool:
+    return (
+        isinstance(name, str) and unicodedata.normalize("NFKC", name) == name
+        and all(part.isidentifier() and not keyword.iskeyword(part) for part in name.split("."))
+    )
+
+
 class Project:
     """All the files of one run."""
 
     def __init__(self, extra_outbound: Mapping[str, str] | None = None) -> None:
-        for name, rule in (extra_outbound or {}).items():
-            if rule not in OUTBOUND_RULES or not name:
+        clients = {} if extra_outbound is None else dict(extra_outbound)
+        for name, rule in clients.items():
+            if not _import_name(name):
+                raise ValueError(
+                    f"extra_outbound[{name!r}]: invalid prefix: use a dotted Python import name"
+                )
+            if rule not in OUTBOUND_RULES:
                 raise ValueError(
                     f"extra_outbound[{name!r}] is {rule!r}, not one of {', '.join(OUTBOUND_RULES)}"
                 )
+        self.incomplete: set[str] = set()
         self.modules: list[Module] = []
         self.functions: dict[str, Function] = {}
         self.classes: dict[str, Class] = {}
         self.scope_at: dict[ast.AST, Scope] = {}
-        self.outbound = {**OUTBOUND, **(extra_outbound or {})}
+        self.outbound = {**OUTBOUND, **clients}
         self._names: dict[str, list[Module]] = {}
         self._cache: dict[tuple[ast.expr, Scope], Values] = {}
         self._active: set[tuple[object, object]] = set()
@@ -359,11 +374,14 @@ class Project:
                 self._active.discard((value, "()"))
             return frozenset(found) or frozenset({f"{value}()"})
         if len(value) > 160:
+            self.incomplete.add("call chain too long")
             return NOTHING
         return frozenset({f"{value}()"})
 
     def _enter(self, key: tuple[object, object]) -> bool:
         if key in self._active or len(self._active) > _MAX_DEPTH:
+            if key not in self._active:
+                self.incomplete.add("resolution depth exceeded")
             self._cut = True
             return False
         self._active.add(key)
@@ -391,6 +409,8 @@ class Project:
             self._last = self._round
             if settled:
                 break
+        else:
+            self.incomplete.add("resolution did not settle")
         self._cache.update(self._last)
         return self._last[key]
 
@@ -406,7 +426,7 @@ class Project:
             self._depth -= 1
             self._active.discard(key)
         if len(found) > _MAX_VALUES:
-            # Never drop the values a rule cares about just because there are many.
+            self.incomplete.add("too many possible values")
             found = frozenset(sorted(found, key=lambda v: (not self._matters(v), v))[:_MAX_VALUES])
         self._round[key] = found
         return found

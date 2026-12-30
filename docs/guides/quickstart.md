@@ -47,7 +47,9 @@ refund.issue  R3    no    refund_approver  -         Refund part or all of an or
 
 A capability is an operation the app lets the agent request. Look at
 [the declaration](../../src/causeway/templates/general/app.py).
-The list shows a read and a refund. The app also supplies the words
+The list shows a read and a refund. The shop holds the original payment.
+If your app records it through Causeway too, [name it on the refund](build-a-capability.md#return-part-of-a-payment).
+The app also supplies the words
 to confirm a verified refund. The platform turns that statement into
 another capability at startup. We will give this run only the refund.
 
@@ -66,7 +68,8 @@ can refuse the session file if others can replace it. Check ownership and
 write permissions on the file and its parent folder.
 
 **Choose a key before asking for a change.** Within this app, environment
-and tenant, the key belongs to the requester for this capability across runs
+and tenant, the key belongs to the requester for this capability and
+customer (the subject of the run). It holds across runs
 when the store and its [tag key](../how-it-works/contracts.md#which-request-holds-the-key)
 stay the same. The starter loses both when you leave Python.
 Keep it and the same arguments for retries. Finish a waiting request in
@@ -175,25 +178,25 @@ the same action. The list contains just one refund.
 ## 4. Read the evidence
 
 ```python run
-for event in platform.store.events():
-    print(event.sequence, event.event_type)
+for event in platform.store.events(run_id=run.run_id):
+    print(event.event_type)
 
 platform.store.verify()
 ```
 
 ```text output
-1 platform.started
-2 delegation.minted
-3 tool.action_proposed
-4 model.called
-5 model.answered
-6 policy.evaluated
-7 human.approval_requested
-8 human.packet_opened
-9 human.vote_cast
-10 tool.action_started
-11 tool.action_succeeded
-12 tool.action_duplicate
+delegation.minted
+tool.action_proposed
+model.called
+model.answered
+policy.evaluated
+human.approval_requested
+human.packet_opened
+human.vote_cast
+tool.action_started
+tool.action_observed
+tool.action_succeeded
+tool.action_duplicate
 ```
 
 The `model.called` and `model.answered` events here record the
@@ -248,8 +251,8 @@ $ causeway lint --app first_app.app:build
 $ causeway conformance --app first_app.app:build | sed -n 1,4p
 Conformance of first-app, profile general
 ========================================
-59 controls attacked on 2 capabilities: 59 hold, 0 failed.
-10 more were not attacked, because they do not apply here.
+59 controls attacked on 3 capabilities: 59 hold, 0 failed.
+9 more were not attacked, because they do not apply here.
 ```
 
 Remove the pipe to read which checks had nothing to try. A passing

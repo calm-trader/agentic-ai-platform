@@ -24,3 +24,15 @@ def queue(guard, delegation, pending, doubts):
             guard.submit(capability_id="x", arguments={"case": case}, delegation=delegation)
         except OutcomeUnknown as doubt:
             doubts.append(doubt.action_id)
+
+
+def same_payment(run, data):
+    try:
+        return run.act("pay", data, part="refund")
+    except FactUnavailable:
+        return run.act("pay", data, part="refund")
+
+
+
+def model(run, proposal, call_id):
+    return run.act("pay", proposal, part="payment")

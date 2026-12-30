@@ -20,12 +20,13 @@ from typing import TYPE_CHECKING, Any
 from ..contracts.limits import Limit
 from ..contracts.policy import Obligation
 from ..contracts.risk import RiskTier
+from ..policy.grounds import purpose_lines
 from ..policy.pack import RuleEffect
 from ..policy.people import always_asked, reaches
 from ..policy.reads import reads_asked_for_a_key
 from ..registry.capability import Capability
 from .catalogue import finding
-from .coverage import find_python_files, functions_behind, unread
+from .coverage import find_python_files, functions_behind, incomplete, unread
 from .project import Project
 from .report import Finding, LintReport, Severity, Waiver, sort_findings
 from .roles import Roles, argument, is_causeway
@@ -142,6 +143,7 @@ def lint_app(
     day = today or current_day()
     if spec.use_case.review_by < day:
         found.append(finding("CWL211", where, 0, f"the review was due {spec.use_case.review_by}"))
+    found.extend(incomplete(places.project))
     return places.report(found)
 
 
@@ -156,7 +158,8 @@ def _capability(spec: AppSpec, capability: Capability) -> list[_Problem]:
     out.extend(
         ("CWL214", change, None)
         for _, change in reads_asked_for_a_key(
-            (capability,), (spec.profile.guardrails, *spec.domain_packs), spec.profile.labels
+            (capability,), (spec.profile.guardrails, *spec.domain_packs), spec.profile.labels,
+            purpose_lines(spec.profile.purposes.extended(spec.purposes)),
         )
     )
     if prohibited:
@@ -485,8 +488,9 @@ class _Places:
                     source = file.read_text(encoding="utf-8-sig")
                     project.add(shown, file, source)
                     self._sheets[shown] = WaiverSheet(shown, source)
-                except (OSError, SyntaxError, ValueError, RecursionError):
-                    continue  # lint_paths reports it
+                except (OSError, SyntaxError, ValueError, RecursionError) as exc:
+                    self.problems.append(finding("CWL001", shown, 0, f"cannot read file: {exc}"))
+                    continue
                 self._full.add(shown)
         for function in project.functions.values():
             for node in function.nodes:
@@ -500,7 +504,6 @@ class _Places:
                 text = project.text(name, scope)
                 if text is not None:
                     self._lines.setdefault(text, (function.module.path, node.lineno))
-        self.problems = [p for p in self.problems if p.rule != "CWL004"]
 
     @property
     def roles(self) -> Roles:

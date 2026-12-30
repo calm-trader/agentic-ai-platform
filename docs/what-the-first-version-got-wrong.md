@@ -77,7 +77,7 @@ except CausewayError as problem:
 ```
 
 ```text output
-['entry_steps', 'commit_steps', 'submit', 'resume', 'simulate', 'recover', 'stuck', 'mark_unknown', 'beyond_reconciling', 'sweep', 'reconcile', 'agent_clear_labels', 'vault', 'end_run', 'actions_of', 'waiting_under']
+['entry_steps', 'commit_steps', 'submit', 'resume', 'simulate', 'recover', 'stuck', 'mark_unknown', 'beyond_reconciling', 'sweep', 'reconcile', 'agent_clear_labels', 'vault', 'end_run', 'actions_of', 'known']
 capability 'wire.send': say what it touches: touches=Touches.NOTHING for a read, or one or more of RECORD, MESSAGE, MONEY, RIGHT, CARE, SYSTEM; a side effect needs a verifier; declare a compensation, or say irreversible=True; R3 and above must name who can approve
 ```
 

@@ -62,6 +62,6 @@
 <text x="360" y="1097.1" font-size="15" fill="#1f2328" data-in="184.667,1032,350.667,80" text-anchor="middle">stops before the handler.</text>
 <text x="473.333" y="1140" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">Close the waiting</text>
 <text x="473.333" y="1159" font-size="15" fill="#1f2328" stroke="#fbfaf7" stroke-width="6" paint-order="stroke" text-anchor="middle">action as stale.</text>
-<text x="28" y="1232" font-size="16" fill="#1f2328" font-weight="650">By default, the request lasts 4 hours. A yes lasts</text>
-<text x="28" y="1253" font-size="16" fill="#1f2328" font-weight="650">up to 30 minutes and cannot extend that window.</text>
+<text x="28" y="1232" font-size="16" fill="#1f2328" font-weight="650">By default, the request lasts 4 hours. Every yes</text>
+<text x="28" y="1253" font-size="16" fill="#1f2328" font-weight="650">ends at the same deadline as the question.</text>
 </svg>

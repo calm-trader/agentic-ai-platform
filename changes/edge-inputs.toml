@@ -1,0 +1,127 @@
+
+"never" = "A command or dispatch must never silently select a different request, pack, key or tool."
+"harm" = "A reviewer can see a decision about a different request or rely on a key that was never checked."
+"strength" = 3
+"why_not_stronger" = "Only the running service sees these records and requests."
+"attacked" = "An independent EDGE reviewer checked the changes and reviewed the repairs again. No serious finding remained in the repaired paths."
+
+[honest]
+"distinct facts and roles" = "tests/test_cli_commands.py::test_valid_scope"
+"normal key" = "tests/test_signer.py::test_a_public_key_can_check_but_not_sign"
+"prohibited name" = "tests/test_adapters_tools.py::test_a_prohibited_capability_is_not_offered_and_still_refused"
+
+[ways_in]
+"act" = "does not apply: the CLI only simulates an act"
+"workflow" = "does not apply: no workflow parses these flags"
+"adapters" = ["tests/test_adapters_tools.py::test_visible_name","tests/test_adapters_tools.py::test_withheld_hint"]
+"other_run" = "does not apply: no helper chooses a command"
+"undo" = "does not apply: no separate undo tool selection"
+"person" = ["tests/test_cli_commands.py::test_ambiguous_scope","tests/test_cli_commands.py::test_json_usage"]
+
+[later]
+"repeated" = "tests/test_cli_commands.py::test_ambiguous_scope"
+"restarted" = "tests/test_cli_commands.py::test_rotated_key"
+"stopped_half_way" = "does not apply: these commands read settings without persisting them"
+"waits_for_a_person" = "does not apply: simulation cannot start an approval"
+"two_releases" = ["tests/test_cli_commands.py::test_pack_kind","tests/test_cli_commands.py::test_broken_pack"]
+"disposed" = "does not apply: no saved state is added"
+
+[silence]
+"missing" = "tests/test_cli_commands.py::test_json_usage"
+"unknown" = ["tests/test_cli_commands.py::test_broken_pack","tests/test_signer.py::test_empty_key_id"]
+"part" = "tests/test_cli_commands.py::test_rotated_key"
+
+[same]
+"tool name" = "causeway.adapters.tools:tool_name"
+"pack reader" = "causeway.cli.packs:_index"
+
+[settings]
+"left_out" = "tests/test_cli_commands.py::test_valid_scope"
+"cannot_work" = ["tests/test_cli_commands.py::test_ambiguous_scope","tests/test_signer.py::test_empty_key_id"]
+
+[outside]
+"real_form" = ["tests/test_cli_commands.py::test_valid_scope","tests/test_cli_commands.py::test_rotated_key"]
+"odd_text" = "tests/test_cli_commands.py::test_ambiguous_scope"
+"fewer_rights" = "tests/test_cli_commands.py::test_a_key_file_that_others_can_replace_is_refused"
+"large" = "does not apply: no new size limits on user input"
+"unsigned" = "tests/test_cli_commands.py::test_rotated_key"
+"who_pays" = "tests/test_adapters_tools.py::test_visible_name"
+
+[[guard]]
+"file" = "src/causeway/cli/__init__.py"
+"line" = "if exc.code and \"--json\" in words"
+"without" = "if False"
+"red" = ["tests/test_cli_commands.py::test_json_usage"]
+"green" = ["tests/test_cli_commands.py::test_valid_scope"]
+
+[[guard]]
+"file" = "src/causeway/cli/look.py"
+"line" = "strict.parse_json(args.arguments, \"--arguments\")"
+"without" = "__import__('json').loads(args.arguments)"
+"red" = ["tests/test_cli_commands.py::test_ambiguous_scope"]
+"green" = ["tests/test_cli_commands.py::test_valid_scope"]
+
+[[guard]]
+"file" = "src/causeway/cli/look.py"
+"line" = "if name in pairs:"
+"without" = "if False:"
+"red" = ["tests/test_cli_commands.py::test_ambiguous_scope"]
+"green" = ["tests/test_cli_commands.py::test_valid_scope"]
+
+[[guard]]
+"file" = "src/causeway/cli/packs.py"
+"line" = "if not declared and not known:"
+"without" = "if False:"
+"red" = ["tests/test_cli_commands.py::test_pack_kind"]
+"green" = ["tests/test_cli_commands.py::test_broken_pack"]
+
+[[guard]]
+"file" = "src/causeway/cli/loading.py"
+"line" = "os.fstat(handle.fileno())"
+"without" = "file.stat()"
+"red" = ["tests/test_cli_commands.py::test_rotated_key"]
+"green" = ["tests/test_cli_commands.py::test_a_key_file_that_others_can_replace_is_refused"]
+
+[[guard]]
+"file" = "src/causeway/authority/ecdsa.py"
+"line" = "self._active_key_id if key_id is None else key_id"
+"without" = "key_id or self._active_key_id"
+"red" = ["tests/test_signer.py::test_empty_key_id"]
+"green" = ["tests/test_signer.py::test_a_public_key_can_check_but_not_sign"]
+
+[[guard]]
+"file" = "src/causeway/adapters/tools.py"
+"line" = "return visible or prohibited"
+"without" = "return visible + prohibited"
+"red" = ["tests/test_adapters_tools.py::test_visible_name"]
+"green" = ["tests/test_adapters_tools.py::test_a_prohibited_capability_is_not_offered_and_still_refused"]
+
+[[guard]]
+"file" = "src/causeway/adapters/tools.py"
+"line" = "[withheld]"
+"without" = "a hidden value"
+"red" = ["tests/test_adapters_tools.py::test_withheld_hint"]
+"green" = ["tests/test_adapters_tools.py::test_one_export_fits_every_vendor"]
+
+# Each nested CLI invocation must close only its own handles, also on usage errors.
+[[guard]]
+file = "src/causeway/cli/loading.py"
+line = 'token = _opened.set(stack)'
+without = 'token = _opened.set(_opened.get(None) or stack)'
+red = ["tests/test_cli_commands.py::test_nested_factory"]
+green = ["tests/test_cli_controls_edge.py::test_factory_closed"]
+
+[[guard]]
+file = "src/causeway/adapters/tools.py"
+line = 'elif name in (cap.id, _spelling(cap.id)):'
+without = 'elif name in (cap.id, tool_name(cap.id)):'
+red = ["tests/test_adapters_tools.py::test_long_neighbour"]
+green = ["tests/test_adapters_tools.py::test_visible_name"]
+
+# Do not start recovery before checking the requested action ids.
+[[guard]]
+file = "src/causeway/cli/act.py"
+line = 'if any(not name.strip() for name in args.action):'
+without = 'if False:'
+red = ["tests/test_cli_evidence.py::test_empty_selector"]
+green = ["tests/test_cli_evidence.py::test_quiet"]

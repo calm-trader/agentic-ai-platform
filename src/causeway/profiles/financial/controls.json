@@ -87,7 +87,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.consumerfinance.gov/rules-policy/regulations/1016/12/",
       "coverage": "supported",
-      "mechanism": "Purposes form a closed tree in which servicing never narrows to marketing. Labelled data reaches an uncleared agent as a token. Each capability lists where it may send.",
+      "mechanism": "Purposes form a closed tree in which servicing never narrows to marketing. An uncleared reader gets a token or the marker [withheld], as the label specifies. Each capability lists where it may send.",
       "checks": [
         "CW-POL-06",
         "CW-DATA-04",

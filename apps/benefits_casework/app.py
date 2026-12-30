@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
@@ -13,7 +13,7 @@ from causeway.sdk.app import AppSpec, Sample, UseCase
 
 from .capabilities import capabilities
 from .facts import fact_providers
-from .records import CaseSystem, sample_system
+from .records import MATCH_RESPONSE_DAYS, CaseSystem, Match, sample_system
 from .workflow import CASE_REVIEW
 
 TENANT: Final = "bureau-of-household-support"
@@ -34,7 +34,7 @@ def staff(person: str, role: str, *, signed_in: datetime | None = None) -> Princ
 
 def build(system: CaseSystem | None = None) -> AppSpec:
     """Declare the application over ``system``, or over a fresh invented caseload."""
-    office = system or sample_system()
+    office = sample_system() if system is None else system
     now = office.clock()
     if system is None:
         # Withdrawing a draft must not cancel the notice the issue sample needs.
@@ -42,6 +42,10 @@ def build(system: CaseSystem | None = None) -> AppSpec:
             case_id="CASE-90004", claimant="CLM-90004", outcome="approve",
             reason_codes=(), reasons="For caseworker review.", evidence_ids=("EVD-90004",),
             key="sample-draft",
+        )
+        office.cases["CASE-90001"].match = Match(
+            "MAT-90001", "Wages confirmed against the pay slip.", "examiner-1", "EVD-90001",
+            now - timedelta(days=MATCH_RESPONSE_DAYS + 1),
         )
         ready = office.add_notice(
             case_id="CASE-90001",
@@ -59,6 +63,7 @@ def build(system: CaseSystem | None = None) -> AppSpec:
     case = {"case_id": "CASE-90001", "claimant_id": "CLM-90001"}
     decide = "eligibility_determination"
     profile = load_profile("government")
+    policy = load_pack(Path(__file__).with_name("policy.json"))
     return AppSpec(
         tenants=frozenset({TENANT}),
         name="benefits-casework",
@@ -74,7 +79,7 @@ def build(system: CaseSystem | None = None) -> AppSpec:
         capabilities=capabilities(
             office, banner=profile.labels.get("privacy_act_record").marking
         ),
-        domain_packs=(load_pack(Path(__file__).with_name("policy.json")),),
+        domain_packs=(policy,),
         fact_providers=fact_providers(office),
         workflows=(CASE_REVIEW,),
         samples=(

@@ -15,6 +15,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from .. import strict
 from ..errors import ConfigurationError
 from .identity import DataClass
 from .policy import Obligation
@@ -47,6 +48,17 @@ class DataLabel:
     """A banner or marking that documents holding this data must carry, if any."""
     source: str = ""
     """The rule this handling comes from, as a citation id in the profile's controls."""
+
+    def __post_init__(self) -> None:
+        strict.boolean(self.storable, "label.storable")
+        if not isinstance(self.fallback, Fallback):
+            strict.fail("label.fallback", "invalid fallback: use Fallback")
+        if not isinstance(self.min_class, DataClass):
+            strict.fail("label.min_class", "invalid classification: use DataClass")
+        if type(self.obligations) is not frozenset or not all(
+            isinstance(duty, Obligation) for duty in self.obligations
+        ):
+            strict.fail("label.obligations", "invalid duties: use a frozenset of Obligation")
 
 
 class LabelScheme:

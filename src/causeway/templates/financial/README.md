@@ -1,5 +1,15 @@
 # starter-app
 
+Send one request per record. Direct calls use a key personal to the caller.
+Declare `case=Case("request", "request_id", "REQ-#+")` from `causeway.sdk`.
+Give the exact number in `initial`. Keep the kind, subject, step and part stable.
+Offer read tools only. Read a model proposal as data and use `run.act(..., part="send")`.
+After a crash close the run and start the same case with the new worker’s rights.
+If a part is taken, ask the case owner. A refusal follows the request across runs.
+After each effect, read what the next step needs through an authorised lookup
+in the system that owns the record. Do this from the first run. Never depend
+on the private output of an earlier receipt.
+
 A client service agent that can read a fee and refund it. The agent proposes. Rules
 decide, a person approves each refund, and everything leaves a record.
 
@@ -37,6 +47,12 @@ checks it, and policy believes it.
 4. Add a `Sample` in `app.py`, a test for the refusal you care about most, and run the list above.
 5. Put your own owner, people and capabilities in `intake.toml`, and a yes and a no for each
    capability in `policy_cases.json`.
+
+The invented records last for one process. In your system, use one transaction to
+check the key and full request, then the owner, refund window and balance,
+and record the result. Every writer must use the same lock. Keep the result for retries.
+Count every instalment exactly, including the proposed refund. The example converts
+the amounts to fractions before adding them so a low decimal precision cannot hide a cent.
 
 ## Not done yet
 

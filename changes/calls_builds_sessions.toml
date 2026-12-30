@@ -1,0 +1,94 @@
+never = "A stale worker or sign-in cannot take over, or charge the same model call twice."
+harm = "A person could lose work or pay twice across a restart or a switch."
+strength = 3
+why_not_stronger = "Only the locked record shows who else has written and how much time is left."
+attacked = "not yet"
+settings = "does not apply: the existing contract still reads all declarations"
+
+[honest]
+"current sign-in" = "tests/test_properties_accounts.py::TestAccounts::test_current"
+"live call" = "tests/test_properties_accounts.py::TestAccounts::test_partial"
+"new build" = "tests/test_properties_accounts.py::TestAccounts::test_forward"
+
+[ways_in]
+act = "tests/test_core_start.py::test_live_model"
+workflow = "tests/test_session_end.py::test_delay"
+adapters = "tests/test_session_end.py::test_expiry_race"
+other_run = "tests/test_true_numbers.py::test_two_processes_share_the_day"
+undo = "does not apply: the same admission as every action"
+person = "tests/test_session_end.py::test_close"
+
+[later]
+repeated = "tests/test_core_start.py::test_settle_once"
+restarted = "tests/test_properties_accounts.py::TestAccounts::test_releases"
+stopped_half_way = "tests/test_properties_accounts.py::TestAccounts::test_loss"
+waits_for_a_person = "tests/test_session_end.py::test_overlap"
+two_releases = "tests/test_old_and_new_release.py::test_a_release_can_go_back"
+disposed = "tests/test_properties_accounts.py::TestAccounts::test_loss"
+
+[silence]
+missing = "tests/test_core_start.py::test_missing_call"
+unknown = "tests/test_properties_accounts.py::TestAccounts::test_loss"
+part = "tests/test_properties_accounts.py::TestAccounts::test_partial"
+
+[same]
+"which model day and charge" = "causeway.life.model:apply"
+"which build is current" = "causeway.life.release:derive"
+"which sign-in can close" = "causeway.life.signin:derive"
+
+[outside]
+real_form = "tests/test_model_gateway.py::test_valid_counts"
+odd_text = "tests/test_session_end.py::test_overlap"
+fewer_rights = "tests/test_session_end.py::test_close"
+large = "does not apply: a single call or sign-in and the prefix of the release log"
+unsigned = "tests/test_core_start.py::test_direct_call"
+who_pays = "tests/test_properties_accounts.py::TestAccounts::test_midnight"
+
+[[guard]]
+file = "src/causeway/life/model.py"
+line = "event = replace(event, protected=None)"
+without = "pass"
+red = ["tests/test_properties_accounts.py::TestAccounts::test_loss"]
+green = ["tests/test_properties_accounts.py::TestAccounts::test_partial"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = '"runs", "run_owners", "run_labels", "run_classes", "settings"'
+without = '"runs", "run_owners", "run_classes"'
+red = ["tests/test_properties_accounts.py::TestAccounts::test_marks"]
+green = ["tests/test_properties_accounts.py::TestAccounts::test_partial"]
+
+[[guard]]
+file = "src/causeway/life/model.py"
+line = "day, reserved = pending.pop(call)"
+without = "_, reserved = pending.pop(call)\n        day = None"
+red = ["tests/test_properties_accounts.py::TestAccounts::test_midnight"]
+green = ["tests/test_properties_accounts.py::TestAccounts::test_partial"]
+
+[[guard]]
+file = "src/causeway/life/model.py"
+line = '"lost", "keep", "Charge the reservation once.", {"lost": True}'
+without = '"lost", "keep", "Charge the reservation once.", {"lost": False}'
+red = ["tests/test_properties_accounts.py::TestAccounts::test_loss"]
+green = ["tests/test_properties_accounts.py::TestAccounts::test_partial"]
+
+[[guard]]
+file = "src/causeway/life/release.py"
+line = "if now and (rules in now.known"
+without = "if now and (False"
+red = ["tests/test_properties_accounts.py::TestAccounts::test_releases"]
+green = ["tests/test_properties_accounts.py::TestAccounts::test_forward"]
+
+[[guard]]
+file = "src/causeway/life/release.py"
+line = "family = linked.get(old, {old}) | linked.get(new, {new})"
+without = "family = {old, new}"
+red = ["tests/test_properties_accounts.py::TestAccounts::test_family"]
+green = ["tests/test_properties_accounts.py::TestAccounts::test_forward"]
+
+[[guard]]
+file = "src/causeway/life/signin.py"
+line = "if stamp != held[0]:"
+without = "if False:"
+red = ["tests/test_properties_accounts.py::TestAccounts::test_sessions"]
+green = ["tests/test_properties_accounts.py::TestAccounts::test_current"]

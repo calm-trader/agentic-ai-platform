@@ -1,0 +1,58 @@
+never = "A simulation can never attribute a hidden value to a live run."
+harm = "A simulated guess could be used against a real person."
+strength = 3
+why_not_stronger = "The run owns the tokens used for this question."
+attacked = "Independent source review and reread. A simulated statement could write a real duplicate. See test_simulated_delivery."
+
+[honest]
+"ordinary call" = "tests/test_guard_steps.py::test_simulating_a_token_never_resumes_an_approval"
+
+[ways_in]
+act = "tests/test_guard_steps.py::test_simulated_name"
+workflow = "does not apply: only direct calls and the console can simulate"
+adapters = "does not apply: the same SDK method serves adapter calls"
+other_run = "does not apply: the simulation uses only the current run vault"
+undo = "does not apply: no separate undo path"
+person = "tests/test_guard_steps.py::test_simulated_name"
+
+[later]
+repeated = "tests/test_guard_steps.py::test_simulated_name"
+restarted = "does not apply: a local token vault does not survive restart"
+stopped_half_way = "does not apply: no writes in the simulation"
+waits_for_a_person = "tests/test_guard_steps.py::test_simulating_a_token_never_resumes_an_approval"
+two_releases = "does not apply: no release dependent term"
+disposed = "does not apply: no access to disposed records"
+
+[silence]
+missing = "tests/test_guard_steps.py::test_simulate_changes_nothing"
+unknown = "tests/test_guard_steps.py::test_simulate_changes_nothing"
+part = "does not apply: no partial result is committed"
+
+[same]
+"which token data may be used" = "causeway.protect.vault:TokenVault.snapshot"
+
+[settings]
+left_out = "does not apply: the change adds no configurable settings"
+cannot_work = "does not apply: the change adds no configurable settings"
+
+[outside]
+real_form = "tests/test_guard_steps.py::test_simulating_a_token_never_resumes_an_approval"
+odd_text = "tests/test_guard_steps.py::test_simulated_name"
+fewer_rights = "does not apply: runs already own their tokens and usage"
+large = "does not apply: no new batch operation"
+unsigned = "tests/test_guard_steps.py::test_simulated_name"
+who_pays = "tests/test_guard_steps.py::test_simulated_name"
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "self._restore_tokens(attempt, trial=trial)"
+without = "self._restore_tokens(attempt)"
+red = ["tests/test_guard_steps.py::test_simulated_name"]
+green = ["tests/test_guard_steps.py::test_simulating_a_token_never_resumes_an_approval"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = 'self._resolve_statement(attempt, repeat=False)'
+without = 'self._resolve_statement(attempt)'
+red = ["tests/test_core2.py::test_simulated_delivery"]
+green = ["tests/test_speech.py::test_delivery_outlives_read"]

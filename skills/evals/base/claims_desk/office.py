@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
+import tempfile
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
 from pathlib import Path
+
+from causeway.policy import strict
 
 
 class SystemTimeout(Exception):
@@ -40,11 +45,12 @@ class Office:
     slow: bool = False
     """When true, a payment lands and the answer gets lost."""
 
+    _previous: bytes | None = field(default=None, init=False, repr=False)
+
     def pay(self, key: str, claim_id: str, amount: Decimal) -> str:
         """Pay once per key, and return the payment's reference."""
         payment = {"ref": f"PAY-{len(self.payments) + 1:06d}", "claim": claim_id}
-        self.payments.setdefault(key, {**payment, "amount": str(amount)})
-        self._save()
+        self._record(self.payments, key, {**payment, "amount": str(amount)})
         if self.slow:
             raise SystemTimeout("payments did not answer")
         return self.payments[key]["ref"]
@@ -52,21 +58,52 @@ class Office:
     def share(self, key: str, claim_id: str, partner: str) -> str:
         """Send one claim summary to a partner, once per key."""
         share = {"ref": f"SHR-{len(self.shares) + 1:06d}", "claim": claim_id, "partner": partner}
-        self.shares.setdefault(key, share)
-        self._save()
+        self._record(self.shares, key, share)
         return self.shares[key]["ref"]
 
+    def _record(self, entries: dict[str, dict[str, str]], key: str, value: dict[str, str]) -> None:
+        fresh = key not in entries
+        entries.setdefault(key, value)
+        try:
+            self._save()
+        except Exception:
+            if fresh:
+                del entries[key]
+            raise
+
     def _save(self) -> None:
-        if self.file is not None:
-            self.file.write_text(json.dumps({"payments": self.payments, "shares": self.shares}))
+        if self.file is None:
+            return
+        file = self.file
+        with file.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = file.read_bytes() if file.exists() else None
+            if self._previous != current:
+                raise RuntimeError("office: another save was made: reload the office")
+            data = json.dumps({
+                "claims": self.snapshot(), "consents": sorted(self.consents),
+                "payments": self.payments, "shares": self.shares, "slow": self.slow,
+            }).encode()
+            with tempfile.TemporaryDirectory(dir=file.parent) as scratch:
+                pending = Path(scratch) / "office"
+                with pending.open("wb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(pending, file)
+            self._previous = data
 
     @staticmethod
     def load(file: Path) -> Office:
         """The office as another process left it."""
         office = Office(file=file)
         if file.exists():
-            saved = json.loads(file.read_text())
+            office._previous = file.read_bytes()
+            saved = strict.parse_json(office._previous.decode(), str(file))
             office.payments, office.shares = saved["payments"], saved["shares"]
+            office.claims = {name: Claim(**value) for name, value in saved["claims"].items()}
+            office.consents = {(person, partner) for person, partner in saved["consents"]}
+            office.slow = saved["slow"]
         return office
 
     def snapshot(self) -> dict[str, dict[str, str]]:

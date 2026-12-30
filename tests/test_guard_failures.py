@@ -175,7 +175,7 @@ def do_refund(desk: Desk, ready: Any) -> ExecutionReceipt:
 
 JOURNEYS = {
     "lend_tool": (prepare_lend, do_lend, 12),
-    "refund_deposit": (prepare_refund, do_refund, 4),
+    "refund_deposit": (prepare_refund, do_refund, 6),
 }
 
 
@@ -419,7 +419,7 @@ def test_a_process_that_was_only_slow_loses_cleanly(desk: Desk, what: str) -> No
         try:
             other.append(run.act(what, asked, key="k").action_id)
         except ApprovalRequired as pause:
-            desk.vote(pause.approval_id)
+            desk.vote(pause.approval_id, signed_in=desk.now)
             other.append(desk.resume(pause).action_id)
 
     desk.judge.when_asked = another_comes_along
@@ -458,7 +458,8 @@ def test_only_a_proposal_expires(desk: Desk, status: S) -> None:
     assert desk.status(action_id) is status
     desk.wait(hours=1)
     with pytest.raises((ApprovalRequired, OutcomeUnknown)):
-        desk.guard.resume(action_id, run_id=run.run_id)
+        fresh = desk.run(run_id=run.run_id)
+        desk.guard.resume(action_id, run_id=run.run_id, caller=fresh.delegation)
     assert desk.status(action_id) is status
 
 
@@ -485,6 +486,6 @@ def test_a_question_about_an_action_that_was_lost_is_never_put(desk: Desk) -> No
     assert [i.approval_id for i in desk.queue()] == [kept.approval_id]
     with pytest.raises(ContractViolation, match="there is no approval"):
         desk.vote(lost.approval_id)
-    desk.vote(kept.approval_id)
-    assert desk.guard.resume(kept.action_id, run_id=kept.run_id).verified is True
+    desk.vote(kept.approval_id, signed_in=desk.now)
+    assert desk.resume(kept).verified is True
     assert desk.library.did("refund_deposit") == 1

@@ -1,0 +1,109 @@
+# Build identity describes a fixed deployment. Service records,
+# credentials, mutable globals and changes after startup are outside that claim.
+never = "An approval cannot survive a different callback definition, client class or plain partial argument, and a validator cannot silently skip work by returning an awaitable."
+harm = "A worker could use the vote for another payment or omit a business check."
+strength = 3
+why_not_stronger = "The return of a synchronous function is known only when it runs."
+attacked = "Independent RULES reviewer found no serious issue on recheck."
+ways_in = "does not apply: the build and argument reader precede dispatch on every path"
+outside = "does not apply: these are local Python declarations with no remote input"
+
+[honest]
+"client with a connection pool" = "tests/test_code_digest.py::test_client_workers"
+"same binding" = "tests/test_code_digest.py::test_same_binding"
+"normal validator" = "tests/test_registry_touches.py::test_sync_validator"
+
+[later]
+repeated = "tests/test_code_digest.py::test_same_binding"
+restarted = ["tests/test_code_digest.py::test_two_processes_agree", "tests/test_code_digest.py::test_client_workers"]
+stopped_half_way = "does not apply: no new persistent state"
+waits_for_a_person = "tests/test_code_digest.py::test_selected_handler"
+two_releases = "tests/test_code_digest.py::test_stale_code"
+disposed = "does not apply: only the build digest is used"
+
+[silence]
+missing = "tests/test_code_digest.py::test_no_file_no_approval"
+unknown = "tests/test_code_digest.py::test_generated_callback_in_a_module"
+part = "tests/test_registry_touches.py::test_hidden_coroutine"
+
+[same]
+"what callback" = "causeway.registry.code:_Sources._callback"
+
+[settings]
+left_out = "tests/test_code_digest.py::test_no_file_no_approval"
+cannot_work = "tests/test_registry_touches.py::test_async_validator"
+
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = '"definition": definition,'
+without = '"definition": None,'
+red = ["tests/test_code_digest.py::test_same_line"]
+green = ["tests/test_code_digest.py::test_same_binding"]
+
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = '"bound": self._bound((value.args, tuple(value.keywords.items()))),'
+without = '"bound": None,'
+red = ["tests/test_code_digest.py::test_bound_arguments"]
+green = ["tests/test_code_digest.py::test_same_binding"]
+
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = '"closure": closure,'
+without = '"closure": None,'
+red = ["tests/test_code_digest.py::test_factory_configuration"]
+green = ["tests/test_code_digest.py::test_same_binding"]
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'strict.sync(validator, f"{self.id}.semantic_validators")'
+without = "pass"
+red = ["tests/test_registry_touches.py::test_async_validator"]
+green = ["tests/test_registry_touches.py::test_sync_validator"]
+
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = 'strict.sync(validator, f"{self.id}.validator")(normalised)'
+without = "validator(normalised)"
+red = ["tests/test_registry_touches.py::test_hidden_coroutine"]
+green = ["tests/test_registry_touches.py::test_sync_validator"]
+
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = '"receiver": self._bound(owner),'
+without = '"receiver": None,'
+red = ["tests/test_code_digest.py::test_bound_method", "tests/test_code_digest.py::test_callable_object"]
+green = ["tests/test_code_digest.py::test_same_binding"]
+
+# test_only_named_prompts_change_the_build previously supplied a release proof
+# missing policy and evidence. CHECK refuses that before the digest comparison.
+# Include the two required results so the test reaches its original assertion.
+
+# Independent review. An ordinary provider attribute is not a declared service.
+# A validator must finish and return None, including when wrapped.
+[[guard]]
+file = "src/causeway/registry/capability.py"
+line = "if result is not None:"
+without = "if False:"
+red = ["tests/test_registry_touches.py::test_lazy_validator"]
+green = ["tests/test_registry_touches.py::test_sync_validator"]
+
+# A generated function without source has no stable selection across builds.
+# A native callable can bind state without a __self__ attribute.
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = "token = _PROCESS if builtin else self.local"
+without = "token = _PROCESS"
+red = ["tests/test_code_digest.py::test_native_choice", "tests/test_code_digest.py::test_interactive_choice"]
+green = ["tests/test_code_digest.py::test_same_process"]
+
+# A client identifies its class
+# source. Pool contents, options and mutable data are never declarations.
+# Bind significant settings as named scalar arguments.
+[[guard]]
+file = "src/causeway/registry/code.py"
+line = 'return ["object", name]'
+without = 'return ["object", None]'
+red = ["tests/test_code_digest.py::test_client_class"]
+green = ["tests/test_code_digest.py::test_same_binding"]
+# Also the graph digest. The reader reproduced the same client refusal on

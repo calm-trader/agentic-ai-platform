@@ -31,7 +31,7 @@ import hashlib
 import json
 import math
 import unicodedata
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Callable, Mapping, Sequence, Set
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
@@ -51,7 +51,8 @@ def _record_fields(value: Any) -> dict[str, Any]:
     # A new optional mapping can keep older records byte for byte when it is empty.
     return {
         item.name: getattr(value, item.name) for item in dataclasses.fields(value)
-        if not item.metadata.get("omit_empty_map") or getattr(value, item.name) not in ({}, ())
+        if (not item.metadata.get("omit_empty_map")
+            or getattr(value, item.name) not in ({}, (), frozenset()))
     }
 
 
@@ -96,7 +97,9 @@ def _normalise(value: Any) -> Any:
 
 def _sort_key(value: Any) -> str:
     """Stable ordering key for set members of mixed type."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
 
 
 def one_spelling(text: str) -> str:
@@ -108,24 +111,55 @@ def one_spelling(text: str) -> str:
     return unicodedata.normalize("NFC", text)
 
 
+def utc(value: datetime) -> datetime:
+    """Read an instant before comparing times or computing a duration."""
+    try:
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise CanonicalEncodingError("time: naive datetimes are ambiguous: attach a timezone")
+        return value.astimezone(UTC)
+    except CanonicalEncodingError:
+        raise
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise CanonicalEncodingError("time: outside UTC range: use a valid instant") from exc
+
+
+class UtcClock:
+    """Adding minutes to local time is wrong when the clocks change. In UTC it is not.
+
+    It equals the clock it was made from, so two parts can still be seen to share one."""
+
+    def __init__(self, given: Callable[[], datetime]) -> None:
+        self.given: Callable[[], datetime] = given.given if isinstance(given, UtcClock) else given
+
+    def __call__(self) -> datetime:
+        return utc(self.given())
+
+    def __eq__(self, other: object) -> bool:
+        return self.given is (other.given if isinstance(other, UtcClock) else other)
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+def readable(text: str) -> str:
+    """Keep a message from outside, with what no encoding can write spelt out."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def to_rfc3339(moment: datetime) -> str:
-    """Render ``moment`` as a UTC RFC 3339 timestamp with a ``Z`` suffix."""
-    if moment.tzinfo is None:
-        raise CanonicalEncodingError("naive datetimes are ambiguous; attach a timezone")
-    return moment.astimezone(UTC).isoformat(timespec="microseconds").replace(
-        "+00:00", "Z"
-    )
+    """Render an instant with a UTC suffix."""
+    return utc(moment).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def canonical_json(value: Any) -> str:
-    """Return the canonical JSON text for ``value``."""
-    return json.dumps(
-        _normalise(value),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    )
+    """Return canonical JSON that can be written as UTF-8."""
+    try:
+        result = _sort_key(_normalise(value))
+        result.encode("utf-8")
+        return result
+    except UnicodeError as exc:
+        raise CanonicalEncodingError("text: broken character: use Unicode text") from exc
+    except (ValueError, RecursionError) as exc:
+        raise CanonicalEncodingError("value: too large or deep: use shorter input") from exc
 
 
 def canonical_bytes(value: Any) -> bytes:

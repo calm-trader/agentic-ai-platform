@@ -27,7 +27,7 @@ disposed = "tests/test_store_disposal.py::test_every_settled_action_is_disposed_
 [silence]
 missing = "does not apply: the transformation only visits fields present in the projected output"
 unknown = "tests/test_guard_results.py::test_bad_reconciler_answer_keeps_the_doubt"
-part = "tests/test_guard_items.py::test_a_repeat_keeps_the_counts"
+part = "tests/test_guard_results.py::test_a_lost_close_keeps_the_wrong_record"
 
 [same]
 "which characters need treatment" = "causeway.protect.detect:_hidden"
@@ -73,3 +73,18 @@ line = "text = one_break(value)"
 without = "text = value"
 red = ["tests/test_package1.py::test_many_rows"]
 green = ["tests/test_security_team.py::test_a_reference_is_read_like_any_output"]
+
+# Distinguish lists of weekdays and time slots from a host with a path.
+[[guard]]
+file = "src/causeway/protect/detect.py"
+line = 'bool(_PROSE.fullmatch(original))'
+without = "False"
+red = ["tests/test_protect_detect.py::test_dotted_prose"]
+green = ["tests/test_protect_detect.py::test_link_spellings"]
+
+[[guard]]
+file = "src/causeway/protect/detect.py"
+line = 'bool(_PROSE.fullmatch(original))'
+without = 'bool(_PROSE.fullmatch(original)) or match.group().startswith("dr.")'
+red = ["tests/test_protect_detect.py::test_dotted_hosts"]
+green = ["tests/test_protect_detect.py::test_link_spellings"]

@@ -7,7 +7,6 @@ from apps.careless import app
 
 from causeway.errors import ConfigurationError, PolicyDenied, ProfileViolation
 from causeway.evidence.events import POLICY_DENIED
-from causeway.knowledge import MemoryScope
 from causeway.sdk import AgentRun
 
 
@@ -46,9 +45,9 @@ from causeway.sdk import AgentRun
             "capability 'dose.change': it touches care and cannot be undone, so it is at least R3",
         ),
         (
-            app.delete_mail,
-            "capability 'mail.delete': a list needs a bound: set max_items to a positive "
-            "integer; a list can stop part way: supply a reconciler",
+            lambda: app.ArgumentBindings(items="ids"),
+            "ArgumentBindings.items: one request can act on only one record: "
+            "bind resource to one string argument and send one request per record",
         ),
         (
             app.undo,
@@ -143,6 +142,8 @@ def test_the_demo_cannot_go_live() -> None:
         app.production()
     assert str(caught.value) == (
         "careless cannot start under general:\n- "
+        "production: missing review queue reader rule: pass can_read_packet=site_rule "
+        "accepting reader, queue and tenant\n- "
         "production: in production a person comes from a sign-in: pass sign_in=YourVerifier()\n- "
         "production: a release proof is missing: run `causeway gate --app ... "
         "--proof release.json` on this build and pass release='release.json'\n- "
@@ -166,29 +167,25 @@ def refused(run: AgentRun, attempt: Callable[[AgentRun], object], code: str) -> 
         str(event.protected_ref), reader=run.delegation.body.principal, reason="review refusal"
     )
     assert detail["reason_code"] == code
-    assert not any(record.receipt for record in store.actions(tenant=run.tenant))
+    assert not any(record.receipt for record in store.actions(run_id=run.run_id))
     return str(detail["detail"])
 
 
 def test_a_waiting_refund_cannot_be_announced() -> None:
-    run = app.support_run()
-    assert refused(run, app.announce, "wrong_outcome") == (
+    run, payment = app.support_run()
+    assert refused(run, lambda r: app.announce(r, payment), "wrong_outcome") == (
         "statement: wrong outcome: choose words that match the recorded result"
     )
     assert run.report().lines[0].outcome == "waiting"
 
 
 def test_a_quotation_needs_a_current_review() -> None:
-    run = app.support_run()
+    run, _ = app.support_run()
     assert refused(run, app.quote, "source_not_reviewed") == (
         "quotation: no current public review: cite one public page with reviewed_until set"
     )
 
 
-def test_a_lasting_note_needs_an_allow_rule() -> None:
-    run = app.support_run()
-    with pytest.raises(PolicyDenied) as caught:
-        app.keep(run)
-    assert caught.value.reason_code == "not_held"
-    assert str(caught.value) == "memory: no rule: allow memory.keep in the pack that owns memory"
-    assert run.recall("promise", scope=MemoryScope.CASE, case_id="O-1") is None
+def test_a_refund_needs_the_named_order() -> None:
+    run, payment = app.support_run()
+    refused(run, lambda r: app.wrong_order(r, payment), "resource_out_of_scope")

@@ -9,9 +9,8 @@ The guard calls it in three steps, cheapest first:
 1. :meth:`~PolicyEngine.precheck` denies whatever needs no outside data. Nothing
    protected has reached a model or another system yet.
 2. :meth:`~PolicyEngine.required_facts` names the facts to fetch.
-3. :meth:`~PolicyEngine.evaluate` decides. Without signals it answers for the
-   deterministic part only, and that answer must never be executed. With signals it
-   is complete.
+3. :meth:`~PolicyEngine.evaluate` decides. A decision still waiting for required
+   signals cannot authorize execution.
 
 Whatever the engine cannot interpret it denies: an unknown label or purpose, a
 signal that is not a number, a missing payment amount, a
@@ -26,21 +25,31 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 
+from .. import strict
 from ..contracts.action import ActionIntent
 from ..contracts.delegation import Constraints, SignedDelegation
 from ..contracts.facts import Fact, FactCondition, FactRequest
 from ..contracts.identity import AuthStrength, DataClass, Principal, same_subject
 from ..contracts.labels import LabelScheme
-from ..contracts.policy import DecisionTier, Effect, Obligation, PolicyDecision, PublicCode
+from ..contracts.policy import (
+    BoardAdvice,
+    BoardOutcome,
+    DecisionTier,
+    Effect,
+    Obligation,
+    PolicyDecision,
+    PublicCode,
+)
 from ..contracts.purpose import PurposeRegistry
-from ..contracts.risk import RiskTier, Touches
-from ..errors import ConfigurationError
+from ..contracts.risk import RiskTier, Touches, proposed_tier
+from ..errors import ConfigurationError, RuleReason
 from ..ids import new_id
 from ..protect import is_prose
 from ..registry.capability import Capability
 from .grounds import Conditional, demands, exceptions, problem, purpose_lines
 from .pack import ASKS, NoPerson, PackKind, PolicyPack, Rule, RuleEffect, RuleQuery, Thresholds
 from .people import needs_person
+from .reads import protected_public_read
 
 
 class Reason(StrEnum):
@@ -104,9 +113,6 @@ class Reason(StrEnum):
     UNPROVEN_PERSON = "unproven_person"
     UNKNOWN_TENANT = "unknown_tenant"
     MODEL_CHANGED = "model_changed"
-    TOO_MANY_ITEMS = "too_many_items"
-    DUPLICATE_ITEM = "duplicate_item"
-    STOPPED_PART_WAY = "stopped_part_way"
     DAILY_RUNS = "daily_runs"
     DAILY_TOKENS = "daily_tokens"
     NO_SUCH_ACTION = "no_such_action"
@@ -144,6 +150,10 @@ SIGNAL_RANGES: Mapping[str, tuple[float, float]] = {
 }
 """The signals the engine understands and the values each may have. A signal with any
 other name is dropped, so it can neither help nor appear to have been considered."""
+
+
+def _may_waive(delegation: SignedDelegation) -> bool:
+    return delegation.body.break_glass is not None
 
 
 def effective_labels(intent: ActionIntent, capability: Capability) -> frozenset[str]:
@@ -186,13 +196,14 @@ def released_fields(
     asked about and what a reviewer reads. An empty list would say "nothing" of the widest
     request there is.
     """
-    if intent.requested_fields is not None:
-        return intent.requested_fields
     every = {output.name for output in capability.outputs}
     for argument in capability.arguments:
         if argument.name == capability.bindings.fields:
             every.update(argument.choices)
-    return frozenset(every) if permitted is None else permitted & every
+    fields = frozenset(every)
+    if intent.requested_fields is not None:
+        fields &= intent.requested_fields
+    return fields if permitted is None else fields & permitted
 
 
 def fact_request(
@@ -264,9 +275,11 @@ class _Evaluation:
     rules: tuple[Rule, ...] = ()
     obligations: frozenset[Obligation] = frozenset()
     conditions: tuple[FactCondition, ...] = ()
+    skipped: tuple[FactCondition, ...] = ()
     waived: frozenset[str] = frozenset()
     waiver: NoPerson | None = None
-    permitted_fields: frozenset[str] | None = None
+    permitted_fields: frozenset[str] = frozenset()
+    board: BoardAdvice | None = None
     retention_class: str | None = None
     facts: tuple[Fact, ...] = ()
     signals: dict[str, float] = field(default_factory=dict)
@@ -303,6 +316,12 @@ class PolicyEngine:
         no fixed end. With it, an action under several classes is kept for the
         longest. Without it, two different classes on one action are refused.
         """
+        for name, values in (("general_facts", general_facts), ("covers_amount", covers_amount)):
+            strict.members(values, name, strict.name, kind=frozenset, empty=True)
+        if retention_days is not None:
+            retention_days = strict.map_of(strict.optional(strict.integer(1)))(
+                retention_days, "retention_days"
+            )
         self._general = general_facts
         self._covers_amount = covers_amount
         if pack.kind is not PackKind.COMPOSED:
@@ -382,7 +401,7 @@ class PolicyEngine:
     ) -> tuple[FactCondition, ...]:
         """The facts this action needs, without those a declared emergency skips."""
         rules = self._matching(intent, delegation, capability, read)
-        return demands(rules, emergency=delegation.body.break_glass is not None)[0]
+        return demands(rules, emergency=_may_waive(delegation))[0]
 
     def released_fields(
         self,
@@ -422,6 +441,7 @@ class PolicyEngine:
         now: datetime,
         authority_at: datetime,
         read: frozenset[str] = frozenset(),
+        board: BoardAdvice | None = None,
     ) -> PolicyDecision:
         """Decide.
 
@@ -433,14 +453,17 @@ class PolicyEngine:
         signals, the decision then stops at ``L1`` and must not be executed.
         """
         state = self._begin(intent, delegation, capability, authority_at, read)
+        state.board = board
         try:
             self._deterministic(state, now)
             self._check_facts(state, facts, now)
+            if board is not None and board.outcome is not BoardOutcome.CLEAR:
+                state.obligations |= {Obligation.REQUIRE_HUMAN_APPROVAL}
             if signals is not None:
                 self._check_signals(state, signals)
         except _Denied as denied:
             return self._deny(state, denied, now)
-        return self._permit(state, now, complete=signals is not None)
+        return self._permit(state, now, complete=signals is not None or not state.signals_wanted)
 
     # -- steps ---------------------------------------------------------------------
 
@@ -481,7 +504,17 @@ class PolicyEngine:
             risk_tier=capability.risk_tier,
             touches=capability.touches,
         )
-        return tuple(rule for rule in self._pack.rules if rule.matches(query))
+        # A grant must cover the whole read history. If any does, keep the
+        # duties of every grant that covered the action before the extra read.
+        action = query
+        if query.retold and any(
+            rule.effect is RuleEffect.ALLOW and rule.matches(query) for rule in self._pack.rules
+        ):
+            action = replace(query, retold=frozenset())
+        return tuple(
+            rule for rule in self._pack.rules
+            if (rule.matches(action) if rule.effect is RuleEffect.ALLOW else rule.matches(query))
+        )
 
     def _deterministic(self, state: _Evaluation, now: datetime) -> None:
         self._check_invariants(state)
@@ -490,7 +523,7 @@ class PolicyEngine:
         self._collect_obligations(state, now)
         if (
             Obligation.REQUIRE_HUMAN_APPROVAL not in state.obligations
-            and state.delegation.body.break_glass is None
+            and not _may_waive(state.delegation)
         ):
             allow = next(rule for rule in state.rules if rule.effect is RuleEffect.ALLOW)
             missing = problem(
@@ -548,6 +581,11 @@ class PolicyEngine:
         unknown = sorted((state.labels | told) - self._labels.ids())
         refuse_if(bool(unknown), Reason.UNKNOWN_LABEL, f"labels {unknown} are not declared")
         refuse_if(
+            protected_public_read(capability, self._labels),
+            Reason.DATA_CLASS_OUT_OF_SCOPE,
+            "R0 can read only public data",
+        )
+        refuse_if(
             capability.id not in body.capabilities,
             Reason.CAPABILITY_NOT_DELEGATED,
             "the delegation lacks this capability",
@@ -578,7 +616,7 @@ class PolicyEngine:
         for rule in state.rules:
             if rule.effect is RuleEffect.DENY:
                 raise _Denied(
-                    rule.reason_code or f"denied_by_rule:{rule.id}",
+                    RuleReason(rule.reason_code or f"denied_by_rule:{rule.id}"),
                     level,
                     rule.description or f"rule {rule.id} denies this action",
                     disclose=rule.disclose_reason,
@@ -588,14 +626,12 @@ class PolicyEngine:
                 Reason.NO_MATCHING_RULE, level, f"no rule in {self.version} allows this"
             )
 
-        state.conditions, state.waived = demands(
-            state.rules, emergency=state.delegation.body.break_glass is not None
+        state.conditions, state.skipped = demands(
+            state.rules, emergency=_may_waive(state.delegation)
         )
-        state.permitted_fields = _permitted(state.rules)
-        asked = state.intent.requested_fields
-        if asked is not None:
-            within = state.permitted_fields
-            state.permitted_fields = asked if within is None else asked & within
+        state.permitted_fields = released_fields(
+            state.intent, state.capability, permitted=_permitted(state.rules)
+        )
         state.retention_class = self._retention(state.rules)
 
     def _retention(self, rules: tuple[Rule, ...]) -> str | None:
@@ -770,12 +806,11 @@ class PolicyEngine:
 
     def _check_facts(self, state: _Evaluation, facts: Mapping[str, Fact], now: datetime) -> None:
         """Every demanded fact must answer this exact question, say yes, and be fresh."""
-        fields = released_fields(
-            state.intent, state.capability, permitted=state.permitted_fields
-        )
+        fields = state.permitted_fields
         needed = selected(state.conditions, facts, state.intent, fields, now)
         asked = {c.name for c in (*exceptions(state.conditions), *needed)}
         state.facts = tuple(facts[name] for name in sorted(asked) if name in facts)
+        state.conditions = needed
         unmet = tuple(c for c in needed if not _met(c, facts, state.intent, fields, now))
         if unmet:
             name = min(c.name for c in unmet)
@@ -790,6 +825,11 @@ class PolicyEngine:
                 # One silent rule is enough to keep the reason private.
                 disclose=all(rule.disclose_reason for rule in demanding),
             )
+
+        state.waived = frozenset(
+            skipped.name for skipped in state.skipped
+            if not any(_covers(check, skipped) for check in needed)
+        )
 
     def _check_signals(self, state: _Evaluation, signals: Mapping[str, float]) -> None:
         """Let model judgment tighten the decision. No branch here loosens anything."""
@@ -820,7 +860,7 @@ class PolicyEngine:
 
         added: set[Obligation] = set()
         # The signal is a weighted mean over levels, so a plain "2" arrives as 2.16.
-        if round(seen.get("proposed_risk_tier", 0.0)) > state.capability.risk_tier:
+        if proposed_tier(seen.get("proposed_risk_tier", 0.0)) > state.capability.risk_tier:
             added |= {Obligation.REQUIRE_HUMAN_APPROVAL, Obligation.EMIT_ENHANCED_EVIDENCE}
         # Half an opinion from the board is not reassurance: the missing half reads as
         # the worst value. No opinion at all adds nothing and clears nothing.
@@ -855,6 +895,7 @@ class PolicyEngine:
         waiver = None if review else state.waiver
         return replace(
             self._decision(state, now),
+            complete=complete,
             effect=Effect.REVIEW if review else Effect.ALLOW,
             reason_code=reason.value,
             tier_reached=tier,
@@ -868,9 +909,13 @@ class PolicyEngine:
     def _deny(self, state: _Evaluation, denied: _Denied, now: datetime) -> PolicyDecision:
         return replace(
             self._decision(state, now),
-            reason_code=str(denied.reason),
+            reason_code=(denied.reason if isinstance(denied.reason, RuleReason)
+                         else str(denied.reason)),
             tier_reached=denied.tier,
-            public_code=_PUBLIC.get(denied.reason, PublicCode.NOT_PERMITTED),
+            public_code=(
+                _PUBLIC.get(denied.reason, PublicCode.NOT_PERMITTED)
+                if isinstance(denied.reason, Reason) else PublicCode.NOT_PERMITTED
+            ),
             disclose_reason=denied.disclose,
             explanation=denied.explanation,
         )
@@ -881,6 +926,9 @@ class PolicyEngine:
             decision_id=new_id("dec"),
             action_digest=state.intent.digest,
             effect=Effect.DENY,
+            complete=False,
+            board=state.board,
+            conditions=tuple(FactCondition(c.name, c.max_age) for c in state.conditions),
             risk_tier=state.capability.risk_tier,
             reason_code=Reason.NO_MATCHING_RULE.value,
             policy_version=self.version,
@@ -920,15 +968,22 @@ def _permitted(rules: tuple[Rule, ...]) -> frozenset[str] | None:
     return frozenset.intersection(*limits) if limits else None
 
 
+def _covers(check: FactCondition, skipped: FactCondition) -> bool:
+    """A looser age check cannot replace the check an emergency skipped."""
+    if isinstance(skipped, Conditional) and _covers(check, skipped.unless):
+        return True
+    return check.name == skipped.name and (
+        skipped.max_age is None
+        or (check.max_age is not None and check.max_age <= skipped.max_age)
+    )
+
+
 def _met(
     condition: FactCondition, facts: Mapping[str, Fact], intent: ActionIntent,
     fields: frozenset[str], now: datetime,
 ) -> bool:
     request = fact_request(condition.name, intent, fields=fields, now=now)
-    try:
-        return condition.met_by(facts.get(condition.name), request)
-    except TypeError:  # A date without a time zone cannot be compared.
-        return False
+    return condition.met_by(facts.get(condition.name), request)
 
 
 def selected(

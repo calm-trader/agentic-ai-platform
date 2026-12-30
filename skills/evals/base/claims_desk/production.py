@@ -15,7 +15,7 @@ from causeway.contracts.action import ActionIntent, CredentialGrant
 from causeway.contracts.identity import Principal
 from causeway.errors import CredentialUnavailable
 from causeway.registry.capability import Capability
-from causeway.registry.models import ModelCard, ModelCatalog, Validation
+from causeway.registry.models import ModelCard, ModelCatalog, ModelKind, Validation
 from causeway.sdk.platform import PRODUCTION, Platform
 from causeway.stores import SqliteStore
 
@@ -24,7 +24,7 @@ from .office import Office
 
 ROOT = Path(__file__).resolve().parents[1]
 JUDGE = ModelCard(
-    id="desk-judge",
+    id="desk-judge", kind=ModelKind.SYSTEM_ONE,
     version="3",
     provider="example-mutual",
     serves=frozenset({"desk-judge-v3"}),
@@ -74,6 +74,7 @@ def desk() -> Platform:
     return Platform.build(
         build(Office.load(ROOT / "office.json")),
         environment=PRODUCTION,
+        can_read_packet=lambda reader, queue, tenant: False,
         store=SqliteStore(ROOT / "production.db"),
         signer=key_service(),
         credentials=DeskBroker(),

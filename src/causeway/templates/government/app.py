@@ -31,7 +31,7 @@ def staff(person: str, role: str) -> Principal:
 
 def build(agency: Agency | None = None) -> AppSpec:
     """Declare the app over ``agency``, or over invented records."""
-    agency = agency or Agency()
+    agency = Agency() if agency is None else agency
     caseworker = staff("caseworker-1", "caseworker")
     claimant = {"claimant_id": "CL-1001"}
     letter = claimant | {"channel": "portal", "body": "Please send us proof of income."}

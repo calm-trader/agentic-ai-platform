@@ -27,6 +27,13 @@ strength and actual authentication time from your identity service.
 Reject expired sessions. A verifier that accepts a role from the request
 lets the caller choose who may vote.
 
+Pass the permanent id in [its canonical form](../how-it-works/doors.md).
+Use composed Unicode, single spaces between words, ordinary hyphens and
+straight apostrophes. Access uses the exact spelling. When counting voters
+or separating duties, Causeway folds case and treats Turkish I, i, İ and ı
+as one letter. Your directory must keep lookalikes in different alphabets
+apart. They remain distinct ids.
+
 In a production configuration use `platform.sign_in(token)` for both
 requester and reviewer. Give the result to `begin` or the approval service.
 The platform seals the returned identity with a key local to that instance.
@@ -83,8 +90,7 @@ A reconciler looks up an earlier operation. If the shop accepts the refund
 and the reply is lost, look up the **same key** in the shop. Use the key
 the handler received on the intent (the checked request). The guard turns
 the caller's key into a tag before passing it to the handler.
-Never issue a second refund to find out. For a list,
-answer for the [item in doubt](../how-it-works/lists.md).
+Never issue a second refund to find out.
 
 | Reconciler answer | What the guard learns |
 |---|---|
@@ -108,10 +114,12 @@ may already have happened.
 
 Return the reference and all fields the verifier needs on every lookup.
 The [guard](../../src/causeway/gateway/transaction_guard.py) can ask again
-even after a person confirmed delivery. It rereads a pending reply after
-lookup and merges recovered fields. A reference alone preserves earlier
-output and disclosure details. The saved output may already be masked.
-A later id cannot replace a saved id for the same item.
+even after a person confirmed delivery. The first valid reply is saved before
+the verifier runs. The verifier sees that reply again, and never a mix of
+two. The saved output may already be masked. A lookup supplies the fields only
+if no reply was kept. After that it is separate evidence, and a different id or a
+different list of sent fields
+[holds the action for a person](../how-it-works/states.md#getting-out-of-unknown).
 
 Use a short `external_ref`. In [CapabilityResult](../../src/causeway/registry/capability.py)
 an integer keeps its type, including zero. Text keeps leading zeros.
@@ -119,13 +127,14 @@ A UUID becomes text. A Boolean is unusable. The receipt returns a screened
 text reference or `None`, even when the verifier saw an integer.
 If the guard loses an invalid reference, the verifier receives `None`.
 A negative answer then leaves the check open for a lookup to supply
-the missing id. If the handler gave no reference at all, a negative check stands.
+the missing id, as long as the lost reply left no output or report either. If the handler gave no reference at all, a negative check stands.
 An unanswered check and a failed check need different
 [follow-up](../how-it-works/states.md#getting-out-of-unknown).
 
 Use `disclosed` for fields actually sent. Leave it empty on lookup if
-the system only acknowledges delivery. The previous disclosure then
-stands. If an undo created a new id, return it too. A bare confirmation
+the system only acknowledges delivery. The first report then
+stands, also if it left something out. Give `disclosed` as a tuple of names.
+A single text is no report. If an undo created a new id, return it too. A bare confirmation
 can leave [the undo unclear](../how-it-works/states.md#what-an-undo-changes).
 
 ## The store
@@ -239,6 +248,7 @@ except ProfileViolation as problems:
 
 ```text output
 desk cannot start under general:
+- production: missing review queue reader rule: pass can_read_packet=site_rule accepting reader, queue and tenant
 - production: in production a person comes from a sign-in: pass sign_in=YourVerifier()
 - production: a release proof is missing: run `causeway gate --app ... --proof release.json` on this build and pass release='release.json'
 - production: a site credential broker is required: implement Broker.mint in production.py from `causeway init` and pass credentials=YourBroker()
@@ -257,7 +267,7 @@ from pathlib import Path
 
 from desk.production import Broker, production
 from causeway.authority.ecdsa import EcdsaSigner
-from causeway.registry.models import ModelCard, ModelCatalog, Validation
+from causeway.registry.models import ModelCard, ModelCatalog, ModelKind, Validation
 from causeway.stores import SqliteStore
 
 now = datetime.now(UTC)
@@ -284,7 +294,7 @@ class DisconnectedJudge:
 
 
 card = ModelCard(
-    id="review", version="1", provider="internal",
+    id="review", version="1", provider="internal", kind=ModelKind.SYSTEM_ONE,
     serves=frozenset({"review-1"}), max_call_tokens=20000,
     validation=Validation("example-digest", 100, "Review team", now.date(), now.date()),
 )
@@ -293,6 +303,7 @@ platform = production(
     build(), store=SqliteStore("desk.db"),
     signer=EcdsaSigner(active_key_id="one", private_key=private, tag_key=secrets.token_bytes(32)),
     credentials=DisconnectedBroker(), sign_in=TestLogin(),
+    can_read_packet=lambda reader, queue, tenant: False,
     judge=DisconnectedJudge(), judge_model_id=card.id, catalog=ModelCatalog([card]),
     release=Path("release.json"),
 )
@@ -372,7 +383,7 @@ order_read ['customer_id', 'order_id']
 Pass the tool name, arguments and stable call key to
 [dispatch](../../src/causeway/adapters/tools.py). The schema helps a
 client construct a request. The guard validates the arguments against
-the capability. Dispatch prefixes an ordinary write's key with the run id.
+the capability. Dispatch keeps a tool call number local to its run.
 Reusing the same call key in another run can create a new refund. A result marked
 `unknown` may have changed the outside system. Stop and investigate.
 Keep customer wording in a [statement](say-something-to-a-customer.md).

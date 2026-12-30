@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any, Final, TypeVar
 
 from ..contracts.store import ActionRecord, Store
-from ..errors import CausewayError, EvidenceChainBroken, StoreUnavailable
+from ..errors import CausewayError, ConfigurationError, EvidenceChainBroken, StoreUnavailable
 from ..evidence.chain import check_links
 from . import _store_records as make
 from .bench import NotApplicable, _plain, fail
@@ -55,6 +55,25 @@ class Place:
             fail("the function returns stores of different classes, so none of them was tested")
         return store
 
+    def fresh(self) -> Store:
+        """Independent data for a different retention schedule."""
+        place = Place(self._open, self._kinds)
+        self._opened.append(place.store)
+        return place.store
+
+    def set_time(self, store: Store, instant: datetime) -> None:
+        """Age only the contract fixture. A wrapper may forward the whole call."""
+        from ..stores._sql import SqlStore
+
+        adjust = getattr(self._open, "set_time", None)
+        if callable(adjust):
+            adjust(store, instant)
+            return
+        target = getattr(store.dispose, "__self__", None)
+        if not isinstance(target, SqlStore):
+            fail("disposal: no test clock: provide open_store.set_time(store, instant)")
+        target._clock = lambda: instant
+
     def second(self) -> Store:
         """What another server would hold. A store in memory has only itself."""
         if not self.durable:
@@ -68,18 +87,22 @@ class Place:
         """Close everything, as a stopped server does, and open it again."""
         if not self.durable:
             raise NotApplicable("the store says that it is not durable")
-        self.close()
-        self.store = self.connect()
+        if error := self.close():
+            fail(error)
+        self.store = self.second()
         return self.store
 
-    def close(self) -> None:
-        """Close what has a ``close``. The ``Store`` protocol does not ask for one."""
-        for store in self._opened:
-            close = getattr(store, "close", None)
-            if close is not None:
-                with suppress(Exception):
+    def close(self) -> str:
+        """Attempt every offered close, keeping the first error for the report."""
+        error = ""
+        while self._opened:
+            store = self._opened.pop()
+            try:
+                if (close := getattr(store, "close", None)) is not None:
                     close()
-        self._opened.clear()
+            except Exception as exc:
+                error = error or f"store: close failed ({type(exc).__name__}): check the opener"
+        return error
 
     def patience(self) -> float:
         """How long a rival gets to finish before it counts as waiting for a lock.
@@ -99,6 +122,8 @@ STORE_CHECKS: Final[dict[str, tuple[str, StoreAttack]]] = {}
 
 def promise(check_id: str, title: str) -> Callable[[StoreAttack], StoreAttack]:
     def add(attack: StoreAttack) -> StoreAttack:
+        if check_id in STORE_CHECKS:
+            raise ConfigurationError(f"{check_id}: duplicate store check: give each check one id")
         STORE_CHECKS[check_id] = (title, attack)
         return attack
 
@@ -157,23 +182,35 @@ def allowed(what: str, call: Callable[[], _Result]) -> _Result:
         fail(f"{what} was refused with {type(exc).__name__}, and nothing stood in its way")
 
 
+WAIT_SECONDS = 60.0
+_worker = threading.local()
+
+
+def _join(threads: Sequence[threading.Thread], deadline: float) -> None:
+    for thread in threads:
+        thread.join(max(0, deadline - time.monotonic()))
+        if thread.is_alive():
+            fail("store race: deadline passed: check the store for a blocked operation")
+
+
 def together(calls: Sequence[Callable[[], object]]) -> list[BaseException | None]:
     """Start every call at the same moment. ``None`` for each that went through."""
     said: list[BaseException | None] = [None] * len(calls)
-    gate = threading.Barrier(len(calls))
+    deadline = time.monotonic() + WAIT_SECONDS
+    gate = threading.Barrier(len(calls), timeout=WAIT_SECONDS)
 
     def run(place: int, call: Callable[[], object]) -> None:
-        gate.wait()
+        _worker.deadline = deadline
         try:
+            gate.wait()
             call()
         except BaseException as exc:
             said[place] = exc
 
-    threads = [threading.Thread(target=run, args=pair) for pair in enumerate(calls)]
+    threads = [threading.Thread(target=run, args=pair, daemon=True) for pair in enumerate(calls)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join()
+    _join(threads, deadline)
     return said
 
 
@@ -187,6 +224,8 @@ def winners(what: str, calls: Sequence[Callable[[], object]], *losers: type[Caus
     for error in said:
         if error is not None and not isinstance(error, (*losers, StoreUnavailable)):
             fail(f"{what}: one of them raised {type(error).__name__}: {_plain(error)}")
+    if None not in said:
+        fail(f"{what}: no winner: check why every call was refused")
     return said.count(None)
 
 
@@ -212,13 +251,13 @@ def both(place: Place) -> Iterator[tuple[Store, Store]]:
 
 def until_free(call: Callable[[], object]) -> None:
     """Try again while the store says that it is busy."""
-    deadline = time.monotonic() + 60
+    deadline = getattr(_worker, "deadline", time.monotonic() + WAIT_SECONDS)
     while time.monotonic() < deadline:
         with suppress(StoreUnavailable):
             call()
             return
         time.sleep(0.001)
-    fail("the store stayed busy for a minute")
+    fail("store race: still busy at the deadline: retry with a free store")
 
 
 def meanwhile(
@@ -241,7 +280,10 @@ def meanwhile(
     heard: list[BaseException] = []
     first: list[bool] = []
 
+    deadline = time.monotonic() + WAIT_SECONDS
+
     def act() -> None:
+        _worker.deadline = deadline
         try:
             until_free(rival)
         except BaseException as exc:
@@ -249,7 +291,7 @@ def meanwhile(
 
     def clock() -> datetime:
         if not threads:
-            threads.append(threading.Thread(target=act))
+            threads.append(threading.Thread(target=act, daemon=True))
             threads[0].start()
             threads[0].join(wait)
             first.append(not threads[0].is_alive() and not heard)
@@ -263,8 +305,7 @@ def meanwhile(
             raise
         refusal = exc
     finally:
-        for thread in threads:
-            thread.join()
+        _join(threads, deadline)
     if not threads:
         fail("begin_action never read the clock it was given, so it cannot know the time")
     for error in heard:

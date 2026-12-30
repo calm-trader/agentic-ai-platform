@@ -11,7 +11,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
       "coverage": "supported",
-      "mechanism": "Guardrail rules list the fields each non-treatment purpose may see. The handler is told which fields to fetch, and anything else is dropped. No rule limits treatment.",
+      "mechanism": "The field lists cover health_oversight, legal_process, operations, operations.quality, operations.scheduling, payment, payment.claim, payment.eligibility, public_health, research. Other purposes have no field list in these guardrails.",
       "checks": [
         "CW-DATA-05"
       ],
@@ -151,7 +151,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.hhs.gov/hipaa/for-professionals/special-topics/health-information-technology/cloud-computing/index.html",
       "coverage": "supported",
-      "mechanism": "A model card lists its agreements and the labels it may see. Production does not start with a model that lacks the agreements. A judge that is not cleared gets tokens.",
+      "mechanism": "A model card lists its agreements and the labels it may see. Production does not start with a model that lacks the agreements. An uncleared reader gets a token or the marker [withheld], as the label specifies.",
       "checks": [
         "CW-DATA-07"
       ],
@@ -192,7 +192,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-C",
       "coverage": "supported",
-      "mechanism": "A person declares an emergency with a reason when the run starts. It skips only the facts a rule names, never a deny rule, and opens a review by someone else.",
+      "mechanism": "A person declares an emergency with a reason when the run starts. An emergency may skip only named facts. Deny rules still apply. A review opens when an action uses a waiver.",
       "checks": [
         "CW-HUM-08"
       ],
@@ -278,7 +278,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.govinfo.gov/link/cfr/42/482?link-type=pdf&sectionnum=24&year=mostrecent",
       "coverage": "supported",
-      "mechanism": "The order capabilities are on the prohibited list. A refill request waits for a prescriber and uses the existing order unchanged. The code does not see whether people date, time and sign their orders.",
+      "mechanism": "The order capabilities are on the prohibited list. After prescriber approval, a refill keeps the same dose and uses one refill from the order. The code does not see whether people date, time and sign their orders.",
       "checks": [
         "CW-POL-01",
         "CW-HUM-01",
@@ -299,7 +299,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.ecfr.gov/current/title-42/chapter-I/subchapter-A/part-2",
       "coverage": "enforced",
-      "mechanism": "A label of its own, set by the source system. The fact consent.part2 is asked for this patient, purpose and recipient, and asked again before the action. Counseling notes have a second label and fact.",
+      "mechanism": "A label of its own, set by the source system. Ordinarily the guard asks for consent.part2 for this patient, purpose and recipient and checks again before acting. A permitted treatment emergency can skip these checks and opens a review under hipaa.emergency-access. Counseling notes have a second label and fact.",
       "facts": ["consent.part2", "consent.part2_counseling_notes"],
       "checks": [
         "CW-FACT-01"
@@ -335,7 +335,7 @@
       "status_date": "2026-12-23",
       "url": "https://www.ecfr.gov/current/title-42/chapter-I/subchapter-A/part-2",
       "coverage": "supported",
-      "mechanism": "An emergency records who, when and why, and opens a review. The reference app does not send Part 2 records outside, so it attaches no notice.",
+      "mechanism": "An emergency records who, when and why. A review opens when an action uses a waiver. The reference app does not send Part 2 records outside, so it attaches no notice.",
       "checks": [
         "CW-HUM-08"
       ],

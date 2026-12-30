@@ -1,0 +1,116 @@
+never = "A case must not repeat work, bind an idle subject or disclose a hidden request. Every entry checks time and the disclosure study exercises real reports."
+harm = "A claimant could be paid twice or have their file shown to another clerk."
+strength = 3
+why_not_stronger = "The store knows who has acted only when the case arrives."
+attacked = "not yet"
+
+[honest]
+"another tenant can use its own number" = "tests/test_workflow_place.py::test_tenants"
+"the next clerk can finish" = "tests/test_workflow_place.py::test_handover"
+
+[ways_in]
+act = "tests/test_workflow_place.py::test_direct_keys"
+workflow = "tests/test_workflow_place.py::test_case_kinds"
+adapters = ["tests/test_workflow_place.py::test_handles", "tests/test_workflow_place.py::test_private_tool"]
+other_run = "tests/test_workflow_place.py::test_handover"
+undo = "does not apply: a separate operation requires its own part"
+person = "tests/test_workflow_place.py::test_case_no"
+
+[later]
+repeated = "tests/test_workflow_place.py::test_case_race"
+restarted = "tests/test_app_client_service.py::test_case_crash"
+stopped_half_way = "tests/test_workflow_place.py::test_payment"
+waits_for_a_person = "tests/test_workflow_place.py::test_case_no"
+two_releases = "tests/test_workflow_place.py::test_replay"
+disposed = "tests/test_review_people.py::test_disposed_case"
+
+[silence]
+missing = "tests/test_workflow_place.py::test_subject_race"
+unknown = "tests/test_workflow_place.py::test_swallowed"
+part = "tests/test_workflow_place.py::test_case_kinds"
+
+[same]
+"which case step and part" = "causeway.gateway.transaction_guard:_case_place"
+"which subject" = "causeway.contracts.identity:same_subject"
+
+[settings]
+left_out = "tests/test_workflow_place.py::test_case_pattern"
+cannot_work = "tests/test_workflow_place.py::test_case_pattern"
+
+[outside]
+real_form = "tests/test_workflow_place.py::test_payment"
+odd_text = "tests/test_workflow_place.py::test_bad_case"
+fewer_rights = "tests/test_workflow_place.py::test_handover"
+large = "does not apply: one case and one payment"
+unsigned = "tests/test_workflow_place.py::test_raw"
+who_pays = "tests/test_workflow_place.py::test_tenants"
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = "body.tenant, case.kind, value"
+without = "body.tenant, value"
+red = ["tests/test_workflow_place.py::test_case_kinds"]
+green = ["tests/test_workflow_place.py::test_tenants"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = "self._case_subject(db, case, subject)"
+without = "pass"
+red = ["tests/test_workflow_place.py::test_subject_race"]
+green = ["tests/test_workflow_place.py::test_idle_subject"]
+
+[[guard]]
+file = "src/causeway/adapters/tools.py"
+line = "if effect and workflow:"
+without = "if False:"
+red = ["tests/test_workflow_place.py::test_private_tool"]
+green = ["tests/test_workflow_place.py::test_direct_keys"]
+
+[[guard]]
+file = "src/causeway/sdk/run.py"
+line = "    @_active\n    def remember("
+without = "    def remember("
+red = ["tests/test_join_account.py::test_remember_entry"]
+green = ["tests/test_join_account.py::test_honest"]
+
+[[guard]]
+file = "src/causeway/conformance/_evidence.py"
+line = 'sent and sorted(detail.get("what", ())) == sorted(sent)'
+without = "True"
+red = ["tests/test_conformance_suite.py::test_wrong_disclosure_fields"]
+green = ["tests/test_conformance_suite.py::test_only_the_named_checks_run_and_the_samples_always_do"]
+
+[[guard]]
+file = "src/causeway/adapters/tools.py"
+line = "    except CausewayError:\n        return _refused(PublicCode.UNAVAILABLE)\n    if effect and workflow:"
+without = "    except CausewayError:\n        raise\n    if effect and workflow:"
+red = ["tests/test_adapters_tools.py::test_lost_store"]
+green = ["tests/test_adapters_tools.py::test_results_are_plain_json"]
+
+[[guard]]
+file = "src/causeway/runtime/workflow.py"
+line = '"#+": "(?:0|[1-9][0-9]*)"'
+without = '"#+": "[0-9]+"'
+red = ["tests/test_workflow_place.py::test_case_pattern"]
+green = ["tests/test_workflow_place.py::test_replay"]
+
+[[guard]]
+file = "src/causeway/stores/_sql.py"
+line = ' OR idempotency_key IN (SELECT json_extract(payload,'
+without = ' OR 0 AND idempotency_key IN (SELECT json_extract(payload,'
+red = ["tests/test_workflow_place.py::test_swallowed"]
+green = ["tests/test_workflow_place.py::test_open_vote"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = 'visible = self._approvals.case_visible(prior, principal)'
+without = 'visible = True'
+red = ["tests/test_workflow_place.py::test_hidden_content"]
+green = ["tests/test_workflow_place.py::test_replay"]
+
+[[guard]]
+file = "src/causeway/stores/_rules.py"
+line = 'if case_key(key):'
+without = 'if False:'
+red = ["tests/test_workflow_place.py::test_case_no"]
+green = ["tests/test_workflow_place.py::test_tenants"]

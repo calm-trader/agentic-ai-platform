@@ -127,7 +127,7 @@ BEGIN = """
 item = store.action(sys.argv[2])
 approval = sys.argv[3] or None
 try:
-    begin(store, item, expected=item.status, approval_id=approval,
+    begin(store, item, revision=item.revision, approval_id=approval,
           limits=[check(item, max_amount=Decimal(100))])
     print("won")
 except CausewayError as exc:
@@ -139,7 +139,7 @@ except CausewayError as exc:
 def test_two_processes_race_for_the_last_of_a_limit(tmp_path: Path, attempt: int) -> None:
     path = tmp_path / "s.db"
     with SqliteStore(path) as store:
-        items = [record(amount=Decimal(60)) for _ in range(2)]
+        items = [record(amount=Decimal(60), resource=f"payment-{n}") for n in range(2)]
         for item in items:
             store.create_action(item, proposed(item))
         result = race(BEGIN, [(path, item.intent.action_id, "") for item in items])
@@ -156,7 +156,7 @@ def test_two_processes_race_for_one_approval(tmp_path: Path, attempt: int) -> No
         item = record()
         store.create_action(item, proposed(item))
         approval = approval_for(item)
-        move(store, item, ActionStatus.WAITING, approval=approval)
+        move(store, item, "human.approval_requested", approval=approval)
         store.add_vote(vote_on(approval), vote_event(approval))
         arguments = (path, item.intent.action_id, approval.approval_id)
         assert race(BEGIN, [arguments, arguments]) == ["ReplayDetected", "won"]
@@ -204,7 +204,7 @@ begin(store, item)
 open(sys.argv[2], "w").write("money moved")      # the handler's effect
 print(item.intent.action_id, flush=True)
 time.sleep(60)                                    # never gets to record the outcome
-move(store, item, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED)
+move(store, item, "tool.action_succeeded")
 """,
         path,
         effect,
@@ -226,7 +226,7 @@ move(store, item, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED)
             tenant="northwind", capability="pay", principal_id="p.moreau", key="k"
         )
         assert held is not None and held.intent.action_id == action_id
-        move(store, held, ActionStatus.UNKNOWN, was=ActionStatus.STARTED)
+        move(store, held, "tool.action_unknown")
 
 
 def test_a_process_killed_inside_the_transaction_leaves_nothing(tmp_path: Path) -> None:
@@ -309,12 +309,15 @@ def test_only_the_owner_can_read_the_files(tmp_path: Path) -> None:
 def test_disposed_text_is_gone_from_the_disk(tmp_path: Path) -> None:
     path = tmp_path / "s.db"
     secret = "canary-7391-canary"
-    with SqliteStore(path) as store:
+    now = NOW
+    with SqliteStore(path, clock=lambda: now) as store:
+        store.use_default_retention("1y", days={"1y": 365})
         store.append(
             draft(events.MODEL_CALLED, protected={"note": secret * 400}, retention_class="1y")
         )
         assert any(secret.encode() in f.read_bytes() for f in tmp_path.iterdir())
-        later = NOW + timedelta(days=36500)
+        now += timedelta(days=366)
+        later = now - timedelta(days=365)
         assert store.dispose(before=later, retention_class="1y", authority="s") == 1
         assert not any(secret.encode() in f.read_bytes() for f in tmp_path.iterdir())
         store.verify()
@@ -332,7 +335,8 @@ def test_files_that_are_not_ours_are_refused(tmp_path: Path) -> None:
             SqliteStore(path)
     garbage.write_bytes(b"not a database at all" * 100)
     before = garbage.read_bytes()
-    with pytest.raises(StoreUnavailable):
+    # An unknown application mark is refused before SQLite sees any side file.
+    with pytest.raises(ConfigurationError, match="belongs to another program"):
         SqliteStore(garbage)
     assert garbage.read_bytes() == before
     with pytest.raises(StoreUnavailable):

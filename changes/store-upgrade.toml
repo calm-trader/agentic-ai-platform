@@ -14,7 +14,7 @@ attacked = "An independent reviewer who did not write the change found that an o
 "read the old chain and count waiting builds" = "tests/test_store_forms.py::test_checks"
 "let current workers share the file" = "tests/test_store_forms.py::test_current"
 "restore a current backup" = "tests/test_backup.py::test_a_restored_copy_waits_for_a_person"
-"keep a release overlap" = "tests/test_returns.py::test_overlap"
+"settle after a switch" = "tests/test_returns.py::test_overlap"
 
 [ways_in]
 act = "tests/test_store_forms.py::test_old_work"
@@ -29,7 +29,7 @@ repeated = "tests/test_store_forms.py::test_old_work"
 restarted = "tests/test_store_forms.py::test_restore"
 stopped_half_way = "tests/test_store_forms.py::test_old_log"
 waits_for_a_person = "tests/test_store_forms.py::test_checks"
-two_releases = "tests/test_old_and_new_release.py::test_an_overlap_lets_the_old_workers_finish"
+two_releases = "tests/test_old_and_new_release.py::test_a_switch_stops_existing_runs"
 disposed = "tests/test_store_forms.py::test_disposed"
 
 [silence]
@@ -62,7 +62,7 @@ green = ["tests/test_store_forms.py::test_current"]
 
 [[guard]]
 file = "src/causeway/stores/sqlite.py"
-line = "if for_work and application in (APPLICATION_ID, BACKUP_ID):"
+line = "if for_work and in_use:"
 without = "if False:"
 red = ["tests/test_store_forms.py::test_old_log"]
 green = ["tests/test_store_forms.py::test_checks"]
@@ -71,7 +71,8 @@ green = ["tests/test_store_forms.py::test_checks"]
 file = "src/causeway/stores/_sql.py"
 line = "json_extract(body, '$.fields.intent.fields.build') IS NOT ?"
 without = "json_extract(body, '$.fields.intent.fields.build') IS ?"
-red = ["tests/test_store_forms.py::test_checks"]
+# Older forms stop before the count. Check the live build comparison on form 11.
+red = ["tests/test_platform_start.py::test_the_waiting_count_is_current_when_the_start_is_written"]
 green = ["tests/test_store_forms.py::test_current"]
 
 [[guard]]
@@ -93,7 +94,7 @@ green = ["tests/test_backup.py::test_the_original_is_not_changed"]
 # An old writer could leave the form number itself in a log.
 [[guard]]
 file = "src/causeway/stores/sqlite.py"
-line = "if in_use and not waits and version != SCHEMA_VERSION:"
-without = "if False:"
+line = 'f"{path.as_uri()}?mode=ro", uri=True, timeout=LOCK_TIMEOUT_SECONDS'
+without = 'f"{path.as_uri()}?mode=ro&immutable=1", uri=True, timeout=LOCK_TIMEOUT_SECONDS'
 red = ["tests/test_store_forms.py::test_form_in_log"]
 green = ["tests/test_store_forms.py::test_current"]

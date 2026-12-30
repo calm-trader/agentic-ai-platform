@@ -1,0 +1,214 @@
+# CASES benefits. A dated letter replaces a pair of names. The pair could not
+# show which claimant got which request, when or in which round. The existing
+# test_missing_items_only now checks these fields too. No data migration.
+# The matching fixture and the second claimant used for approval isolation
+# need real income evidence independent of an unchecked match or an upload.
+# also needs RULES to fix the framework's packet.releases.
+never = "The bureau must not issue a notice without a current ground or send different fields from its preview."
+harm = "A claimant could lose support or have the wrong information sent out."
+strength = 3
+why_not_stronger = "The case, a deadline or a consent can change while an official reads."
+attacked = "CASES independent reviewer found stale income, an appeal promise without a benefit and direct letter retries. Reworked filing and issue. R021 framework fields stay open."
+
+[honest]
+"Late proof after a written request" = "tests/test_app_benefits_casework.py::test_overdue"
+"An income reduction" = "tests/test_app_benefits_casework.py::test_the_official_reads_the_letter_and_signs_it"
+"An authorised household field" = "tests/test_app_benefits_casework.py::test_consent_fields"
+
+[ways_in]
+act = "tests/test_app_benefits_casework.py::test_ground"
+workflow = "tests/test_app_benefits_casework.py::test_rounds"
+adapters = "tests/test_app_examples.py::test_sample_adapters"
+other_run = "tests/test_app_benefits_casework.py::test_rounds"
+undo = "tests/test_app_benefits_casework.py::test_live_notice"
+person = "tests/test_app_benefits_casework.py::test_release_preview"
+
+[later]
+repeated = "tests/test_app_benefits_casework.py::test_rounds"
+restarted = "tests/test_app_benefits_casework.py::test_restart"
+stopped_half_way = "tests/test_app_benefits_casework.py::test_a_lost_letter_checks_its_own_items"
+waits_for_a_person = "tests/test_app_benefits_casework.py::test_write_lock"
+two_releases = "does not apply: the fixture has one in-memory version"
+disposed = "does not apply: the case records have no disposal service"
+
+[silence]
+missing = "tests/test_app_benefits_casework.py::test_ground"
+unknown = "tests/test_app_benefits_casework.py::test_unsupported"
+part = "tests/test_app_benefits_casework.py::test_release_preview"
+
+[same]
+"Which draft is current" = "apps.benefits_casework.records:CaseSystem.current_notice"
+"Which grounds have support" = "apps.benefits_casework.facts:CaseFacts.notice_states_reasons"
+"Which fields go out" = "apps.benefits_casework.records:CaseSystem.projection"
+
+[settings]
+left_out = "tests/test_app_benefits_casework.py::test_every_allowed_capability_has_a_sample"
+cannot_work = "tests/test_app_benefits_casework.py::test_empty_bureau"
+
+[outside]
+real_form = "does not apply: this bureau and its forms are invented"
+odd_text = "tests/test_app_benefits_casework.py::test_a_notice_without_real_reasons_is_refused"
+fewer_rights = "tests/test_app_benefits_casework.py::test_contact"
+large = "tests/test_app_benefits_casework.py::test_long_history"
+unsigned = "tests/test_app_benefits_casework.py::test_ground"
+who_pays = "tests/test_app_benefits_casework.py::test_one_yes_covers_one_person_only"
+
+[[guard]]
+file = "apps/benefits_casework/facts.py"
+line = "and self._supported(notice, case, request.at)"
+without = "and True"
+red = ["tests/test_app_benefits_casework.py::test_ground"]
+green = ["tests/test_app_benefits_casework.py::test_overdue"]
+
+[[guard]]
+file = "apps/benefits_casework/facts.py"
+line = "and at >= letter.sent_at + timedelta(days=EVIDENCE_DAYS)"
+without = "and True"
+red = ["tests/test_app_benefits_casework.py::test_before_deadline"]
+green = ["tests/test_app_benefits_casework.py::test_overdue"]
+
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = "with self.lock:\n            notice = self._unsent(request.resource"
+without = "if True:\n            notice = self._unsent(request.resource"
+red = ["tests/test_app_benefits_casework.py::test_write_lock[notice]"]
+green = ["tests/test_app_benefits_casework.py::test_overdue"]
+
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = "with self.lock:\n            facts = PrivacyFacts(self)"
+without = "if True:\n            facts = PrivacyFacts(self)"
+red = ["tests/test_app_benefits_casework.py::test_write_lock[release]"]
+green = ["tests/test_app_benefits_casework.py::test_consent_fields"]
+
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = 'if self.outcome in {"reduce", "end"}:'
+without = "if True:"
+red = ["tests/test_app_benefits_casework.py::test_first_refusal"]
+green = ["tests/test_app_benefits_casework.py::test_keep_benefit"]
+
+[[guard]]
+file = "apps/benefits_casework/workflow.py"
+line = 'part=state["letter_request"]'
+without = 'part="evidence"'
+red = ["tests/test_app_benefits_casework.py::test_rounds"]
+green = ["tests/test_app_benefits_casework.py::test_scene[evidence_is_missing]"]
+
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = "if not draft.withdrawn"
+without = "if True"
+red = ["tests/test_app_benefits_casework.py::test_live_notice"]
+green = ["tests/test_app_benefits_casework.py::test_new_notice"]
+
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = "requested & permitted"
+without = "requested"
+red = ["tests/test_app_benefits_casework.py::test_release_preview"]
+green = ["tests/test_app_benefits_casework.py::test_consent_fields"]
+
+[[guard]]
+file = "apps/benefits_casework/capabilities.py"
+line = 'NTC-\d{5}-v[1-9]\d*'
+without = 'NTC-\d{5}-v\d{1,3}'
+red = ["tests/test_app_benefits_casework.py::test_long_history"]
+green = ["tests/test_app_benefits_casework.py::test_live_notice"]
+
+[[guard]]
+file = "apps/benefits_casework/app.py"
+line = "office = sample_system() if system is None else system"
+without = "office = system or sample_system()"
+red = ["tests/test_app_benefits_casework.py::test_empty_bureau"]
+green = ["tests/test_app_benefits_casework.py::test_every_allowed_capability_has_a_sample"]
+
+[[guard]]
+# The proof tool compiles source. Mutate the policy side of the comparison.
+file = "apps/benefits_casework/policy.json"
+line = '["case_status", "missing_evidence"]'
+without = '["case_status"]'
+red = ["tests/test_app_benefits_casework.py::test_contact"]
+green = ["tests/test_app_benefits_casework.py::test_scene[evidence_is_missing]"]
+
+[[guard]]
+file = "apps/benefits_casework/facts.py"
+line = "if request.name not in self.answers:\n            return None"
+without = 'if request.name not in self.answers: return answer(request, holds=True, source=self.source, ref="unknown")'
+red = ["tests/test_app_benefits_casework.py::test_foreign_fact"]
+green = ["tests/test_app_benefits_casework.py::test_overdue"]
+
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = '    "income_over_limit": "Household income'
+without = '    "not_resident": "Unsupported.", "income_over_limit": "Household income'
+red = ["tests/test_app_benefits_casework.py::test_unsupported"]
+green = ["tests/test_app_benefits_casework.py::test_the_official_reads_the_letter_and_signs_it"]
+
+# The proof of a missed request belongs to that dated letter and that round.
+[[guard]]
+file = "apps/benefits_casework/facts.py"
+line = "and letter == notice.letter"
+without = "and True"
+red = ["tests/test_app_benefits_casework.py::test_next_letter"]
+green = ["tests/test_app_benefits_casework.py::test_restart"]
+
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = "if not self.authorized(now):"
+without = "if False:"
+red = ["tests/test_app_benefits_casework.py::test_lapsed_file"]
+green = ["tests/test_app_benefits_casework.py::test_overdue"]
+
+[[guard]]
+file = "apps/benefits_casework/facts.py"
+line = "filed(match.verified_by) and filed(ref)"
+without = "bool(match.verified_by and ref)"
+red = ["tests/test_app_benefits_casework.py::test_no_verifier"]
+green = ["tests/test_app_benefits_casework.py::test_scene[match_not_verified]"]
+
+[[guard]]
+file = "apps/benefits_casework/facts.py"
+line = "if filed(name) and filed(address)"
+without = "if name and address"
+red = ["tests/test_app_benefits_casework.py::test_blank_directory"]
+green = ["tests/test_app_benefits_casework.py::test_consent_fields"]
+
+# The invented governance file lasts one year from creation. User-supplied
+# records and dates do not change. Existing sample calls sign in, build and run
+# on the scenario clock so W-1 is active on the tested date.
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = "ai_file_until=utc(clock()) + timedelta(days=365),"
+without = "ai_file_until=datetime(2027, 6, 30, tzinfo=UTC),"
+red = ["tests/test_app_benefits_casework.py::test_fixture_year"]
+green = ["tests/test_app_benefits_casework.py::test_overdue"]
+
+# A draft cannot cut a benefit the case never had. Check it again at issue.
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = 'if not case.can_change(outcome):'
+without = 'if False:'
+red = ["tests/test_app_benefits_casework.py::test_no_benefit"]
+green = ["tests/test_app_benefits_casework.py::test_keep_benefit"]
+
+[[guard]]
+file = "apps/benefits_casework/facts.py"
+line = 'and case.can_change(notice.outcome)'
+without = 'and True'
+red = ["tests/test_app_benefits_casework.py::test_benefit_ended"]
+green = ["tests/test_app_benefits_casework.py::test_overdue"]
+
+[[guard]]
+file = "apps/benefits_casework/records.py"
+line = 'if key in self.done:'
+without = 'if False:'
+red = ["tests/test_app_benefits_casework.py::test_letter_retry"]
+green = ["tests/test_app_benefits_casework.py::test_rounds"]
+
+[[guard]]
+file = "apps/benefits_casework/facts.py"
+line = 'and notice.income == amount(case.stated_income, "income")'
+without = 'and True'
+red = ["tests/test_app_benefits_casework.py::test_changed_income"]
+green = ["tests/test_app_benefits_casework.py::test_scene[a_person_decides]"]

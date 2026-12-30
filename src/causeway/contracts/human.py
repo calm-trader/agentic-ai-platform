@@ -18,12 +18,15 @@ from __future__ import annotations
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
+from .. import strict
 from ..canonical import digest
-from ..errors import ContractViolation
+from ..canonical import utc as utc
+from ..errors import ConfigurationError, ContractViolation
+from .policy import BoardAdvice
 from .risk import RiskTier
 
 
@@ -59,13 +62,27 @@ class ApprovalRequirement:
     """Arguments that name who should decide, such as ``manager_id``. Whom the action is
     about still cannot decide it, also when both arguments hold the same id."""
 
+    window: timedelta = timedelta(hours=4)
+    """How long the question stays open, independently of sign-in freshness."""
+
     def __post_init__(self) -> None:
-        if self.quorum < 1:
-            raise ContractViolation("an approval needs at least one person")
-        if type(self.max_per_hour) is not int or self.max_per_hour < 1:
-            raise ContractViolation("max_per_hour is how often one person may say yes: 1 or more")
-        if not isinstance(self.decider_arguments, frozenset):
-            raise ContractViolation("decider_arguments is a frozenset of argument names")
+        try:
+            window = strict.duration(self.window, "approval.window", maximum=timedelta(days=14))
+            object.__setattr__(self, "window", window)
+            for key, help_text in (("quorum", "give at least one person"),
+                                   ("max_per_hour", "write 1 or more")):
+                try:
+                    count = strict.integer(1)(getattr(self, key), key)
+                except ConfigurationError:
+                    raise ContractViolation(f"{key}: invalid count: {help_text}") from None
+                object.__setattr__(self, key, count)
+            strict.boolean(self.named_may_decide, "named_may_decide")
+            object.__setattr__(self, "queue", strict.text(self.queue, "queue"))
+            strict.members(self.authority, "authority", strict.text, kind=frozenset, empty=True)
+            strict.members(self.decider_arguments, "decider_arguments", strict.name,
+                           kind=frozenset, empty=True)
+        except ConfigurationError as exc:
+            raise ContractViolation(str(exc)) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +113,7 @@ class EvidencePacket:
     emergency: str | None = field(default=None, repr=False)
     """Why the requester declared an emergency, in their words. ``None`` if they did not."""
     signals: tuple[str, ...] = ()
+    board: BoardAdvice | None = field(default=None, kw_only=True)
     releases: tuple[str, ...] = ()
     """The fields this gives out if it is approved. All of them, when the caller named none."""
     rollback: str | None = None
@@ -114,11 +132,13 @@ class EvidencePacket:
     """The pages and records that the run had read, from the platform's own record. The
     agent's note says why. This says where its words can come from."""
     bounds: Mapping[str, str] = field(default_factory=dict, metadata={"omit_empty_map": True})
-    """Numeric limits by argument. A packet without limits keeps its old digest."""
-    address_starts: Mapping[str, tuple[int, datetime | None]] = field(
-        default_factory=dict, metadata={"omit_empty_map": True},
+    """Numeric limits by argument. Empty limits add nothing to the form 11 digest."""
+    party_arguments: frozenset[str] = field(
+        default_factory=frozenset, metadata={"omit_empty_map": True}
     )
-    """List starts in this review, including the time kept by earlier releases."""
+    """Which packet arguments name other parties, as declared when it was issued."""
+    respond_by: datetime | None = None
+    """The question deadline, independent of the age of the sign-in."""
 
     @property
     def digest(self) -> str:
@@ -170,26 +190,28 @@ class Vote:
     """Set only when the rationale itself was disposed of, with its salt."""
 
     def __post_init__(self) -> None:
+        who = strict.identifier(self.approver_id, "vote.approver")
+        object.__setattr__(self, "approver_id", who)
+        if not any(self.outcome is choice for choice in (DecisionOutcome.APPROVED,
+                                                         DecisionOutcome.DENIED)):
+            raise ContractViolation("vote outcome: no decision: use APPROVED or DENIED")
         # Otherwise text could be put beside a digest that belongs to other text.
         if bool(self.rationale_salt) == bool(self.rationale_digest) or (
             self.rationale and not self.rationale_salt
         ):
             raise ContractViolation("a vote has its rationale or the digest of it, not both")
 
-    def stands(self, item: ApprovalItem, now: datetime) -> bool:
-        """Whether this is still its person's answer, so that they cannot give another.
+    def live_yes(self, now: datetime) -> bool:
+        from ..life.approval import live_yes
+        return live_yes(self, now)
 
-        Only a yes to an action that has not run ever lapses."""
-        return (
-            self.outcome is DecisionOutcome.DENIED or item.after_the_fact or now < self.expires_at
-        )
+    def stands(self, item: ApprovalItem, now: datetime) -> bool:
+        from ..life.approval import stands
+        return stands(self, item, now)
 
     def bars(self, outcome: DecisionOutcome, item: ApprovalItem, now: datetime) -> bool:
-        """Whether this keeps its person from giving ``outcome`` now. A yes can be taken back
-        at any time before the action runs. A no cannot."""
-        if outcome is DecisionOutcome.DENIED and self.outcome is DecisionOutcome.APPROVED:
-            return False
-        return self.stands(item, now)
+        from ..life.approval import bars
+        return bars(self, outcome, item, now)
 
     def signed_body(self) -> dict[str, Any]:
         """The part the signature covers.

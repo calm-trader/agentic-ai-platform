@@ -1,0 +1,95 @@
+never = "A note or prompt must never replay earlier reads, and a new request must never hide a register failure as an empty search or a wrong payment as a spent limit."
+harm = "A clinician loses a permitted draft or acts on a false absence, and a clerk abandons a correctable refund."
+strength = 3
+why_not_stronger = "Remove the replay and its stored list. Only a live request knows whether a register answers, a relationship holds or a payment matches."
+attacked = "not yet"
+
+[honest]
+"plain, approved, dual and recorded reads" = "tests/test_properties_privacy.py::TestPrivacy::test_fulfilled"
+"emergency care" = "tests/test_app_patient_access.py::test_emergency_note"
+"partial returns" = "tests/test_limits.py::test_named_payments"
+
+[ways_in]
+act = "tests/test_app_patient_access.py::test_emergency_note"
+workflow = "tests/test_app_patient_access.py::test_draft_without_tools"
+adapters = "tests/test_properties_privacy.py::TestPrivacy::test_roads"
+other_run = "tests/test_app_patient_access.py::test_message_helper"
+undo = "tests/test_limits.py::test_wrong_payment"
+person = "tests/test_guard_run.py::test_a_helper_cannot_work_after_an_operator_ends_the_run"
+
+[later]
+repeated = "tests/test_app_patient_access.py::test_thousand_reads"
+restarted = "does not apply: notes stay in one live run and the payment lookup is unchanged"
+stopped_half_way = "tests/test_app_patient_access.py::test_register_down"
+waits_for_a_person = "tests/test_properties_privacy.py::TestPrivacy::test_fulfilled"
+two_releases = "tests/test_limits.py::test_a_renamed_return_still_frees_the_payment"
+disposed = "tests/test_store_disposal.py::test_disposed_payments"
+
+[silence]
+missing = "tests/test_limits.py::test_wrong_payment"
+unknown = "tests/test_app_patient_access.py::test_register_down"
+part = "tests/test_properties_privacy.py::TestPrivacy::test_fulfilled"
+
+[same]
+"which note is visible" = "causeway.knowledge.memory:MemoryPlane._current"
+"may the caller read now" = "causeway.policy.engine:PolicyEngine.evaluate"
+"which payment" = "causeway.contracts.store:_Earlier.payment"
+
+[settings]
+left_out = "tests/test_properties_privacy.py::TestPrivacy::test_source"
+cannot_work = "tests/test_limits.py::test_return_declaration"
+
+[outside]
+real_form = "tests/test_app_patient_access.py::test_patient_roads"
+odd_text = "tests/test_properties_privacy.py::TestPrivacy::test_handover"
+fewer_rights = "tests/test_app_patient_access.py::test_message_helper"
+large = "tests/test_app_patient_access.py::test_thousand_reads"
+unsigned = "tests/test_properties_privacy.py::TestPrivacy::test_source"
+who_pays = "tests/test_app_patient_access.py::test_register_down"
+
+[[guard]]
+file = "src/causeway/knowledge/memory.py"
+line = "entry = self._current(owner, key, body, moment)\n            found:"
+without = "entry = self._current(owner, key, body, moment) if body.subject is None else None\n            found:"
+red = ["tests/test_app_patient_access.py::test_draft_without_tools", "tests/test_app_patient_access.py::test_message_helper", "tests/test_app_patient_access.py::test_emergency_note", "tests/test_app_patient_access.py::test_thousand_reads"]
+green = ["tests/test_memory_plane.py::test_working_notes_belong_to_one_run"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "except FactUnavailable:"
+without = "except FactUnavailable:\n                return False"
+red = ["tests/test_app_patient_access.py::test_register_down"]
+green = ["tests/test_properties_privacy.py::TestPrivacy::test_treating"]
+
+[[guard]]
+file = "src/causeway/gateway/transaction_guard.py"
+line = "and Obligation.RECORD_DISCLOSURE not in decision.obligations"
+without = "and True"
+red = ["tests/test_properties_privacy.py::TestPrivacy::test_fulfilled"]
+green = ["tests/test_properties_privacy.py::TestPrivacy::test_handover"]
+
+[[guard]]
+file = "apps/patient_access/policy.json"
+line = '''{"name": "relationship.treating", "max_age_seconds": 300},
+        {"name": "communication.channel_accepted", "max_age_seconds": 300}
+      ],
+      "description": "The treating team writes'''
+without = '''{"name": "communication.channel_accepted", "max_age_seconds": 300}
+      ],
+      "description": "The treating team writes'''
+red = ["tests/test_app_patient_access.py::test_patient_roads"]
+green = ["tests/test_app_patient_access.py::test_message_preview"]
+
+[[guard]]
+file = "src/causeway/contracts/store.py"
+line = 'raise ValidationFailed("return: no matching payment:'
+without = 'raise LimitReached("return: no matching payment:'
+red = ["tests/test_limits.py::test_wrong_payment", "tests/test_undo.py::test_wrong_currency"]
+green = ["tests/test_limits.py::test_pay_again"]
+
+[[guard]]
+file = "src/causeway/canonical.py"
+line = "not in ({}, (), frozenset())"
+without = "not in ({}, ())"
+red = ["tests/test_interface.py::test_existing_digests"]
+green = ["tests/test_interface.py::test_records"]

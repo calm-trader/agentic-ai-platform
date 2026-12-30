@@ -16,16 +16,18 @@ import pytest
 from causeway.contracts.human import DecisionOutcome
 from causeway.contracts.identity import DataClass
 from causeway.contracts.limits import LimitScope
-from causeway.contracts.store import TRANSITIONS, ActionStatus, ChainHead, Store
+from causeway.contracts.store import ActionStatus, ChainHead, Store
 from causeway.errors import (
     ContractViolation,
     DigestMismatch,
     EvidenceChainBroken,
+    KeyConflict,
     LimitReached,
     ReplayDetected,
     StoreUnavailable,
 )
 from causeway.evidence import events
+from causeway.life.action import TABLE
 from causeway.stores import MemoryStore, SqliteStore
 from store_helpers import (
     NOW,
@@ -36,6 +38,7 @@ from store_helpers import (
     begin,
     check,
     draft,
+    facts_for,
     move,
     proposed,
     reader,
@@ -94,7 +97,7 @@ def waiting(store: AnyStore) -> tuple[Any, Any]:
     item = record()
     store.create_action(item, proposed(item))
     approval = approval_for(item)
-    move(store, item, ActionStatus.WAITING, approval=approval)
+    move(store, item, "human.approval_requested", approval=approval)
     return item, approval
 
 
@@ -132,34 +135,46 @@ def test_a_bad_event_undoes_the_action_it_came_with(store: AnyStore) -> None:
 
 
 def test_a_new_action_must_be_new(store: AnyStore) -> None:
-    item = replace(record(), status=ActionStatus.SUCCEEDED)
+    item = replace(record(), facts=facts_for(ActionStatus.SUCCEEDED))
     unchanged(store, lambda: store.create_action(item, asked(item)), ContractViolation)
+
+
+@pytest.mark.parametrize("tag", ["", " ", None], ids=["empty", "blank", "absent"])
+def test_missing_request_tag(store: AnyStore, tag: Any) -> None:
+    def payment(amount: int) -> Any:
+        return replace(record(idempotency_key="k", amount=Decimal(amount),
+                              arguments={"amount": amount}), request_tag=tag)
+
+    first, changed = payment(40), payment(50)
+    store.create_action(first, asked(first))
+    move(store, first, "policy.denied")
+    unchanged(store, lambda: store.create_action(changed, asked(changed)), KeyConflict)
 
 
 @pytest.mark.parametrize("freed_by", [ActionStatus.DENIED, ActionStatus.NOT_EXECUTED])
 def test_a_key_is_held_until_it_is_certain_nothing_happened(
     store: AnyStore, freed_by: ActionStatus
 ) -> None:
-    first = record(idempotency_key="k")
+    first = replace(record(idempotency_key="k"), request_tag="payment")
     store.create_action(first, asked(first))
     find = lambda: store.action_by_key(  # noqa: E731
         tenant="northwind", capability="pay", principal_id="p.moreau", key="k"
     )
-    rival = record(idempotency_key="k")
+    rival = replace(record(idempotency_key="k"), request_tag="payment")
 
     def blocked() -> None:
         unchanged(store, lambda: store.create_action(rival, asked(rival)), ContractViolation)
 
     blocked()
     if freed_by is ActionStatus.DENIED:
-        move(store, first, freed_by)
+        move(store, first, "policy.denied")
     else:
         begin(store, first)
         blocked()
-        move(store, first, ActionStatus.UNKNOWN, was=ActionStatus.STARTED)
+        move(store, first, "tool.action_unknown")
         blocked()
         assert find() == store.action(first.intent.action_id)
-        move(store, first, freed_by, was=ActionStatus.UNKNOWN)
+        move(store, first, "tool.action_reconciled", payload={"landed": False})
     assert find() is None
     store.create_action(rival, asked(rival))
     assert find() == rival
@@ -179,16 +194,19 @@ def test_nobody_can_sit_on_someone_elses_key(store: AnyStore, other: dict[str, s
 
 def test_only_listed_transitions_are_possible(store: AnyStore) -> None:
     for source in ActionStatus:
+        allowed = {row.target for row in TABLE if source in row.sources.split()
+                   and row.event != "conflict"}
         for target in ActionStatus:
-            if target in TRANSITIONS[source] and target is not ActionStatus.STARTED:
+            if target in allowed and target is not ActionStatus.STARTED:
                 continue
             item = record()
             store.create_action(item, asked(item))
             with store._transaction() as db:
-                store._save_action(db, replace(item, status=source))
+                store._save_action(db, replace(item, facts=facts_for(source)))
 
-            def go(item: Any = item, source: Any = source, target: Any = target) -> None:
-                store.move_action(item.intent.action_id, expected=source, to=target, events=[])
+            def go(item: Any = item) -> None:
+                current = store.action(item.intent.action_id)
+                store.move_action(item.intent.action_id, revision=current.revision, events=[])
 
             unchanged(store, go, ContractViolation)
 
@@ -199,7 +217,7 @@ def test_what_was_judged_cannot_be_changed(store: AnyStore) -> None:
     for name in ("intent", "delegation", "agent_note", "created_at", "approval_id"):
 
         def change(name: str = name) -> None:
-            move(store, item, ActionStatus.DENIED, **{name: None})
+            move(store, item, "policy.denied", **{name: None})
 
         unchanged(store, change, ContractViolation)
 
@@ -207,9 +225,9 @@ def test_what_was_judged_cannot_be_changed(store: AnyStore) -> None:
 def test_a_receipt_survives(store: AnyStore) -> None:
     item = record()
     store.create_action(item, asked(item))
-    begin(store, item, decision_id="d1", obligations=frozenset({"x"}), signals={"p": 0.125})
+    item = begin(store, item, decision_id="d1", obligations=frozenset({"x"}), signals={"p": 0.125})
     receipt = replace(receipt_for(item), build=item.intent.build)
-    move(store, item, ActionStatus.SUCCEEDED, was=ActionStatus.STARTED, receipt=receipt)
+    move(store, item, "tool.action_succeeded", receipt=receipt)
     back = store.action(item.intent.action_id)
     assert back.receipt == receipt
     assert (back.decision_id, back.obligations, back.signals) == ("d1", {"x"}, {"p": 0.125})
@@ -250,7 +268,7 @@ def test_begin_accepts_only_its_own_start_event(store: AnyStore) -> None:
 
 def test_an_approval_is_spent_once(store: AnyStore) -> None:
     item, approval = waiting(store)
-    use = {"expected": ActionStatus.WAITING, "approval_id": approval.approval_id}
+    use = {"revision": 1, "approval_id": approval.approval_id}
     store.add_vote(vote_on(approval), vote_event(approval))
     assert store.approvals(queue="payments") == (approval,)
     begin(store, item, **use)
@@ -266,7 +284,7 @@ def test_an_approval_is_spent_once(store: AnyStore) -> None:
 
 def test_a_waiting_action_cannot_start_without_its_approval(store: AnyStore) -> None:
     item, _ = waiting(store)
-    unchanged(store, lambda: begin(store, item, expected=ActionStatus.WAITING), ContractViolation)
+    unchanged(store, lambda: begin(store, item, revision=1), ContractViolation)
 
 
 def test_an_approval_does_not_fit_another_action(store: AnyStore) -> None:
@@ -293,6 +311,7 @@ def test_a_review_after_the_fact_authorises_nothing(store: AnyStore) -> None:
 
 def started_payment(store: AnyStore, amount: str, **changes: Any) -> Any:
     now = changes.pop("now", NOW)
+    changes.setdefault("resource", f"payment-{changes.get('principal_id', '')}-{amount}")
     item = record(amount=Decimal(amount), **changes)
     store.create_action(item, asked(item))
     begin(store, item, now=now)
@@ -324,10 +343,10 @@ def test_the_action_itself_counts(store: AnyStore) -> None:
 
 def test_an_unknown_outcome_counts_and_a_certain_no_does_not(store: AnyStore) -> None:
     item = started_payment(store, "90")
-    move(store, item, ActionStatus.UNKNOWN, was=ActionStatus.STARTED)
+    move(store, item, "tool.action_unknown")
     with pytest.raises(LimitReached):
         attempt(store, "20", max_amount=Decimal(100))
-    move(store, item, ActionStatus.NOT_EXECUTED, was=ActionStatus.UNKNOWN)
+    move(store, item, "tool.action_reconciled", payload={"landed": False})
     attempt(store, "20", max_amount=Decimal(100))
 
 
@@ -354,9 +373,11 @@ def test_a_payment_from_a_fast_clock_still_counts(store: AnyStore) -> None:
     ],
 )
 def test_each_scope_adds_up_only_its_own(store: AnyStore, scope: LimitScope, field: str) -> None:
-    started_payment(store, "90", **{field: "someone-else"})
-    started_payment(store, "90", capability="other")
+    for extra in ({field: "someone-else"}, {"capability": "other"}):
+        item = started_payment(store, "90", **{"resource": "acct-9", **extra})
+        move(store, item, "tool.action_succeeded")
     attempt(store, "20", scope=scope, max_amount=Decimal(100))
+    move(store, store.actions()[-1], "tool.action_succeeded")
     with pytest.raises(LimitReached):
         attempt(store, "90", scope=scope, max_amount=Decimal(100))
 
@@ -400,7 +421,7 @@ def test_a_missing_amount_cannot_pass_an_amount_limit(store: AnyStore) -> None:
 
 def test_a_reached_limit_leaves_the_approval_usable(store: AnyStore) -> None:
     item, approval = waiting(store)
-    use = {"expected": ActionStatus.WAITING, "approval_id": approval.approval_id}
+    use = {"revision": 1, "approval_id": approval.approval_id}
     store.add_vote(vote_on(approval), vote_event(approval))
     unchanged(
         store,
@@ -477,7 +498,7 @@ def test_a_vote_about_something_else_is_refused(store: AnyStore) -> None:
 
 def test_an_approval_needs_the_action_it_describes(store: AnyStore) -> None:
     item = record()
-    wait = ActionStatus.WAITING
+    wait = events.APPROVAL_REQUESTED
     alone = approval_for(item)
     unchanged(store, lambda: move(store, item, wait, approval=alone), ContractViolation)
     store.create_action(item, asked(item))
@@ -544,7 +565,9 @@ def test_disposal_leaves_the_chain_whole(store: AnyStore, clock: Clock) -> None:
         assert ref is not None
         return ref
 
-    old, held, other, forever = add("r1", "1y"), add("r2", "1y"), add("r1", "7y"), add("r1", None)
+    forever = add("r1", None)
+    store.use_default_retention("1y", days={"1y": 365})
+    old, held, other = add("r1", "1y"), add("r2", "1y"), add("r1", "7y")
     clock.now += timedelta(days=400)
     recent = add("r1", "1y")
     store.set_hold(run_id="r2", hold_id="h1", active=True, authority="counsel")
@@ -577,11 +600,16 @@ def test_disposal_leaves_the_chain_whole(store: AnyStore, clock: Clock) -> None:
 
 
 def test_a_large_disposal_is_recorded_in_full(store: AnyStore, clock: Clock) -> None:
+    store.use_default_retention("1y", days={"1y": 365})
     for _ in range(501):
         store.append(draft(events.MODEL_CALLED, protected={}, retention_class="1y"))
-    clock.now += timedelta(days=1)
-    assert store.dispose(before=clock.now, retention_class="1y", authority="s") == 501
-    assert [e.payload["count"] for e in store.events(run_id=events.PLATFORM)] == [500, 1]
+    clock.now += timedelta(days=366)
+    cutoff = clock.now - timedelta(days=365)
+    assert store.dispose(before=cutoff, retention_class="1y", authority="s") == 501
+    setup, *batches = store.events(run_id=events.PLATFORM)
+    assert setup.event_type == events.CHECKPOINT and setup.run_rows
+    assert [e.payload["count"] for e in batches
+            if e.event_type == events.PROTECTED_DISPOSED] == [500, 1]
     store.verify()
 
 
@@ -663,9 +691,9 @@ def test_ordinary_code_cannot_rewrite_evidence(store: AnyStore) -> None:
 
 def test_a_checkpoint_keeps_its_types(store: AnyStore) -> None:
     state = {"total": Decimal("1.10"), "at": NOW, "receipt": receipt_for(record()), "t": (1, "a")}
-    store.save_run("run-1", state)
+    store.swap_run("run-1", state, was=None)
     assert store.load_run("run-1") == state
-    store.save_run("run-1", {"done": True})
+    store.swap_run("run-1", {"done": True}, was=state)
     assert store.load_run("run-1") == {"done": True}
 
 
@@ -704,7 +732,7 @@ def test_switches(store: AnyStore) -> None:
 
 
 def test_threads_race_for_the_last_headroom(store: AnyStore) -> None:
-    items = [record(amount=Decimal(40)) for _ in range(12)]
+    items = [record(amount=Decimal(40), resource=f"payment-{n}") for n in range(12)]
     for item in items:
         store.create_action(item, asked(item))
     outcomes: list[str] = []
@@ -813,7 +841,9 @@ def test_unrelated_actions_do_not_lengthen_store_lookups() -> None:
     for n in range(100):
         tag = f"{n:064x}"
         store.append(draft(events.DELEGATION_MINTED, run_id=f"run-{n}", subject_ref=tag))
-        other = replace(record("elsewhere", subject="other", resource="other"), subject_tag=tag)
+        other = replace(
+            record("elsewhere", subject="other", resource=f"other-{n}"), subject_tag=tag
+        )
         store.create_action(other, [replace(proposed(other)[0], subject_ref=tag)])
         begin(store, other, event=replace(started(other), subject_ref=tag))
     assert steps() <= before + 200

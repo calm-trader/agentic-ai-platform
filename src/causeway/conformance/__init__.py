@@ -1,5 +1,7 @@
 """The conformance suite: attack an application and say which controls hold.
 
+The kit may read public action properties and events to judge a store independently.
+
     from causeway.conformance import run_conformance
 
     report = run_conformance(build())
